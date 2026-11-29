@@ -55,7 +55,7 @@ export const GuestHeaderControls: React.FC<Props> = ({
       ) : null}
       {close ? (
         <Button
-          variant="ghost"
+          variant="outline"
           size="sm"
           onClick={close}
           aria-label={t('dialog.common.actions.close')}
