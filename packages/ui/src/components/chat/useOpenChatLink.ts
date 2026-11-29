@@ -4,7 +4,6 @@ import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { openGuestCommit, readCurrentBranch } from '@/lib/guests/open-commit';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import React from 'react';
-import { GUEST_ATTACH_URL_MAX } from '@openchamber/sdk';
 
 import { useMobileAppActions } from '@/apps/mobileAppContext';
 import { boardTargetOfUrl } from '@/components/sourceBoard/boardLinkTarget';
@@ -14,10 +13,15 @@ import { isDesktopShell, isVSCodeRuntime } from '@/lib/desktop';
 import { isGuestActive } from '@/lib/guests/capabilities';
 import { useGuestsStore } from '@/lib/guests/store';
 import { useI18n } from '@/lib/i18n';
-import { isRemoteDesktopHttpUrl, openExternalUrl } from '@/lib/url';
+import { isCapacitorApp } from '@/lib/platform';
+import { isLoopbackHttpUrl, isRemoteDesktopHttpUrl, openExternalUrl } from '@/lib/url';
 import { DESKTOP_GUEST_ID } from '@/lib/workspace/editorTabs';
 import { useUIStore } from '@/stores/useUIStore';
 import { useChatSurfaceMode } from './useChatSurfaceMode';
+
+export const isHostedMobileLoopbackLink = (url: string): boolean => (
+  isMobileSurfaceRuntime() && !isCapacitorApp() && isLoopbackHttpUrl(url)
+);
 
 export function useOpenChatLink(directory: string) {
   const showOnBoard = useShowOnBoard();
@@ -49,17 +53,14 @@ export function useOpenChatLink(directory: string) {
     const desktopHostEligible = (hostPlatform === null || hostPlatform === 'linux') && desktopUrlReady !== false;
     if (
       inWorkspace
-      && !mobile
-      && !isMobile
       && !isVSCodeRuntime()
       && directory
-      && isRemoteDesktopHttpUrl(url)
-      && url.trim().length <= GUEST_ATTACH_URL_MAX
       && desktopHostEligible
       && desktopGuest !== null
       && isGuestActive(desktopGuest)
+      && (isHostedMobileLoopbackLink(url) || (!mobile && !isMobile && isRemoteDesktopHttpUrl(url)))
+      && openRemoteDesktopUrl(directory, url)
     ) {
-      openRemoteDesktopUrl(directory, url.trim());
       return;
     }
     if (inWorkspace && openLinksInBrowserPanel && !mobile && isDesktopShell() && directory) {

@@ -166,6 +166,9 @@ OpenCode access.
   shell mode. Windows paths use forward slashes, and spaces and parentheses
   require angle-bracket destinations. Unconvertible HEIC stays a linked file
   because providers reject it as an image attachment.
+- Plain loopback links in hosted mobile open the built-in Remote Desktop
+  workspace tab when the connected host offers it. If the workspace cannot
+  open the tab, the link can still open in the browser.
 - Modified web-session clicks retain browser navigation. Commit existence is
   checked asynchronously only on desktop, whose bridge can open a fallback
   after the click gesture; a web popup after that read can be blocked.

@@ -2,6 +2,10 @@ import { getEditorDiffTabState, getEditorDesktopTabState, DESKTOP_PANEL_MODE, DE
 import { isExternalHttpUrl } from '@/lib/url';
 import { GUEST_ATTACH_URL_MAX, GUEST_ATTACH_TITLE_MAX } from '@openchamber/sdk';
 import { useGuestItemStore } from '@/lib/guests/item-store';
+import { phoneGuestPanelModes } from '@/lib/guests/phone';
+import { useGuestsStore } from '@/lib/guests/store';
+import { openMobileWorkspace } from '@/lib/mobileWorkspaceTabs';
+import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { workspaceViewKey, useWorkspaceViewStateStore } from '../useWorkspaceViewStateStore';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { directoryMayHaveActiveProjectAction, useTerminalStore } from '@/stores/useTerminalStore';
@@ -151,12 +155,15 @@ export const createContextTabActions: UIStoreSlice<
   },
   openRemoteDesktopUrl: (directory, url) => {
     const normalizedDirectory = normalizeDirectoryPath((directory || '').trim());
-    if (!normalizedDirectory) return;
+    if (!normalizedDirectory) return false;
     const trimmedUrl = url?.trim() ?? '';
+    if (trimmedUrl && (!isExternalHttpUrl(trimmedUrl) || trimmedUrl.length > GUEST_ATTACH_URL_MAX)) return false;
+
+    const mobile = isMobileSurfaceRuntime();
+    if (mobile && (!phoneGuestPanelModes(useGuestsStore.getState().guests).includes(DESKTOP_PANEL_MODE)
+      || !openMobileWorkspace({ tab: DESKTOP_PANEL_MODE }))) return false;
+
     if (trimmedUrl) {
-      if (!isExternalHttpUrl(trimmedUrl) || trimmedUrl.length > GUEST_ATTACH_URL_MAX) {
-        return;
-      }
       const id = `remote-url-${++remoteDesktopRequestCounter}-${Date.now()}`;
       useGuestItemStore.getState().setPendingItem(DESKTOP_GUEST_ID, {
         providerId: DESKTOP_GUEST_ID,
@@ -165,11 +172,13 @@ export const createContextTabActions: UIStoreSlice<
         url: trimmedUrl,
       });
     }
+    if (mobile) return true;
     if (usesResidentEditor(get())) {
       get().setEditorDesktopTabState(normalizedDirectory, 'active');
-      return;
+    } else {
+      get().openContextPanelTab(normalizedDirectory, { mode: DESKTOP_PANEL_MODE }, { reveal: true });
     }
-    get().openContextPanelTab(normalizedDirectory, { mode: DESKTOP_PANEL_MODE }, { reveal: true });
+    return true;
   },
   openContextSurface: (directory, mode) => {
     const normalizedDirectory = normalizeDirectoryPath((directory || '').trim());

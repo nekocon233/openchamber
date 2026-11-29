@@ -25,6 +25,7 @@ const { usePullRequestSelectionStore, pullRequestNavigationKey } = await import(
 const { getRuntimeKey } = await import('@/lib/runtime-switch');
 const { useGuestsStore } = await import('@/lib/guests/store');
 const { useGuestItemStore } = await import('@/lib/guests/item-store');
+const { connectMobileWorkspaceOpener } = await import('@/lib/mobileWorkspaceTabs');
 const { DESKTOP_GUEST_ID, DESKTOP_PANEL_MODE, getEditorDesktopTabState } = await import('@/lib/workspace/editorTabs');
 const { useOpenOnBoard } = await import('@/components/sourceBoard/openOnBoard');
 const { useWorkStatusNavigation } = await import('./work-status/useWorkStatusNavigation');
@@ -276,6 +277,52 @@ describe('chat tracker link destinations', () => {
     await clickLink('http://192.168.1.50:8080/fallback');
     expect(useUIStore.getState().contextPanelByDirectory['/repo']?.tabs.some((tab) => tab.mode === 'browser' && tab.targetPath === 'http://192.168.1.50:8080/fallback')).toBe(true);
     expect(useUIStore.getState().contextPanelByDirectory['/repo']?.tabs.filter((tab) => tab.mode === DESKTOP_PANEL_MODE)).toHaveLength(1);
+  });
+
+  test('routes hosted mobile loopback links to Remote Desktop and falls back when its workspace is unavailable', async () => {
+    Reflect.deleteProperty(dom, '__OPENCHAMBER_ELECTRON__');
+    Object.defineProperty(dom, '__OPENCHAMBER_SURFACE__', { configurable: true, value: 'mobile' });
+    useUIStore.setState({ isMobile: true });
+    useGuestsStore.getState().replaceCatalog([{
+      id: DESKTOP_GUEST_ID,
+      name: 'Remote Desktop',
+      icon: 'computer',
+      entry: 'panel/index.html',
+      entryMobile: true,
+      source: 'bundled',
+      enabled: true,
+      capabilities: { requested: [], granted: [] },
+    }], getRuntimeKey(), [], 'linux');
+
+    const openedTabs: string[] = [];
+    const disconnect = connectMobileWorkspaceOpener(({ tab }) => { openedTabs.push(tab); });
+    const local = 'http://localhost:5173/preview';
+    const publicUrl = 'https://example.com/preview';
+    const nativeUrl = 'http://localhost:5173/native';
+    const unavailableUrl = 'http://127.0.0.1:5173/unavailable';
+    try {
+      await clickLink(publicUrl);
+      await clickLink(local);
+      expect(openedTabs).toEqual([DESKTOP_PANEL_MODE]);
+      expect(external).toEqual([publicUrl]);
+      expect(useUIStore.getState().contextPanelByDirectory).toEqual({});
+      const pending = useGuestItemStore.getState().pendingItemByGuest[DESKTOP_GUEST_ID];
+      expect(pending).toMatchObject({ providerId: DESKTOP_GUEST_ID, url: local });
+
+      Object.defineProperty(dom, 'Capacitor', { configurable: true, value: { isNativePlatform: () => true } });
+      await clickLink(nativeUrl);
+      Reflect.deleteProperty(dom, 'Capacitor');
+
+      disconnect();
+      await clickLink(unavailableUrl);
+      expect(external).toEqual([publicUrl, nativeUrl, unavailableUrl]);
+      expect(openedTabs).toEqual([DESKTOP_PANEL_MODE]);
+      expect(useGuestItemStore.getState().pendingItemByGuest[DESKTOP_GUEST_ID]).toBe(pending);
+    } finally {
+      disconnect();
+      Reflect.deleteProperty(dom, 'Capacitor');
+      Reflect.deleteProperty(dom, '__OPENCHAMBER_SURFACE__');
+    }
   });
 
   test('non-Linux servers and unready Linux desktops skip Remote Desktop synchronously and preserve browser-panel fallback', async () => {

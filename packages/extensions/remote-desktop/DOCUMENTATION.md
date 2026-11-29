@@ -42,7 +42,8 @@ viewer-selected TCP target.
   `~/.config/openchamber/remote-desktop-browser` profile with `--start-maximized`
   and omit `--new-window` so subsequent links open as tabs in the existing window.
   Non-Linux hosts return `UNSUPPORTED` so the panel hands the URL back to
-  `host.openUrl` and dismisses itself.
+  `host.openUrl` and dismisses itself. The panel opens queued URLs on hosts
+  that provide service sockets, including mobile hosts with an in-frame toolbar.
 - On desktop hosts with `features.statusControls`, the panel publishes an
   aspect-ratio selector (`Auto`, `16:9 (1920×1080)`, `16:10 (1440×900)`,
   `4:3 (1280×960)`), a `Pan` / `Fit` toggle once touch input hits the viewport,

@@ -382,7 +382,7 @@ async function openUrlOnConnectedDesktop(url: string): Promise<void> {
 
 async function processPendingOpen(): Promise<void> {
   if (!pendingOpenRequest || !initialized || state === 'loading' || state === 'connecting' || openInFlight) return;
-  if (!context?.features?.serviceSockets || !context?.features?.statusControls) {
+  if (!context?.features?.serviceSockets) {
     const request = pendingOpenRequest;
     pendingOpenRequest = null;
     await handleUnsupportedFallback(request.url, false);

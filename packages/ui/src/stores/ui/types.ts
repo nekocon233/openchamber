@@ -129,7 +129,7 @@ export interface UIStore {
   setTranscriptFileChangesOnly: (value: boolean) => void;
   setEditorDiffTabState: (directory: string, value: EditorDiffTabState) => void;
   setEditorDesktopTabState: (directory: string, value: EditorDesktopTabState) => void;
-  openRemoteDesktopUrl: (directory: string, url?: string) => void;
+  openRemoteDesktopUrl: (directory: string, url?: string) => boolean;
   setContextPanelWidth: (directory: string, mode: ContextPanelMode, width: number) => void;
   setContextPanelHeight: (directory: string, mode: ContextPanelMode, height: number) => void;
   setContextSurfaceZones: (placement: ContextZonePlacement) => void;

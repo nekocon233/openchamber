@@ -20,7 +20,7 @@ import { HoverTooltip } from '@/components/ui/row-tooltip';
 import { useI18n } from '@/lib/i18n';
 import { parseAgentHref, parseAttachmentHref, parseSkillHref, INLINE_REFERENCE_CHIP_CLASS, INTERACTIVE_REFERENCE_CHIP_CLASS, REFERENCE_CHIP_LABEL_CLASS, buildAgentMentionUrl } from '@/lib/messages/inlineMessageLinks';
 import { openAppLinkWithConfirmation } from '../appLinkConfirmation';
-import { useOpenChatLink } from '../useOpenChatLink';
+import { isHostedMobileLoopbackLink, useOpenChatLink } from '../useOpenChatLink';
 import { boardTargetOfUrl } from '@/components/sourceBoard/boardLinkTarget';
 import { useMarkdownPresentation, type FileReferenceSource } from './MarkdownPresentationContext';
 import { activateMarkdownFile, resolveMarkdownFile, useOpenMarkdownFile, useOpenTappedMarkdownFile, useRevealMarkdownPath } from './markdownFileReferences';
@@ -248,7 +248,7 @@ function ScreenMarkdownHref({ href, children: originalChildren, node, ...props }
     if (
       external
       && !presentation.disableLinkSafety
-      && (!presentation.trackerLinksOnly || boardTargetOfUrl(href) !== null)
+      && (!presentation.trackerLinksOnly || isHostedMobileLoopbackLink(href) || boardTargetOfUrl(href) !== null)
       && !modified(event)
     ) {
       event.preventDefault();
