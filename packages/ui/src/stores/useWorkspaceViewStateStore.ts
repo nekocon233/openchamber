@@ -30,6 +30,7 @@ const projectReferenceFields = {
 const schemas = {
   pullRequest: z.object({
     ...projectReferenceFields,
+    mineState: z.enum(['open', 'closed']).catch('open'),
     people: z.preprocess(
       (value) => (value === 'reviewRequested' || value === 'created' ? 'mine' : value),
       z.enum(['mine', 'any']).catch('mine'),

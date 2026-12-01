@@ -29,6 +29,7 @@ import { useMinuteTickerNow } from '@/hooks/useDurationTicker';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import type { RepositoryReference, RepositoryReferenceKind } from '@/lib/api/types';
 import { useI18n } from '@/lib/i18n';
+import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { repositoryItemLink, repositoryLinkContextOfUrl } from '@/lib/source-control/repositoryLinks';
 import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 import { useTrackedItems } from '@/lib/trackedItems/interest';
@@ -38,6 +39,7 @@ import { useTrackerSourceStatus } from '@/lib/trackers/sources';
 import { openExternalUrl } from '@/lib/url';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useUIStore } from '@/stores/useUIStore';
+import { useSessionUIStore } from '@/sync/session-ui-store';
 
 const NO_FOLLOWED: TrackedItem[] = [];
 
@@ -125,7 +127,7 @@ const RepositoryTrackerItem: React.FC<TrackerItemViewProps & { kind: RepositoryR
     const { t } = useI18n();
     const { sourceControl } = useRuntimeAPIs();
     const activeProjectId = useProjectsStore((state) => state.activeProjectId);
-    const linkRepository = useLinkRepository(directory, url);
+    const linkRepository = useLinkRepository(directory, url, { searchProjects: true });
     const readDirectory = linkRepository.directory;
     const urls = useRepositoryUrlMatcher();
     const readContext = useRepositoryReadContext(readDirectory);
@@ -136,9 +138,11 @@ const RepositoryTrackerItem: React.FC<TrackerItemViewProps & { kind: RepositoryR
     const sameHost = boundContext !== null && linkHost?.provider === boundContext.provider && linkHost.instance === boundContext.instance;
     const boundGaveUp = linkRepository.status === 'ready' && !bound.reference
         && (bound.missing || (bound.lookup.status === 'error' && !linkRepository.owned));
-    const outside = useLinkItem({ enabled: boundGaveUp && sameHost, directory: readDirectory, url, kind, linked: true });
+    const discoveryFailed = linkRepository.status === 'failed';
+    const readOutside = sameHost && (boundGaveUp || discoveryFailed);
+    const outside = useLinkItem({ enabled: readOutside, directory: readDirectory, url, kind, linked: true });
     const reference = bound.reference ?? outside.reference;
-    const lookup = bound.reference || !boundGaveUp ? bound.lookup : outside.lookup;
+    const lookup = readOutside ? outside.lookup : bound.lookup;
     const linked = reference?.linked === true;
     const context = React.useMemo(() => (boundContext && linked ? { ...boundContext, linked: true as const } : boundContext), [boundContext, linked]);
     const writeContext = linked ? null : context;
@@ -148,7 +152,8 @@ const RepositoryTrackerItem: React.FC<TrackerItemViewProps & { kind: RepositoryR
     );
     useTrackedItems(visible ? followed : NO_FOLLOWED);
 
-    const unavailable = boundGaveUp && !reference && (!sameHost || outside.missing || outside.lookup.status === 'error');
+    const outsideFailed = !sameHost || outside.missing || outside.lookup.status === 'error';
+    const unavailable = boundGaveUp && !reference && outsideFailed;
     React.useEffect(() => {
         if (unavailable) onUnavailable();
     }, [onUnavailable, unavailable]);
@@ -182,7 +187,7 @@ const RepositoryTrackerItem: React.FC<TrackerItemViewProps & { kind: RepositoryR
 
     if (!reference) {
         if (unavailable) return <UnavailableState url={url} />;
-        if (linkRepository.status === 'failed') {
+        if (discoveryFailed && outsideFailed) {
             return <TrackerState message={t('gitView.empty.discoverFailed')} onRetry={linkRepository.retry} />;
         }
         return lookup.status === 'error'
@@ -192,6 +197,10 @@ const RepositoryTrackerItem: React.FC<TrackerItemViewProps & { kind: RepositoryR
 
     const item: ReferencePickerItem = { source: 'repository', reference };
     const pull = reference.kind === 'pull' ? reference : null;
+    const projectFor = (path: string | undefined) => resolveProjectForSessionDirectory(
+        useProjectsStore.getState().projects, useSessionUIStore.getState().availableWorktreesByProject, path ?? null,
+    );
+    const sourceProject = projectFor(readDirectory);
     const saveText = writeContext ? async (input: { title: string; body: string }) => {
         await updateRepositoryItemText(sourceControl, writeContext, reference, input);
         await refreshItem();
@@ -243,10 +252,10 @@ const RepositoryTrackerItem: React.FC<TrackerItemViewProps & { kind: RepositoryR
                 pullLinks={pull && context ? (
                     <SourceBoardPullLinks
                         pull={pull}
-                        project={{ id: activeProjectId ?? '', path: directory }}
+                        project={sourceProject ?? { id: activeProjectId ?? '', path: directory }}
                         repository={readDirectory}
                         context={context}
-                        projectOwnsDirectory={() => !foreign}
+                        projectOwnsDirectory={path => sourceProject ? projectFor(path)?.id === sourceProject.id : !foreign}
                         currentDirectory={panelDirectory}
                     />
                 ) : null}

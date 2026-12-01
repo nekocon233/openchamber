@@ -46,7 +46,8 @@ export const ProjectReferenceList: React.FC<{
   const { t } = useI18n();
   const { isMobile } = browser;
   const openSettings = useOpenSourceControlSettings();
-  const { people } = browser.repositoryFilter;
+  const { state } = browser.repositoryFilter;
+  const people = browser.repositoryFilter.people === 'mine' ? 'mine' : 'any';
   const { scrollRef, selectListFilter, rememberScroll, onScroll } = useProjectReferenceListPosition(browser, stateOwner, showingList);
   const stateTriggerRef = React.useRef<HTMLButtonElement>(null);
   useWidthMorph(stateTriggerRef);
@@ -67,7 +68,7 @@ export const ProjectReferenceList: React.FC<{
           ]}
           activeId={people}
           onSelect={id => {
-            if (id === 'mine' || id === 'any') selectListFilter(id, id === 'mine' ? 'open' : browser.projectAllState);
+            if (id === 'mine' || id === 'any') selectListFilter(id, id === 'mine' ? browser.projectMineState : browser.projectAllState);
           }}
           variant="active-pill"
           layoutMode="fit"
@@ -86,7 +87,7 @@ export const ProjectReferenceList: React.FC<{
             }
           }}
           trailing={<>
-            {people === 'any' ? (
+            {people === 'any' || browser.mode === 'project-pulls' ? (
               <DropdownMenu>
                 <DropdownMenuTrigger
                   ref={stateTriggerRef}
@@ -95,13 +96,13 @@ export const ProjectReferenceList: React.FC<{
                   aria-describedby={stateValueId}
                 >
                   <span id={stateValueId} className="truncate">
-                    {t(browser.projectAllState === 'closed' ? 'references.picker.state.closed' : 'references.picker.state.open')}
+                    {t(state === 'closed' ? 'references.picker.state.closed' : 'references.picker.state.open')}
                   </span>
                   <Icon name="arrow-down-s" className="size-4 opacity-50" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  <DropdownMenuRadioGroup value={browser.projectAllState} onValueChange={value => {
-                    if (value === 'open' || value === 'closed') selectListFilter('any', value);
+                  <DropdownMenuRadioGroup value={state} onValueChange={value => {
+                    if (value === 'open' || value === 'closed') selectListFilter(people, value);
                   }}>
                     <DropdownMenuRadioItem value="open" closeOnClick>{t('references.picker.state.open')}</DropdownMenuRadioItem>
                     <DropdownMenuRadioItem value="closed" closeOnClick>{t('references.picker.state.closed')}</DropdownMenuRadioItem>

@@ -124,12 +124,15 @@ export function useReferenceBrowser({
     }), [rememberedFilter, trackerDescriptor]);
     const stateOwner = projectList ? projectState?.owner ?? null : null;
     const [projectAllState, setProjectAllState] = useWorkspaceViewState(viewKind, stateOwner, 'allState');
+    const [projectMineState, setProjectMineState] = useWorkspaceViewState('pullRequest', projectPulls ? stateOwner : null, 'mineState');
+    const projectStatus = projectPeople === 'any' ? projectAllState : projectMineState;
     const [query, setQueryState] = useWorkspaceViewState(viewKind, stateOwner, 'query');
     const [selectionUrl, setSelectionUrl] = useWorkspaceViewState(viewKind, stateOwner, 'selectedUrl');
     const [loadedCount, setLoadedCount] = useWorkspaceViewState(viewKind, stateOwner, 'loadedCount');
     const debouncedQuery = useDebouncedValue(query, SEARCH_DEBOUNCE_MS);
     const [highlightedKey, setHighlightedKey] = React.useState<string | null>(null);
     const [mobilePreviewKey, setMobilePreviewKey] = React.useState<string | null>(null);
+    const [collapsedItemGroups, setCollapsedItemGroups] = React.useState<ReadonlySet<string>>(() => new Set());
     const now = useMinuteTickerNow(true);
     const searchRef = React.useRef<HTMLInputElement>(null);
 
@@ -147,9 +150,9 @@ export function useReferenceBrowser({
         : lastRepositoryFilter.get(repositoryKind) ?? DEFAULT_REPOSITORY_FILTER;
     const repositoryFilter = React.useMemo<RepositoryReferenceFilter>(
         () => projectList
-            ? { state: projectPeople === 'any' ? projectAllState : 'open', people: projectPeople, labels: [] }
+            ? { state: projectStatus, people: projectPeople, labels: [] }
             : normalizedRepositoryFilter(effectiveRepositoryFilter, repositoryKind),
-        [effectiveRepositoryFilter, projectAllState, projectPeople, projectList, repositoryKind],
+        [effectiveRepositoryFilter, projectStatus, projectPeople, projectList, repositoryKind],
     );
     const filterMemory = useRepositoryFilterMemory(
         source === 'repository' && !projectList && !across && directory !== null,
@@ -261,22 +264,31 @@ export function useReferenceBrowser({
     }, [repositoryRows, trackerList.items, tracker]);
     const itemGroups = React.useMemo(() => {
         if (!groupForItem) return null;
-        const groups = new Map<string, ReferenceItemGroup & { items: ReferencePickerItem[] }>();
+        const groups = new Map<string, ReferenceItemGroup & { collapsed: boolean; items: ReferencePickerItem[] }>();
         for (const item of visibleItems) {
             const group = groupForItem(item);
             const existing = groups.get(group.key);
             if (existing) existing.items.push(item);
-            else groups.set(group.key, { ...group, items: [item] });
+            else groups.set(group.key, { ...group, collapsed: collapsedItemGroups.has(group.key), items: [item] });
         }
         return [...groups.values()];
-    }, [groupForItem, visibleItems]);
-    const items = React.useMemo(() => itemGroups?.flatMap(group => group.items) ?? visibleItems, [itemGroups, visibleItems]);
+    }, [collapsedItemGroups, groupForItem, visibleItems]);
+    const items = React.useMemo(() => itemGroups?.flatMap(group => group.collapsed ? [] : group.items) ?? visibleItems, [itemGroups, visibleItems]);
+    const hasCollapsedItemGroups = itemGroups?.some(group => group.collapsed) ?? false;
+    const toggleItemGroup = (key: string) => setCollapsedItemGroups(previous => {
+        const next = new Set(previous);
+        if (!next.delete(key)) next.add(key);
+        return next;
+    });
 
     const [openedItem, setOpenedItem] = React.useState<ReferencePickerItem | null>(null);
 
     const pinnedKey = pinnedItem ? referencePickerItemKey(pinnedItem) : null;
     const openedKey = openedItem ? referencePickerItemKey(openedItem) : null;
-    const effectiveHighlightKey = highlightedKey && (highlightedKey === pinnedKey || highlightedKey === openedKey || items.some((item) => referencePickerItemKey(item) === highlightedKey))
+    const effectiveHighlightKey = highlightedKey && (
+        (!itemGroups && (highlightedKey === pinnedKey || highlightedKey === openedKey))
+        || items.some((item) => referencePickerItemKey(item) === highlightedKey)
+    )
         ? highlightedKey
         : (items[0] ? referencePickerItemKey(items[0]) : null);
     const findItem = (key: string | null) => (key
@@ -319,10 +331,14 @@ export function useReferenceBrowser({
         if (projectList) {
             const people = patch.people ?? projectPeople;
             if (people !== 'mine' && people !== 'any') return;
-            const state = people === 'any' && (patch.state === 'open' || patch.state === 'closed') ? patch.state : projectAllState;
-            if (people === projectPeople && state === projectAllState) return;
+            const savedState = people === 'any' ? projectAllState : projectMineState;
+            const state = (people === 'any' || projectPulls) && (patch.state === 'open' || patch.state === 'closed') ? patch.state : savedState;
+            if (people === projectPeople && state === savedState) return;
             if (people !== projectPeople) setProjectPeople(people);
-            if (state !== projectAllState) setProjectAllState(state);
+            if (state !== savedState) {
+                const setState = people === 'any' ? setProjectAllState : setProjectMineState;
+                setState(state);
+            }
             setLoadedCount(0);
             setHighlightedKey(null);
             return;
@@ -358,8 +374,8 @@ export function useReferenceBrowser({
         const index = items.findIndex((item) => referencePickerItemKey(item) === effectiveHighlightKey);
         const next = items[Math.min(items.length - 1, Math.max(0, index + direction))];
         if (next) setHighlightedKey(referencePickerItemKey(next));
-        if (direction === 1 && index >= items.length - 3) loadMore();
-    }, [effectiveHighlightKey, items, loadMore]);
+        if (!hasCollapsedItemGroups && direction === 1 && index >= items.length - 3) loadMore();
+    }, [effectiveHighlightKey, hasCollapsedItemGroups, items, loadMore]);
 
     const handleNavigationKey = (event: React.KeyboardEvent<HTMLInputElement>): boolean => {
         if (isIMECompositionEvent(event)) return false;
@@ -403,7 +419,7 @@ export function useReferenceBrowser({
     };
 
     return {
-        mode, selectionUrl, loadedCount, setLoadedCount, projectAllState,
+        mode, selectionUrl, loadedCount, setLoadedCount, projectAllState, projectMineState,
         source,
         directory,
         across,
@@ -429,6 +445,8 @@ export function useReferenceBrowser({
         list,
         items,
         itemGroups,
+        hasCollapsedItemGroups,
+        toggleItemGroup,
         pullStatusOf,
         effectiveHighlightKey,
         highlightedItem,

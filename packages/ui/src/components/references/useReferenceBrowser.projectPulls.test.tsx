@@ -299,14 +299,22 @@ test('project PR browsing isolates filters, pagination and late reads and pauses
     expect(current().repositoryFilter).toEqual({ state: 'open', people: 'any', labels: [] });
     await until(() => current().list.items.some(item => 'number' in item && item.number === 92));
     expect(current().items).toEqual([]);
-    expect(listRequests().filter(url => url.searchParams.get('people') === 'mine')
-      .every(url => url.searchParams.get('state') === 'open')).toBe(true);
+
+    await act(async () => current().selectRepositoryFilter({ people: 'mine', state: 'closed' }));
+    await until(() => numbers().includes(92));
+    expect(states()).toEqual(['merged', 'closed']);
+    expect(listRequests().some(url => url.searchParams.get('people') === 'mine' && url.searchParams.get('state') === 'closed')).toBe(true);
+    await act(async () => current().selectRepositoryFilter({ people: 'any' }));
+    expect(current().repositoryFilter.state).toBe('open');
+    await act(async () => current().selectRepositoryFilter({ people: 'mine' }));
+    expect(current().repositoryFilter.state).toBe('closed');
+    await act(async () => current().selectRepositoryFilter({ people: 'any' }));
 
     await act(async () => { current().setQuery('draft'); boardBrowser().setQuery('draft'); });
     await until(() => current().list.items.some(item => 'number' in item && item.number === 94));
     expect(current().items).toEqual([]);
     await until(() => boardBrowser().items.some(item => item.source === 'repository' && item.reference.number === 94));
-    await act(async () => current().selectRepositoryFilter({ people: 'mine' }));
+    await act(async () => current().selectRepositoryFilter({ people: 'mine', state: 'open' }));
     await until(() => numbers().includes(94));
 
     await act(async () => current().setQuery('old'));
@@ -341,13 +349,21 @@ test('project PR browsing isolates filters, pagination and late reads and pauses
     expect(numbers()).toEqual([51, 52]);
     await until(() => current().pullStatusOf({ ...pull(52), draft: true }, '/other-repo').status === 'error');
     expect(current().list.error).toBeNull();
-    await act(async () => current().list.loadMore());
-    await until(() => numbers().includes(53));
-    expect(current().itemGroups?.map(group => group.key)).toEqual(['first', 'other']);
-    expect(numbers()).toEqual([51, 53, 52]);
+    await act(async () => current().toggleItemGroup('first'));
+    expect(numbers()).toEqual([52]);
+    expect(current().highlightedItem).toMatchObject({ reference: { number: 52 } });
     const input = container.querySelector('input');
     if (!input) throw new Error('Missing PR search input');
     await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
+    expect(current().list.items).toHaveLength(2);
+    expect(current().list.loadingMore).toBe(false);
+    await act(async () => current().list.loadMore());
+    await until(() => current().list.items.length === 3);
+    expect(numbers()).toEqual([52]);
+    await act(async () => current().toggleItemGroup('first'));
+    expect(current().itemGroups?.map(group => group.key)).toEqual(['first', 'other']);
+    expect(numbers()).toEqual([51, 53, 52]);
+    await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })));
     expect(current().highlightedItem).toMatchObject({ reference: { number: 53 } });
     await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', ctrlKey: true, bubbles: true })));
     expect(current().highlightedItem).toMatchObject({ reference: { number: 52 } });

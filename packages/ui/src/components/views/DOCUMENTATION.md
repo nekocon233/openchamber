@@ -230,9 +230,9 @@ unknown counts stay distinct from zero.
 
 On GitHub projects, `PullRequestView` renders `ProjectPullRequestList` directly
 without an outer sub-surface tab strip. It lists PRs from the bound primary
-repository across all branches, ordered by latest update. Mine combines open
-PRs awaiting the viewer's review and open PRs created by the viewer, including
-drafts. The All category has an Open or Closed selector. Closed includes
+repository across all branches, ordered by latest update. Mine combines
+PRs awaiting the viewer's review and PRs created by the viewer, including
+drafts. Mine and All each remember Open or Closed. Closed includes
 merged PRs. The project's saved category is selected, with Mine as the
 default (migrating legacy `reviewRequested` and `created` values).
 The existing search applies within that category. It needs no checkout branch or comparison base.
@@ -241,7 +241,7 @@ Current project is the default PR scope. All projects includes the currently
 selected checkout and the checkout selected for each registered GitHub
 project. For a parent folder without a selection, the existing automatic
 nested repository rule supplies its checkout. The list groups matches by
-their registered project, combining its checkouts under the project label.
+their registered project, combining its checkouts under a collapsible project label.
 An unregistered checkout uses its directory name. Rows show the repository
 name. Details and Changes use the row's source checkout and account. Back
 restores the hosting workspace's list and its reading position.

@@ -192,8 +192,8 @@ the preview. For providers without a diff, the title opens the preview directly.
 Reference pickers use listbox options for their selection model.
 
 - The PR side panel uses `useReferenceBrowser` in `project-pulls` mode. Mine
-  requests open PRs and includes drafts. All offers Open by default and
-  Closed, which includes merged PRs. The active state bounds rows and status
+  includes drafts. Mine and All remember their own choice of Open or Closed,
+  defaulting to Open. Closed includes merged PRs. The active state bounds rows and status
   reads, including number and URL lookups and advanced searches.
   All hides draft rows after applying tracked state, so a loaded PR can
   appear when it becomes ready. Exact links can open draft details.
@@ -203,8 +203,10 @@ Reference pickers use listbox options for their selection model.
   does not preload issues. Both project scopes request `scope=repository`.
   The All projects option uses the across-repository reader with the same
   filters and row indicators. Project groups use the order of their first
-  matching row and keep the provider's row order within each group. Keyboard
-  navigation follows the same order as the rendered list. Each row carries
+  matching row and keep the provider's row order within each group. A collapsed
+  group keeps its heading, and keyboard navigation skips its rows. Fetching
+  new pages is manual while groups are collapsed. The view can still restore
+  its previously loaded depth after returning or refreshing. Each row carries
   its source directory for status, file counts and actions. The list names
   unreadable repositories.
   Existing picker and board callers keep `network`. Scope joins the list cache key. A hidden panel reads

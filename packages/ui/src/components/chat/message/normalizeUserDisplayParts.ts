@@ -1,12 +1,44 @@
 
+import { z } from 'zod';
 import type { FilePart, Part, TextPart } from '@/lib/opencode/model';
+import { isSameRepositoryItemLink } from '@/components/sourceBoard/boardLinkTarget';
 import { isEmptyTextPart } from './partUtils';
 import { readContextPart, type ContextPartPayload } from '@/lib/messages/contextParts';
 import { formatChangeRequestLabel } from '@/lib/source-control/providers/terminology';
 import { readSourceControlProvider, type SourceControlDescriptorOf } from '@/lib/source-control/providers/registry';
+import { sourceControlProviderIdSchema } from '@/lib/source-control/providers/descriptor';
 import { repositoryIssueLinkMime, trackerItemLinkMime } from '@/lib/messages/attachmentPreview';
+import { findWebLinks } from '../composer/referenceLinks';
 
 const LEGACY_ISSUE_PROVIDER = 'github';
+const LEGACY_CHANGE_REQUEST_HEADER = 'Source control change request context (JSON)\n';
+
+const echoedChangeRequestSchema = z.object({
+    identity: z.object({ provider: sourceControlProviderIdSchema, instance: z.string().min(1) }),
+    changeRequest: z.object({
+        provider: sourceControlProviderIdSchema,
+        number: z.number().int().positive(),
+        title: z.string(),
+        url: z.url({ protocol: /^https?$/ }),
+    }),
+    issueComments: z.array(z.unknown()),
+    reviewComments: z.array(z.unknown()),
+    files: z.array(z.unknown()),
+    fetchedAt: z.number().finite(),
+});
+
+function readEchoedChangeRequest(text: string, links: readonly string[]): ContextPartPayload | null {
+    if (links.length === 0 || !text.startsWith(LEGACY_CHANGE_REQUEST_HEADER)) return null;
+    try {
+        const snapshot = echoedChangeRequestSchema.safeParse(JSON.parse(text.slice(LEGACY_CHANGE_REQUEST_HEADER.length))).data;
+        if (!snapshot || snapshot.identity.provider !== snapshot.changeRequest.provider) return null;
+        const request = snapshot.changeRequest;
+        return links.some(link => link === request.url || isSameRepositoryItemLink(link, request.url))
+            ? { kind: 'change-request', ...request } : null;
+    } catch {
+        return null;
+    }
+}
 
 const redundantCommentFileUrls = (parts: Part[]): Set<string> => {
     const comments = parts
@@ -46,8 +78,8 @@ const linkedItems = new WeakMap<Part, InlineLinkedItem>();
 
 export const linkedItemOfDisplayPart = (part: Part): InlineLinkedItem | null => linkedItems.get(part) ?? null;
 
-const linkAttachmentPart = (part: TextPart, descriptorOf: SourceControlDescriptorOf): FilePart | null => {
-    const payload = readContextPart(part);
+const linkAttachmentPart = (part: TextPart, descriptorOf: SourceControlDescriptorOf, promptLinks: readonly string[]): FilePart | null => {
+    const payload = readContextPart(part) ?? readEchoedChangeRequest(part.text, promptLinks);
     if (!payload) return null;
     const display = displayPartOf(part, payload, descriptorOf);
     if (display && (payload.kind === 'repository-issue' || payload.kind === 'repository-discussion' || payload.kind === 'change-request')) {
@@ -117,11 +149,15 @@ const displayPartOf = (part: TextPart, payload: ContextPartPayload, descriptorOf
 
 export const normalizeUserDisplayParts = (parts: Part[], descriptorOf: SourceControlDescriptorOf = readSourceControlProvider): Part[] => {
     const redundantFileUrls = redundantCommentFileUrls(parts);
+    const prompt = parts.find((part) => part.type === 'text');
+    const promptLinks = prompt && !prompt.text.startsWith(LEGACY_CHANGE_REQUEST_HEADER) && !readContextPart(prompt)
+        && parts.some(part => part !== prompt && part.type === 'text' && part.text.startsWith(LEGACY_CHANGE_REQUEST_HEADER))
+        ? findWebLinks(prompt.text).map(({ link }) => link) : [];
     return parts
         .filter((part) => {
             if (part.type === 'text' && part.metadata?.openchamberOrigin === 'codex-plan-approval') return false;
             if (isEmptyTextPart(part) && readContextPart(part) === null) return false;
             return !(part.type === 'file' && redundantFileUrls.has(part.url));
         })
-        .map((part) => (part.type === 'text' ? linkAttachmentPart(part, descriptorOf) ?? part : part));
+        .map((part) => (part.type === 'text' ? linkAttachmentPart(part, descriptorOf, promptLinks) ?? part : part));
 };

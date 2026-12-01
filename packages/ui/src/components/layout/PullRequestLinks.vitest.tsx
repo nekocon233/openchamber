@@ -51,6 +51,9 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     if (url.pathname === '/api/fs/git-dirs') return Response.json({ repositories: [] });
     if (url.pathname.endsWith('/location')) return Response.json({ directory: '/repo', project: { id: 'fixture', directory: '/repo', canonical: '/repo' } });
     if (url.pathname.endsWith('/event')) return new Response(new ReadableStream(), { headers: { 'content-type': 'text/event-stream' } });
+    if (url.pathname === '/api/source-control/binding' && url.searchParams.get('directory') === '/offline') {
+      return Response.json({ error: 'Fixture project is unreadable' }, { status: 503 });
+    }
     if (url.pathname === '/api/source-control/binding') return Response.json({ status: 'bound', revision: bindingRevision,
       repository: { supported: true, repositoryId: `${owner}-repo`, configRevision: 'rev', bare: false, remotes: [{ name: 'origin', fetch: endpoint, push: endpoint }] },
       binding: { repositoryId: `${owner}-repo`, configRevision: 'rev', revision: bindingRevision, state: 'bound',
@@ -63,8 +66,9 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
       if (number === 405) return Response.json({ error: 'Automatic lookup failed' }, { status: 503 });
       if (number === 404 && failLookup) return Response.json({ error: 'Fixture read failed' }, { status: 503 });
       if (number === 90 || (number === 92 && requestedAccount === 'github.com#8')) await new Promise<void>(resolve => { releaseSlow = resolve; });
+      const resultOwner = number === 79 && url.searchParams.get('linked') === '1' ? 'external' : owner;
       return Response.json({ connected: true, scope: url.searchParams.get('scope') ?? 'network', repo: { owner, repo: 'app', url: endpoint.displayUrl },
-        items: [pull(number === 99 && wrongRepository ? 'unrelated' : owner, number, requestedAccount)], cursor: null, hasMore: false, total: 1 });
+        items: [pull(number === 99 && wrongRepository ? 'unrelated' : resultOwner, number, requestedAccount)], cursor: null, hasMore: false, total: 1 });
     }
     if (url.pathname.endsWith('/references/status')) return Response.json({ connected: true, statuses: [] });
     if (url.pathname.endsWith('/references/detail')) return Response.json({ connected: true,
@@ -108,6 +112,7 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
   const { githubLikeDescriptor } = await import('@/lib/source-control/providers/descriptor.fixture');
   const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
   const { ContextSurfacePanes } = await import('./ContextSurfacePanes');
+  const { TrackerItemView } = await import('@/components/views/TrackerItemView');
   const { setZoneBody } = await import('./zoneHosts');
   const { revalidateReferences } = await import('@/components/references/referenceCache');
   const { ChatPrLinkProbe } = await import('./__tests__/fixtures/ChatPrLinkProbe');
@@ -132,6 +137,15 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
   const right = document.createElement('div');
   const container = document.createElement('div');
   document.body.append(left, right, container);
+  function ReferenceProbe() {
+    const tab = useUIStore(state => state.contextPanelByDirectory['/repo']?.tabs.find(item =>
+      item.mode === 'pr' && Boolean(item.targetPath)));
+    if (!tab?.targetPath) return null;
+    return <div data-pr-reference-probe>
+      <TrackerItemView key={tab.id} url={tab.targetPath} directory="/repo" panelDirectory="/repo"
+        tabId={tab.id} foreign={false} visible />
+    </div>;
+  }
   setZoneBody('left', left);
   setZoneBody('right', right);
   const root = createRoot(container);
@@ -171,6 +185,7 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
       <ChatPrLinkProbe directory="/repo" url="https://github.com/acme/app/pull/12/files#diff-1" />
       <ChatPrLinkProbe directory="/repo" url="https://github.com/other/app/pull/76/files?view=split#diff-1" />
       <ContextSurfacePanes />
+      <ReferenceProbe />
     </I18nProvider></ThemeSystemProvider></SyncProvider></RuntimeAPIContext.Provider>));
     await act(async () => {
       const ui = useUIStore.getState();
@@ -266,6 +281,36 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     await until(() => linked()?.textContent?.includes('other PR 76 via github.com#8') === true);
     expect(requests.some(url => url.searchParams.get('directory') === '/repo' && url.searchParams.get('query')?.includes('/other/app/pull/76'))).toBe(false);
     await goBack();
+
+    const openReferenceTab = async (owner: string, number: number) => {
+      const referenceUrl = `https://github.com/${owner}/app/pull/${number}`;
+      await act(async () => {
+        useUIStore.getState().openTrackerItem('/repo', {
+          key: `${owner}/app#${number}`, label: `PR #${number}`, url: referenceUrl, targetDirectory: null,
+        });
+      });
+      return referenceUrl;
+    };
+    const closeReferenceTab = async (url: string) => {
+      const tab = useUIStore.getState().contextPanelByDirectory['/repo']?.tabs.find(tab => tab.targetPath === url);
+      if (!tab) throw new Error('Missing PR reference tab');
+      await act(async () => useUIStore.getState().closeContextPanelTab('/repo', tab.id));
+    };
+    const referenceUrl = await openReferenceTab('other', 78);
+    const referenceProbe = () => container.querySelector('[data-pr-reference-probe]');
+    await until(() => referenceProbe()?.textContent?.includes('other PR 78 via github.com#8') === true);
+    expect(requests.some(url => url.searchParams.get('directory') === '/repo' && url.searchParams.get('query')?.includes('/other/app/pull/78'))).toBe(false);
+    await closeReferenceTab(referenceUrl);
+
+    const projects = useProjectsStore.getState().projects;
+    await act(async () => useProjectsStore.setState({ projects: [...projects, { id: 'offline', path: '/offline', addedAt: 3 }] }));
+    const externalUrl = await openReferenceTab('external', 79);
+    await until(() => referenceProbe()?.textContent?.includes('external PR 79 via github.com#7') === true);
+    expect(requests.some(url => url.searchParams.get('directory') === '/repo' && url.searchParams.get('linked') === '1'
+      && url.searchParams.get('query') === externalUrl)).toBe(true);
+    expect(referenceProbe()?.querySelector('textarea')).toBeNull();
+    await closeReferenceTab(externalUrl);
+    await act(async () => useProjectsStore.setState({ projects }));
 
     await openLink(77, '/files?view=split#diff-1');
     await until(() => Boolean(linked()?.querySelector('textarea')));

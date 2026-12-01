@@ -482,20 +482,20 @@ export const ReferenceBrowserList: React.FC<{
     renderPullAction?: (pull: RepositoryChangeRequestReference, directory: string | undefined) => React.ReactNode;
 }> = ({ browser, label, multiselectable, onOpenSettings, rowSelection, onActivate, onSelectItem, onShow, notice, renderPullFileStats, renderPullAction }) => {
     const { t } = useI18n();
-    const { source, sourceStatus, list, items, term, descriptor, isMobile, directory, debouncedQuery, repositoryKind, tracker } = browser;
+    const { source, sourceStatus, list, items, itemGroups, hasCollapsedItemGroups, term, descriptor, isMobile, directory, debouncedQuery, repositoryKind, tracker } = browser;
     const projectList = browser.mode !== 'references';
 
     const sentinelRef = React.useRef<HTMLDivElement>(null);
     const { hasMore, loadMore, loadingMore, refreshing, error } = list;
     React.useEffect(() => {
         const sentinel = sentinelRef.current;
-        if (!sentinel || !hasMore || loadingMore || error) return;
+        if (!sentinel || !hasMore || hasCollapsedItemGroups || loadingMore || error) return;
         const observer = new IntersectionObserver((entries) => {
             if (entries.some((entry) => entry.isIntersecting)) loadMore();
         }, { rootMargin: '200px' });
         observer.observe(sentinel);
         return () => observer.disconnect();
-    }, [error, hasMore, loadMore, loadingMore, refreshing, items.length]);
+    }, [error, hasCollapsedItemGroups, hasMore, loadMore, loadingMore, refreshing, items.length]);
 
     const centered = (children: React.ReactNode) => (
         <div className="flex h-full min-h-[12rem] flex-col items-center justify-center gap-3 px-6 py-10 text-center typography-meta text-muted-foreground">
@@ -590,20 +590,33 @@ export const ReferenceBrowserList: React.FC<{
                         <Button size="xs" variant="ghost" onClick={list.retry}>{t('references.picker.actions.retry')}</Button>
                     </div>
                 ) : null}
-                {items.length === 0 && !list.hasMore ? centered(emptyText()) : null}
-                {browser.itemGroups ? browser.itemGroups.map(group => (
+                {(itemGroups?.length ?? items.length) === 0 && !hasMore ? centered(emptyText()) : null}
+                {itemGroups ? itemGroups.map(group => (
                     <div key={group.key} role="listitem" className="mt-2 first:mt-0">
-                        <h3 dir="auto" title={group.label} className="truncate px-2.5 py-1 typography-ui-label font-medium oc-group-label oc-ui-start-align">
-                            {group.label}
+                        <h3>
+                            <Button type="button" variant="ghost" size={isMobile ? 'default' : 'sm'}
+                                className="w-full min-w-0 justify-start gap-1.5 px-2.5 text-start"
+                                aria-expanded={!group.collapsed} onClick={() => browser.toggleItemGroup(group.key)}>
+                                <Icon name={group.collapsed ? 'arrow-right-s' : 'arrow-down-s'} className="size-4 shrink-0 text-muted-foreground" />
+                                <span dir="auto" title={group.label} className="truncate typography-ui-label font-medium oc-group-label oc-ui-start-align">
+                                    {group.label}
+                                </span>
+                            </Button>
                         </h3>
-                        <div role="list" aria-label={group.label} className="flex flex-col gap-1">
-                            {group.items.map(renderRow)}
-                        </div>
+                        {!group.collapsed ? (
+                            <div role="list" aria-label={group.label} className="flex flex-col gap-1">
+                                {group.items.map(renderRow)}
+                            </div>
+                        ) : null}
                     </div>
                 )) : items.map(renderRow)}
-                {list.hasMore ? (
+                {hasMore ? (
                     <div ref={sentinelRef} className="flex justify-center py-3">
-                        {list.loadingMore ? <Icon name="loader-4" className="size-4 animate-spin text-muted-foreground" /> : null}
+                        {hasCollapsedItemGroups && !error ? (
+                            <Button size={isMobile ? 'default' : 'sm'} variant="outline" disabled={loadingMore} aria-busy={loadingMore} onClick={loadMore}>
+                                {t('session.githubPrPicker.actions.loadMore')}
+                            </Button>
+                        ) : loadingMore ? <Icon name="loader-4" className="size-4 animate-spin text-muted-foreground" /> : null}
                     </div>
                 ) : null}
             </div>

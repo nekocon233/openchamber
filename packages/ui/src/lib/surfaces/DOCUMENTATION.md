@@ -283,10 +283,10 @@ claims (`lib/trackers/matchTrackerUrl.ts`); a tracker the connected server
 does not serve opens its links in the browser.
 A project that is a folder of repositories, with no repository at its root,
 reads the item through the repository under it whose remote is the link's,
-origin first, then any other remote such as a fork's upstream
-(`useLinkRepository` in `sourceBoard/boardRepository.ts`). The Git selection is
-not touched, and a link no repository there points into answers as one the
-project cannot read.
+origin first, then any other remote such as a fork's upstream.
+`useLinkRepository` also checks other registered projects for an explicit
+link. The matching checkout supplies the binding and the Changes target
+while the current workspace hosts the tab.
 
 The item tab reads and acts on the item the way the board's preview does,
 with no new-session or worktree actions; attaching it to the session on screen
