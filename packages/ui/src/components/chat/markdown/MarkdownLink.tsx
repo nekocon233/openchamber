@@ -11,6 +11,7 @@ import { isDesktopShell, isVSCodeRuntime } from '@/lib/desktop';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { appOwnOrigins } from '@/lib/router/appOrigins';
 import { sessionLinkKey } from '@/lib/sessionLinks';
+import { parseGitHubActionsRunLink } from '@/lib/source-control/githubActionsRunLink';
 import { SessionMentionChipsContext } from '../message/parts/sessionMentionChips';
 import { SessionMentionChipButton } from '../message/parts/SessionMentionChipButton';
 import { ReferenceLinkChipsContext } from '../message/parts/referenceLinkChips';
@@ -248,8 +249,9 @@ function ScreenMarkdownHref({ href, children: originalChildren, node, ...props }
     if (
       external
       && !presentation.disableLinkSafety
-      && (!presentation.trackerLinksOnly || isHostedMobileLoopbackLink(href) || boardTargetOfUrl(href) !== null)
       && !modified(event)
+      && (!presentation.trackerLinksOnly || isHostedMobileLoopbackLink(href) || boardTargetOfUrl(href) !== null
+        || parseGitHubActionsRunLink(href) !== null)
     ) {
       event.preventDefault();
       event.stopPropagation();

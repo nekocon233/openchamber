@@ -10,12 +10,14 @@ import type { I18nKey, I18nParams } from '@/lib/i18n';
 import { useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
 import { useSourceControlProviderRegistry } from '@/lib/source-control/providers/registry';
 import { commitShaOfUrl } from '@/lib/source-control/repositoryLinks';
+import { parseGitHubActionsRunLink } from '@/lib/source-control/githubActionsRunLink';
 import { createRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 import { createTrackerUrlMatcher } from '@/lib/trackers/matchTrackerUrl';
 import { useTrackerRegistry } from '@/lib/trackers/registry';
 import { useInputStore } from '@/sync/input-store';
 
 export const isBuiltInLink = (url: string): boolean => {
+  if (parseGitHubActionsRunLink(url)) return true;
   const descriptors = useSourceControlProviderRegistry.getState().ordered;
   if (createTrackerUrlMatcher(useTrackerRegistry.getState().ordered)(url)) return true;
   if (createRepositoryUrlMatcher(descriptors, useSourceControlAuthStore.getState().identities).match(url)) return true;

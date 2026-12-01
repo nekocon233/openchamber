@@ -2,6 +2,8 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { WorkspacePanelBackButton } from '@/components/layout/WorkspacePanelChrome';
 import { WorkspaceProjectGroups } from '@/components/layout/WorkspaceProjectGroups';
+import { SourceBoardLinkFeedback, type BoardLinkFeedbackState } from '@/components/sourceBoard/SourceBoardLinkFeedback';
+import { useLinkRepository } from '@/hooks/useLinkRepository';
 import { useWorkspaceViewState } from '@/hooks/useWorkspaceViewState';
 import { usePanelProjects } from '@/hooks/usePanelProjects';
 import { useProjectContextOwner } from '@/hooks/useProjectContextOwner';
@@ -14,14 +16,19 @@ import { NestedRepoResolutionStates } from './git/NestedRepoResolutionStates';
 import { NestedRepoPicker } from './git/NestedRepoPicker';
 import { useRepositoryBinding } from '@/lib/source-control/repository-binding';
 import { sourceControlReadContextParts } from '@/lib/source-control/identity';
-import { getRuntimeKey } from '@/lib/runtime-switch';
+import { useSourceControlProviders } from '@/lib/source-control/providers/registry';
+import { repositoryLinkFromRemotes } from '@/lib/source-control/repositoryUrl';
+import type { GitHubActionsRunLink } from '@/lib/source-control/githubActionsRunLink';
 import { useI18n } from '@/lib/i18n';
+import { getRuntimeKey } from '@/lib/runtime-switch';
 import { normalizePath } from '@/lib/pathNormalization';
 import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { ProjectCiList, type GroupedCiList } from './git/ProjectCiList';
 import { CiRunsControls } from './git/CiRunsControls';
+import { CiRunDetail } from './git/CiRunDetail';
 import { pullRequestNavigationKey, usePullRequestSelectionStore } from '@/stores/usePullRequestSelectionStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { getSourceControlAuthKey, useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { workspaceRepositoryIdentity, workspaceViewKey } from '@/stores/useWorkspaceViewStateStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -29,11 +36,82 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 type CiRunsViewProps = { directory: string; visible?: boolean };
 
 /** Standalone GitHub Actions CI workflow runs surface for desktop and mobile workspaces. */
-export const CiRunsView: React.FC<CiRunsViewProps> = (props) => {
+export const CiRunsView: React.FC<CiRunsViewProps> = ({ directory, visible = true }) => {
   const { runtime } = useRuntimeAPIs();
   const showAllProjects = useUIStore(state => state.showAllWorkspaceProjects === true);
-  return showAllProjects && !runtime.isVSCode ? <WorkspaceCiRuns {...props} /> : <RepositoryCiRuns {...props} />;
+  const request = usePullRequestSelectionStore(state => state.ciOpenRequests.get(
+    pullRequestNavigationKey(getRuntimeKey(), normalizePath(directory) ?? directory),
+  ));
+  const link = runtime.isVSCode ? null : request?.link;
+  return (
+    <>
+      <React.Activity mode={link ? 'hidden' : 'visible'}>
+        {showAllProjects && !runtime.isVSCode
+          ? <WorkspaceCiRuns directory={directory} visible={visible && !link} />
+          : <RepositoryCiRuns directory={directory} visible={visible && !link} />}
+      </React.Activity>
+      {request && link ? (
+        <React.Activity mode={visible ? 'visible' : 'hidden'}>
+          <LinkedCiRun sourceDirectory={request.sourceDirectory} workspaceDirectory={directory} runId={request.runId} link={link}
+            active={visible} onBack={() => usePullRequestSelectionStore.getState().settleCiRunRequest(request)} />
+        </React.Activity>
+      ) : null}
+    </>
+  );
 };
+
+function LinkedCiRun({ sourceDirectory, workspaceDirectory, runId, link, active, onBack }: {
+  sourceDirectory: string;
+  workspaceDirectory: string;
+  runId: string;
+  link: GitHubActionsRunLink;
+  active: boolean;
+  onBack: () => void;
+}) {
+  const { t } = useI18n();
+  const { sourceControl } = useRuntimeAPIs();
+  const descriptors = useSourceControlProviders();
+  const discovery = useLinkRepository(sourceDirectory, link.url, { searchProjects: true });
+  const binding = useRepositoryBinding(discovery.owned ? discovery.directory : null, sourceControl);
+  const identity = { provider: 'github', instance: link.instance } as const;
+  const auth = useSourceControlAuthStore(state => state.entries[getSourceControlAuthKey(identity)]);
+  const context = binding.contexts.find(candidate => {
+    if (candidate.provider !== identity.provider || candidate.instance !== identity.instance) return false;
+    const remote = binding.read?.repository.remotes.find(item => item.name === candidate.primaryRemote);
+    return remote && repositoryLinkFromRemotes(
+      [{ name: remote.name, fetchUrl: remote.fetch.displayUrl, pushUrl: '' }], [identity], descriptors,
+    )?.url.toLowerCase() === link.repositoryUrl;
+  });
+  let state: BoardLinkFeedbackState = 'noRepository';
+  if (discovery.status === 'failed' || binding.status === 'error' || (discovery.owned && auth?.status?.status === 'unreachable')) {
+    state = 'error';
+  } else if (discovery.status === 'pending' || (discovery.owned && (binding.status !== 'ready' || !auth?.hasChecked))) {
+    state = 'loading';
+  } else if (discovery.owned && !auth?.status?.connected) {
+    state = 'disconnected';
+  }
+  const retry = () => {
+    if (discovery.status === 'failed') discovery.retry();
+    else {
+      void useSourceControlAuthStore.getState().refreshStatus(sourceControl, identity, { force: true });
+      void binding.retry();
+    }
+  };
+
+  return (
+    <div className="flex h-full min-h-0 flex-col" data-ci-runs-directory={workspaceDirectory}>
+      <WorkspacePanelBackButton onBack={onBack} label={t('header.actions.backAria')} />
+      {context ? (
+        <CiRunDetail key={JSON.stringify([sourceControlReadContextParts(context), runId])}
+          runId={runId} initialRun={null} context={context} workspaceDirectory={workspaceDirectory} active={active}
+          linkedUrl={link.url} />
+      ) : (
+        <SourceBoardLinkFeedback url={link.url} state={state} error={binding.error?.message}
+          onRetry={state === 'error' || state === 'disconnected' ? retry : undefined} />
+      )}
+    </div>
+  );
+}
 
 function WorkspaceCiRuns({ directory, visible = true }: CiRunsViewProps) {
   const { t } = useI18n();
@@ -43,7 +121,10 @@ function WorkspaceCiRuns({ directory, visible = true }: CiRunsViewProps) {
   const projects = usePanelProjects(current);
   const registered = useProjectsStore(state => state.projects);
   const worktrees = useSessionUIStore(state => state.availableWorktreesByProject);
-  const request = usePullRequestSelectionStore(state => state.ciOpenRequests.get(pullRequestNavigationKey(getRuntimeKey(), directory)));
+  const request = usePullRequestSelectionStore(state => {
+    const pending = state.ciOpenRequests.get(pullRequestNavigationKey(getRuntimeKey(), directory));
+    return pending?.link ? undefined : pending;
+  });
   const currentProject = projects.find(project => project.path === normalizePath(current?.path));
   const requestProject = request ? resolveProjectForSessionDirectory(registered, worktrees, request.sourceDirectory) : null;
   const requested = requestProject ? projects.find(project => project.id === requestProject.id) : currentProject;

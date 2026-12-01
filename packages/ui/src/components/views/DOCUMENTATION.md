@@ -268,6 +268,14 @@ A direct run request reveals its project's group and opens the requested run.
 The workspace snapshot restores a grouped run only against its original
 checkout and repository binding.
 
+A chat link to a workflow run opens its detail in the hosting workspace.
+Discovery checks the chat checkout, then registered projects and nested
+repositories. The CI read uses a binding whose primary remote matches the URL.
+Git status loads independently of this lookup.
+The preview overlays the CI list so Back restores its existing selection and
+project scope. Discovery and run errors keep the original URL available to
+open externally.
+
 Desktop GitHub PR links from chat, reference chips, sidebar badges and work
 status reveal this same tool pane and preview the exact linked PR. Repeated
 clicks focus it without toggling the pane closed. The pane follows its saved

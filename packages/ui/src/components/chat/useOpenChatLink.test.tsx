@@ -192,6 +192,35 @@ describe('chat tracker link destinations', () => {
     expect(external).toEqual([url]);
   });
 
+  test('a workflow run link opens CI in the current workspace with the chat directory as its source', async () => {
+    const url = 'https://GitHub.com/Org/Repo/actions/runs/46746686045/?check_suite_focus=true';
+    useUIStore.setState({ openTrackerLinksOnBoard: false, openLinksInBrowserPanel: true });
+    await clickLink(url, '/other');
+
+    const request = usePullRequestSelectionStore.getState().ciOpenRequests.get(pullRequestNavigationKey(getRuntimeKey(), '/repo'));
+    expect(request).toMatchObject({
+      workspaceDirectory: '/repo', sourceDirectory: '/other', runId: '46746686045',
+      link: { url, repositoryUrl: 'https://github.com/org/repo' },
+    });
+    expect(useUIStore.getState().contextPanelByDirectory['/repo']?.tabs).toMatchObject([{ mode: 'ci' }]);
+    expect(useDirectoryStore.getState().currentDirectory).toBe('/repo');
+    expect(external).toEqual([]);
+  });
+
+  test('CI links open externally in mini chat and VS Code, and job and attempt links keep their destinations', async () => {
+    const url = 'https://github.com/org/repo/actions/runs/46746686045';
+    const jobUrl = url + '/job/560';
+    const attemptUrl = url + '/attempts/2';
+    await clickLink(jobUrl);
+    await clickLink(attemptUrl);
+    await clickLink(url, '/repo', 'mini-chat');
+    Object.defineProperty(dom, '__VSCODE_CONFIG__', { configurable: true, value: { workspaceFolder: '/repo' } });
+    await clickLink(url);
+    expect(external).toEqual([jobUrl, attemptUrl, url, url]);
+    expect(usePullRequestSelectionStore.getState().ciOpenRequests.size).toBe(0);
+    expect(useUIStore.getState().contextPanelByDirectory).toEqual({});
+  });
+
   test('routes only localhost and 192.168.x.x links to Remote Desktop while keeping public, CI, and PR links out', async () => {
     const runtimeKey = getRuntimeKey();
     useGuestsStore.getState().replaceCatalog([{
@@ -206,13 +235,11 @@ describe('chat tracker link destinations', () => {
     }], runtimeKey);
     useUIStore.setState({ workspaceLayout: 'editor', openLinksInBrowserPanel: false });
 
-    // Public web links, CI run links, and other non-192.168 private IPs stay out of Remote Desktop.
+    // Ordinary public and non-192.168 private links go to the browser.
     await clickLink('https://example.com/docs');
-    await clickLink('https://github.com/org/repo/actions/runs/12345');
     await clickLink('http://10.0.0.5:3000/internal');
     expect(external).toEqual([
       'https://example.com/docs',
-      'https://github.com/org/repo/actions/runs/12345',
       'http://10.0.0.5:3000/internal',
     ]);
     expect(useUIStore.getState().contextPanelByDirectory['/repo']).toBeUndefined();
@@ -247,8 +274,10 @@ describe('chat tracker link destinations', () => {
     // Public links still honor openLinksInBrowserPanel on desktop when enabled without overriding Remote Desktop pending items.
     useGuestItemStore.setState({ pendingItemByGuest: {} });
     useUIStore.setState({ openLinksInBrowserPanel: true });
+    await clickLink('https://example.com/docs');
+    expect(useUIStore.getState().contextPanelByDirectory['/repo']?.tabs.some((tab) => tab.mode === 'browser' && tab.targetPath === 'https://example.com/docs')).toBe(true);
     await clickLink('https://github.com/org/repo/actions/runs/67890');
-    expect(useUIStore.getState().contextPanelByDirectory['/repo']?.tabs.some((tab) => tab.mode === 'browser' && tab.targetPath === 'https://github.com/org/repo/actions/runs/67890')).toBe(true);
+    expect(useUIStore.getState().contextPanelByDirectory['/repo']?.tabs.some((tab) => tab.mode === 'ci')).toBe(true);
     expect(useGuestItemStore.getState().pendingItemByGuest[DESKTOP_GUEST_ID]).toBeUndefined();
 
     // GitHub PRs still open in the built-in PR pane.

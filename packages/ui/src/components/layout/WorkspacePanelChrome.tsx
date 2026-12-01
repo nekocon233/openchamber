@@ -79,13 +79,13 @@ export function WorkspaceProjectGroupHeading({ label, expanded, onToggle }: {
   );
 }
 
-export function WorkspacePanelBackButton({ onBack }: { onBack: () => void }) {
+export function WorkspacePanelBackButton({ onBack, label }: { onBack: () => void; label?: string }) {
   const { t } = useI18n();
   return (
     <div className="shrink-0 border-b border-border/60 px-4 py-2">
       <Button size="sm" variant="ghost" onClick={onBack}>
         <Icon name="arrow-left" className="size-4" />
-        {t('gitView.pullRequest.backToList')}
+        {label ?? t('gitView.pullRequest.backToList')}
       </Button>
     </div>
   );

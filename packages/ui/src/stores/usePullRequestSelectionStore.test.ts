@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import { usePullRequestSelectionStore } from './usePullRequestSelectionStore';
 import { pullRequestNavigationKey } from './usePullRequestSelectionStore';
 import { getRuntimeKey } from '@/lib/runtime-switch';
+import { parseGitHubActionsRunLink } from '@/lib/source-control/githubActionsRunLink';
 import type { GitHubPullReference, SourceControlReadContext } from '@/lib/api/types';
 
 const source = { kind: 'pr' as const, number: 12, sourceRepo: { owner: 'acme', repo: 'project' } };
@@ -67,6 +68,18 @@ describe('pull request pane requests', () => {
     if (!ciReq) throw new Error('Expected CI run request');
     store.settleCiRunRequest(ciReq);
     expect(usePullRequestSelectionStore.getState().ciOpenRequests.has(key)).toBe(false);
+  });
+
+  test('a linked PR can open without losing the CI run the viewer came from', () => {
+    const ciRun = parseGitHubActionsRunLink('https://github.com/acme/project/actions/runs/12345');
+    if (!ciRun) throw new Error('Expected CI run link');
+    const store = usePullRequestSelectionStore.getState();
+    const key = pullRequestNavigationKey(getRuntimeKey(), '/workspace');
+    store.requestCiRun('/workspace', '/other/repo', ciRun.runId, ciRun.link);
+    const preview = usePullRequestSelectionStore.getState().ciOpenRequests.get(key);
+    store.requestOpen(opening);
+    expect(usePullRequestSelectionStore.getState().ciOpenRequests.get(key)).toBe(preview);
+    expect(usePullRequestSelectionStore.getState().openRequests.get(key)?.url).toBe(opening.url);
   });
 });
 

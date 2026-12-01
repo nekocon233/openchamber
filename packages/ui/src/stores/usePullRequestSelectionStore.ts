@@ -4,6 +4,7 @@ import type { GitHubPullReference, SourceControlReadContext } from '@/lib/api/ty
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { normalizePath } from '@/lib/pathNormalization';
 import { parseChangeRequestReference } from '@/lib/source-control/changeRequestReference';
+import type { GitHubActionsRunLink } from '@/lib/source-control/githubActionsRunLink';
 import type { BoardLinkFailureBehavior } from './useSourceBoardStore';
 import type { NavigationReturn } from '@/sync/navigation-return';
 import { useWorkspaceViewStateStore, workspaceRepositoryIdentity, workspaceViewKey } from './useWorkspaceViewStateStore';
@@ -26,6 +27,7 @@ interface CiRunOpenRequest {
   workspaceDirectory: string;
   sourceDirectory: string;
   runId: string;
+  link: GitHubActionsRunLink | null;
 }
 
 export type PullRequestReturnLocation = {
@@ -68,7 +70,7 @@ interface PullRequestSelectionState {
   ciOpenRequests: Map<string, CiRunOpenRequest>;
   requestOpen: (request: Omit<PullRequestOpenRequest, 'runtimeKey'>) => boolean;
   settleOpenRequest: (request: PullRequestOpenRequest) => void;
-  requestCiRun: (workspaceDirectory: string, sourceDirectory: string, runId: string) => boolean;
+  requestCiRun: (workspaceDirectory: string, sourceDirectory: string, runId: string, link?: GitHubActionsRunLink) => boolean;
   settleCiRunRequest: (request: CiRunOpenRequest) => void;
   resetOpenRequests: () => void;
   selections: Map<string, PullRequestSelection>;
@@ -114,8 +116,9 @@ export const usePullRequestSelectionStore = create<PullRequestSelectionState>((s
     set(state => {
       const returnRequests = new Map(state.returnRequests);
       returnRequests.delete(key);
-      const ciOpenRequests = new Map(state.ciOpenRequests);
-      ciOpenRequests.delete(key);
+      const previousCiRequest = state.ciOpenRequests.get(key);
+      const ciOpenRequests = previousCiRequest && !previousCiRequest.link ? new Map(state.ciOpenRequests) : state.ciOpenRequests;
+      if (ciOpenRequests !== state.ciOpenRequests) ciOpenRequests.delete(key);
       return { returnRequests, ciOpenRequests, openRequests: rememberRequest(state.openRequests,
         key, { ...request, runtimeKey, workspaceDirectory, sourceDirectory }) };
     });
@@ -128,7 +131,7 @@ export const usePullRequestSelectionStore = create<PullRequestSelectionState>((s
     openRequests.delete(key);
     return { openRequests };
   }),
-  requestCiRun: (rawWorkspaceDirectory, rawSourceDirectory, rawRunId) => {
+  requestCiRun: (rawWorkspaceDirectory, rawSourceDirectory, rawRunId, link) => {
     const workspaceDirectory = normalizePath(rawWorkspaceDirectory);
     const sourceDirectory = normalizePath(rawSourceDirectory);
     const runId = rawRunId.trim();
@@ -148,6 +151,7 @@ export const usePullRequestSelectionStore = create<PullRequestSelectionState>((s
           workspaceDirectory,
           sourceDirectory,
           runId,
+          link: link ?? null,
         }),
       };
     });
