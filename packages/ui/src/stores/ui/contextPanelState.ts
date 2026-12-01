@@ -193,6 +193,7 @@ export const upsertContextPanelTab = (
           stagedDiff: nextTab.stagedDiff,
           diffScope: nextTab.diffScope,
           readOnly: nextTab.readOnly,
+          returnToChat: nextTab.returnToChat,
           // Reopening a preview as a preview keeps it one; any other open pins it.
           preview: tab.preview && nextTab.preview,
           touchedAt: nextTabTouchAt(),

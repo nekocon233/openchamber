@@ -23,6 +23,7 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
   const originalFetch = globalThis.fetch;
   const requests: URL[] = [];
   const external: string[] = [];
+  const pendingReviewReceipts: Array<(receipt: Response) => void> = [];
   Object.defineProperty(dom, 'open', { value: (url: string) => { external.push(url); return dom; } });
   let failLookup = true;
   let wrongRepository = true;
@@ -73,6 +74,7 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     if (url.pathname.endsWith('/references/status')) return Response.json({ connected: true, statuses: [] });
     if (url.pathname.endsWith('/references/detail')) return Response.json({ connected: true,
       detail: { number: Number(url.searchParams.get('number')), comments: [], commentTotal: 0, pull: null } });
+    if (url.pathname.endsWith('/pr/review')) return new Promise<Response>(resolve => { pendingReviewReceipts.push(resolve); });
     if (url.pathname === '/api/walkthrough/pr-files') {
       const file = owner === 'other' ? 'linked-review.txt' : 'project-review.txt';
       return Response.json({
@@ -113,6 +115,7 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
   const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
   const { ContextSurfacePanes } = await import('./ContextSurfacePanes');
   const { TrackerItemView } = await import('@/components/views/TrackerItemView');
+  const { ReferenceLinkChipButton } = await import('@/components/chat/message/parts/ReferenceLinkChipButton');
   const { setZoneBody } = await import('./zoneHosts');
   const { revalidateReferences } = await import('@/components/references/referenceCache');
   const { ChatPrLinkProbe } = await import('./__tests__/fixtures/ChatPrLinkProbe');
@@ -143,7 +146,7 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     if (!tab?.targetPath) return null;
     return <div data-pr-reference-probe>
       <TrackerItemView key={tab.id} url={tab.targetPath} directory="/repo" panelDirectory="/repo"
-        tabId={tab.id} foreign={false} visible />
+        tabId={tab.id} foreign={false} visible returnToChat={tab.returnToChat} />
     </div>;
   }
   setZoneBody('left', left);
@@ -164,6 +167,16 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
   const goBack = async () => act(async () => linked()?.querySelector('button')?.click());
+  const sendReview = async (preview: () => Element | null | undefined, label: string) => {
+    const button = () => [...(preview()?.querySelectorAll('button') ?? [])]
+      .find(candidate => candidate.textContent?.trim() === label && !candidate.disabled);
+    await until(() => Boolean(button()));
+    await act(async () => button()?.click());
+    expect(pendingReviewReceipts).toHaveLength(1);
+  };
+  const finishReview = () => act(async () => {
+    pendingReviewReceipts.shift()?.(Response.json({ error: 'Fixture review result' }, { status: 503 }));
+  });
   const changesAndReturn = async (number: number) => {
     const changes = [...(linked()?.querySelectorAll('button') ?? [])].find(button => button.textContent?.trim() === 'Changes');
     if (!changes) throw new Error('Missing linked Changes action');
@@ -184,6 +197,8 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     await act(async () => root.render(<RuntimeAPIContext.Provider value={apis}><SyncProvider sdk={sdk} directory="/repo"><ThemeSystemProvider><I18nProvider>
       <ChatPrLinkProbe directory="/repo" url="https://github.com/acme/app/pull/12/files#diff-1" />
       <ChatPrLinkProbe directory="/repo" url="https://github.com/other/app/pull/76/files?view=split#diff-1" />
+      <ReferenceLinkChipButton url="https://github.com/other/app/pull/78"
+        chip={{ label: 'Chat PR #78', title: 'Chat PR #78', icon: 'git-pull-request' }} />
       <ContextSurfacePanes />
       <ReferenceProbe />
     </I18nProvider></ThemeSystemProvider></SyncProvider></RuntimeAPIContext.Provider>));
@@ -206,6 +221,12 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     if (!backToList) throw new Error('Missing return from PR details');
     await act(async () => backToList.click());
     await until(() => Boolean(right.querySelector('[role="listitem"]')));
+    await act(async () => right.querySelector<HTMLButtonElement>('[aria-label="View PR #7 details"]')?.click());
+    await sendReview(() => right, 'Approve');
+    await until(() => Boolean(right.querySelector('[role="listitem"]')));
+    expect(useUIStore.getState().contextPanelByDirectory['/repo']?.isOpen).toBe(true);
+    expect(right.querySelector('input')?.value).toBe('retained search');
+    await finishReview();
     const openRowChanges = async () => {
       const row = right.querySelector<HTMLElement>('[role="listitem"]');
       if (!row) throw new Error('Missing PR row');
@@ -280,7 +301,10 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     await act(async () => container.querySelectorAll<HTMLButtonElement>('[data-chat-pr-link]')[1]?.click());
     await until(() => linked()?.textContent?.includes('other PR 76 via github.com#8') === true);
     expect(requests.some(url => url.searchParams.get('directory') === '/repo' && url.searchParams.get('query')?.includes('/other/app/pull/76'))).toBe(false);
-    await goBack();
+    await sendReview(linked, 'Approve');
+    expect(useUIStore.getState().contextPanelByDirectory['/repo']?.isOpen).toBe(false);
+    expect(useSessionUIStore.getState().currentSessionId).toBe('conversation-A');
+    await finishReview();
 
     const openReferenceTab = async (owner: string, number: number) => {
       const referenceUrl = `https://github.com/${owner}/app/pull/${number}`;
@@ -296,10 +320,23 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
       if (!tab) throw new Error('Missing PR reference tab');
       await act(async () => useUIStore.getState().closeContextPanelTab('/repo', tab.id));
     };
-    const referenceUrl = await openReferenceTab('other', 78);
+    const referenceUrl = 'https://github.com/other/app/pull/78';
+    await act(async () => container.querySelector<HTMLButtonElement>('button[title="Chat PR #78"]')?.click());
     const referenceProbe = () => container.querySelector('[data-pr-reference-probe]');
     await until(() => referenceProbe()?.textContent?.includes('other PR 78 via github.com#8') === true);
     expect(requests.some(url => url.searchParams.get('directory') === '/repo' && url.searchParams.get('query')?.includes('/other/app/pull/78'))).toBe(false);
+    await sendReview(referenceProbe, 'Request changes');
+    expect(useUIStore.getState().contextPanelByDirectory['/repo']?.tabs.some(tab => tab.targetPath === referenceUrl)).toBe(false);
+    expect(useUIStore.getState().contextPanelByDirectory['/repo']?.isOpen).toBe(false);
+    expect(useSessionUIStore.getState().currentSessionId).toBe('conversation-A');
+    await finishReview();
+
+    await openReferenceTab('other', 78);
+    await until(() => referenceProbe()?.textContent?.includes('other PR 78 via github.com#8') === true);
+    await sendReview(referenceProbe, 'Request changes');
+    expect(useUIStore.getState().contextPanelByDirectory['/repo']?.tabs.some(tab => tab.targetPath === referenceUrl)).toBe(true);
+    expect(useUIStore.getState().contextPanelByDirectory['/repo']?.isOpen).toBe(true);
+    await finishReview();
     await closeReferenceTab(referenceUrl);
 
     const projects = useProjectsStore.getState().projects;

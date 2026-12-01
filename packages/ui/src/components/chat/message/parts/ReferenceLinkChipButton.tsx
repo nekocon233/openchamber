@@ -9,7 +9,7 @@ import type { ReferenceLinkChip } from '@/lib/messages/referenceLinkChip';
 const INLINE_BUTTON_STYLE = { minHeight: 0, minWidth: 0 };
 
 export const ReferenceLinkChipButton: React.FC<{ chip: ReferenceLinkChip; url: string }> = ({ chip, url }) => {
-    const openTrackerItem = useOpenTrackerItem();
+    const openTrackerItem = useOpenTrackerItem({ returnToChat: true });
     const directory = useEffectiveDirectory();
     return (
         <button

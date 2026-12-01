@@ -70,7 +70,7 @@ export const settleTrackerItemRequest = (panelDirectory: string, tabId: string):
     requestedTabs.delete(requestKey(panelDirectory, tabId));
 };
 
-export function useShowTrackerItem() {
+export function useShowTrackerItem({ returnToChat }: { returnToChat?: true } = {}) {
     const mobile = useMobileAppActions();
     const trackers = React.useContext(RuntimeAPIContext)?.trackers;
     const urls = useRepositoryUrlMatcher();
@@ -97,6 +97,7 @@ export function useShowTrackerItem() {
                 key: target.source === 'tracker' ? `${target.provider}:${target.identifier}` : repositoryItemOfUrl(url, urls) ?? url,
                 label: trackerItemLabel(url, urls, trackerUrls) ?? url,
                 targetDirectory: project && project.id !== panelProject?.id ? normalizeProjectPath(project.path) : null,
+                returnToChat: target.source === 'repository' ? returnToChat : undefined,
             });
             if (tabId) requestedTabs.add(requestKey(panelDirectory, tabId));
             return true;
@@ -104,10 +105,10 @@ export function useShowTrackerItem() {
 
         const board = useSourceBoardStore.getState();
         if (target.source === 'tracker') board.focusTrackerItem(target.provider, target.identifier);
-        else if (project) board.focusRepositoryItem(project.id, target.kind, url);
+        else if (project) board.focusRepositoryItem(project.id, target.kind, url, undefined, returnToChat);
         openBoard(mobile);
         return true;
-    }, [mobile, trackerUrls, trackers, urls]);
+    }, [mobile, returnToChat, trackerUrls, trackers, urls]);
 }
 
 export function useOpenProjectOnBoard(): ((projectId: string) => void) | null {
@@ -120,8 +121,8 @@ export function useOpenProjectOnBoard(): ((projectId: string) => void) | null {
     return isVSCodeRuntime() ? null : openProjectOnBoard;
 }
 
-export function useOpenTrackerItem() {
-    const showTrackerItem = useShowTrackerItem();
+export function useOpenTrackerItem(options?: { returnToChat?: true }) {
+    const showTrackerItem = useShowTrackerItem(options);
 
     return React.useCallback((url: string, directory: string | null | undefined, event?: { metaKey: boolean; ctrlKey: boolean }) => {
         if (event?.metaKey || event?.ctrlKey || !showTrackerItem(url, directory)) void openExternalUrl(url);

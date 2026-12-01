@@ -15,7 +15,6 @@ import { ReferencePreview } from '@/components/references/ReferencePreview';
 import type { ReferenceCommentActions } from '@/components/references/ReferenceComments';
 import {
     canChangeDiscussionState,
-    DEFAULT_REPOSITORY_FILTER,
     REPOSITORY_KIND_ICONS,
     referenceNumberLabel,
     referencePickerItemKey,
@@ -28,14 +27,13 @@ import {
 } from '@/components/references/referencePickerItems';
 import { itemDirectory } from '@/components/references/acrossRepositories';
 import { usePreviewReturnScroll } from '@/components/references/usePreviewReturnScroll';
-import { forgetRepositoryPullStatus, forgetRepositoryPullStatuses, useRepositoryAcrossReferenceList, useTrackerItemDetail, useRepositoryHostProvider, useRepositoryReadContext, useRepositoryReferenceList } from '@/components/references/referenceSources';
+import { forgetRepositoryPullStatus, forgetRepositoryPullStatuses, useTrackerItemDetail, useRepositoryHostProvider, useRepositoryReadContext } from '@/components/references/referenceSources';
 import { openExternalUrl } from '@/lib/url';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import type {
     ProjectEntry,
     PullRequestStackLayer,
-    RepositoryReference,
     RepositoryReferenceKind,
     SourceControlReadContext,
     TrackerDescriptor,
@@ -64,9 +62,10 @@ import { SourceBoardAcrossNote } from './SourceBoardAcrossNote';
 import { SourceBoardChecksDialog } from './SourceBoardChecksDialog';
 import { SourceBoardLabels, SourceBoardReviewers } from './SourceBoardMetaEditors';
 import { SourceBoardContainerPicker, SourceBoardProjectPicker, SourceBoardRepositoryPicker } from './SourceBoardPickers';
-import { choiceForFocus, resolveBoardTab, shouldRememberAll, useBoardRepository, useLinkRepository } from './boardRepository';
+import { choiceForFocus, resolveBoardTab, shouldRememberAll, useBoardRepository } from './boardRepository';
 import { useBoardLinkProject } from '@/hooks/useBoardLinkProject';
 import { isSameRepositoryItemLink } from './openTrackerItem';
+import { useBoardPinnedRepositoryLink } from './useBoardPinnedRepositoryLink';
 import { usePullAttachments } from './pullAttachments';
 import { useThreadActions } from './threadActions';
 import { updateRepositoryItemText } from './updateItemText';
@@ -75,7 +74,6 @@ import { useBoardRevalidation } from './useBoardRevalidation';
 import { useTrackerMapping } from './useTrackerMapping';
 import { MobileBoardHeader } from './SourceBoardHeader';
 
-const NO_REPOSITORIES: readonly string[] = [];
 const NO_FOLLOWED: TrackedItem[] = [];
 const LIST_MIN_WIDTH = 280;
 const NARROW_BOARD_WIDTH = 960;
@@ -314,52 +312,15 @@ const SourceBoardBody: React.FC<{
     const pinnedTrackerId = pinnedTrackerRequest?.identifier ?? null;
     const [pinRequest, setPinRequest] = React.useState(0);
     const projectRoot = project ? normalizeProjectPath(project.path) : null;
-    const pinnedLinkFolder = useLinkRepository(projectRoot ?? '', pinnedLink?.url ?? '', {
-        enabled: Boolean(projectRoot && pinnedLink && tab === 'repository'),
-    });
-    const pinnedDirectory = pinnedLink && pinnedLinkFolder.status === 'ready' ? pinnedLinkFolder.directory : directory;
-    const pinnedSingle = useRepositoryReferenceList({
-        enabled: tab === 'repository' && pinnedLink !== null && allRepositories === null && pinnedLinkFolder.status === 'ready',
-        directory: pinnedDirectory,
-        kind: pinnedLink?.kind ?? 'issue',
-        filter: DEFAULT_REPOSITORY_FILTER,
-        query: pinnedLink?.url ?? '',
-    });
-    const pinnedAcross = useRepositoryAcrossReferenceList({
-        enabled: tab === 'repository' && pinnedLink !== null && allRepositories !== null,
-        directories: allRepositories ?? NO_REPOSITORIES,
-        kind: pinnedLink?.kind ?? 'issue',
-        filter: DEFAULT_REPOSITORY_FILTER,
-        query: pinnedLink?.url ?? '',
-    });
-    const pinnedLookup = allRepositories ? pinnedAcross : pinnedSingle;
     const urls = useRepositoryUrlMatcher();
-    const outsideDirectory = allRepositories?.[0] ?? pinnedDirectory;
-    const pinnedFolderValue = useRepositoryReadContext(pinnedLink ? outsideDirectory : null);
-    const pinnedFolderContext = pinnedFolderValue && pinnedFolderValue !== 'missing' ? pinnedFolderValue : null;
-    const pinnedHost = pinnedLink ? urls.match(pinnedLink.url) : null;
-    const namesPinnedLink = (item: RepositoryReference) => pinnedLink !== null && isSameRepositoryItemLink(item.url, pinnedLink.url, urls);
-    const pinnedAcrossItem = allRepositories ? pinnedAcross.items.find(namesPinnedLink) ?? null : null;
-    const pinnedAskedItem = allRepositories ? pinnedAcrossItem : pinnedSingle.items.find(namesPinnedLink) ?? null;
-    const asksOutside = tab === 'repository' && pinnedLink !== null && (allRepositories !== null || pinnedLinkFolder.status === 'ready')
-        && !pinnedAskedItem
-        && (pinnedLookup.status === 'ready' || pinnedLookup.status === 'unavailable' || (pinnedLookup.status === 'error' && !pinnedLinkFolder.owned))
-        && pinnedFolderContext !== null && pinnedHost?.provider === pinnedFolderContext.provider && pinnedHost.instance === pinnedFolderContext.instance;
-    const pinnedOutside = useRepositoryReferenceList({
-        enabled: asksOutside,
-        directory: outsideDirectory,
-        kind: pinnedLink?.kind ?? 'issue',
-        filter: DEFAULT_REPOSITORY_FILTER,
-        query: pinnedLink?.url ?? '',
-        linked: true,
+    const { folder: pinnedLinkFolder, lookup: pinnedLookup, reference: pinnedReference, directory: pinnedFolder,
+        followed: pinnedLinkFollowed, status: pinnedLinkStatus } = useBoardPinnedRepositoryLink({
+        repositoryTab: tab === 'repository', projectRoot, pinnedLink, directory, allRepositories, urls,
     });
-    const pinnedOutsideItem = asksOutside ? pinnedOutside.items.find(namesPinnedLink) ?? null : null;
     const { detail: pinnedTracker, followed: pinnedTrackerFollowed, refresh: retryPinnedTracker } = useTrackerItemDetail(
         tracker && pinnedTrackerId ? { provider: tracker, id: pinnedTrackerId } : null,
         true,
     );
-    const pinnedReference = tab === 'repository' ? pinnedAskedItem ?? pinnedOutsideItem : null;
-    const pinnedFolder = pinnedOutsideItem ? outsideDirectory : allRepositories ? pinnedAcrossItem?.directory : pinnedDirectory;
     const pinnedTrackerItem = tracker && pinnedTracker.status === 'ready' ? pinnedTracker.value : null;
     const pinnedItem = React.useMemo<ReferencePickerItem | null>(() => {
         if (pinnedReference) return { source: 'repository', reference: pinnedReference, directory: pinnedFolder ?? undefined };
@@ -376,7 +337,6 @@ const SourceBoardBody: React.FC<{
         pinnedItem,
         onScreen,
     });
-    const pinnedLinkFollowed = pinnedOutsideItem ? pinnedOutside.followed : pinnedLookup.followed;
     const pinnedFollowed = React.useMemo(() => (pinnedItem?.source === 'tracker'
         ? pinnedTrackerFollowed
         : pinnedLinkFollowed.filter((item) => !isTrackedWorkItem(item) && item.number === pinnedReference?.number)
@@ -412,7 +372,6 @@ const SourceBoardBody: React.FC<{
         const focus = useSourceBoardStore.getState().repositoryFocus;
         if (!repositoryDiscoveryPending && pinnedLink?.focus && focus === pinnedLink.focus) useSourceBoardStore.getState().clearRepositoryFocus();
     }, [pinRequest, pinnedItem, pinnedLink, repositoryDiscoveryPending, showItem]);
-    const pinnedLinkStatus = asksOutside ? pinnedOutside.status : pinnedLookup.status;
     React.useEffect(() => {
         if (allRepositories === null && pinnedLinkFolder.status !== 'ready') return;
         if (!pinnedLink || pinnedLink.focus?.failureBehavior === 'manual' || pinnedLinkStatus === 'loading' || pinnedReference) return;
@@ -493,6 +452,22 @@ const SourceBoardBody: React.FC<{
     const previewPullStatus = previewItem?.source === 'repository' && previewItem.reference.kind === 'pull'
         ? readyValue(browser.pullStatusOf(previewItem.reference, previewItem.directory))
         : null;
+    const focusedLink = pinnedLink?.focus;
+    const closeBoardPreview = () => {
+        const board = useSourceBoardStore.getState();
+        if (focusedLink && board.repositoryFocus === focusedLink) board.clearRepositoryFocus();
+        setPinnedLink(null);
+        browser.closeMobilePreview();
+    };
+    const focusMatchesPreview = onScreen && focusedLink?.returnToChat && previewItem?.source === 'repository'
+        && previewItem.reference.kind === 'pull' && isSameRepositoryItemLink(previewItem.reference.url, focusedLink.query, urls);
+    const submitted = focusMatchesPreview ? () => {
+        const focus = useSourceBoardStore.getState().repositoryFocus;
+        if (focus && focus !== focusedLink) return;
+        closeBoardPreview();
+        if (onLeave) onLeave();
+        else useUIStore.getState().setSourceBoardOpen(false);
+    } : undefined;
     const actions = previewItem ? (
         <SourceBoardActions
             item={previewItem}
@@ -500,6 +475,7 @@ const SourceBoardBody: React.FC<{
             context={readContext}
             onStartWorktree={(target, selection) => setWorktreeRequest({ project: target, selection })}
             onChanged={browser.list.retry}
+            onMergeSubmitted={submitted ?? (isMobile ? closeBoardPreview : undefined)}
             startIn={startIn}
             onLeave={onLeave}
             worktreeAvailable={!readsNestedRepository && !previewLinked}
@@ -683,6 +659,7 @@ const SourceBoardBody: React.FC<{
                     reference={previewItem.reference}
                     context={context}
                     onRefresh={refreshRepositoryItem}
+                    onReviewDispatched={submitted}
                     voteLabels={latestPull?.voteLabels}
                     latestRevision={latestPull?.revisions?.at(-1)?.sha}
                     onLatestRevision={browser.previewRevision === null}
@@ -850,7 +827,7 @@ const SourceBoardBody: React.FC<{
         return (
             <>
                 {inPreview ? (
-                    <MobileBoardHeader onBack={browser.closeMobilePreview}>
+                    <MobileBoardHeader onBack={closeBoardPreview}>
                         <h2 className="truncate px-1 typography-ui-label tabular-nums text-foreground">{itemLabel}</h2>
                     </MobileBoardHeader>
                 ) : (

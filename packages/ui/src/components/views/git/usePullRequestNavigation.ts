@@ -54,7 +54,7 @@ export function usePullRequestNavigation({ directory, source, context, onLeaveCh
       if (restored.navigation) useSessionUIStore.getState().restoreNavigationReturn(restored.navigation);
       if (restored.tab === 'linked' && (!restored.showList || to === 'details')) usePullRequestSelectionStore.getState().requestOpen({
         workspaceDirectory: restored.workspaceDirectory, sourceDirectory: restored.sourceDirectory,
-        url: restored.url, scope: restored.scope, failureBehavior: 'manual',
+        url: restored.url, scope: restored.scope, returnToChat: restored.returnToChat, failureBehavior: 'manual',
       });
       else {
         if (owner.project) useWorkspaceViewStateStore.getState().update('pullRequest', owner.project, previous => ({ ...previous, tab: 'project' }));

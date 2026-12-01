@@ -290,8 +290,10 @@ while the current workspace hosts the tab.
 
 The item tab reads and acts on the item the way the board's preview does,
 with no new-session or worktree actions; attaching it to the session on screen
-stays. A link its project cannot read, the host not knowing it or no account
-reading it, opens in the browser and its tab closes, but only for the click
+stays. For a PR item opened from a conversation, dispatching a merge, approval,
+or request for changes closes the tab and hides its pane if the tab is active.
+A link its project cannot read, the host not knowing it or no account reading
+it, opens in the browser and its tab closes, but only for the click
 that just opened the tab and before it ever showed the item
 (`wasTrackerItemRequested`). A tab restored on launch, or one that showed its
 item before, says it cannot read it with a button to the browser, and a

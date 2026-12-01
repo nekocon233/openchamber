@@ -39,8 +39,8 @@ type SourceBoardState = {
   clearTrackerFocus: () => void;
   focusLinearIssue: (identifier: string, url?: string, failureBehavior?: BoardLinkFailureBehavior) => void;
   clearLinearFocus: () => void;
-  repositoryFocus: { projectId: string; kind: RepositoryReferenceKind; query: string; failureBehavior: BoardLinkFailureBehavior } | null;
-  focusRepositoryItem: (projectId: string, kind: RepositoryReferenceKind, query: string, failureBehavior?: BoardLinkFailureBehavior) => void;
+  repositoryFocus: { projectId: string; kind: RepositoryReferenceKind; query: string; failureBehavior: BoardLinkFailureBehavior; returnToChat?: true } | null;
+  focusRepositoryItem: (projectId: string, kind: RepositoryReferenceKind, query: string, failureBehavior?: BoardLinkFailureBehavior, returnToChat?: true) => void;
   clearRepositoryFocus: () => void;
   listWidth: number | null;
   setListWidth: (width: number) => void;
@@ -120,9 +120,9 @@ export const useSourceBoardStore = create<SourceBoardState>()(
         trackerFocus: state.trackerFocus?.provider === 'linear' ? null : state.trackerFocus,
       })),
       repositoryFocus: null,
-      focusRepositoryItem: (projectId, kind, query, failureBehavior = 'automatic') => {
+      focusRepositoryItem: (projectId, kind, query, failureBehavior = 'automatic', returnToChat) => {
         get().update({ projectId, tab: 'repository' });
-        set({ repositoryFocus: { projectId, kind, query, failureBehavior } });
+        set({ repositoryFocus: { projectId, kind, query, failureBehavior, returnToChat } });
       },
       clearRepositoryFocus: () => set({ repositoryFocus: null }),
       listWidth: null,

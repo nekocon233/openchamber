@@ -127,7 +127,8 @@ describe('useUIStore Tracker tabs', () => {
 
   test('an item opens beside the branch tab, once per item', () => {
     const store = useUIStore.getState();
-    store.openTrackerItem('/repo', pull);
+    store.openTrackerItem('/repo', { ...pull, returnToChat: true });
+    expect(trackerTabs()[1].returnToChat).toBe(true);
     store.openTrackerItem('/repo', { ...pull, url: 'https://github.com/acme/app/pull/42/files' });
 
     expect(trackerTabs().map((tab) => [tab.targetPath, tab.label])).toEqual([
@@ -135,6 +136,7 @@ describe('useUIStore Tracker tabs', () => {
       ['https://github.com/acme/app/pull/42/files', '#42'],
     ]);
     expect(useUIStore.getState().contextPanelByDirectory['/repo'].activeTabId).toBe(trackerTabs()[1].id);
+    expect(trackerTabs()[1].returnToChat).toBeUndefined();
   });
 
   test('the branch tab never closes, and closing every item leaves it', () => {

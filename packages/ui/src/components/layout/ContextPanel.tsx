@@ -604,7 +604,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
                         panelDirectory={effectiveDirectory}
                         tabId={activeTab.id}
                         foreign={Boolean(activeTab.targetDirectory)}
-                        visible={isOpen}
+                        visible={isOpen} returnToChat={activeTab.returnToChat}
                       />
                     )
                     : null)

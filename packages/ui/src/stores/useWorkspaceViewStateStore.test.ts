@@ -33,6 +33,11 @@ test('each project and runtime retains its own columns without notifying an unch
 
 test('columns, opened entries and unfinished text round trip through page hide and hydration', async () => {
   const a = owner('host-a', '/a');
+  const link = { sourceDirectory: '/b', url: 'https://github.com/acme/app/pull/42', returnToChat: true } as const;
+  const returnTo = { ...link, workspaceDirectory: '/a', tab: 'linked', repositoryIdentity: 'bound-repository',
+    source: { kind: 'pr', number: 42, sourceRepo: { owner: 'acme', repo: 'app' } }, navigation: null } as const;
+  views.getState().update('pullRequest', a, previous => ({ ...previous, link }));
+  views.getState().update('changes', a, previous => ({ ...previous, returnTo }));
   views.getState().update('knowledge', a, previous => ({ ...previous, tab: 'plans', query: 'design', searchOpen: true, entry: { section: 'plans', id: 'p1' } }));
   views.getState().update('ci', a, previous => ({ ...previous, filter: 'failure', query: 'lint', selectedRunId: '9001', loadedCount: 30 }));
   const issue = { people: 'any', allState: 'closed', query: 'crash', selectedUrl: 'https://github.com/acme/app/issues/37', loadedCount: 60 } as const;
@@ -40,7 +45,8 @@ test('columns, opened entries and unfinished text round trip through page hide a
   drafts.getState().write(a, 'Unfinished reply', '');
   dom.dispatchEvent(new dom.Event('pagehide'));
   await views.persist.rehydrate(); await drafts.persist.rehydrate();
-  expect(read(views.getState(), 'pullRequest', a)).toMatchObject({ people: 'mine', projectScope: 'all', allState: 'closed', mineState: 'closed', query: 'fix' });
+  expect(read(views.getState(), 'pullRequest', a)).toMatchObject({ people: 'mine', projectScope: 'all', allState: 'closed', mineState: 'closed', query: 'fix', link });
+  expect(read(views.getState(), 'changes', a).returnTo).toEqual(returnTo);
   expect(read(views.getState(), 'ci', a)).toEqual({ filter: 'failure', query: 'lint', selectedRunId: '9001', loadedCount: 30 });
   expect(read(views.getState(), 'issue', a)).toEqual(issue);
   expect(read(views.getState(), 'issue', owner('host-b', '/a')).selectedUrl).toBeNull();

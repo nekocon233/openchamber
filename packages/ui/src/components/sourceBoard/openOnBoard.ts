@@ -22,7 +22,7 @@ import { boardTargetOfUrl } from './boardLinkTarget';
  * for anything the board cannot show here: another kind of link, VS Code, a
  * project that is not open, Linear while it is not connected.
  */
-export function useShowOnBoard() {
+export function useShowOnBoard({ returnToChat }: { returnToChat?: true } = {}) {
     const mobile = useMobileAppActions();
     // Read softly: sidebar rows also render where no runtime is provided, and
     // without one a Linear link simply opens in the browser.
@@ -51,6 +51,7 @@ export function useShowOnBoard() {
                     workspaceDirectory,
                     sourceDirectory: directory ?? project.path,
                     url,
+                    returnToChat,
                     failureBehavior,
                 });
                 if (!opened) return false;
@@ -60,12 +61,12 @@ export function useShowOnBoard() {
                 return true;
             }
             // The link itself is the search: it finds that one item, in its own repository.
-            board.focusRepositoryItem(project.id, target.kind, url, failureBehavior);
+            board.focusRepositoryItem(project.id, target.kind, url, failureBehavior, returnToChat);
         }
         if (mobile) mobile.openSourceBoard();
         else useUIStore.getState().setSourceBoardOpen(true);
         return true;
-    }, [linear, mobile]);
+    }, [linear, mobile, returnToChat]);
 }
 
 /**

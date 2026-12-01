@@ -24,7 +24,7 @@ export const isHostedMobileLoopbackLink = (url: string): boolean => (
 );
 
 export function useOpenChatLink(directory: string) {
-  const showOnBoard = useShowOnBoard();
+  const showOnBoard = useShowOnBoard({ returnToChat: true });
   const mobile = useMobileAppActions();
   const { t } = useI18n();
   const descriptors = useSourceControlProviderRegistry((state) => state.ordered);

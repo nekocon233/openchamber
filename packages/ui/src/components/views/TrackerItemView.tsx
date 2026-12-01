@@ -16,6 +16,7 @@ import { SourceBoardActions, SourceBoardPullLinks, SourceBoardStateMenuItems } f
 import { SourceBoardChecksDialog } from '@/components/sourceBoard/SourceBoardChecksDialog';
 import { SourceBoardLabels, SourceBoardReviewers } from '@/components/sourceBoard/SourceBoardMetaEditors';
 import { SourceBoardReply } from '@/components/sourceBoard/SourceBoardReply';
+import { dismissSubmittedPullRequest } from '@/components/sourceBoard/dismissSubmittedPullRequest';
 import { SourceBoardTrackerStatus } from '@/components/sourceBoard/SourceBoardTrackerStatus';
 import { isSameRepositoryItemLink, settleTrackerItemRequest, trackerTargetOfUrl, useShowTrackerItem, wasTrackerItemRequested } from '@/components/sourceBoard/openTrackerItem';
 import { useLinkRepository } from '@/components/sourceBoard/boardRepository';
@@ -50,6 +51,7 @@ type TrackerItemViewProps = {
     tabId: string;
     foreign: boolean;
     visible: boolean;
+    returnToChat?: true;
 };
 
 export const TrackerItemView: React.FC<TrackerItemViewProps> = (props) => {
@@ -122,7 +124,7 @@ const useLinkItem = ({ enabled, directory, url, kind, linked }: {
 };
 
 const RepositoryTrackerItem: React.FC<TrackerItemViewProps & { kind: RepositoryReferenceKind; onUnavailable: FallBack; onShown: () => void }> = ({
-    url, directory, panelDirectory, foreign, visible, kind, onUnavailable, onShown,
+    url, directory, panelDirectory, tabId, foreign, visible, kind, onUnavailable, onShown, returnToChat,
 }) => {
     const { t } = useI18n();
     const { sourceControl } = useRuntimeAPIs();
@@ -197,6 +199,7 @@ const RepositoryTrackerItem: React.FC<TrackerItemViewProps & { kind: RepositoryR
 
     const item: ReferencePickerItem = { source: 'repository', reference };
     const pull = reference.kind === 'pull' ? reference : null;
+    const submitted = pull && visible && returnToChat ? () => dismissSubmittedPullRequest(panelDirectory, tabId) : undefined;
     const projectFor = (path: string | undefined) => resolveProjectForSessionDirectory(
         useProjectsStore.getState().projects, useSessionUIStore.getState().availableWorktreesByProject, path ?? null,
     );
@@ -230,7 +233,8 @@ const RepositoryTrackerItem: React.FC<TrackerItemViewProps & { kind: RepositoryR
                 includeDiff={false}
                 onIncludeDiffChange={() => undefined}
                 now={now}
-                footer={<SourceBoardActions item={item} project={null} context={context} onStartWorktree={() => undefined} onChanged={() => void refreshItem()} worktreeAvailable={false} stack={stack} />}
+                footer={<SourceBoardActions item={item} project={null} context={context} onStartWorktree={() => undefined}
+                    onChanged={() => void refreshItem()} onMergeSubmitted={submitted} worktreeAvailable={false} stack={stack} />}
                 onOpenStackLayer={(layer) => { showTrackerItem(layer.url, directory); }}
                 onOpenChecks={pull && context ? () => setChecksOpen(true) : undefined}
                 onRefresh={context ? refreshFromHost : undefined}
@@ -247,7 +251,7 @@ const RepositoryTrackerItem: React.FC<TrackerItemViewProps & { kind: RepositoryR
                     <SourceBoardReviewers pull={pull} detail={detail} context={writeContext} onChanged={refreshItem} />
                 ) : undefined}
                 reply={writeContext && (detail.status !== 'ready' || detail.value.discussion?.canComment !== false)
-                    ? <SourceBoardReply reference={reference} context={writeContext} onRefresh={refreshItem} />
+                    ? <SourceBoardReply reference={reference} context={writeContext} onRefresh={refreshItem} onReviewDispatched={submitted} />
                     : undefined}
                 pullLinks={pull && context ? (
                     <SourceBoardPullLinks

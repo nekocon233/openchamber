@@ -287,10 +287,11 @@ PR previews share the merge control and method picker in `SourceBoardActions`
 with the board. The [source-control contract](../../lib/source-control/DOCUMENTATION.md#pull-request-merge-actions)
 owns capability gating, target changes and pending-operation behavior.
 
-Merges, approvals and requests for changes in project details and linked previews
-invoke their existing Back action immediately after dispatch. This includes
-verdicts that submit a pending review. Squash dispatches directly without a
-confirmation dialog; other merge methods still confirm before dispatch, and
+Merges, approvals and requests for changes return immediately after dispatch,
+including verdicts that submit a pending review. For a PR link opened from the
+conversation, submission clears the linked preview and closes its pane. A PR
+opened through the project list returns to the list. Squash dispatches directly
+without a confirmation dialog. Other merge methods confirm before dispatch, and
 cancelling keeps the detail. The navigation clears only the
 submitted detail's selection and preserves the destination's retained state.
 Progress and results continue in repository-labelled toasts after returning;
@@ -298,8 +299,8 @@ failures and queued merges never navigate again. Unposted text remains saved.
 Successful review verdicts invalidate the provider's list reads and revalidate
 the affected repository's project lists after the receipt, including lists
 hidden while the request completes. Failed refreshes keep the displayed list
-and report the error. Comments, the desktop board and current-branch navigation
-keep their existing behavior. The [shared action owner](../sourceBoard/DOCUMENTATION.md)
+and report the error. Ordinary comments keep the detail available.
+The [shared action owner](../sourceBoard/DOCUMENTATION.md)
 retains pending locks and runtime-scoped feedback across detail unmounts.
 
 Selecting a PR replaces the list with its preview in the same panel. Back
@@ -367,12 +368,11 @@ source binding. Its return action restores the original conversation or draft
 and opens the original workspace's pane. Draft identity, prepared chat directory,
 attached context and directory-scoped model choices survive the round trip.
 
-### Why dispatch uses the existing Back action
+### Why navigation happens on dispatch
 
-Dispatch lets the user continue through other PRs while a result is pending.
-Reusing Back preserves each entry point's destination and clears its saved
-selection. Receipts still own draft acknowledgement and data refresh; they
-cannot trigger a second navigation or close another PR.
+Dispatch lets the user continue in the conversation or the list while a result
+is pending. Navigation clears the submitted detail's saved selection. Receipts
+handle draft acknowledgement, data refresh and feedback about the original PR.
 
 ## Usage statistics
 
