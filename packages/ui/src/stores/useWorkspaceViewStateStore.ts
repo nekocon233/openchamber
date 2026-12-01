@@ -50,6 +50,10 @@ const schemas = {
     query: text,
     selectedRunId: nullableText,
     loadedCount: z.number().int().nonnegative().catch(0),
+    workspaceDetail: z.object({
+      projectId: z.string().min(1), directory: z.string().min(1),
+      repositoryIdentity: z.string().min(1), runId: z.string().regex(/^[1-9]\d*$/),
+    }).nullable().catch(null),
   }),
   changes: z.object({
     initialized: z.boolean().catch(false),
@@ -75,6 +79,7 @@ const schemas = {
     query: text,
     searchOpen: z.boolean().catch(false),
     entry: z.object({ section: z.enum(['notes', 'todos', 'plans', 'memory']), id: z.string().min(1) }).nullable().catch(null),
+    workspaceDetailProjectId: nullableText,
     memoryScope: z.enum(['project', 'global']).catch('project'),
     memoryScopePicked: z.boolean().catch(false),
     memoryQuery: text,
@@ -138,6 +143,9 @@ export const workspaceKnowledgeKey = (runtimeKey: string, project: ProjectRef | 
   const workspace = workspaceViewKey(runtimeKey, project?.path);
   return workspace && project ? JSON.stringify([workspace, resolveProjectContextId(project)]) : null;
 };
+
+export const sharedKnowledgeViewKey = (runtimeKey: string): string | null =>
+  workspaceViewKey(runtimeKey, 'shared-project-knowledge');
 
 /** Rebinding a checkout must not restore another repository's content or input. */
 export const workspaceRepositoryIdentity = (context: SourceControlReadContext): string => JSON.stringify([

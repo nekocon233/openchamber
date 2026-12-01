@@ -57,8 +57,10 @@ export const PlansSection: React.FC<{
   pinnedPlanIds: ReadonlySet<string>;
   onTogglePinned?: (planId: string, pinned: boolean) => Promise<boolean>;
   selectedPlanId: string | null;
+  showComposer?: boolean;
+  showEmpty?: boolean;
   onPlanMoved: (projectId: string, previousId: string, movedId: string) => void;
-}> = ({ projectRef, plans, query, onOpenPlan, pinnedPlanIds, onTogglePinned, selectedPlanId, onPlanMoved }) => {
+}> = ({ projectRef, plans, query, onOpenPlan, pinnedPlanIds, onTogglePinned, selectedPlanId, showComposer = true, showEmpty = true, onPlanMoved }) => {
   const { t } = useI18n();
   const runtimeKey = React.useRef(getRuntimeKey()).current;
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -201,6 +203,7 @@ export const PlansSection: React.FC<{
 
   return (
     <div className="space-y-2">
+      {showComposer ? <>
       <input
         ref={fileInputRef}
         type="file"
@@ -234,13 +237,14 @@ export const PlansSection: React.FC<{
           </ButtonTooltip>
         )}
       />
+      </> : null}
 
       {visiblePlans.length === 0 ? (
-        <p className="px-1 typography-meta text-muted-foreground">
+        showEmpty ? <p className="px-1 typography-meta text-muted-foreground">
           {query.trim()
             ? t('rightSidebar.contextNotesTodo.search.noResults', { query: query.trim() })
             : t('rightSidebar.contextNotesTodo.plans.empty')}
-        </p>
+        </p> : null
       ) : (
         <ul className="flex flex-col">
           {visiblePlans.map((plan) => {

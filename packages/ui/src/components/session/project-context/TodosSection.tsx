@@ -144,6 +144,8 @@ export const TodosSection: React.FC<{
   disabled: boolean;
   canCreateWorktree: boolean;
   sendingTodoId: string | null;
+  showComposer?: boolean;
+  sharedList?: boolean;
   /**
    * Shows `next` and persists it through the container's store write: one
    * todo when `change` names it, otherwise the whole list.
@@ -163,6 +165,8 @@ export const TodosSection: React.FC<{
   readFailed,
   canCreateWorktree,
   sendingTodoId,
+  showComposer = true,
+  sharedList = false,
   onPersistTodos,
   onSendToCurrentSession,
   onSendToNewSession,
@@ -269,7 +273,7 @@ export const TodosSection: React.FC<{
 
   return (
     <div className="space-y-2">
-      <KnowledgeComposer
+      {showComposer ? <KnowledgeComposer
         projectPath={projectPath}
         draftKind="todo"
         placeholder={t('rightSidebar.contextNotesTodo.todo.inputPlaceholder')}
@@ -277,7 +281,7 @@ export const TodosSection: React.FC<{
         maxLength={PROJECT_TODO_TEXT_MAX_LENGTH}
         disabled={blocked}
         onSubmit={handleAddTodo}
-      />
+      /> : null}
 
       {!editingExists && orphan && (loaded || readFailed) ? (
         <div className="space-y-2 rounded-md bg-[var(--status-warning-background)] p-3">
@@ -287,9 +291,9 @@ export const TodosSection: React.FC<{
         </div>
       ) : null}
 
-      <div className="rounded-lg border border-edge bg-background/40">
+      <div className={sharedList ? undefined : 'rounded-lg border border-edge bg-background/40'}>
         {visibleTodos.length === 0 ? (
-          <p className="px-3 py-3 typography-meta text-muted-foreground">
+          sharedList ? null : <p className="px-3 py-3 typography-meta text-muted-foreground">
             {query.trim()
               ? t('rightSidebar.contextNotesTodo.search.noResults', { query: query.trim() })
               : t('rightSidebar.contextNotesTodo.todo.empty')}
@@ -332,6 +336,14 @@ export const TodosSection: React.FC<{
                     destructive: true,
                     onSelect: () => handleDeleteTodo(todo.id),
                   }];
+                  if (sharedList && todo.completed) {
+                    menuItems.push({
+                      id: 'clear-completed',
+                      label: t('rightSidebar.contextNotesTodo.todo.clearCompleted'),
+                      disabled: blocked || editingInList,
+                      onSelect: handleClearCompletedTodos,
+                    });
+                  }
                   return (
                     <SortableTodoItem key={todo.id} id={todo.id} disabled={blocked || editingInList}>
                       {(dragHandleProps) => (
@@ -447,7 +459,7 @@ export const TodosSection: React.FC<{
         )}
       </div>
 
-      {completedTodoCount > 0 ? (
+      {!sharedList && completedTodoCount > 0 ? (
         <button
           type="button"
           onClick={handleClearCompletedTodos}

@@ -1,4 +1,6 @@
 import type { UIStoreSlice } from './types';
+import { getRuntimeKey } from '@/lib/runtime-switch';
+import { sharedKnowledgeViewKey, useWorkspaceViewStateStore } from '../useWorkspaceViewStateStore';
 
 export const createAgentActions: UIStoreSlice<
   | 'setAgentControlToolEnabled'
@@ -145,6 +147,12 @@ export const createAgentActions: UIStoreSlice<
   },
 
   setProjectContextTab: (value) => {
+    const owner = sharedKnowledgeViewKey(getRuntimeKey());
+    if (owner && (value === 'notes' || value === 'todos' || value === 'plans' || value === 'memory')) {
+      useWorkspaceViewStateStore.getState().update('knowledge', owner, previous => ({
+        ...previous, tab: value, workspaceDetailProjectId: null,
+      }));
+    }
     set({ projectContextTab: value });
   },
 

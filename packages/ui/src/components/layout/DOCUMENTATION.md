@@ -7,10 +7,15 @@ frames, file tree, project-action controls and extension hosts. The tab store,
 its scopes and seeding belong to `stores/DOCUMENTATION.md`
 (`useSessionTabsStore`); surface implementations own their content and editors.
 
-All-projects CI and Project knowledge share collapsible project headings.
-Their lists share the outer scroll area. Open details have room for their
-own editor or log scroller. The grouping layout retains visited sections and
-only reveals a requested project when a new navigation request arrives.
+PR, CI and Project knowledge use the workspace list toolbar. The PR and CI
+lists share a collapsible project heading. Project knowledge displays one flat
+list for the runtime. Details occupy the panel body while their original
+project owns its reads and actions. Back restores the list's position. A direct
+request can open another project while a detail is visible.
+
+CI search expands project groups so the scope reaches their entries. Returning
+to All runs with an empty search restores the usual expansion choices. CI
+applies its shared filter and repository-specific branch to each opened group.
 
 ## Context panel file tab menu
 

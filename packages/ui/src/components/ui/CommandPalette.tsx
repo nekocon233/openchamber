@@ -427,7 +427,7 @@ export const CommandPalette: React.FC = () => {
         shortcutId: 'open_notes',
         searchText: t('commandPalette.item.openNotes'),
         onSelect: run(() => {
-          setProjectContextTab('notes');
+          if (isVSCodeRuntime()) setProjectContextTab('notes');
           return openNotes();
         }),
       },
@@ -439,7 +439,7 @@ export const CommandPalette: React.FC = () => {
         shortcutId: 'open_todos',
         searchText: t('commandPalette.item.openTodos'),
         onSelect: run(() => {
-          setProjectContextTab('todos');
+          if (isVSCodeRuntime()) setProjectContextTab('todos');
           return openTodos();
         }),
       },

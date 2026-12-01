@@ -481,12 +481,17 @@ Changes from another client reach the panel through `lib/projectContextSync.ts`.
 
 The desktop context panel and the mobile keep-alive drawer pass `visible` through `ProjectContextPanel`. Passing `visible: false` stops observation without unmounting the panel's local note drafts. An open note with unsaved typing still keeps its own body when a fresh server snapshot arrives.
 
-The all-projects workspace setting lists registered projects as collapsible
-groups. The current group starts expanded, and an explicit plan open expands
-the group that owns it. Expanded groups expose their own notes, todos and plans
-and use the owning project for edits and new worktree sessions. Agent memory
-and session pins belong to the current conversation's project. Collapsing a
-visited group suspends its reads and keeps its editor state.
+Project knowledge shows one flat list for the runtime independently of the PR
+and CI project-scope setting. One category strip and search field apply across
+registered projects. The single composer creates entries in the current
+project. Existing edits, todo actions and new worktrees use the entry's source
+project. Agent memory and session pins belong to the current conversation's
+project.
+
+Opening a note, plan or memory replaces the list in the panel. Back retains
+the category, query and scroll position. The shared view saves which project
+supplied the detail, and that project owns the selected entry and draft.
+An explicit plan request can open its source project from any category.
 
 ## Where writes live
 
