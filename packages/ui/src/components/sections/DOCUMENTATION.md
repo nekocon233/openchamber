@@ -34,6 +34,11 @@ the control and its `appearance.workspace-layout` search entry are hidden
 in VS Code and both mobile shells. The profile setting uses the shared
 settings autosave path.
 
+General's Panels and links section has one device preference for showing all
+projects in PR, CI runs and Project knowledge. The default uses the current
+project. The control and its search entry `layout.all-workspace-projects`
+appear on web, Electron and both mobile shells.
+
 General's Navigation section offers the chat Issue/PR destination as a radio
 group, using `SettingsControlGroup`, `SettingsRadioGroup` and
 `SettingsRadioOption`. It retains the `openTrackerLinksOnBoard` profile setting

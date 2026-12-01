@@ -1018,6 +1018,10 @@
       "scope": "device",
       "local": true
     },
+    "showAllWorkspaceProjects": {
+      "scope": "device",
+      "local": true
+    },
     "mobileWorkspaceTabOrder": {
       "scope": "device",
       "local": true

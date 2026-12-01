@@ -650,6 +650,7 @@ export const LOCAL_DEVICE_KEYS = [
   'contextZoneExpandedChatSizes',
   'contextRailOrder',
   'contextRailHiddenSurfaces',
+  'showAllWorkspaceProjects',
   'mobileWorkspaceTabOrder',
   'mobileWorkspaceHiddenTabs',
   'mobileWorkStatusHiddenSections',

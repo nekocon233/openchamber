@@ -15,9 +15,10 @@ export function useProjectPullDirectories(directory: string, enabled: boolean, a
   const home = useDirectoryStore(state => state.homeDirectory);
   const paths = useProjectsStore(useShallow(state => enabled ? state.projects.flatMap(project => normalizePath(project.path) ?? []) : NO_DIRECTORIES));
   const selected = useGitStore(useShallow(state => paths.map(path => state.nestedRepoSelection.get(path) ?? path)));
-  const [discovered, setDiscovered] = React.useState<{ selected: readonly string[]; directories: readonly string[] }>();
+  const [discovered, setDiscovered] = React.useState<{ directory: string; selected: readonly string[]; directories: readonly string[] }>();
+  const matchesScope = discovered?.directory === directory && discovered.selected === selected;
   React.useEffect(() => {
-    if (!enabled || !active || discovered?.selected === selected) return;
+    if (!enabled || !active || matchesScope) return;
     let current = true;
     const isCurrentRuntime = captureRuntimeInstance();
     const gitStore = useGitStore.getState();
@@ -33,9 +34,9 @@ export function useProjectPullDirectories(directory: string, enabled: boolean, a
         return checkout;
       }
     })).then(directories => {
-      if (current && isCurrentRuntime()) setDiscovered({ selected, directories: [...new Set([directory, ...directories])] });
+      if (current && isCurrentRuntime()) setDiscovered({ directory, selected, directories: [...new Set([directory, ...directories])] });
     });
     return () => { current = false; };
-  }, [active, directory, discovered?.selected, enabled, git, home, paths, selected]);
-  return enabled ? discovered?.selected === selected ? discovered.directories : NO_DIRECTORIES : null;
+  }, [active, directory, enabled, git, home, matchesScope, paths, selected]);
+  return enabled ? matchesScope ? discovered.directories : NO_DIRECTORIES : null;
 }

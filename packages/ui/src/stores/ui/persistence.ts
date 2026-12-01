@@ -43,6 +43,7 @@ export const uiStorePersistOptions: PersistOptions<UIStore, unknown> = {
     const placement = zonePlacementSchema.parse(merged.contextSurfaceZones);
     return {
       ...merged,
+      showAllWorkspaceProjects: merged.showAllWorkspaceProjects === true,
       diffFileLayout: parseDiffFileLayouts(merged.diffFileLayout),
       favoriteAgentCombinations: favoriteAgentCombinationIdsSchema.safeParse(merged.favoriteAgentCombinations).data ?? currentState.favoriteAgentCombinations,
       favoritePickerOrder: z.array(z.string()).safeParse(merged.favoritePickerOrder).data ?? currentState.favoritePickerOrder,
@@ -372,6 +373,7 @@ export const uiStorePersistOptions: PersistOptions<UIStore, unknown> = {
     liveBrowserTabLimit: state.liveBrowserTabLimit,
     agentBrowserSharesLogins: state.agentBrowserSharesLogins,
     openTrackerLinksOnBoard: state.openTrackerLinksOnBoard,
+    showAllWorkspaceProjects: state.showAllWorkspaceProjects,
     autoDeleteAfterDays: state.autoDeleteAfterDays,
     sessionRetentionAction: state.sessionRetentionAction,
     sessionRetentionOnlyArchived: state.sessionRetentionOnlyArchived,

@@ -32,6 +32,7 @@ import { ProjectPullRequestList } from './git/ProjectPullRequestList';
 import { pullRequestNavigationKey, usePullRequestSelectionStore, type PullRequestOpenRequest } from '@/stores/usePullRequestSelectionStore';
 import { LinkedPullRequestView } from './git/LinkedPullRequestView';
 import { useWorkspaceViewState } from '@/hooks/useWorkspaceViewState';
+import { useUIStore } from '@/stores/useUIStore';
 
 /** A link temporarily previews its own repository without replacing the workspace's retained list. */
 export const PullRequestView: React.FC<{ directory: string; visible?: boolean }> = ({ directory, visible = true }) => {
@@ -99,7 +100,9 @@ export const PullRequestView: React.FC<{ directory: string; visible?: boolean }>
 
 /** Repository browsing stays available even when the checkout cannot create a PR. */
 const RepositoryPullRequestView: React.FC<{ directory: string; visible: boolean }> = ({ directory, visible }) => {
-  const { sourceControl } = useRuntimeAPIs();
+  const { runtime, sourceControl } = useRuntimeAPIs();
+  const showAllProjects = useUIStore(state => state.showAllWorkspaceProjects === true);
+  const acrossProjects = showAllProjects && !runtime.isVSCode && Boolean(sourceControl.referencesAcross);
   const { rootIsGitRepo, gitDirectory, nestedRepos } = useNestedGitDirectory(directory, { enabled: visible });
   const isGitRepo = useIsGitRepo(gitDirectory ?? null);
   const binding = useRepositoryBinding(gitDirectory, sourceControl);
@@ -115,7 +118,7 @@ const RepositoryPullRequestView: React.FC<{ directory: string; visible: boolean 
   }, [context, host?.provider, returning]);
   const scopeKey = JSON.stringify([getRuntimeKey(), gitDirectory ?? directory, context ? sourceControlReadContextParts(context) : null]);
 
-  if (!directory || (rootIsGitRepo === false && isGitRepo !== true)) {
+  if (!directory || (!acrossProjects && rootIsGitRepo === false && isGitRepo !== true)) {
     return <React.Activity mode={visible ? 'visible' : 'hidden'}><CurrentBranchPullRequestView directory={directory} /></React.Activity>;
   }
   // Keep the binding owner outside Activity: its last subscription releasing
@@ -123,7 +126,7 @@ const RepositoryPullRequestView: React.FC<{ directory: string; visible: boolean 
   return (
     <React.Activity mode={visible ? 'visible' : 'hidden'}>
       <div className="flex h-full min-h-0 flex-col" data-pull-request-directory={directory}>
-        {rootIsGitRepo === false && Array.isArray(nestedRepos) && nestedRepos.length > 0 ? (
+        {!acrossProjects && rootIsGitRepo === false && Array.isArray(nestedRepos) && nestedRepos.length > 0 ? (
           <div className="shrink-0 border-b border-border/60 px-4 py-2">
             <NestedRepoPicker
               repositories={nestedRepos}
@@ -133,7 +136,7 @@ const RepositoryPullRequestView: React.FC<{ directory: string; visible: boolean 
             />
           </div>
         ) : null}
-        {host?.provider === 'gitlab'
+        {!acrossProjects && host?.provider === 'gitlab'
           ? <CurrentBranchPullRequestView directory={directory} />
           : <ProjectPullRequestList key={scopeKey} directory={gitDirectory ?? directory} workspaceDirectory={directory} active={visible} />}
       </div>

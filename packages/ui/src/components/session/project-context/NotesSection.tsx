@@ -77,7 +77,7 @@ const NoteCard: React.FC<{
   note: ProjectNote;
   pinned: boolean;
   onOpen: () => void;
-  onTogglePinned: () => void;
+  onTogglePinned?: () => void;
   onDelete: () => void;
   selected: boolean;
 }> = ({ note, pinned, onOpen, onTogglePinned, onDelete , selected}) => {
@@ -104,7 +104,7 @@ const NoteCard: React.FC<{
       )}
       actions={(
         <>
-          <KnowledgePinToggle pinned={pinned} onToggle={onTogglePinned} />
+          {onTogglePinned ? <KnowledgePinToggle pinned={pinned} onToggle={onTogglePinned} /> : null}
           <KnowledgeMenu items={menuItems} />
         </>
       )}
@@ -130,7 +130,7 @@ const NoteView: React.FC<{
   note: ProjectNote;
   pinned: boolean;
   onSaveBody: (noteId: string, body: string) => Promise<boolean>;
-  onTogglePinned: () => void;
+  onTogglePinned?: () => void;
   onDelete: () => void;
   onClose: () => void;
   showBack: boolean;
@@ -198,7 +198,7 @@ const NoteView: React.FC<{
       meta={<NoteMeta note={note} pinned={pinned} />}
       actions={(
         <>
-          <KnowledgePinToggle alwaysVisible pinned={pinned} onToggle={onTogglePinned} />
+          {onTogglePinned ? <KnowledgePinToggle alwaysVisible pinned={pinned} onToggle={onTogglePinned} /> : null}
           <KnowledgeMenu
             alwaysVisible
             items={[{
@@ -234,7 +234,7 @@ export const NotesSection: React.FC<{
   disabled: boolean;
   query: string;
   pinnedNoteIds: ReadonlySet<string>;
-  onTogglePinned: (noteId: string, pinned: boolean) => Promise<boolean>;
+  onTogglePinned?: (noteId: string, pinned: boolean) => Promise<boolean>;
   openNoteId: string | null;
   onOpenNote: (noteId: string | null) => void;
   split: boolean;
@@ -294,6 +294,7 @@ export const NotesSection: React.FC<{
 
   const handleTogglePinned = React.useCallback(
     async (noteId: string, pinned: boolean) => {
+      if (!onTogglePinned) return;
       const ok = await onTogglePinned(noteId, pinned);
       if (!ok) {
         reportFailure(t('rightSidebar.contextNotesTodo.toast.saveNotesFailed'));
@@ -320,7 +321,7 @@ export const NotesSection: React.FC<{
       note={openNote}
       pinned={pinnedNoteIds.has(openNote.id)}
       onSaveBody={handleSaveBody}
-      onTogglePinned={() => void handleTogglePinned(openNote.id, !pinnedNoteIds.has(openNote.id))}
+      onTogglePinned={onTogglePinned ? () => void handleTogglePinned(openNote.id, !pinnedNoteIds.has(openNote.id)) : undefined}
       onDelete={() => handleDelete(openNote.id)}
       showBack={!split}
       onClose={() => onOpenNote(null)}
@@ -360,7 +361,7 @@ export const NotesSection: React.FC<{
               note={note}
               pinned={pinnedNoteIds.has(note.id)}
               onOpen={() => onOpenNote(note.id)}
-              onTogglePinned={() => void handleTogglePinned(note.id, !pinnedNoteIds.has(note.id))}
+              onTogglePinned={onTogglePinned ? () => void handleTogglePinned(note.id, !pinnedNoteIds.has(note.id)) : undefined}
               onDelete={() => handleDelete(note.id)}
             />
           ))}

@@ -318,11 +318,20 @@ const PanelsAndLinksSection: React.FC = () => {
   const setLiveBrowserTabLimit = useUIStore((state) => state.setLiveBrowserTabLimit);
   const openTrackerLinksOnBoard = useUIStore((state) => state.openTrackerLinksOnBoard);
   const setOpenTrackerLinksOnBoard = useUIStore((state) => state.setOpenTrackerLinksOnBoard);
+  const showAllWorkspaceProjects = useUIStore((state) => state.showAllWorkspaceProjects);
+  const setShowAllWorkspaceProjects = useUIStore((state) => state.setShowAllWorkspaceProjects);
   const alwaysShowScrollbars = useUIStore((state) => state.alwaysShowScrollbars === true);
   const setAlwaysShowScrollbars = useUIStore((state) => state.setAlwaysShowScrollbars);
 
   return (
     <SettingsSection title={t('settings.layout.general.panels.title')} contentClassName={SETTINGS_OPTION_STACK_CLASS}>
+      <SettingsCheckboxRow
+        checked={showAllWorkspaceProjects}
+        onChange={setShowAllWorkspaceProjects}
+        label={t('settings.layout.general.panels.allProjects')}
+        info={t('settings.layout.general.panels.allProjectsInfo')}
+        settingsItem="layout.all-workspace-projects"
+      />
       {!isMobile ? (
         <SettingsCheckboxRow
           checked={sessionTabsEnabled}

@@ -13,6 +13,7 @@ import type { ChangeRequestTerm, SourceControlProviderDescriptor } from '@/lib/s
 import type { SettingsPageSlug, SettingsRuntimeContext } from './metadata';
 import { getSettingsPageMeta } from './metadata';
 import { OPENCHAMBER_TOOLS_SEARCH_ITEMS } from './search-openchamber-tools';
+import { WORKSPACE_PANEL_SEARCH_ITEMS } from './search-workspace-panels';
 
 type SettingsSearchTitle =
   | { titleKey: I18nKey; titleParams?: I18nParams; literalTitle?: never }
@@ -348,22 +349,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['browser', 'tabs', 'memory', 'reload', 'background', 'loaded'],
     isAvailable: (ctx) => ctx.isDesktop && !ctx.isMobile && !ctx.isVSCode,
   },
-  {
-    id: 'layout.mobile-workspace-tabs',
-    page: 'general',
-    titleKey: 'settings.layout.general.mobileTabs.title',
-    descriptionKey: 'settings.layout.general.mobileTabs.info',
-    keywords: ['tabs', 'workspace', 'panel', 'order', 'hide', 'status', 'git', 'files', 'terminal', 'mobile'],
-    isAvailable: (ctx) => ctx.isMobile,
-  },
-  {
-    id: 'appearance.open-tracker-links-on-board',
-    page: 'general',
-    titleKey: 'settings.openchamber.visual.field.openTrackerLinksOnBoard',
-    descriptionKey: 'settings.openchamber.visual.field.openTrackerLinksOnBoardInfo',
-    keywords: ['links', 'github', 'gitlab', 'linear', 'issue', 'pull request', 'merge request', 'board', 'popup', 'external', 'browser'],
-    isAvailable: (ctx) => !ctx.isVSCode,
-  },
+  ...WORKSPACE_PANEL_SEARCH_ITEMS,
   {
     id: 'appearance.file-editor-keymap',
     page: 'general',

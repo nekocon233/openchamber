@@ -38,6 +38,7 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setLiveBrowserTabLimit'
   | 'setAgentBrowserSharesLogins'
   | 'setOpenTrackerLinksOnBoard'
+  | 'setShowAllWorkspaceProjects'
   | 'setFileTreeSide'
   | 'setAutoDeleteAfterDays'
   | 'setSessionRetentionAction'
@@ -227,6 +228,10 @@ export const createPreferenceActions: UIStoreSlice<
 
   setOpenTrackerLinksOnBoard: (value) => {
     set({ openTrackerLinksOnBoard: value });
+  },
+
+  setShowAllWorkspaceProjects: (value) => {
+    set({ showAllWorkspaceProjects: value });
   },
 
   setFileTreeSide: (side) => {

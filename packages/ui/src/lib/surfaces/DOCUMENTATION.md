@@ -340,9 +340,10 @@ an auth check.
 The `ci` surface (`views/CiRunsView.tsx`, icon `play-circle`, grouped right after
 `pr` in `changes`) hosts GitHub Actions workflow runs independently of the Tracker.
 `getVisibleContextRailSurfaces` shows `ci` on the desktop rail only when a GitHub
-account is connected (`selectAnyGitHubConnected`) and the checkout's repository
-provider is not `'gitlab'`. Disconnecting GitHub (once GitHub auth checks settle)
-or switching to a GitLab checkout closes any open `ci` zone automatically.
+account is connected (`selectAnyGitHubConnected`). In current-project mode,
+switching to a GitLab checkout closes an open CI zone. In all-projects mode,
+other registered GitHub projects keep the surface available. Disconnecting all
+GitHub accounts closes the zone once the auth checks settle.
 Clicking a linked `#PR` inside `CiRunDetail` requests that PR and opens the
 Tracker (`mode: 'pr'`).
 

@@ -227,6 +227,7 @@ type VisibleRailSurfacesOptions = {
   tabs: readonly { mode: ContextPanelMode; targetPath?: string | null }[];
   sourceControlConnected: boolean;
   githubConnected?: boolean;
+  showAllWorkspaceProjects?: boolean;
   repositoryProvider?: string | null;
   workflowsShown?: boolean;
   receivedPagesShown?: boolean;
@@ -258,7 +259,7 @@ export const getVisibleContextRailSurfaces = (options: VisibleRailSurfacesOption
     if (surface.id === 'ci' && (
       options.isVSCode
       || !options.githubConnected
-      || options.repositoryProvider === 'gitlab'
+      || (!options.showAllWorkspaceProjects && options.repositoryProvider === 'gitlab')
     )) {
       return false;
     }

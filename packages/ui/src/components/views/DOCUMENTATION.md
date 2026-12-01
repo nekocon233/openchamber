@@ -257,6 +257,13 @@ its existing branch view in `PullRequestView` and shows an unsupported notice in
 Hosted and native mobile expose `PullRequestView` and `CiRunsView` through adjacent `PR` and `CI` workspace tabs. The
 existing comparison picker remains in Changes.
 
+The shared workspace setting switches PR and CI between current and all
+projects. PR groups the across-repository results. CI uses a collapsible
+section per project, with the current project open at first. Expanding a
+section starts its own repository reads, filters and pagination. Run details,
+logs, and linked PRs use that section's checkout, with the originating
+workspace hosting the tool pane. A direct run request expands its section.
+
 Desktop GitHub PR links from chat, reference chips, sidebar badges and work
 status reveal this same tool pane and preview the exact linked PR. Repeated
 clicks focus it without toggling the pane closed. The pane follows its saved

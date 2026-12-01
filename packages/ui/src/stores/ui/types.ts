@@ -239,6 +239,7 @@ export interface UIStore {
   liveBrowserTabLimit: number;
   agentBrowserSharesLogins: boolean;
   openTrackerLinksOnBoard: boolean;
+  showAllWorkspaceProjects: boolean;
   autoDeleteAfterDays: number;
   sessionRetentionAction: SessionRetentionAction;
   sessionRetentionOnlyArchived: boolean;
@@ -497,6 +498,7 @@ export interface UIStore {
   setLiveBrowserTabLimit: (value: number) => void;
   setAgentBrowserSharesLogins: (value: boolean) => void;
   setOpenTrackerLinksOnBoard: (value: boolean) => void;
+  setShowAllWorkspaceProjects: (value: boolean) => void;
   setFileTreeSide: (side: 'left' | 'right') => void;
   setAutoDeleteAfterDays: (days: number) => void;
   setSessionRetentionAction: (value: SessionRetentionAction) => void;

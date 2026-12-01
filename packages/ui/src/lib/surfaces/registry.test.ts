@@ -93,10 +93,11 @@ describe('getVisibleContextRailSurfaces', () => {
     expect(getVisibleContextRailSurfaces({ ...baseOptions, sourceControlConnected: false, tabs }).some((s) => s.id === 'pr')).toBe(true);
   });
 
-  test('shows CI runs on desktop only when GitHub is connected and the repository is not GitLab', () => {
+  test('shows CI runs for connected GitHub across the selected project scope', () => {
     expect(getVisibleContextRailSurfaces(baseOptions).some((s) => s.id === 'ci')).toBe(true);
     expect(getVisibleContextRailSurfaces({ ...baseOptions, githubConnected: false }).some((s) => s.id === 'ci')).toBe(false);
     expect(getVisibleContextRailSurfaces({ ...baseOptions, repositoryProvider: 'gitlab' }).some((s) => s.id === 'ci')).toBe(false);
+    expect(getVisibleContextRailSurfaces({ ...baseOptions, repositoryProvider: 'gitlab', showAllWorkspaceProjects: true }).some((s) => s.id === 'ci')).toBe(true);
     expect(getVisibleContextRailSurfaces({ ...baseOptions, isVSCode: true }).some((s) => s.id === 'ci')).toBe(false);
   });
 

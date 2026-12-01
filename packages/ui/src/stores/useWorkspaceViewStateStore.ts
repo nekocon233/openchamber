@@ -35,7 +35,6 @@ const schemas = {
       (value) => (value === 'reviewRequested' || value === 'created' ? 'mine' : value),
       z.enum(['mine', 'any']).catch('mine'),
     ),
-    projectScope: z.enum(['current', 'all']).catch('current'),
     checksOpen: z.boolean().catch(false),
     link: z.object({
       sourceDirectory: z.string().min(1), url: z.string().url(), scope: z.literal('repository').optional(),

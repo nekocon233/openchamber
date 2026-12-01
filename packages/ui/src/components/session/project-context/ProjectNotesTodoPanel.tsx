@@ -44,6 +44,8 @@ interface ProjectNotesTodoPanelProps {
   visible?: boolean;
   projectLabel?: string | null;
   canCreateWorktree?: boolean;
+  inProjectGroup?: boolean;
+  sessionKnowledge?: boolean;
   onActionComplete?: () => void;
   onOpenPlan?: (plan: { id: string; title: string; projectRef: ProjectRef }) => void;
   className?: string;
@@ -54,12 +56,15 @@ type ProjectContextTab = 'notes' | 'todos' | 'plans' | 'memory';
 const TAB_ORDER: ProjectContextTab[] = ['notes', 'todos', 'plans', 'memory'];
 
 const SPLIT_MIN_WIDTH = 1040;
+const NO_PINS: ReadonlySet<string> = new Set();
 
 export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
   projectRef,
   visible = true,
   projectLabel,
   canCreateWorktree = false,
+  inProjectGroup = false,
+  sessionKnowledge = true,
   onActionComplete,
   onOpenPlan,
   className,
@@ -72,10 +77,10 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
     (state) => (projectContextId ? state.entries[projectContextId] : undefined) ?? EMPTY_PROJECT_CONTEXT_ENTRY,
   );
   const saveTodos = useProjectContextStore((state) => state.saveTodos);
-  const { pinnedNoteIds, pinnedPlanIds, togglePin: toggleSessionPin } = useSessionKnowledgePins();
+  const { pinnedNoteIds, pinnedPlanIds, togglePin: toggleSessionPin } = useSessionKnowledgePins(sessionKnowledge);
 
   const memoryEnabled = useUIStore((state) => (
-    state.agentMemoryFeatureAvailable && state.agentMemoryToolEnabled
+    sessionKnowledge && state.agentMemoryFeatureAvailable && state.agentMemoryToolEnabled
   ));
   const memoryDisabledByServer = useAgentMemoryStore((state) => state.disabled);
   const memoryVisible = memoryEnabled && !memoryDisabledByServer;
@@ -103,7 +108,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
     observer.observe(root);
     return () => observer.disconnect();
   }, [rootNode]);
-  const wide = !isMobile && panelWidth >= SPLIT_MIN_WIDTH;
+  const wide = !inProjectGroup && !isMobile && panelWidth >= SPLIT_MIN_WIDTH;
   const [sectionsNode, setSectionsNode] = React.useState<HTMLElement | null>(null);
   const [allLabelsMeasureNode, setAllLabelsMeasureNode] = React.useState<HTMLDivElement | null>(null);
   const [activeLabelMeasureNode, setActiveLabelMeasureNode] = React.useState<HTMLDivElement | null>(null);
@@ -299,7 +304,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
   }, [activeTab, counts, setStoredTab, trimmedQuery]);
 
   useWorkspaceScroll(listScrollerRef, stateOwner ? JSON.stringify([stateOwner, 'knowledge-list', activeTab, query]) : null,
-    contextEntry.loaded && !split && (openEntry === null || openEntry.section !== activeTab), visible, 'data-knowledge-entry-id');
+    contextEntry.loaded && !inProjectGroup && !split && (openEntry === null || openEntry.section !== activeTab), visible && !inProjectGroup, 'data-knowledge-entry-id');
 
   const handlePersistTodos = React.useCallback(
     async (nextTodos: ProjectTodoItem[], change?: ProjectTodoChange): Promise<boolean> => {
@@ -339,6 +344,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
   }
 
   const entryOpen = openIdIn(activeTab) !== null;
+  const fillContainer = !inProjectGroup || entryOpen;
   const showSearchBar = searchOpen && (split || !entryOpen);
 
   const projectTitle = projectLabel?.trim()
@@ -438,8 +444,8 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
       projectRef={projectRef}
       plans={contextEntry.plans}
       query={query}
-      pinnedPlanIds={pinnedPlanIds}
-      onTogglePinned={(planId, pinned) => toggleSessionPin('plan', planId, pinned)}
+      pinnedPlanIds={sessionKnowledge ? pinnedPlanIds : NO_PINS}
+      onTogglePinned={sessionKnowledge ? (planId, pinned) => toggleSessionPin('plan', planId, pinned) : undefined}
       selectedPlanId={split ? openPlanId : null}
       onPlanMoved={handlePlanMoved}
       onOpenPlan={onOpenPlan ?? openPlan}
@@ -468,8 +474,8 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
 
   return (
     <WorkspaceViewVisible.Provider value={visible}><WorkspaceViewScope.Provider value={stateOwner}>
-    <div ref={attachRoot} className={cn('flex h-full min-h-0 w-full min-w-0 flex-col', className)}>
-      {inPanelHeader ? (
+    <div ref={attachRoot} className={cn('flex min-h-0 w-full min-w-0 flex-col', !inProjectGroup && 'h-full', inProjectGroup && entryOpen && 'h-[min(58dvh,34rem)]', className)}>
+      {inPanelHeader && !inProjectGroup ? (
         <ContextPanelHeaderToolbar>{toolbar}</ContextPanelHeaderToolbar>
       ) : (
         <div className="flex flex-shrink-0 px-3 pt-2">{toolbar}</div>
@@ -490,7 +496,8 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
       ) : null}
       <ScrollableOverlay
         ref={listScrollerRef}
-        outerClassName="h-full min-w-0"
+        outerClassName={fillContainer ? 'h-full min-w-0' : 'min-w-0'}
+        fillContainer={fillContainer}
         className={cn(split ? 'overflow-hidden' : cn('p-3', entryOpen && 'overflow-hidden'))}
         disableHorizontal
       >
@@ -502,8 +509,8 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
             notes={contextEntry.notes}
             disabled={isLoading}
             query={query}
-            pinnedNoteIds={pinnedNoteIds}
-            onTogglePinned={(noteId, pinned) => toggleSessionPin('note', noteId, pinned)}
+            pinnedNoteIds={sessionKnowledge ? pinnedNoteIds : NO_PINS}
+            onTogglePinned={sessionKnowledge ? (noteId, pinned) => toggleSessionPin('note', noteId, pinned) : undefined}
             openNoteId={openIdIn('notes')}
             onOpenNote={openNote}
             split={split}

@@ -55,7 +55,7 @@ export const PlansSection: React.FC<{
   query: string;
   onOpenPlan: (plan: { id: string; title: string; projectRef: ProjectRef }) => void;
   pinnedPlanIds: ReadonlySet<string>;
-  onTogglePinned: (planId: string, pinned: boolean) => Promise<boolean>;
+  onTogglePinned?: (planId: string, pinned: boolean) => Promise<boolean>;
   selectedPlanId: string | null;
   onPlanMoved: (projectId: string, previousId: string, movedId: string) => void;
 }> = ({ projectRef, plans, query, onOpenPlan, pinnedPlanIds, onTogglePinned, selectedPlanId, onPlanMoved }) => {
@@ -159,6 +159,7 @@ export const PlansSection: React.FC<{
 
   const handleTogglePinned = React.useCallback(
     async (planId: string, pinned: boolean) => {
+      if (!onTogglePinned) return;
       const ok = await onTogglePinned(planId, pinned);
       if (!ok) {
         const detail = useProjectContextStore.getState().getEntry(projectRef).error;
@@ -290,10 +291,7 @@ export const PlansSection: React.FC<{
                     !isMobile && 'pointer-events-none absolute inset-y-0 end-0 group-hover/knowledge:pointer-events-auto group-has-[:focus-visible]/knowledge:pointer-events-auto',
                   )}
                 >
-                  <KnowledgePinToggle
-                    pinned={pinned}
-                    onToggle={() => void handleTogglePinned(plan.id, !pinned)}
-                  />
+                  {onTogglePinned ? <KnowledgePinToggle pinned={pinned} onToggle={() => void handleTogglePinned(plan.id, !pinned)} /> : null}
                   <KnowledgeMenu disabled={movingPlanId === plan.id} items={menuItems} />
                 </div>
               </KnowledgeRowContextMenu>

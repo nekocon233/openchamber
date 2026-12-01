@@ -12,22 +12,19 @@ import { SourceBoardPullLinks } from '@/components/sourceBoard/SourceBoardAction
 import { useOpenSourceBoardPull } from '@/components/sourceBoard/useOpenSourceBoardPull';
 import { useBoardRevalidation } from '@/components/sourceBoard/useBoardRevalidation';
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
 import { toast } from '@/components/ui';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
-import { useWorkspaceViewState } from '@/hooks/useWorkspaceViewState';
 import type { RepositoryChangeRequestReference, SourceControlReadContext } from '@/lib/api/types';
 import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
-import { useWidthMorph } from '@/lib/motion/useSizeMorph';
 import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { hasSameSourceControlReadContext } from '@/lib/source-control/identity';
 import { useChangeRequestDiffServing } from '@/lib/source-control/providers/registry';
 import { formatChangeRequestLabel } from '@/lib/source-control/providers/terminology';
-import { cn, formatDirectoryName } from '@/lib/utils';
+import { formatDirectoryName } from '@/lib/utils';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useUIStore } from '@/stores/useUIStore';
 import { pullRequestNavigationKey, usePullRequestSelectionStore } from '@/stores/usePullRequestSelectionStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { PullRequestDetail } from './PullRequestDetail';
@@ -57,11 +54,9 @@ export const ProjectPullRequestList: React.FC<{ directory: string; workspaceDire
   const openPull = useOpenSourceBoardPull();
   const diffContext = context && context !== 'missing' && diffServing !== 'not-served' ? context : null;
   const owner = useWorkspaceViewOwner(workspaceDirectory);
-  const [savedScope, setScope] = useWorkspaceViewState('pullRequest', owner.project, 'projectScope');
-  const canSearchProjects = !runtime.isVSCode && Boolean(sourceControl.referencesAcross)
-    && (!context || context === 'missing' || context.provider === 'github');
-  const scope = canSearchProjects ? savedScope : 'current';
-  const directories = useProjectPullDirectories(directory, scope === 'all', active);
+  const showAllProjects = useUIStore(state => state.showAllWorkspaceProjects === true);
+  const acrossProjects = showAllProjects && !runtime.isVSCode && Boolean(sourceControl.referencesAcross);
+  const directories = useProjectPullDirectories(directory, acrossProjects, active);
   const projects = useProjectsStore(state => state.projects);
   const worktrees = useSessionUIStore(state => state.availableWorktreesByProject);
   const groupForItem = React.useMemo(() => {
@@ -76,15 +71,13 @@ export const ProjectPullRequestList: React.FC<{ directory: string; workspaceDire
       return groups.get(checkout) ?? { key: checkout, label: formatDirectoryName(checkout) };
     };
   }, [directories, directory, projects, worktrees]);
-  const stateOwner = context && context !== 'missing' ? workspaceViewKey(owner.runtime, workspaceDirectory, workspaceRepositoryIdentity(context))
-    : scope === 'all' ? workspaceViewKey(owner.runtime, workspaceDirectory, 'all-projects') : null;
+  const stateOwner = acrossProjects
+    ? workspaceViewKey(owner.runtime, workspaceDirectory, 'all-projects')
+    : context && context !== 'missing' ? workspaceViewKey(owner.runtime, workspaceDirectory, workspaceRepositoryIdentity(context)) : null;
   const browser = useReferenceBrowser({
     source: 'repository', directory, directories, groupForItem, isMobile, mode: 'project-pulls', active, onScreen: active,
     projectState: { owner: stateOwner, preferences: owner.project },
   });
-  const scopeTriggerRef = React.useRef<HTMLButtonElement>(null);
-  useWidthMorph(scopeTriggerRef);
-  const scopeValueId = React.useId();
   const { restoreUrl, restored, orphan } = useProjectReferenceSelection(browser, {
     directory, context: context === 'missing' ? null : context, stateOwner, runtime: owner.runtime, active,
   });
@@ -209,31 +202,6 @@ export const ProjectPullRequestList: React.FC<{ directory: string; workspaceDire
         refreshing={refreshingFromHost}
         onRefresh={() => void refreshFromHost()}
         onOpenItem={openRow}
-        headerAction={canSearchProjects ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              ref={scopeTriggerRef}
-              className={cn(dropdownTriggerVariants({ size: isMobile ? 'touch' : 'default' }), 'min-w-0 max-w-44')}
-              aria-label={t('references.projectPulls.scope.label')}
-              aria-describedby={scopeValueId}
-            >
-              <span id={scopeValueId} className="truncate">
-                {t(scope === 'all' ? 'references.projectPulls.scope.all' : 'references.projectPulls.scope.current')}
-              </span>
-              <Icon name="arrow-down-s" className="size-4 opacity-50" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuRadioGroup value={scope} onValueChange={value => {
-                if ((value !== 'current' && value !== 'all') || value === scope) return;
-                browser.setLoadedCount(0);
-                setScope(value);
-              }}>
-                <DropdownMenuRadioItem value="current" closeOnClick>{t('references.projectPulls.scope.current')}</DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="all" closeOnClick>{t('references.projectPulls.scope.all')}</DropdownMenuRadioItem>
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : null}
         notice={browser.across ? <SourceBoardAcrossNote leftOut={browser.leftOut} root={workspaceDirectory} askedProvider={browser.acrossProvider} /> : null}
         renderPullFileStats={(pull, itemDirectory) => {
           const source = itemDirectory ? contextsByDirectory.get(itemDirectory) : context;

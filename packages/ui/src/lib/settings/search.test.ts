@@ -20,6 +20,12 @@ const runtimeCtx = {
 };
 
 describe('settings search', () => {
+  test('finds the shared workspace project scope in General on desktop and mobile', () => {
+    for (const context of [runtimeCtx, { ...runtimeCtx, isDesktop: true }, { ...runtimeCtx, isMobile: true }, { ...runtimeCtx, isVSCode: true }]) {
+      const results = buildSettingsSearchResults({ query: 'all projects', runtimeCtx: context, t, getPageTitle: (page) => page });
+      expect(results.find((item) => item.id === 'layout.all-workspace-projects')?.page).toBe(context.isVSCode ? undefined : 'general');
+    }
+  });
   test('the file tree side preference is available only in classic layout', () => {
     for (const workspaceLayout of ['classic', 'editor'] as const) {
       const results = buildSettingsSearchResults({ query: 'file tree side', runtimeCtx: { ...runtimeCtx, workspaceLayout }, t, getPageTitle: (page) => page });

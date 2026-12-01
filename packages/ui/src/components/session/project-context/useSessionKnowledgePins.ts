@@ -22,7 +22,7 @@ const writePins = (key: string, pins: SessionProjectContextPins, revision: numbe
   usePinsStore.setState((state) => ({ bySession: { ...state.bySession, [key]: { pins, revision } } }));
 };
 
-export const useSessionKnowledgePins = () => {
+export const useSessionKnowledgePins = (enabled = true) => {
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
   const currentSessionDirectory = useSessionUIStore((state) => state.currentSessionDirectory);
   const draftOpen = useSessionUIStore((state) => state.newSessionDraft.open);
@@ -31,7 +31,7 @@ export const useSessionKnowledgePins = () => {
   const key = sessionKey(currentSessionDirectory, currentSessionId);
 
   React.useEffect(() => {
-    if (draftOpen) return;
+    if (!enabled || draftOpen) return;
     let cancelled = false;
     const startedAt = revisionOf(key);
     void fetchSessionKnowledgeSummary(currentSessionDirectory, currentSessionId).then((summary) => {
@@ -39,12 +39,13 @@ export const useSessionKnowledgePins = () => {
       writePins(key, { notes: summary.notes.map((note) => note.id), plans: summary.plans.map((plan) => plan.id) }, startedAt);
     });
     return () => { cancelled = true; };
-  }, [currentSessionDirectory, currentSessionId, draftOpen, key]);
+  }, [currentSessionDirectory, currentSessionId, draftOpen, enabled, key]);
 
   const storedPins = usePinsStore((state) => state.bySession[key]?.pins ?? NO_PINS);
   const pins = draftOpen ? draftPins ?? NO_PINS : storedPins;
 
   const togglePin = React.useCallback(async (kind: 'note' | 'plan', id: string, pinned: boolean) => {
+    if (!enabled) return false;
     if (draftOpen) {
       setDraftProjectContextPin(kind, id, pinned);
       return true;
@@ -54,7 +55,7 @@ export const useSessionKnowledgePins = () => {
     if (!next) return false;
     writePins(key, next, revisionOf(key) + 1);
     return true;
-  }, [currentSessionDirectory, currentSessionId, draftOpen, key, setDraftProjectContextPin]);
+  }, [currentSessionDirectory, currentSessionId, draftOpen, enabled, key, setDraftProjectContextPin]);
 
   const pinnedNoteIds = React.useMemo(() => new Set(pins.notes), [pins.notes]);
   const pinnedPlanIds = React.useMemo(() => new Set(pins.plans), [pins.plans]);

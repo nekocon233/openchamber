@@ -149,7 +149,9 @@ export const ProjectCiList: React.FC<{
   directory: string;
   workspaceDirectory: string;
   active: boolean;
-}> = ({ directory, workspaceDirectory, active }) => {
+  grouped?: boolean;
+  acceptsRequest?: boolean;
+}> = ({ directory, workspaceDirectory, active, grouped = false, acceptsRequest = true }) => {
   const { t } = useI18n();
   const { isMobile } = useDeviceInfo();
   const { sourceControl } = useRuntimeAPIs();
@@ -186,7 +188,7 @@ export const ProjectCiList: React.FC<{
   // Wait until binding authority resolves so `selectedRunId` persists into `stateOwner`
   // rather than vanishing when `PullRequestTabs` remounts under the resolved binding key.
   const ciPending = usePullRequestSelectionStore((state) => (
-    state.ciOpenRequests.get(pullRequestNavigationKey(getRuntimeKey(), workspaceDirectory))
+    acceptsRequest ? state.ciOpenRequests.get(pullRequestNavigationKey(getRuntimeKey(), workspaceDirectory)) : undefined
   ));
   React.useEffect(() => {
     if (!active || !ciPending) return;
@@ -433,6 +435,7 @@ export const ProjectCiList: React.FC<{
             </Button>
           </div>
           {context ? (
+            <div className={grouped ? 'flex h-[min(58dvh,34rem)] min-h-0 flex-col' : 'contents'}>
             <CiRunDetail
               key={`${context.repositoryId}:${selectedRunId}`}
               runId={selectedRunId}
@@ -441,6 +444,7 @@ export const ProjectCiList: React.FC<{
               workspaceDirectory={workspaceDirectory}
               active={active && showingDetail}
             />
+            </div>
           ) : renderUnavailableContext()}
         </>
       ) : null}
@@ -506,9 +510,10 @@ export const ProjectCiList: React.FC<{
 
         <ScrollableOverlay
           ref={scrollRef}
-          outerClassName="min-h-0 flex-1"
+          outerClassName={grouped ? undefined : 'min-h-0 flex-1'}
+          fillContainer={!grouped}
           disableHorizontal
-          useScrollShadow
+          useScrollShadow={!grouped}
           onScroll={(event) => {
             if (listVisibleRef.current) scrollTop.current = event.currentTarget.scrollTop;
           }}

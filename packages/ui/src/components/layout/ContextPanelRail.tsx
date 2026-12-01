@@ -212,6 +212,7 @@ export const ContextPanelRail: React.FC<{ atStart?: boolean }> = ({ atStart = fa
   const panelState = useUIStore((state) => (directoryKey ? state.contextPanelByDirectory[directoryKey] : undefined));
   const contextRailOrder = useUIStore((state) => state.contextRailOrder);
   const contextRailHiddenSurfaces = useUIStore((state) => state.contextRailHiddenSurfaces);
+  const showAllWorkspaceProjects = useUIStore((state) => state.showAllWorkspaceProjects === true);
   const setContextRailOrder = useUIStore((state) => state.setContextRailOrder);
   const openContextSurface = useUIStore((state) => state.openContextSurface);
   const closeContextZone = useUIStore((state) => state.closeContextZone);
@@ -341,6 +342,7 @@ export const ContextPanelRail: React.FC<{ atStart?: boolean }> = ({ atStart = fa
     return modes;
   }, [contextSurfaceZones, defaultZone, editorLayout, panelState]);
   const changedFilesCount = gitStatus?.files.length ?? 0;
+  const pullRequestsAvailable = sourceControlConnected || (showAllWorkspaceProjects && githubConnected);
 
   const surfaces = React.useMemo(() => {
     if (!directoryKey) return [];
@@ -350,31 +352,32 @@ export const ContextPanelRail: React.FC<{ atStart?: boolean }> = ({ atStart = fa
       isVSCode: isVSCodeRuntime(),
       screenWidth,
       tabs,
-      sourceControlConnected,
+      sourceControlConnected: pullRequestsAvailable,
       githubConnected,
+      showAllWorkspaceProjects,
       repositoryProvider,
       workflowsShown,
       receivedPagesShown,
       extras: guestSurfaces,
     }).map((surface) => (surface.id === 'pr' ? { ...surface, ...trackerRailIcon(repositoryProvider === 'none' ? null : trackerDescriptor) } : surface));
-  }, [contextRailHiddenSurfaces, contextRailOrder, githubConnected, guestSurfaces, receivedPagesShown, repositoryProvider, screenWidth, sourceControlConnected, tabs, trackerDescriptor, workflowsShown]);
+  }, [contextRailHiddenSurfaces, contextRailOrder, githubConnected, guestSurfaces, pullRequestsAvailable, receivedPagesShown, repositoryProvider, screenWidth, showAllWorkspaceProjects, tabs, trackerDescriptor, workflowsShown]);
 
   const hasTrackerItems = tabs.some((tab) => tab.mode === 'pr' && tab.targetPath);
   React.useEffect(() => {
-    if (!directoryKey || !defaultInstanceAuthChecked || sourceControlConnected || hasTrackerItems || !shownModes.has('pr')) {
+    if (!directoryKey || !defaultInstanceAuthChecked || pullRequestsAvailable || hasTrackerItems || !shownModes.has('pr')) {
       return;
     }
     closeContextZone(directoryKey, zoneOfMode(contextSurfaceZones, 'pr', defaultZone));
-  }, [closeContextZone, contextSurfaceZones, defaultZone, directoryKey, defaultInstanceAuthChecked, hasTrackerItems, shownModes, sourceControlConnected]);
+  }, [closeContextZone, contextSurfaceZones, defaultZone, directoryKey, defaultInstanceAuthChecked, hasTrackerItems, pullRequestsAvailable, shownModes]);
   React.useEffect(() => {
     if (!directoryKey || !githubAllAuthSettled || !shownModes.has('ci')) {
       return;
     }
-    if (githubConnected && repositoryProvider !== 'gitlab') {
+    if (githubConnected && (showAllWorkspaceProjects || repositoryProvider !== 'gitlab')) {
       return;
     }
     closeContextZone(directoryKey, zoneOfMode(contextSurfaceZones, 'ci', defaultZone));
-  }, [closeContextZone, contextSurfaceZones, defaultZone, directoryKey, githubAllAuthSettled, githubConnected, repositoryProvider, shownModes]);
+  }, [closeContextZone, contextSurfaceZones, defaultZone, directoryKey, githubAllAuthSettled, githubConnected, repositoryProvider, showAllWorkspaceProjects, shownModes]);
 
   const [isSurfacesDialogOpen, setIsSurfacesDialogOpen] = React.useState(false);
 

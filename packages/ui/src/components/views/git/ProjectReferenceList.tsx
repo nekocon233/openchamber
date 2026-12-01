@@ -38,11 +38,10 @@ export const ProjectReferenceList: React.FC<{
   refreshing: boolean;
   onRefresh: () => void;
   onOpenItem: (item: ReferencePickerItem) => void;
-  headerAction?: React.ReactNode;
   notice?: React.ReactNode;
   renderPullFileStats?: (pull: RepositoryChangeRequestReference, directory: string | undefined) => React.ReactNode;
   renderPullAction?: (pull: RepositoryChangeRequestReference, rememberScroll: () => void, directory: string | undefined) => React.ReactNode;
-}> = ({ browser, stateOwner, showingList, label, refreshLabel, refreshEnabled, refreshing, onRefresh, onOpenItem, headerAction, notice, renderPullFileStats, renderPullAction }) => {
+}> = ({ browser, stateOwner, showingList, label, refreshLabel, refreshEnabled, refreshing, onRefresh, onOpenItem, notice, renderPullFileStats, renderPullAction }) => {
   const { t } = useI18n();
   const { isMobile } = browser;
   const openSettings = useOpenSourceControlSettings();
@@ -74,7 +73,6 @@ export const ProjectReferenceList: React.FC<{
           layoutMode="fit"
           intrinsicWidth
         />
-        {headerAction}
       </div>
       <div className="shrink-0 border-b border-border/60 px-4 py-2">
         <ReferenceBrowserSearch

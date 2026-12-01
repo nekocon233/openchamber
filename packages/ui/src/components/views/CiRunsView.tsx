@@ -1,4 +1,7 @@
 import React from 'react';
+import { WorkspaceProjectGroups } from '@/components/layout/WorkspaceProjectGroups';
+import { usePanelProjects } from '@/hooks/usePanelProjects';
+import { useProjectContextOwner } from '@/hooks/useProjectContextOwner';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useNestedGitDirectory } from '@/hooks/useNestedGitDirectory';
 import { useGitStore, useIsGitRepo } from '@/stores/useGitStore';
@@ -9,26 +12,79 @@ import { NestedRepoPicker } from './git/NestedRepoPicker';
 import { useRepositoryBinding } from '@/lib/source-control/repository-binding';
 import { sourceControlReadContextParts } from '@/lib/source-control/identity';
 import { getRuntimeKey } from '@/lib/runtime-switch';
+import { normalizePath } from '@/lib/pathNormalization';
+import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { ProjectCiList } from './git/ProjectCiList';
 import { pullRequestNavigationKey, usePullRequestSelectionStore } from '@/stores/usePullRequestSelectionStore';
+import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useUIStore } from '@/stores/useUIStore';
+import { useSessionUIStore } from '@/sync/session-ui-store';
+
+type CiRunsViewProps = { directory: string; visible?: boolean };
 
 /** Standalone GitHub Actions CI workflow runs surface for desktop and mobile workspaces. */
-export const CiRunsView: React.FC<{ directory: string; visible?: boolean }> = ({ directory, visible = true }) => {
-  const { sourceControl } = useRuntimeAPIs();
+export const CiRunsView: React.FC<CiRunsViewProps> = (props) => {
+  const { runtime } = useRuntimeAPIs();
+  const showAllProjects = useUIStore(state => state.showAllWorkspaceProjects === true);
+  return showAllProjects && !runtime.isVSCode ? <WorkspaceCiRuns {...props} /> : <RepositoryCiRuns {...props} />;
+};
+
+function WorkspaceCiRuns({ directory, visible = true }: CiRunsViewProps) {
+  const checkout = normalizePath(directory);
+  const owner = useProjectContextOwner(checkout);
+  const current = React.useMemo(() => owner ?? (checkout ? { id: checkout, path: checkout } : null), [checkout, owner]);
+  const projects = usePanelProjects(current);
+  const registered = useProjectsStore(state => state.projects);
+  const worktrees = useSessionUIStore(state => state.availableWorktreesByProject);
+  const request = usePullRequestSelectionStore(state => state.ciOpenRequests.get(pullRequestNavigationKey(getRuntimeKey(), directory)));
+  const currentProject = projects.find(project => project.path === normalizePath(current?.path));
+  const requestProject = request ? resolveProjectForSessionDirectory(registered, worktrees, request.sourceDirectory) : null;
+  const requested = requestProject ? projects.find(project => project.id === requestProject.id) : currentProject;
+  const [handoff, setHandoff] = React.useState<{ request: typeof request; checkouts: ReadonlyMap<string, string> }>(
+    () => ({ request: undefined, checkouts: new Map() }),
+  );
+  if (request && requested && request !== handoff.request) {
+    setHandoff({ request, checkouts: new Map(handoff.checkouts).set(requested.id, request.sourceDirectory) });
+  }
+  if (projects.length === 0) return <RepositoryCiRuns directory={directory} visible={visible} />;
+  return (
+    <div className="flex h-full min-h-0 flex-col" data-ci-runs-directory={directory}>
+      <WorkspaceProjectGroups projects={projects} currentId={currentProject?.id ?? null}
+        reveal={request && requested ? { projectId: requested.id, request } : undefined} visible={visible}>
+        {(project, groupVisible) => (
+          <RepositoryCiRuns directory={handoff.checkouts.get(project.id) ?? (project.id === currentProject?.id ? directory : project.path)}
+            workspaceDirectory={directory} visible={groupVisible} grouped acceptsRequest={project.id === requested?.id} />
+        )}
+      </WorkspaceProjectGroups>
+    </div>
+  );
+}
+
+const RepositoryCiRuns: React.FC<CiRunsViewProps & {
+  workspaceDirectory?: string;
+  grouped?: boolean;
+  acceptsRequest?: boolean;
+}> = ({ directory, visible = true, workspaceDirectory = directory, grouped = false, acceptsRequest = true }) => {
+  const { git, sourceControl } = useRuntimeAPIs();
   const { rootIsGitRepo, gitDirectory, nestedRepos } = useNestedGitDirectory(directory, { enabled: visible });
   const isGitRepo = useIsGitRepo(gitDirectory ?? null);
   const binding = useRepositoryBinding(gitDirectory, sourceControl);
   const host = useRepositoryHost(gitDirectory ?? directory);
   const ciPending = usePullRequestSelectionStore((state) => (
-    state.ciOpenRequests.get(pullRequestNavigationKey(getRuntimeKey(), directory))
+    acceptsRequest ? state.ciOpenRequests.get(pullRequestNavigationKey(getRuntimeKey(), workspaceDirectory)) : undefined
   ));
-  const { ensureNestedRepos, selectNestedRepo } = useGitStore(useShallow((state) => ({
+  const { ensureNestedRepos, ensureStatus, selectNestedRepo } = useGitStore(useShallow((state) => ({
     ensureNestedRepos: state.ensureNestedRepos,
+    ensureStatus: state.ensureStatus,
     selectNestedRepo: state.selectNestedRepo,
   })));
 
   React.useEffect(() => {
-    if (!visible || !ciPending) return;
+    if (!visible) return;
+    if (gitDirectory && gitDirectory !== directory && isGitRepo === null) {
+      void ensureStatus(gitDirectory, git);
+    }
+    if (!ciPending) return;
     if (!directory || host?.provider === 'gitlab') {
       usePullRequestSelectionStore.getState().settleCiRunRequest(ciPending);
       return;
@@ -41,7 +97,7 @@ export const CiRunsView: React.FC<{ directory: string; visible?: boolean }> = ({
     ) {
       selectNestedRepo(directory, ciPending.sourceDirectory);
     }
-  }, [ciPending, directory, gitDirectory, host?.provider, nestedRepos, rootIsGitRepo, selectNestedRepo, visible]);
+  }, [ciPending, directory, ensureStatus, git, gitDirectory, host?.provider, isGitRepo, nestedRepos, rootIsGitRepo, selectNestedRepo, visible]);
 
   const context = binding.contexts.find((candidate) => candidate.provider === 'github');
   const scopeKey = JSON.stringify([
@@ -68,7 +124,7 @@ export const CiRunsView: React.FC<{ directory: string; visible?: boolean }> = ({
 
   return (
     <React.Activity mode={visible ? 'visible' : 'hidden'}>
-      <div className="flex h-full min-h-0 flex-col" data-ci-runs-directory={directory}>
+      <div className={grouped ? 'flex min-w-0 flex-col' : 'flex h-full min-h-0 flex-col'} data-ci-runs-directory={grouped ? undefined : directory}>
         {directory && rootIsGitRepo === false && Array.isArray(nestedRepos) && nestedRepos.length > 0 ? (
           <div className="shrink-0 border-b border-border/60 px-4 py-2">
             <NestedRepoPicker
@@ -82,8 +138,10 @@ export const CiRunsView: React.FC<{ directory: string; visible?: boolean }> = ({
         <ProjectCiList
           key={scopeKey}
           directory={gitDirectory ?? directory}
-          workspaceDirectory={directory}
+          workspaceDirectory={workspaceDirectory}
           active={visible}
+          grouped={grouped}
+          acceptsRequest={acceptsRequest}
         />
       </div>
     </React.Activity>

@@ -7,6 +7,11 @@ frames, file tree, project-action controls and extension hosts. The tab store,
 its scopes and seeding belong to `stores/DOCUMENTATION.md`
 (`useSessionTabsStore`); surface implementations own their content and editors.
 
+All-projects CI and Project knowledge share collapsible project headings.
+Their lists share the outer scroll area. Open details have room for their
+own editor or log scroller. The grouping layout retains visited sections and
+only reveals a requested project when a new navigation request arrives.
+
 ## Context panel file tab menu
 
 The menu of a file tab in `ContextPanel.tsx` acts on the right-clicked tab,

@@ -501,6 +501,16 @@ describe('custom stt endpoint path setting', () => {
   });
 });
 
+test('the workspace project scope stays device-local and restores its selected value', () => {
+  const initial = useUIStore.getInitialState();
+  const merge = useUIStore.persist.getOptions().merge;
+  expect(initial.showAllWorkspaceProjects).toBe(false);
+  expect(LOCAL_DEVICE_KEYS).toContain('showAllWorkspaceProjects');
+  expect(parseSettingsDocument({ showAllWorkspaceProjects: true })).toEqual({});
+  expect(merge?.({ showAllWorkspaceProjects: true }, initial).showAllWorkspaceProjects).toBe(true);
+  expect(merge?.({ showAllWorkspaceProjects: 'true' }, initial).showAllWorkspaceProjects).toBe(false);
+});
+
 test('the server\'s message search value replaces whatever the client remembered', async () => {
   const { useUIStore } = await import('@/stores/useUIStore');
   const { applySettingsToStores } = await import('./registry');

@@ -201,7 +201,7 @@ Reference pickers use listbox options for their selection model.
   legacy saved `reviewRequested` or `created` selections migrate to Mine.
   The panel validates Mine and All separately from the picker and board. It
   does not preload issues. Both project scopes request `scope=repository`.
-  The All projects option uses the across-repository reader with the same
+  The all-projects workspace setting uses the across-repository reader with the same
   filters and row indicators. Project groups use the order of their first
   matching row and keep the provider's row order within each group. A collapsed
   group keeps its heading, and keyboard navigation skips its rows. Fetching

@@ -762,14 +762,14 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
   };
 
   const entryActions: ToolbarAction[] = planLink && savedPlanProjectRef ? [
-    {
+    ...(resolveProjectContextId(savedPlanProjectRef) === resolveProjectContextId(currentProjectRef) ? [{
       id: 'pin',
       label: pinnedPlanIds.has(planLink.id)
         ? t('rightSidebar.contextNotesTodo.pin.detach')
         : t('rightSidebar.contextNotesTodo.pin.attach'),
       icon: pinnedPlanIds.has(planLink.id) ? 'pushpin-2-fill' : 'pushpin-2',
       onSelect: () => void togglePlanPin(planLink.id, !pinnedPlanIds.has(planLink.id)),
-    },
+    }] satisfies ToolbarAction[] : []),
     ...planActions.actionsFor(planLink, { onDeleted: onClose }).filter((action) => action.id !== 'move').map((action): ToolbarAction => ({
       id: action.id,
       label: action.label,
