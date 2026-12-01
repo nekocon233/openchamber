@@ -252,12 +252,17 @@ All remembers Open or Closed independently of PRs. Selecting a row opens the
 issue in the same panel. Back restores the list, query and scroll position.
 Confirmed state changes return to the list, where the current filter determines
 whether the issue still belongs. Other issue edits and replies refresh the detail.
+All projects uses the same checkout discovery and collapsible project grouping
+as PR. Each issue opens in its hosting panel using the source checkout's bound
+GitHub account. The grouped list saves its query, selection and position
+separately from the single-project list. A saved issue detail revalidates the
+source binding before reading or presenting mutation controls.
 `CiRunsView` (`mode: 'ci'`) hosts `ProjectCiList` on its own standalone surface, querying workflow runs of that same bound primary repository across `All runs`, `Running`, `Failed`, and `Current branch`, with text/qualifier/URL search, 20-second polling while visible runs are active, and persisted filter, query, loaded depth, scroll position, and selected run ID in `useWorkspaceViewStateStore`. Selecting a run opens `CiRunDetail` in place with `Back to list`, 15-second active polling, live step counts, failure annotations, on-demand bounded job log inspection, linked PR handoff that reveals the PR surface (`mode: 'pr'` on desktop or workspace tab `'pr'` on mobile), and failed-job attachment into `useInlineCommentDraftStore`. `useCiRunsStore` keys list, detail, and log entries by runtime and exact repository binding, retains loaded data across failed refreshes, pins mounted subscribers against idle eviction, and clears on runtime switch. GitLab keeps
 its existing branch view in `PullRequestView` and shows an unsupported notice inside `ProjectCiList` when opened on mobile; VS Code reports repository browsing and CI reads as unsupported.
 Hosted and native mobile expose `PullRequestView` and `CiRunsView` through adjacent `PR` and `CI` workspace tabs. The
 existing comparison picker remains in Changes.
 
-The shared workspace setting switches PR and CI between current and all
+The shared workspace setting switches PR, Issues and CI between current and all
 projects. PR groups the across-repository results. CI uses a collapsible
 section per project, with the current project open at first. One filter,
 search and refresh toolbar controls the list. Each group owns its repository

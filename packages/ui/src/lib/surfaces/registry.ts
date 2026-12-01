@@ -253,7 +253,7 @@ export const getVisibleContextRailSurfaces = (options: VisibleRailSurfacesOption
       return false;
     }
     const knownNonGitHub = options.repositoryProvider && options.repositoryProvider !== 'github' && options.repositoryProvider !== 'none';
-    if (surface.id === 'issues' && (options.isVSCode || !options.githubConnected || knownNonGitHub)) {
+    if (surface.id === 'issues' && (options.isVSCode || !options.githubConnected || (!options.showAllWorkspaceProjects && knownNonGitHub))) {
       return false;
     }
     if (surface.id === 'ci' && (

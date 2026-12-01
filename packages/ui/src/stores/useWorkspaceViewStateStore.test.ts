@@ -41,8 +41,11 @@ test('columns, opened entries and unfinished text round trip through page hide a
   views.getState().update('knowledge', a, previous => ({ ...previous, tab: 'plans', query: 'design', searchOpen: true,
     entry: { section: 'plans', id: 'p1' }, workspaceDetailProjectId: 'project-b' }));
   views.getState().update('ci', a, previous => ({ ...previous, filter: 'failure', query: 'lint', selectedRunId: '9001', loadedCount: 30, workspaceDetail }));
-  const issue = { people: 'any', allState: 'closed', query: 'crash', selectedUrl: 'https://github.com/acme/app/issues/37', loadedCount: 60 } as const;
+  const issue = { people: 'any', allState: 'closed', query: 'crash', selectedUrl: 'https://github.com/acme/app/issues/37', loadedCount: 60, link: null } as const;
+  const allIssues = owner('host-a', '/all-issues');
+  const issueLink = { sourceDirectory: '/b', url: 'https://github.com/acme/other/issues/37', repositoryIdentity: 'b-binding' };
   views.getState().update('issue', a, () => issue);
+  views.getState().update('issue', allIssues, previous => ({ ...previous, link: issueLink }));
   drafts.getState().write(a, 'Unfinished reply', '');
   dom.dispatchEvent(new dom.Event('pagehide'));
   await views.persist.rehydrate(); await drafts.persist.rehydrate();
@@ -50,6 +53,7 @@ test('columns, opened entries and unfinished text round trip through page hide a
   expect(read(views.getState(), 'changes', a).returnTo).toEqual(returnTo);
   expect(read(views.getState(), 'ci', a)).toEqual({ filter: 'failure', query: 'lint', selectedRunId: '9001', loadedCount: 30, workspaceDetail });
   expect(read(views.getState(), 'issue', a)).toEqual(issue);
+  expect(read(views.getState(), 'issue', allIssues).link).toEqual(issueLink);
   expect(read(views.getState(), 'issue', owner('host-b', '/a')).selectedUrl).toBeNull();
   expect(read(views.getState(), 'knowledge', a)).toMatchObject({ tab: 'plans', query: 'design', entry: { section: 'plans', id: 'p1' }, workspaceDetailProjectId: 'project-b' });
   expect(drafts.getState().drafts[a]?.value).toBe('Unfinished reply');

@@ -1,4 +1,4 @@
-import { useProjectPullDirectories } from '@/hooks/useProjectPullDirectories';
+import { useProjectReferenceScope } from '@/hooks/useProjectReferenceScope';
 import { useProjectReferenceBack, useProjectReferenceSelection } from '@/hooks/useProjectReferenceSelection';
 import { useWorkspaceViewOwner } from '@/hooks/useWorkspaceViewOwner';
 import * as React from 'react';
@@ -22,7 +22,6 @@ import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { hasSameSourceControlReadContext } from '@/lib/source-control/identity';
 import { useChangeRequestDiffServing } from '@/lib/source-control/providers/registry';
 import { formatChangeRequestLabel } from '@/lib/source-control/providers/terminology';
-import { formatDirectoryName } from '@/lib/utils';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { pullRequestNavigationKey, usePullRequestSelectionStore } from '@/stores/usePullRequestSelectionStore';
@@ -56,21 +55,7 @@ export const ProjectPullRequestList: React.FC<{ directory: string; workspaceDire
   const owner = useWorkspaceViewOwner(workspaceDirectory);
   const showAllProjects = useUIStore(state => state.showAllWorkspaceProjects === true);
   const acrossProjects = showAllProjects && !runtime.isVSCode && Boolean(sourceControl.referencesAcross);
-  const directories = useProjectPullDirectories(directory, acrossProjects, active);
-  const projects = useProjectsStore(state => state.projects);
-  const worktrees = useSessionUIStore(state => state.availableWorktreesByProject);
-  const groupForItem = React.useMemo(() => {
-    if (!directories?.length) return undefined;
-    const groups = new Map(directories.map(checkout => {
-      const project = resolveProjectForSessionDirectory(projects, worktrees, checkout);
-      const label = project?.label?.trim() || formatDirectoryName(project?.path ?? checkout);
-      return [checkout, { key: project?.id ?? checkout, label }];
-    }));
-    return (item: ReferencePickerItem) => {
-      const checkout = item.source === 'repository' ? item.directory ?? directory : directory;
-      return groups.get(checkout) ?? { key: checkout, label: formatDirectoryName(checkout) };
-    };
-  }, [directories, directory, projects, worktrees]);
+  const { directories, groupForItem } = useProjectReferenceScope(directory, acrossProjects, active);
   const stateOwner = acrossProjects
     ? workspaceViewKey(owner.runtime, workspaceDirectory, 'all-projects')
     : context && context !== 'missing' ? workspaceViewKey(owner.runtime, workspaceDirectory, workspaceRepositoryIdentity(context)) : null;
