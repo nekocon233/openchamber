@@ -238,8 +238,11 @@ export const NotesSection: React.FC<{
   openNoteId: string | null;
   onOpenNote: (noteId: string | null) => void;
   split: boolean;
+  showEntryBack?: boolean;
+  showComposer?: boolean;
+  showEmpty?: boolean;
   loaded: boolean;
-}> = ({ projectRef, notes, disabled, query, pinnedNoteIds, onTogglePinned, openNoteId, onOpenNote, split, loaded }) => {
+}> = ({ projectRef, notes, disabled, query, pinnedNoteIds, onTogglePinned, openNoteId, onOpenNote, split, showEntryBack = true, showComposer = true, showEmpty = true, loaded }) => {
   const { t } = useI18n();
   const viewOwner = React.useContext(WorkspaceViewScope);
   const runtimeKey = React.useRef(getRuntimeKey()).current;
@@ -323,11 +326,11 @@ export const NotesSection: React.FC<{
       onSaveBody={handleSaveBody}
       onTogglePinned={onTogglePinned ? () => void handleTogglePinned(openNote.id, !pinnedNoteIds.has(openNote.id)) : undefined}
       onDelete={() => handleDelete(openNote.id)}
-      showBack={!split}
+      showBack={showEntryBack && !split}
       onClose={() => onOpenNote(null)}
     />
   ) : orphan && loaded ? (
-    <KnowledgeEntryView showBack={!split} backLabel={t('rightSidebar.contextNotesTodo.notes.actions.back')}
+    <KnowledgeEntryView showBack={showEntryBack && !split} backLabel={t('rightSidebar.contextNotesTodo.notes.actions.back')}
       meta={t('workspaceRestore.itemMissing')} onClose={() => onOpenNote(null)}>
       <Textarea value={orphan.value} readOnly rows={12} className="h-full" aria-label={t('rightSidebar.contextNotesTodo.notes.editorLabel')} />
     </KnowledgeEntryView>
@@ -335,7 +338,7 @@ export const NotesSection: React.FC<{
 
   const list = (
     <div className="space-y-2">
-      <KnowledgeComposer
+      {showComposer ? <KnowledgeComposer
         multiline
         placeholder={t('rightSidebar.contextNotesTodo.notes.placeholder')}
         addLabel={t('rightSidebar.contextNotesTodo.notes.addAria')}
@@ -344,10 +347,10 @@ export const NotesSection: React.FC<{
         draftKind="note"
         disabled={disabled}
         onSubmit={handleAdd}
-      />
+      /> : null}
 
       {visibleNotes.length === 0 ? (
-        query.trim() ? (
+        showEmpty && query.trim() ? (
           <p className="px-1 typography-meta text-muted-foreground">
             {t('rightSidebar.contextNotesTodo.search.noResults', { query: query.trim() })}
           </p>

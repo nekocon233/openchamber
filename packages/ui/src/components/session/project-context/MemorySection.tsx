@@ -346,7 +346,8 @@ export const MemorySection: React.FC<{
   openMemoryId: string | null;
   onOpenMemory: (memoryId: string | null) => void;
   split: boolean;
-}> = ({ projectPath, query, openMemoryId, onOpenMemory, split }) => {
+  showEntryBack?: boolean;
+}> = ({ projectPath, query, openMemoryId, onOpenMemory, split, showEntryBack = true }) => {
   const { t } = useI18n();
   const owner = React.useContext(WorkspaceViewScope);
   const runtimeKey = React.useRef(getRuntimeKey()).current;
@@ -491,11 +492,11 @@ export const MemorySection: React.FC<{
       scopeLabel={scopeOptions.find((option) => option.id === scope)?.label ?? ''}
       onSave={(patch) => handleSave(openEntry.id, patch)}
       onDelete={() => handleDelete(openEntry.id)}
-      showBack={!split}
+      showBack={showEntryBack && !split}
       onClose={() => onOpenMemory(null)}
     />
   ) : scopeLoaded && (orphanTitle || orphanBody) ? (
-    <KnowledgeEntryView showBack={!split} backLabel={t('rightSidebar.contextNotesTodo.memory.actions.back')}
+    <KnowledgeEntryView showBack={showEntryBack && !split} backLabel={t('rightSidebar.contextNotesTodo.memory.actions.back')}
       meta={t('workspaceRestore.itemMissing')} onClose={() => onOpenMemory(null)}>
       <Textarea value={[orphanTitle?.value, orphanBody?.value].filter(Boolean).join('\n\n')} readOnly rows={12} className="h-full" aria-label={t('rightSidebar.contextNotesTodo.memory.actions.editBody')} />
     </KnowledgeEntryView>

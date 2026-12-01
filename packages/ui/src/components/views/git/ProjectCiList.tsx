@@ -1,21 +1,21 @@
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 
 import { Icon } from '@/components/icon/Icon';
+import { WorkspacePanelBackButton } from '@/components/layout/WorkspacePanelChrome';
+import type { WorkspaceProjectDetail } from '@/components/layout/WorkspaceProjectGroups';
 import { REFERENCE_META_TEXT, relativeTimeOf } from '@/components/references/referencePickerItems';
 import { useRepositoryReadContext, useRepositorySourceStatus, useRepositoryHost } from '@/components/references/referenceSources';
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { getDropdownNavigationKey, shouldDismissDropdown } from '@/components/ui/dropdown-navigation';
-import { Input } from '@/components/ui/input';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
-import { SortableTabsStrip } from '@/components/ui/sortable-tabs-strip';
 import { useDurationTickerNow } from '@/hooks/useDurationTicker';
 import { useOpenSourceControlSettings } from '@/hooks/useOpenSourceControlSettings';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useWorkspaceViewOwner } from '@/hooks/useWorkspaceViewOwner';
 import { useWorkspaceScroll, useWorkspaceViewState } from '@/hooks/useWorkspaceViewState';
-import type { CiRunStatusFilter, CiWorkflowRun } from '@/lib/api/types';
-import { useDeviceInfo } from '@/lib/device';
+import type { CiRunStatusFilter, CiWorkflowRun, SourceControlReadContext } from '@/lib/api/types';
 import { useI18n } from '@/lib/i18n';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { getRuntimeKey } from '@/lib/runtime-switch';
@@ -27,9 +27,11 @@ import {
   useWorkspaceViewStateStore,
   workspaceRepositoryIdentity,
   workspaceViewKey,
+  type WorkspaceViewStates,
 } from '@/stores/useWorkspaceViewStateStore';
 
 import { CiRunDetail, CiRunStatusGlyph } from './CiRunDetail';
+import { CiRunsControls } from './CiRunsControls';
 import { formatElapsedDuration } from './checkRunState';
 import {
   IDLE_CI_LIST_ENTRY,
@@ -47,15 +49,26 @@ const normalizeCompare = (value: string): string => value.replace(/\/+$/, '');
 
 type CiTabFilter = 'all' | 'active' | 'failure' | 'branch';
 
+export type GroupedCiList = {
+  filter: CiTabFilter;
+  query: string;
+  detail: WorkspaceProjectDetail;
+  selection: WorkspaceViewStates['ci']['workspaceDetail'];
+  openRun: (context: SourceControlReadContext, runId: string) => void;
+  registerRefresh: (refresh: () => Promise<void>) => () => void;
+};
+
 const CiWorkflowRunRow = React.memo(function CiWorkflowRunRow({
   run,
   highlighted,
+  focusable,
   now,
   onHighlight,
   onOpen,
 }: {
   run: CiWorkflowRun;
   highlighted: boolean;
+  focusable: boolean;
   now: number;
   onHighlight: () => void;
   onOpen: () => void;
@@ -84,6 +97,7 @@ const CiWorkflowRunRow = React.memo(function CiWorkflowRunRow({
       ref={rowRef}
       role="option"
       aria-selected={highlighted}
+      tabIndex={focusable ? 0 : undefined}
       className={cn(
         'group flex cursor-pointer items-start gap-2.5 rounded-lg px-2.5 py-2.5 transition-colors',
         highlighted ? 'bg-interactive-selection/70 text-interactive-selection-foreground' : 'hover:bg-interactive-hover/60',
@@ -92,6 +106,12 @@ const CiWorkflowRunRow = React.memo(function CiWorkflowRunRow({
         onHighlight();
         onOpen();
       }}
+      onKeyDown={focusable ? event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          onOpen();
+        }
+      } : undefined}
     >
       <CiRunStatusGlyph status={run.status} conclusion={run.conclusion} className="mt-0.5" />
       <div className="min-w-0 flex-1">
@@ -149,11 +169,10 @@ export const ProjectCiList: React.FC<{
   directory: string;
   workspaceDirectory: string;
   active: boolean;
-  grouped?: boolean;
+  group?: GroupedCiList;
   acceptsRequest?: boolean;
-}> = ({ directory, workspaceDirectory, active, grouped = false, acceptsRequest = true }) => {
+}> = ({ directory, workspaceDirectory, active, group, acceptsRequest = true }) => {
   const { t } = useI18n();
-  const { isMobile } = useDeviceInfo();
   const { sourceControl } = useRuntimeAPIs();
   const openSettings = useOpenSourceControlSettings();
   const host = useRepositoryHost(directory || null);
@@ -165,14 +184,19 @@ export const ProjectCiList: React.FC<{
   const currentBranch = gitStatus?.current?.trim() || null;
 
   const owner = useWorkspaceViewOwner(workspaceDirectory);
-  const stateOwner = context
-    ? workspaceViewKey(owner.runtime, workspaceDirectory, workspaceRepositoryIdentity(context))
+  const identity = context ? workspaceRepositoryIdentity(context) : null;
+  const stateOwner = identity
+    ? workspaceViewKey(owner.runtime, workspaceDirectory, identity)
     : null;
 
-  const [filterTab, setFilterTab] = useWorkspaceViewState('ci', stateOwner, 'filter');
-  const [query, setQuery] = useWorkspaceViewState('ci', stateOwner, 'query');
-  const [selectedRunId, setSelectedRunId] = useWorkspaceViewState('ci', stateOwner, 'selectedRunId');
-  const [loadedCount, setLoadedCount] = useWorkspaceViewState('ci', stateOwner, 'loadedCount');
+  const [savedFilter, setFilterTab] = useWorkspaceViewState('ci', stateOwner, 'filter');
+  const [savedQuery, setQuery] = useWorkspaceViewState('ci', stateOwner, 'query');
+  const [localRunId, setSelectedRunId] = useWorkspaceViewState('ci', stateOwner, 'selectedRunId');
+  const selectedRunId = group ? (group.selection?.repositoryIdentity === identity ? group.selection.runId : null) : localRunId;
+  const filterTab = group?.filter ?? savedFilter;
+  const query = group?.query ?? savedQuery;
+  const openGroupRun = group?.openRun;
+  const registerRefresh = group?.registerRefresh;
 
   const [debouncedQuery, setDebouncedQuery] = React.useState(query);
   React.useEffect(() => {
@@ -184,6 +208,8 @@ export const ProjectCiList: React.FC<{
     const timer = window.setTimeout(() => setDebouncedQuery(trimmed), QUERY_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
   }, [query]);
+  const listOwner = group && stateOwner ? JSON.stringify([stateOwner, 'group', filterTab, debouncedQuery]) : stateOwner;
+  const [loadedCount, setLoadedCount] = useWorkspaceViewState('ci', listOwner, 'loadedCount');
 
   // Wait until binding authority resolves so `selectedRunId` persists into `stateOwner`
   // rather than vanishing when `PullRequestTabs` remounts under the resolved binding key.
@@ -196,14 +222,15 @@ export const ProjectCiList: React.FC<{
       return;
     }
     if (context && stateOwner) {
-      setSelectedRunId(ciPending.runId);
+      if (openGroupRun) openGroupRun(context, ciPending.runId);
+      else setSelectedRunId(ciPending.runId);
       usePullRequestSelectionStore.getState().settleCiRunRequest(ciPending);
       return;
     }
     if (!contextLoading) {
       usePullRequestSelectionStore.getState().settleCiRunRequest(ciPending);
     }
-  }, [active, ciPending, context, contextLoading, directory, setSelectedRunId, stateOwner]);
+  }, [active, ciPending, context, contextLoading, directory, openGroupRun, setSelectedRunId, stateOwner]);
 
   const statusFilter: CiRunStatusFilter = filterTab === 'active'
     ? 'active'
@@ -227,13 +254,36 @@ export const ProjectCiList: React.FC<{
     return pinCiCacheKey(listKey);
   }, [listKey]);
 
-  const showingDetail = selectedRunId !== null;
+  const showingDetail = group?.detail.isOpen ?? selectedRunId !== null;
   const showingList = active && !showingDetail;
   const hasActiveRuns = entry.items.some((run) => isActiveCiRunStatus(run.status));
   const now = useDurationTickerNow(showingList && hasActiveRuns);
 
+  const [refreshingFromHost, setRefreshingFromHost] = React.useState(false);
+  const refreshPending = React.useRef(false);
+  const refreshFromHost = React.useCallback(async () => {
+    if (!context || refreshPending.current || missingBranchForFilter) return;
+    const runtime = getRuntimeKey();
+    refreshPending.current = true;
+    setRefreshingFromHost(true);
+    try {
+      await sourceControl.refreshProviderReads(context);
+      if (getRuntimeKey() === runtime) {
+        await useCiRunsStore.getState().ensureList(sourceControl, context, listFilter, true);
+      }
+    } catch (error) {
+      if (getRuntimeKey() === runtime) {
+        toast.error(t('ciRuns.refreshFailed'), error instanceof Error ? { description: error.message } : undefined);
+      }
+    } finally {
+      refreshPending.current = false;
+      setRefreshingFromHost(false);
+    }
+  }, [context, listFilter, missingBranchForFilter, sourceControl, t]);
+
   React.useEffect(() => {
     if (!showingList || !context || missingBranchForFilter) return undefined;
+    const unregisterRefresh = registerRefresh?.(refreshFromHost);
     void useCiRunsStore.getState().ensureList(sourceControl, context, listFilter, false);
     const revalidateIfStale = () => {
       if (document.visibilityState === 'visible') {
@@ -248,11 +298,12 @@ export const ProjectCiList: React.FC<{
       }, LIST_ACTIVE_REFRESH_MS)
       : null;
     return () => {
+      unregisterRefresh?.();
       window.removeEventListener('focus', revalidateIfStale);
       document.removeEventListener('visibilitychange', revalidateIfStale);
       if (timer !== null) window.clearInterval(timer);
     };
-  }, [context, hasActiveRuns, listFilter, missingBranchForFilter, showingList, sourceControl]);
+  }, [context, hasActiveRuns, listFilter, missingBranchForFilter, refreshFromHost, registerRefresh, showingList, sourceControl]);
 
   // Restore multi-page depth once per filter/query scope, then clear `savedDepth`
   // so subsequent active refreshes never trigger an endless pagination loop.
@@ -302,38 +353,25 @@ export const ProjectCiList: React.FC<{
     showingList,
   );
 
-  const [refreshingFromHost, setRefreshingFromHost] = React.useState(false);
-  const refreshPending = React.useRef(false);
-  const refreshFromHost = async () => {
-    if (!context || refreshPending.current || missingBranchForFilter) return;
-    const runtime = getRuntimeKey();
-    refreshPending.current = true;
-    setRefreshingFromHost(true);
-    try {
-      await sourceControl.refreshProviderReads(context);
-      if (getRuntimeKey() === runtime) {
-        await useCiRunsStore.getState().ensureList(sourceControl, context, listFilter, true);
-      }
-    } catch (error) {
-      if (getRuntimeKey() === runtime) {
-        toast.error(t('ciRuns.refreshFailed'), error instanceof Error ? { description: error.message } : undefined);
-      }
-    } finally {
-      refreshPending.current = false;
-      setRefreshingFromHost(false);
-    }
-  };
-
   const rememberScroll = () => {
     scrollTop.current = scrollRef.current?.scrollTop ?? 0;
   };
 
   const openRun = (runId: string) => {
     rememberScroll();
-    setSelectedRunId(runId);
+    if (group && context) {
+      group.detail.rememberOpener();
+      group.openRun(context, runId);
+    } else {
+      setSelectedRunId(runId);
+    }
   };
 
   const goBack = () => {
+    if (group) {
+      group.detail.close();
+      return;
+    }
     setSelectedRunId(null);
     requestAnimationFrame(() => searchRef.current?.focus());
   };
@@ -424,164 +462,101 @@ export const ProjectCiList: React.FC<{
     );
   };
 
-  return (
-    <div hidden={!active} className={active ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
-      {showingDetail && selectedRunId ? (
-        <>
-          <div className="shrink-0 border-b border-border/60 px-4 py-2">
-            <Button size="sm" variant="ghost" onClick={goBack}>
-              <Icon name="arrow-left" className="size-4" />
-              {t('gitView.pullRequest.backToList')}
-            </Button>
-          </div>
-          {context ? (
-            <div className={grouped ? 'flex h-[min(58dvh,34rem)] min-h-0 flex-col' : 'contents'}>
-            <CiRunDetail
-              key={`${context.repositoryId}:${selectedRunId}`}
-              runId={selectedRunId}
-              initialRun={selectedRunFromList}
-              context={context}
-              workspaceDirectory={workspaceDirectory}
-              active={active && showingDetail}
-            />
-            </div>
-          ) : renderUnavailableContext()}
-        </>
-      ) : null}
-
-      <div hidden={!showingList} className={showingList ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
-        <div className="shrink-0 border-b border-border/60 px-4 py-2">
-          <SortableTabsStrip
-            items={[
-              { id: 'all', label: t('ciRuns.filter.all') },
-              { id: 'active', label: t('ciRuns.filter.active') },
-              { id: 'failure', label: t('ciRuns.filter.failure') },
-              { id: 'branch', label: t('ciRuns.filter.branch') },
-            ]}
-            activeId={filterTab}
-            onSelect={selectFilterTab}
-            variant="active-pill"
-            layoutMode={isMobile ? 'scrollable' : 'fit'}
-          />
+  const rows = !context ? renderUnavailableContext() : missingBranchForFilter ? (
+    <div className="px-6 py-12 text-center typography-meta text-muted-foreground">
+      {t('ciRuns.empty.noBranch')}
+    </div>
+  ) : entry.status === 'error' && entry.items.length === 0 ? (
+    <div className="flex flex-col items-center justify-center gap-3 px-6 py-12 text-center">
+      <p role="alert" className="typography-meta text-[var(--status-error-text)]">
+        {t('ciRuns.loadFailed', { error: entry.error ?? '' })}
+      </p>
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() => void useCiRunsStore.getState().ensureList(sourceControl, context, listFilter, true)}
+      >
+        {t('settings.sourceControl.transport.retry')}
+      </Button>
+    </div>
+  ) : (entry.status === 'loading' || entry.status === 'idle') && entry.items.length === 0 ? (
+    <div role="status" className="flex justify-center py-12">
+      <Icon name="loader-4" className="size-5 animate-spin text-muted-foreground" />
+    </div>
+  ) : entry.items.length === 0 ? (
+    <div className="px-6 py-12 text-center typography-meta text-muted-foreground">
+      {t(filterTab === 'all' && !debouncedQuery ? 'ciRuns.empty.all' : 'ciRuns.empty.filtered')}
+    </div>
+  ) : (
+    <div role="listbox" aria-label={t('gitView.pullRequest.tab.ci')} className="flex flex-col gap-0.5 p-2">
+      {entry.error ? (
+        <div role="alert" className="mb-1 flex items-center justify-between gap-2 rounded-md bg-[var(--status-error-background)] px-3 py-2 typography-micro text-[var(--status-error-text)]">
+          <span className="min-w-0 truncate">{t('ciRuns.loadFailed', { error: entry.error })}</span>
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => void useCiRunsStore.getState().ensureList(sourceControl, context, listFilter, true)}
+          >
+            {t('settings.sourceControl.transport.retry')}
+          </Button>
         </div>
-
-        <div className="flex shrink-0 items-center gap-2 border-b border-border/60 px-4 py-2">
-          <div className="relative flex min-w-0 flex-1 items-center">
-            <Icon name="search" className="pointer-events-none absolute inset-s-2.5 size-3.5 text-muted-foreground" />
-            <Input
-              ref={searchRef}
-              inputSize="compact"
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setLoadedCount(0);
-              }}
-              onKeyDown={handleSearchKeyDown}
-              placeholder={t('ciRuns.search.placeholder')}
-              aria-label={t('ciRuns.search.placeholder')}
-              className="ps-8 pe-7"
-            />
-            {query.length > 0 ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setQuery('');
-                  setLoadedCount(0);
-                  searchRef.current?.focus();
-                }}
-                aria-label={t('ciRuns.search.clearAria')}
-                className="absolute inset-e-1.5 flex size-5 items-center justify-center rounded text-muted-foreground hover:text-foreground"
-              >
-                <Icon name="close" className="size-3.5" />
-              </button>
-            ) : null}
-          </div>
+      ) : null}
+      {entry.items.map((run, idx) => (
+        <CiWorkflowRunRow
+          key={run.id}
+          run={run}
+          highlighted={!group && idx === clampedIndex}
+          focusable={Boolean(group)}
+          now={now}
+          onHighlight={() => setHighlightedIndex(idx)}
+          onOpen={() => openRun(run.id)}
+        />
+      ))}
+      {entry.hasMore ? (
+        <div className="flex justify-center py-2">
           <Button
             size="sm"
             variant="ghost"
-            disabled={refreshingFromHost || !context || missingBranchForFilter}
-            onClick={() => void refreshFromHost()}
-            aria-label={t('gitView.pr.actions.refresh')}
-            title={t('gitView.pr.actions.refresh')}
+            disabled={entry.loadingMore}
+            onClick={() => void useCiRunsStore.getState().loadMoreList(sourceControl, context, listFilter)}
           >
-            <Icon name="refresh" className={cn('size-4', (refreshingFromHost || entry.refreshing) && 'animate-spin')} />
+            {entry.loadingMore ? <Icon name="loader-4" className="size-4 animate-spin" /> : null}
+            {t('ciRuns.loadMore')}
           </Button>
         </div>
+      ) : null}
+    </div>
+  );
+  const detail = showingDetail ? (
+    <>
+      <WorkspacePanelBackButton onBack={goBack} />
+      {context && selectedRunId ? (
+        <CiRunDetail key={`${context.repositoryId}:${selectedRunId}`}
+          runId={selectedRunId} initialRun={selectedRunFromList} context={context}
+          workspaceDirectory={workspaceDirectory} active={active && showingDetail} />
+      ) : context ? (
+        <p className="px-4 py-6 text-center typography-meta text-muted-foreground">{t('workspaceRestore.itemMissing')}</p>
+      ) : renderUnavailableContext()}
+    </>
+  ) : null;
 
-        <ScrollableOverlay
-          ref={scrollRef}
-          outerClassName={grouped ? undefined : 'min-h-0 flex-1'}
-          fillContainer={!grouped}
-          disableHorizontal
-          useScrollShadow={!grouped}
-          onScroll={(event) => {
-            if (listVisibleRef.current) scrollTop.current = event.currentTarget.scrollTop;
-          }}
-        >
-          {!context ? renderUnavailableContext() : missingBranchForFilter ? (
-            <div className="px-6 py-12 text-center typography-meta text-muted-foreground">
-              {t('ciRuns.empty.noBranch')}
-            </div>
-          ) : entry.status === 'error' && entry.items.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-3 px-6 py-12 text-center">
-              <p role="alert" className="typography-meta text-[var(--status-error-text)]">
-                {t('ciRuns.loadFailed', { error: entry.error ?? '' })}
-              </p>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => void useCiRunsStore.getState().ensureList(sourceControl, context, listFilter, true)}
-              >
-                {t('settings.sourceControl.transport.retry')}
-              </Button>
-            </div>
-          ) : (entry.status === 'loading' || entry.status === 'idle') && entry.items.length === 0 ? (
-            <div role="status" className="flex justify-center py-12">
-              <Icon name="loader-4" className="size-5 animate-spin text-muted-foreground" />
-            </div>
-          ) : entry.items.length === 0 ? (
-            <div className="px-6 py-12 text-center typography-meta text-muted-foreground">
-              {t(filterTab === 'all' && !debouncedQuery ? 'ciRuns.empty.all' : 'ciRuns.empty.filtered')}
-            </div>
-          ) : (
-            <div role="listbox" aria-label={t('gitView.pullRequest.tab.ci')} className="flex flex-col gap-0.5 p-2">
-              {entry.error ? (
-                <div role="alert" className="mb-1 flex items-center justify-between gap-2 rounded-md bg-[var(--status-error-background)] px-3 py-2 typography-micro text-[var(--status-error-text)]">
-                  <span className="min-w-0 truncate">{t('ciRuns.loadFailed', { error: entry.error })}</span>
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={() => void useCiRunsStore.getState().ensureList(sourceControl, context, listFilter, true)}
-                  >
-                    {t('settings.sourceControl.transport.retry')}
-                  </Button>
-                </div>
-              ) : null}
-              {entry.items.map((run, idx) => (
-                <CiWorkflowRunRow
-                  key={run.id}
-                  run={run}
-                  highlighted={idx === clampedIndex}
-                  now={now}
-                  onHighlight={() => setHighlightedIndex(idx)}
-                  onOpen={() => openRun(run.id)}
-                />
-              ))}
-              {entry.hasMore ? (
-                <div className="flex justify-center py-2">
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={entry.loadingMore}
-                    onClick={() => void useCiRunsStore.getState().loadMoreList(sourceControl, context, listFilter)}
-                  >
-                    {entry.loadingMore ? <Icon name="loader-4" className="size-4 animate-spin" /> : null}
-                    {t('ciRuns.loadMore')}
-                  </Button>
-                </div>
-              ) : null}
-            </div>
-          )}
+  if (group) {
+    return showingDetail
+      ? (group.detail.host ? createPortal(detail, group.detail.host) : null)
+      : (showingList ? rows : null);
+  }
+  return (
+    <div hidden={!active} className={active ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
+      {detail}
+      <div hidden={!showingList} className={showingList ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
+        <CiRunsControls filter={filterTab} query={query} onSelect={selectFilterTab}
+          onChange={value => { setQuery(value); setLoadedCount(0); }}
+          onRefresh={() => void refreshFromHost()} refreshing={refreshingFromHost || entry.refreshing}
+          refreshEnabled={Boolean(context) && !missingBranchForFilter}
+          searchRef={searchRef} onSearchKeyDown={handleSearchKeyDown} />
+        <ScrollableOverlay ref={scrollRef} outerClassName="min-h-0 flex-1" disableHorizontal useScrollShadow
+          onScroll={event => { if (listVisibleRef.current) scrollTop.current = event.currentTarget.scrollTop; }}>
+          {rows}
         </ScrollableOverlay>
       </div>
     </div>

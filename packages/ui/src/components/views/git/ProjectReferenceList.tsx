@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { Icon } from '@/components/icon/Icon';
+import { WorkspacePanelToolbar } from '@/components/layout/WorkspacePanelChrome';
 import { ReferenceBrowserList, ReferenceBrowserSearch } from '@/components/references/ReferenceBrowser';
 import type { ReferencePickerItem } from '@/components/references/referencePickerItems';
 import type { ReferenceBrowser } from '@/components/references/useReferenceBrowser';
@@ -16,17 +17,7 @@ import { isIMECompositionEvent } from '@/lib/ime';
 import { useWidthMorph } from '@/lib/motion/useSizeMorph';
 import { cn } from '@/lib/utils';
 
-export const ProjectReferenceBackButton: React.FC<{ onBack: () => void }> = ({ onBack }) => {
-  const { t } = useI18n();
-  return (
-    <div className="shrink-0 border-b border-border/60 px-4 py-2">
-      <Button size="sm" variant="ghost" onClick={onBack}>
-        <Icon name="arrow-left" className="size-4" />
-        {t('gitView.pullRequest.backToList')}
-      </Button>
-    </div>
-  );
-};
+export { WorkspacePanelBackButton as ProjectReferenceBackButton } from '@/components/layout/WorkspacePanelChrome';
 
 export const ProjectReferenceList: React.FC<{
   browser: ReferenceBrowser;
@@ -59,8 +50,8 @@ export const ProjectReferenceList: React.FC<{
 
   return (
     <div hidden={!showingList} className={showingList ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-4 py-2">
-        <SortableTabsStrip
+      <WorkspacePanelToolbar
+        tabs={<SortableTabsStrip
           items={[
             { id: 'mine', label: t('references.projectPulls.group.mine') },
             { id: 'any', label: t('references.projectPulls.group.all') },
@@ -72,10 +63,8 @@ export const ProjectReferenceList: React.FC<{
           variant="active-pill"
           layoutMode="fit"
           intrinsicWidth
-        />
-      </div>
-      <div className="shrink-0 border-b border-border/60 px-4 py-2">
-        <ReferenceBrowserSearch
+        />}
+        search={<ReferenceBrowserSearch
           browser={browser}
           onKeyDown={(event) => {
             if (isIMECompositionEvent(event) || browser.handleNavigationKey(event)) return;
@@ -112,8 +101,8 @@ export const ProjectReferenceList: React.FC<{
               <Icon name="refresh" className={`size-4${refreshing || browser.list.refreshing ? ' animate-spin' : ''}`} />
             </Button>
           </>}
-        />
-      </div>
+        />}
+      />
       {searching && (browser.list.total ?? 0) > 1_000 ? (
         <p className="px-4 py-2 typography-meta text-muted-foreground">{t('gitView.pullRequest.searchLimit', { count: 1_000 })}</p>
       ) : null}

@@ -259,10 +259,14 @@ existing comparison picker remains in Changes.
 
 The shared workspace setting switches PR and CI between current and all
 projects. PR groups the across-repository results. CI uses a collapsible
-section per project, with the current project open at first. Expanding a
-section starts its own repository reads, filters and pagination. Run details,
-logs, and linked PRs use that section's checkout, with the originating
-workspace hosting the tool pane. A direct run request expands its section.
+section per project, with the current project open at first. One filter,
+search and refresh toolbar controls the list. Each group owns its repository
+reads and pagination. Current branch uses each group's checkout branch.
+Run details replace the grouped list in the panel. Details, logs and linked
+PRs use the source checkout and the original workspace hosts the pane.
+A direct run request reveals its project's group and opens the requested run.
+The workspace snapshot restores a grouped run only against its original
+checkout and repository binding.
 
 Desktop GitHub PR links from chat, reference chips, sidebar badges and work
 status reveal this same tool pane and preview the exact linked PR. Repeated

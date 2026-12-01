@@ -1,5 +1,6 @@
 import { useWorkspaceViewOwner } from '@/hooks/useWorkspaceViewOwner';
 import React from 'react';
+import { createPortal } from 'react-dom';
 
 import { toast } from '@/components/ui';
 import { Icon } from '@/components/icon/Icon';
@@ -21,6 +22,8 @@ import { NotesSection } from './NotesSection';
 import { PlansSection } from './PlansSection';
 import { TodosSection } from './TodosSection';
 import { ContextPanelHeaderSlotProvider, ContextPanelHeaderToolbar } from '@/components/layout/contextPanelHeaderSlot';
+import { WorkspacePanelBackButton } from '@/components/layout/WorkspacePanelChrome';
+import type { WorkspaceProjectDetail } from '@/components/layout/WorkspaceProjectGroups';
 import { useInContextPanelHeader } from '@/components/layout/contextPanelHeaderSlotContext';
 import { useProjectTodoSend } from './useProjectTodoSend';
 import { sortTodosWithCompletedLast } from './todoList';
@@ -44,7 +47,7 @@ interface ProjectNotesTodoPanelProps {
   visible?: boolean;
   projectLabel?: string | null;
   canCreateWorktree?: boolean;
-  inProjectGroup?: boolean;
+  group?: GroupedProjectKnowledge;
   sessionKnowledge?: boolean;
   onActionComplete?: () => void;
   onOpenPlan?: (plan: { id: string; title: string; projectRef: ProjectRef }) => void;
@@ -52,6 +55,14 @@ interface ProjectNotesTodoPanelProps {
 }
 
 type ProjectContextTab = 'notes' | 'todos' | 'plans' | 'memory';
+
+export type GroupedProjectKnowledge = {
+  tab: ProjectContextTab;
+  query: string;
+  detail: WorkspaceProjectDetail;
+  canCreate: boolean;
+  openDetail: () => void;
+};
 
 const TAB_ORDER: ProjectContextTab[] = ['notes', 'todos', 'plans', 'memory'];
 
@@ -63,7 +74,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
   visible = true,
   projectLabel,
   canCreateWorktree = false,
-  inProjectGroup = false,
+  group,
   sessionKnowledge = true,
   onActionComplete,
   onOpenPlan,
@@ -108,7 +119,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
     observer.observe(root);
     return () => observer.disconnect();
   }, [rootNode]);
-  const wide = !inProjectGroup && !isMobile && panelWidth >= SPLIT_MIN_WIDTH;
+  const wide = !group && !isMobile && panelWidth >= SPLIT_MIN_WIDTH;
   const [sectionsNode, setSectionsNode] = React.useState<HTMLElement | null>(null);
   const [allLabelsMeasureNode, setAllLabelsMeasureNode] = React.useState<HTMLDivElement | null>(null);
   const [activeLabelMeasureNode, setActiveLabelMeasureNode] = React.useState<HTMLDivElement | null>(null);
@@ -133,15 +144,17 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
   const viewOwner = useWorkspaceViewOwner(projectRef?.path);
   const stateOwner = workspaceKnowledgeKey(viewOwner.runtime, projectRef);
   const [storedTab, setStoredTab] = useWorkspaceViewState('knowledge', stateOwner, 'tab');
-  const requestedTab = TAB_ORDER.includes(storedTab as ProjectContextTab)
-    ? storedTab as ProjectContextTab
-    : 'notes';
+  const [openEntry, setOpenEntry] = useWorkspaceViewState('knowledge', stateOwner, 'entry');
+  const groupDetailOpen = group?.detail.isOpen === true;
+  const shownEntry = group && !groupDetailOpen ? null : openEntry;
+  const requestedTab = group ? shownEntry?.section ?? group.tab : storedTab;
   const activeTab: ProjectContextTab = requestedTab === 'memory' && !memoryVisible
     ? 'notes'
     : requestedTab;
   const split = wide && activeTab !== 'todos';
 
-  const [query, setQuery] = useWorkspaceViewState('knowledge', stateOwner, 'query');
+  const [savedQuery, setQuery] = useWorkspaceViewState('knowledge', stateOwner, 'query');
+  const query = group ? (groupDetailOpen ? '' : group.query) : savedQuery;
   const [searchOpen, setSearchOpen] = useWorkspaceViewState('knowledge', stateOwner, 'searchOpen');
   const [searchFocusRequest, setSearchFocusRequest] = React.useState(0);
   const closeSearch = React.useCallback(() => {
@@ -163,32 +176,37 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
    * opens an entry the same way, and the panel owns which one so the back
    * control in the section strip can close it.
    */
-  const [openEntry, setOpenEntry] = useWorkspaceViewState('knowledge', stateOwner, 'entry');
   const openIdIn = (section: ProjectContextTab): string | null => (
-    openEntry?.section === section && activeTab === section ? openEntry.id : null
+    shownEntry?.section === section && activeTab === section ? shownEntry.id : null
   );
   const openPlanId = openIdIn('plans');
   const listScrollerRef = React.useRef<HTMLDivElement | null>(null);
   const returnPointRef = React.useRef<{ section: ProjectContextTab; id: string; scrollTop: number } | null>(null);
+  const openGroupDetail = group?.openDetail;
+  const rememberGroupOpener = group?.detail.rememberOpener;
+  const closeGroupDetail = group?.detail.close;
   const openEntryIn = React.useCallback((section: ProjectContextTab, id: string | null) => {
     if (id) {
       returnPointRef.current = { section, id, scrollTop: listScrollerRef.current?.scrollTop ?? 0 };
+      rememberGroupOpener?.();
     }
     setOpenEntry(id ? { section, id } : null);
-  }, [setOpenEntry]);
+    if (id) openGroupDetail?.();
+    else closeGroupDetail?.();
+  }, [closeGroupDetail, openGroupDetail, rememberGroupOpener, setOpenEntry]);
   const openNote = React.useCallback((id: string | null) => openEntryIn('notes', id), [openEntryIn]);
   const openMemory = React.useCallback((id: string | null) => openEntryIn('memory', id), [openEntryIn]);
   const openPlan = React.useCallback((plan: { id: string }) => openEntryIn('plans', plan.id), [openEntryIn]);
   const openPlanFromTodo = React.useCallback((planId: string) => {
     const plan = contextEntry.plans.find((entry) => entry.id === planId);
     if (!plan || !projectRef) return;
-    if (onOpenPlan) {
+    if (onOpenPlan && !group) {
       onOpenPlan({ id: plan.id, title: plan.title, projectRef });
       return;
     }
-    setStoredTab('plans');
+    if (!group) setStoredTab('plans');
     openEntryIn('plans', plan.id);
-  }, [contextEntry.plans, onOpenPlan, openEntryIn, projectRef, setStoredTab]);
+  }, [contextEntry.plans, group, onOpenPlan, openEntryIn, projectRef, setStoredTab]);
   const [planViewGeneration, setPlanViewGeneration] = React.useState(0);
   const openEntryRef = React.useRef({ entry: openEntry, projectContextId });
   openEntryRef.current = { entry: openEntry, projectContextId };
@@ -255,7 +273,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
     }
   }, [contextEntry.error, contextEntry.loaded, t]);
 
-  const listShown = openEntry === null || openEntry.section !== activeTab;
+  const listShown = shownEntry === null || shownEntry.section !== activeTab;
   React.useLayoutEffect(() => {
     const point = returnPointRef.current;
     if (!point || !listShown) return;
@@ -271,16 +289,17 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
   }, [activeTab, listShown]);
 
   React.useEffect(() => {
+    if (group) return;
     setOpenEntry((current) => (current && current.section !== activeTab ? null : current));
-  }, [activeTab, setOpenEntry]);
+  }, [activeTab, group, setOpenEntry]);
 
   const planRequest = useUIStore((state) => state.projectKnowledgePlanRequest);
   React.useEffect(() => {
-    if (!planRequest || planRequest.projectContextId !== projectContextId) return;
-    if (activeTab !== 'plans') { setStoredTab('plans'); return; }
+    if (!visible || !planRequest || planRequest.projectContextId !== projectContextId) return;
+    if (!group && activeTab !== 'plans') { setStoredTab('plans'); return; }
     useUIStore.getState().clearProjectKnowledgePlanRequest();
     openEntryIn('plans', planRequest.planId);
-  }, [activeTab, openEntryIn, planRequest, projectContextId, setStoredTab]);
+  }, [activeTab, group, openEntryIn, planRequest, projectContextId, setStoredTab, visible]);
 
   // Follow the search to where the matches are. Without this, typing a query
   // whose hits are all in another tab shows an empty list and the user has to
@@ -290,7 +309,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
   const followedQueryRef = React.useRef({ owner: stateOwner, query: trimmedQuery });
   if (followedQueryRef.current.owner !== stateOwner) followedQueryRef.current = { owner: stateOwner, query: trimmedQuery };
   React.useEffect(() => {
-    if (trimmedQuery === followedQueryRef.current.query) {
+    if (group || trimmedQuery === followedQueryRef.current.query) {
       return;
     }
     followedQueryRef.current.query = trimmedQuery;
@@ -301,10 +320,10 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
     if (withMatches) {
       setStoredTab(withMatches);
     }
-  }, [activeTab, counts, setStoredTab, trimmedQuery]);
+  }, [activeTab, counts, group, setStoredTab, trimmedQuery]);
 
   useWorkspaceScroll(listScrollerRef, stateOwner ? JSON.stringify([stateOwner, 'knowledge-list', activeTab, query]) : null,
-    contextEntry.loaded && !inProjectGroup && !split && (openEntry === null || openEntry.section !== activeTab), visible && !inProjectGroup, 'data-knowledge-entry-id');
+    contextEntry.loaded && !group && !split && listShown, visible && !group, 'data-knowledge-entry-id');
 
   const handlePersistTodos = React.useCallback(
     async (nextTodos: ProjectTodoItem[], change?: ProjectTodoChange): Promise<boolean> => {
@@ -344,8 +363,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
   }
 
   const entryOpen = openIdIn(activeTab) !== null;
-  const fillContainer = !inProjectGroup || entryOpen;
-  const showSearchBar = searchOpen && (split || !entryOpen);
+  const showSearchBar = !group && searchOpen && (split || !entryOpen);
 
   const projectTitle = projectLabel?.trim()
     || projectRef.path.split('/').filter(Boolean).pop()
@@ -447,8 +465,10 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
       pinnedPlanIds={sessionKnowledge ? pinnedPlanIds : NO_PINS}
       onTogglePinned={sessionKnowledge ? (planId, pinned) => toggleSessionPin('plan', planId, pinned) : undefined}
       selectedPlanId={split ? openPlanId : null}
+      showComposer={!group || group.canCreate}
+      showEmpty={!group}
       onPlanMoved={handlePlanMoved}
-      onOpenPlan={onOpenPlan ?? openPlan}
+      onOpenPlan={group ? openPlan : onOpenPlan ?? openPlan}
     />
   );
 
@@ -461,123 +481,126 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
           leading={withBack ? (
             <KnowledgeBackButton
               label={t('rightSidebar.contextNotesTodo.plans.actions.back')}
-              onClick={() => setOpenEntry(null)}
+              onClick={() => openEntryIn('plans', null)}
             />
           ) : null}
           savedProjectPlan={{ projectRef, planId }}
-          onNavigatedToChat={() => setOpenEntry(null)}
-          onClose={() => setOpenEntry(null)}
+          onNavigatedToChat={() => {
+            openEntryIn('plans', null);
+            if (group) onActionComplete?.();
+          }}
+          onClose={() => openEntryIn('plans', null)}
         />
       </ContextPanelHeaderSlotProvider>
     </React.Suspense>
   );
 
-  return (
-    <WorkspaceViewVisible.Provider value={visible}><WorkspaceViewScope.Provider value={stateOwner}>
-    <div ref={attachRoot} className={cn('flex min-h-0 w-full min-w-0 flex-col', !inProjectGroup && 'h-full', inProjectGroup && entryOpen && 'h-[min(58dvh,34rem)]', className)}>
-      {inPanelHeader && !inProjectGroup ? (
-        <ContextPanelHeaderToolbar>{toolbar}</ContextPanelHeaderToolbar>
-      ) : (
-        <div className="flex flex-shrink-0 px-3 pt-2">{toolbar}</div>
-      )}
+  const content = groupDetailOpen && !entryOpen ? (
+    <p role="status" className="py-3 typography-meta text-muted-foreground">{t('workspaceRestore.itemMissing')}</p>
+  ) : (
+    <>
+      {activeTab === 'notes' ? (
+        <NotesSection
+          key={stateOwner}
+          loaded={contextEntry.loaded}
+          projectRef={projectRef}
+          notes={contextEntry.notes}
+          disabled={isLoading}
+          query={query}
+          pinnedNoteIds={sessionKnowledge ? pinnedNoteIds : NO_PINS}
+          onTogglePinned={sessionKnowledge ? (noteId, pinned) => toggleSessionPin('note', noteId, pinned) : undefined}
+          openNoteId={openIdIn('notes')}
+          onOpenNote={openNote}
+          split={split}
+          showEntryBack={!group}
+          showComposer={!group || group.canCreate}
+          showEmpty={!group}
+        />
+      ) : null}
 
-      <div className="relative min-h-0 min-w-0 flex-1">
-      {showSearchBar ? (
-        <div className={cn('pointer-events-none absolute top-2 z-20', split ? 'inset-s-3' : 'inset-e-3')}>
-          <KnowledgeSearchBar
+      {activeTab === 'todos' ? (
+        <div className={cn(wide && 'mx-auto max-w-3xl')}>
+          <TodosSection
+            key={`${getRuntimeKey()}:${projectContextId}`}
+            todos={todos}
+            loaded={contextEntry.loaded && !contextEntry.error}
+            readFailed={Boolean(contextEntry.error)}
+            projectPath={projectRef.path}
+            plans={contextEntry.plans}
+            onOpenPlan={openPlanFromTodo}
             query={query}
-            onQueryChange={setQuery}
-            placeholder={searchLabel}
-            nothingFound={nothingFound}
-            focusRequest={searchFocusRequest}
-            onClose={closeSearch}
+            disabled={isLoading}
+            canCreateWorktree={canCreateWorktree}
+            sendingTodoId={send.sendingTodoId}
+            showComposer={!group || group.canCreate}
+            sharedList={Boolean(group)}
+            onPersistTodos={handlePersistTodos}
+            onSendToCurrentSession={send.sendToCurrentSession}
+            onSendToNewSession={send.sendToNewSession}
+            onSendToNewWorktreeSession={send.sendToNewWorktreeSession}
           />
         </div>
       ) : null}
-      <ScrollableOverlay
-        ref={listScrollerRef}
-        outerClassName={fillContainer ? 'h-full min-w-0' : 'min-w-0'}
-        fillContainer={fillContainer}
-        className={cn(split ? 'overflow-hidden' : cn('p-3', entryOpen && 'overflow-hidden'))}
-        disableHorizontal
-      >
-        {activeTab === 'notes' ? (
-          <NotesSection
-            key={stateOwner}
-            loaded={contextEntry.loaded}
-            projectRef={projectRef}
-            notes={contextEntry.notes}
-            disabled={isLoading}
-            query={query}
-            pinnedNoteIds={sessionKnowledge ? pinnedNoteIds : NO_PINS}
-            onTogglePinned={sessionKnowledge ? (noteId, pinned) => toggleSessionPin('note', noteId, pinned) : undefined}
-            openNoteId={openIdIn('notes')}
-            onOpenNote={openNote}
-            split={split}
+
+      {activeTab === 'memory' && memoryVisible ? (
+        <MemorySection
+          key={stateOwner}
+          projectPath={projectRef.path}
+          query={query}
+          openMemoryId={openIdIn('memory')}
+          onOpenMemory={openMemory}
+          split={split}
+          showEntryBack={!group}
+        />
+      ) : null}
+
+      {activeTab === 'plans' ? (
+        split ? (
+          <KnowledgeSplit
+            section="plans"
+            list={plansList}
+            detail={openPlanId ? planView(openPlanId, false) : null}
+            emptyLabel={t('rightSidebar.contextNotesTodo.plans.selectHint')}
           />
-        ) : null}
-
-        {activeTab === 'todos' ? (
-          <div className={cn(wide && 'mx-auto max-w-3xl')}>
-            <TodosSection
-              key={`${getRuntimeKey()}:${projectContextId}`}
-              todos={todos}
-              loaded={contextEntry.loaded && !contextEntry.error}
-              readFailed={Boolean(contextEntry.error)}
-              projectPath={projectRef.path}
-              plans={contextEntry.plans}
-              onOpenPlan={openPlanFromTodo}
-              query={query}
-              disabled={isLoading}
-              canCreateWorktree={canCreateWorktree}
-              sendingTodoId={send.sendingTodoId}
-              onPersistTodos={handlePersistTodos}
-              onSendToCurrentSession={send.sendToCurrentSession}
-              onSendToNewSession={send.sendToNewSession}
-              onSendToNewWorktreeSession={send.sendToNewWorktreeSession}
-            />
-          </div>
-        ) : null}
-
-        {activeTab === 'memory' && memoryVisible ? (
-          <MemorySection
-            key={stateOwner}
-            projectPath={projectRef.path}
-            query={query}
-            openMemoryId={openIdIn('memory')}
-            onOpenMemory={openMemory}
-            split={split}
-          />
-        ) : null}
-
-        {activeTab === 'plans' ? (
-          split ? (
-            <KnowledgeSplit
-              section="plans"
-              list={plansList}
-              detail={openPlanId ? planView(openPlanId, false) : null}
-              emptyLabel={t('rightSidebar.contextNotesTodo.plans.selectHint')}
-            />
-          ) : openPlanId ? planView(openPlanId, true) : plansList
-        ) : null}
-      </ScrollableOverlay>
-      </div>
-
-      <DelegatedTooltip containerRef={rootRef} className={ROW_TOOLTIP_CLASS} />
-
-      <TodoSendDialog
-        open={send.pendingSendTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            send.closeDialog();
-          }
-        }}
-        target={send.pendingSendTarget?.kind ?? 'session'}
-        projectDirectory={projectRef.path}
-        submitting={send.isSubmitting}
-        onConfirm={send.confirmSend}
-      />
-    </div>
-    </WorkspaceViewScope.Provider></WorkspaceViewVisible.Provider>
+        ) : openPlanId ? planView(openPlanId, !group) : plansList
+      ) : null}
+    </>
   );
+
+  const panel = (
+    <WorkspaceViewVisible.Provider value={visible}>
+      <WorkspaceViewScope.Provider value={stateOwner}>
+        <div ref={attachRoot} className={cn('flex min-h-0 w-full min-w-0 flex-col', (!group || groupDetailOpen) && 'h-full', className)}>
+          {group ? (groupDetailOpen ? <WorkspacePanelBackButton onBack={() => openEntryIn(activeTab, null)} /> : null) : inPanelHeader ? (
+            <ContextPanelHeaderToolbar>{toolbar}</ContextPanelHeaderToolbar>
+          ) : (
+            <div className="flex flex-shrink-0 px-3 pt-2">{toolbar}</div>
+          )}
+          <div className="relative min-h-0 min-w-0 flex-1">
+            {showSearchBar ? (
+              <div className={cn('pointer-events-none absolute top-2 z-20', split ? 'inset-s-3' : 'inset-e-3')}>
+                <KnowledgeSearchBar query={query} onQueryChange={setQuery} placeholder={searchLabel}
+                  nothingFound={nothingFound} focusRequest={searchFocusRequest} onClose={closeSearch} />
+              </div>
+            ) : null}
+            {group && !groupDetailOpen ? (
+              <div ref={listScrollerRef} className="px-2.5">{content}</div>
+            ) : (
+              <ScrollableOverlay ref={listScrollerRef} outerClassName="h-full min-w-0"
+                className={cn(split ? 'overflow-hidden' : cn('p-3', entryOpen && 'overflow-hidden'))} disableHorizontal>
+                {content}
+              </ScrollableOverlay>
+            )}
+          </div>
+
+          <DelegatedTooltip containerRef={rootRef} className={ROW_TOOLTIP_CLASS} />
+          <TodoSendDialog open={send.pendingSendTarget !== null}
+            onOpenChange={open => { if (!open) send.closeDialog(); }}
+            target={send.pendingSendTarget?.kind ?? 'session'} projectDirectory={projectRef.path}
+            submitting={send.isSubmitting} onConfirm={send.confirmSend} />
+        </div>
+      </WorkspaceViewScope.Provider>
+    </WorkspaceViewVisible.Provider>
+  );
+  return groupDetailOpen ? (group?.detail.host ? createPortal(panel, group.detail.host) : null) : panel;
 };

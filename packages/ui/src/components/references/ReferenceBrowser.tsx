@@ -3,6 +3,7 @@ import type { RepositoryChangeRequestReference } from '@/lib/api/types';
 import * as React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
+import { WorkspaceProjectGroupHeading } from '@/components/layout/WorkspacePanelChrome';
 import { Button } from '@/components/ui/button';
 import { Command, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import {
@@ -593,16 +594,7 @@ export const ReferenceBrowserList: React.FC<{
                 {(itemGroups?.length ?? items.length) === 0 && !hasMore ? centered(emptyText()) : null}
                 {itemGroups ? itemGroups.map(group => (
                     <div key={group.key} role="listitem" className="mt-2 first:mt-0">
-                        <h3>
-                            <Button type="button" variant="ghost" size={isMobile ? 'default' : 'sm'}
-                                className="w-full min-w-0 justify-start gap-1.5 px-2.5 text-start"
-                                aria-expanded={!group.collapsed} onClick={() => browser.toggleItemGroup(group.key)}>
-                                <Icon name={group.collapsed ? 'arrow-right-s' : 'arrow-down-s'} className="size-4 shrink-0 text-muted-foreground" />
-                                <span dir="auto" title={group.label} className="truncate typography-ui-label font-medium oc-group-label oc-ui-start-align">
-                                    {group.label}
-                                </span>
-                            </Button>
-                        </h3>
+                        <WorkspaceProjectGroupHeading label={group.label} expanded={!group.collapsed} onToggle={() => browser.toggleItemGroup(group.key)} />
                         {!group.collapsed ? (
                             <div role="list" aria-label={group.label} className="flex flex-col gap-1">
                                 {group.items.map(renderRow)}
