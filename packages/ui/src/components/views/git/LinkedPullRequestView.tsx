@@ -5,11 +5,11 @@ import { DEFAULT_REPOSITORY_FILTER } from '@/components/references/referencePick
 import { useRepositoryReadContext, useRepositoryReferenceDetail, useRepositoryReferenceList, useRepositorySourceStatus } from '@/components/references/referenceSources';
 import { isSameRepositoryItemLink } from '@/components/sourceBoard/boardLinkTarget';
 import { SourceBoardPullLinks } from '@/components/sourceBoard/SourceBoardActions';
+import { useLinkRepository, type LinkRepository } from '@/components/sourceBoard/boardRepository';
 import { SourceBoardLinkFeedback, type BoardLinkFeedbackState } from '@/components/sourceBoard/SourceBoardLinkFeedback';
 import { useBoardRevalidation } from '@/components/sourceBoard/useBoardRevalidation';
 import { Button } from '@/components/ui/button';
 import { resolveEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
-import { useNestedGitDirectory } from '@/hooks/useNestedGitDirectory';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import type { GitHubPullReference, SourceControlReadContext } from '@/lib/api/types';
 import { useI18n } from '@/lib/i18n';
@@ -30,35 +30,38 @@ export const LinkedPullRequestView: React.FC<{
   onBack: () => void;
 }> = ({ request, visible, onBack }) => {
   const { sourceControl } = useRuntimeAPIs();
-  const { gitDirectory } = useNestedGitDirectory(request.sourceDirectory, { enabled: visible });
-  const directory = gitDirectory ?? request.sourceDirectory;
-  const binding = useRepositoryBinding(directory, sourceControl);
+  const discovery = useLinkRepository(request.sourceDirectory, request.url, { enabled: !request.scope, searchProjects: true });
+  const { directory } = discovery;
+  const ready = discovery.status === 'ready';
+  const binding = useRepositoryBinding(directory, sourceControl, ready);
   // Keep authority subscribed outside Activity, as the ordinary PR pane does.
-  const context = useRepositoryReadContext(directory);
+  const context = useRepositoryReadContext(ready ? directory : null);
   const scopeKey = JSON.stringify([request.runtimeKey, directory,
     context && context !== 'missing' ? sourceControlReadContextParts(context) : context]);
   return (
     <React.Activity mode={visible ? 'visible' : 'hidden'}>
-      <LinkedPullRequestBody key={scopeKey} request={request} directory={directory} context={context} retryBinding={binding.retry} onBack={onBack} />
+      <LinkedPullRequestBody key={scopeKey} request={request} discovery={discovery} context={context} retryBinding={binding.retry} onBack={onBack} />
     </React.Activity>
   );
 };
 
 const LinkedPullRequestBody: React.FC<{
   request: PullRequestOpenRequest;
-  directory: string;
+  discovery: LinkRepository;
   context: SourceControlReadContext | 'missing' | null;
   retryBinding: ReturnType<typeof useRepositoryBinding>['retry'];
   onBack: () => void;
-}> = ({ request, directory, context, retryBinding, onBack }) => {
+}> = ({ request, discovery, context, retryBinding, onBack }) => {
   const { t } = useI18n();
   const [now] = React.useState(() => Date.now());
-  const sourceStatus = useRepositorySourceStatus(directory);
+  const { directory } = discovery;
+  const sourceStatus = useRepositorySourceStatus(discovery.status === 'ready' ? directory : null);
   const target = parseChangeRequestReference(request.url);
+  const sameHost = context !== null && context !== 'missing' && context.provider === 'github' && target?.identity?.instance === context.instance;
   const lookupUrl = !request.scope && target?.project
     ? `https://github.com/${target.project.owner.toLowerCase()}/${target.project.name.toLowerCase()}/pull/${target.number}` : request.url;
   const lookup = useRepositoryReferenceList({
-    enabled: context !== null && context !== 'missing' && context.provider === 'github',
+    enabled: discovery.status === 'ready' && sameHost,
     directory,
     kind: 'pull',
     scope: request.scope,
@@ -70,13 +73,14 @@ const LinkedPullRequestBody: React.FC<{
   const { detail, refresh } = useRepositoryReferenceDetail(directory, reference, true);
   useBoardRevalidation(true);
 
-  const state: BoardLinkFeedbackState = context === null ? 'loading'
+  const state: BoardLinkFeedbackState = discovery.status === 'failed' ? 'error'
+    : discovery.status === 'pending' || context === null ? 'loading'
     : sourceStatus === 'disconnected' ? 'disconnected'
-      : context === 'missing' || context.provider !== 'github' ? 'noRepository'
+      : !sameHost ? 'noRepository'
         : lookup.status === 'loading' || lookup.refreshing ? 'loading'
           : lookup.error ? 'error'
             : lookup.unavailable === 'disconnected' ? 'disconnected'
-              : lookup.unavailable === 'no-repo' ? 'noRepository' : 'notFound';
+              : lookup.unavailable === 'no-repo' || (!discovery.owned && !request.scope) ? 'noRepository' : 'notFound';
   const openedExternally = React.useRef<PullRequestOpenRequest | null>(null);
   React.useEffect(() => {
     if (reference || state === 'loading' || request.failureBehavior === 'manual' || openedExternally.current === request) return;
@@ -90,7 +94,7 @@ const LinkedPullRequestBody: React.FC<{
     useSessionUIStore.getState().availableWorktreesByProject,
     value ?? null,
   );
-  const project = projectFor(request.sourceDirectory);
+  const project = projectFor(directory);
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-linked-pull-request-url={request.url} data-source-directory={directory}>
@@ -112,7 +116,7 @@ const LinkedPullRequestBody: React.FC<{
           pullLinks={<SourceBoardPullLinks
             pull={reference}
             repository={directory}
-            project={project ?? { id: '', path: request.sourceDirectory }}
+            project={project ?? { id: '', path: directory }}
             context={context}
             projectOwnsDirectory={(value) => Boolean(project && projectFor(value)?.id === project.id)}
             currentDirectory={resolveEffectiveDirectory()}
@@ -120,8 +124,9 @@ const LinkedPullRequestBody: React.FC<{
           />}
         />
       ) : (
-        <SourceBoardLinkFeedback url={request.url} state={state} error={lookup.error} onRetry={() => {
-          if (context === 'missing') void retryBinding();
+        <SourceBoardLinkFeedback url={request.url} state={state} error={discovery.status === 'failed' ? t('gitView.empty.discoverFailed') : lookup.error} onRetry={() => {
+          if (discovery.status === 'failed') discovery.retry();
+          else if (!sameHost) void retryBinding();
           else void lookup.retry();
         }} />
       )}
