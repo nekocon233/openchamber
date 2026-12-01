@@ -76,7 +76,7 @@ test('project PR browsing isolates filters, pagination and late reads and pauses
     if (url.pathname.endsWith('/references/across')) {
       const nextPage = JSON.parse(String(init?.body ?? '{}')).cursor === 'next';
       const items = nextPage ? [{ ...pull(53), directory: '/worktree' }]
-        : [{ ...pull(51), directory: '/repo' }, { ...pull(52), directory: '/other-repo' }];
+        : [{ ...pull(51), directory: '/repo' }, { ...pull(52), directory: '/other-repo', draft: true }];
       return Response.json({ scope: 'repository', items, hasMore: !nextPage, cursor: nextPage ? null : 'next', total: 3,
         repositories: PROJECT_CHECKOUTS.map(directory => ({
           directory, status: 'included', repo: { owner: 'acme', repo: 'app', url: 'https://github.com/acme/app' },
@@ -86,6 +86,7 @@ test('project PR browsing isolates filters, pagination and late reads and pauses
     if (url.pathname === '/api/source-control/github/references/status') {
       if (holdStatuses) await new Promise<void>((resolve) => { releaseStatuses = resolve; });
       const numbers = (url.searchParams.get('pulls') ?? '').split(',').map((ref) => Number(ref.split('#')[1]));
+      if (numbers.includes(52)) return Response.json({ error: 'fixture status unavailable' }, { status: 503 });
       return Response.json({ connected: true, statuses: numbers.map((number) => {
         const state = number === 10 ? 'failure' : number === 11 ? 'pending' : number === 14 ? 'unknown' : 'success';
         const conflicting = number === 12 || (number === 2 && !verdictApplied);
@@ -170,19 +171,23 @@ test('project PR browsing isolates filters, pagination and late reads and pauses
     expect(listRequests()[0]?.searchParams.get('state')).toBe('open');
     expect(listRequests()[0]?.searchParams.get('people')).toBe('mine');
     await until(() => releaseStatuses !== undefined);
-    expect(current().checkingPulls).toBe(true);
+    expect(numbers()).toEqual([1, 2]);
     await act(async () => followPassingChecks(1, 'previous-head', Date.now() - 60_000));
-    expect(numbers()).toEqual([]);
+    expect(current().pullStatusOf(pull(1)).status).toBe('loading');
+    failNextPage = true;
     await act(async () => current().list.loadMore());
-    expect(listRequests()).toHaveLength(1);
+    await until(() => Boolean(current().list.error));
+    expect(listRequests().at(-1)?.searchParams.get('cursor')).toBe('next');
+    expect(numbers()).toEqual([1, 2]);
+    failNextPage = false;
     holdStatuses = false;
     await act(async () => releaseStatuses?.());
-    await until(() => !current().checkingPulls);
-    expect(numbers()).toEqual([1]);
     expect(current().items[0]).toMatchObject({ source: 'repository', reference: { sourceRepo: { owner: 'acme' } } });
     expect(current().previewItem).toBeNull();
     expect(requests.some((url) => url.pathname.endsWith('/references/detail') && url.searchParams.get('owner') === 'acme')).toBe(false);
     await until(() => current().pullStatusOf(pull(2)).status === 'ready');
+    expect(numbers()).toEqual([1, 2]);
+    expect(current().pullStatusOf(pull(2))).toMatchObject({ status: 'ready', value: { mergeable: false, mergeableState: 'dirty' } });
     expect(current().pullStatusOf(pull(1))).toMatchObject({ status: 'ready', value: { checks: { state: 'success', total: 2 } } });
     expect(requests.filter((url) => url.pathname.endsWith('/references/status')).map((url) => url.searchParams.get('pulls'))).toEqual(['acme/app#1,acme/app#2']);
     expect(boardBrowser().pullStatusOf(pull(2, 'upstream')).status).toBe('idle');
@@ -190,7 +195,7 @@ test('project PR browsing isolates filters, pagination and late reads and pauses
     const beforeReview = listRequests().length;
     await act(async () => refreshProjectPullLists(apis.sourceControl, { provider: 'github', instance: 'github.com', accountId: ACCOUNT_ID,
       repositoryId: 'repo', bindingRevision: 1, primaryRemote: 'origin', directory: '/repo' }));
-    await until(() => current().list.items[0]?.title === 'PR after review' && !current().checkingPulls);
+    await until(() => current().list.items[0]?.title === 'PR after review');
     expect(listRequests()).toHaveLength(beforeReview + 1);
     expect(current().list.pageReads[0]?.read.forced).toBe(true);
     expect(current().items).toHaveLength(2);
@@ -201,11 +206,6 @@ test('project PR browsing isolates filters, pagination and late reads and pauses
 
     await act(async () => boardBrowser().selectRepositoryFilter({ state: 'open', people: 'created' }));
     expect(current().repositoryFilter).toEqual({ state: 'open', people: 'mine', labels: [] });
-    failNextPage = true;
-    await act(async () => current().list.loadMore());
-    await until(() => Boolean(current().list.error));
-    expect(numbers()).toEqual([1, 2]);
-    failNextPage = false;
     await act(async () => current().list.loadMore());
     await until(() => numbers().length === 3);
     expect(current().list.hasMore).toBe(false);
@@ -274,16 +274,16 @@ test('project PR browsing isolates filters, pagination and late reads and pauses
     expect(current().repositoryFilter.people).toBe('mine');
 
     await act(async () => current().setQuery('mixed'));
-    await until(() => numbers().includes(15));
-    expect(numbers()).toEqual([15]);
-    expect(statusRequestsFor(17)).toHaveLength(0);
+    await until(() => current().pullStatusOf(pull(17)).status === 'ready');
+    const mixedPullNumbers = [10, 11, 12, 13, 14, 15, 16, 17];
+    expect(numbers()).toEqual(mixedPullNumbers);
     const observedAt = Date.now();
-    await act(async () => followPassingChecks(11, 'sha-11', observedAt));
-    expect(numbers()).toEqual([11, 15]);
-    await act(async () => followPassingChecks(11, 'sha-11', observedAt + 1, true));
-    expect(numbers()).toEqual([15]);
-    await act(async () => followPassingChecks(11, 'sha-11', observedAt + 2));
-    expect(numbers()).toEqual([11, 15]);
+    await act(async () => followPassingChecks(11, 'sha-11', observedAt, true));
+    expect(numbers()).toEqual(mixedPullNumbers);
+    expect(current().items[1]).toMatchObject({ reference: { number: 11, draft: true } });
+    await act(async () => followPassingChecks(11, 'sha-11', observedAt + 1));
+    expect(numbers()).toEqual(mixedPullNumbers);
+    expect(current().items[1]).toMatchObject({ reference: { number: 11, draft: false } });
 
     await act(async () => current().setQuery('terminal'));
     await until(() => current().list.items.some(item => 'number' in item && item.number === 92));
@@ -306,6 +306,8 @@ test('project PR browsing isolates filters, pagination and late reads and pauses
     await until(() => current().list.items.some(item => 'number' in item && item.number === 94));
     expect(current().items).toEqual([]);
     await until(() => boardBrowser().items.some(item => item.source === 'repository' && item.reference.number === 94));
+    await act(async () => current().selectRepositoryFilter({ people: 'mine' }));
+    await until(() => numbers().includes(94));
 
     await act(async () => current().setQuery('old'));
     await until(() => releaseOld !== undefined);
@@ -337,6 +339,8 @@ test('project PR browsing isolates filters, pagination and late reads and pauses
     await render(true, '/repo', true);
     await until(() => numbers().includes(52));
     expect(numbers()).toEqual([51, 52]);
+    await until(() => current().pullStatusOf({ ...pull(52), draft: true }, '/other-repo').status === 'error');
+    expect(current().list.error).toBeNull();
     await act(async () => current().list.loadMore());
     await until(() => numbers().includes(53));
     expect(current().itemGroups?.map(group => group.key)).toEqual(['first', 'other']);

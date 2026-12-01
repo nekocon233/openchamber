@@ -192,17 +192,17 @@ the preview. For providers without a diff, the title opens the preview directly.
 Reference pickers use listbox options for their selection model.
 
 - The PR side panel uses `useReferenceBrowser` in `project-pulls` mode. Mine
-  requests open PRs. All offers Open by default and Closed, which includes
-  merged PRs. The active state bounds rows and status reads, including
-  number and URL lookups and advanced searches.
-  Both categories hide draft rows after applying tracked state, so a loaded
-  candidate can appear when it becomes ready. Exact links still open details.
+  requests open PRs and includes drafts. All offers Open by default and
+  Closed, which includes merged PRs. The active state bounds rows and status
+  reads, including number and URL lookups and advanced searches.
+  All hides draft rows after applying tracked state, so a loaded PR can
+  appear when it becomes ready. Exact links can open draft details.
   The saved project category is restored, defaulting to Mine, and
   legacy saved `reviewRequested` or `created` selections migrate to Mine.
   The panel validates Mine and All separately from the picker and board. It
   does not preload issues. Both project scopes request `scope=repository`.
   The All projects option uses the across-repository reader with the same
-  status checks and filters. Project groups use the order of their first
+  filters and row indicators. Project groups use the order of their first
   matching row and keep the provider's row order within each group. Keyboard
   navigation follows the same order as the rendered list. Each row carries
   its source directory for status, file counts and actions. The list names
@@ -228,12 +228,10 @@ Reference pickers use listbox options for their selection model.
   Cross-directory comparisons use the source binding and restore the original
   conversation or draft before revealing its retained PR pane.
 - Each GitHub row in the project PR list shows its check result and count.
-  Mine requires passing checks and confirmed mergeability without conflicts.
-  Loaded candidates stay subscribed to status updates even when filtered out.
-  Mine waits for the loaded candidates' status reads before paging. A failed
-  status read shows Retry alongside any confirmed matches. All shows matching
-  rows as soon as the page arrives and reads checks in batches for either
-  state. Status cache keys include the PR state so a closed result cannot
+  Matching rows appear as each list page arrives. Status reads update the
+  checks and conflict indicators independently of paging, so a delayed or
+  failed status read leaves the row visible and the next page available.
+  Status cache keys include the PR state so a closed result cannot
   supply mergeability when a PR reopens at the same head.
 - A confirmed GitHub merge conflict is named in the project list and PR
   preview. Failed checks, a required review and unknown mergeability do not

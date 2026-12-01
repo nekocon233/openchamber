@@ -16,7 +16,6 @@ import { recordLabelWrite } from './labelWrites';
 import type { CachedValue } from './referenceCache';
 import {
     referencePickerItemKey,
-    hasRepositoryPullConflict,
     trackerOfSource,
     DEFAULT_REPOSITORY_FILTER,
     DEFAULT_TRACKER_FILTER,
@@ -60,8 +59,8 @@ const normalizedRepositoryFilter = (filter: RepositoryReferenceFilter, kind: Rep
     labels: filter.labels,
 });
 
-const matchesProjectList = (reference: RepositoryReference, kind: RepositoryReferenceKind, closed: boolean) => (
-    reference.kind === kind && (reference.kind !== 'pull' || !reference.draft)
+const matchesProjectList = (reference: RepositoryReference, kind: RepositoryReferenceKind, closed: boolean, includeDrafts: boolean) => (
+    reference.kind === kind && (includeDrafts || reference.kind !== 'pull' || !reference.draft)
     && (closed ? reference.state !== 'open' : reference.state === 'open')
 );
 
@@ -222,25 +221,26 @@ export function useReferenceBrowser({
         filter: lastRepositoryFilter.get(otherRepositoryKind) ?? DEFAULT_REPOSITORY_FILTER,
         query: '',
     });
-    const candidateList = source === 'repository' ? (across ? acrossList : repositoryList) : trackerList;
-    useTrackedItems(onScreen ? candidateList.followed : NO_FOLLOWED);
+    const list = source === 'repository' ? (across ? acrossList : repositoryList) : trackerList;
+    useTrackedItems(onScreen ? list.followed : NO_FOLLOWED);
     const showClosed = repositoryFilter.state === 'closed';
+    const isMinePullList = projectPulls && projectPeople === 'mine';
     const repositoryItems = React.useMemo(() => projectList
-        ? repositoryList.items.filter(item => matchesProjectList(item, repositoryKind, showClosed))
-        : repositoryList.items, [projectList, repositoryKind, repositoryList.items, showClosed]);
+        ? repositoryList.items.filter(item => matchesProjectList(item, repositoryKind, showClosed, isMinePullList))
+        : repositoryList.items, [isMinePullList, projectList, repositoryKind, repositoryList.items, showClosed]);
     const acrossItems = React.useMemo(() => projectList
-        ? acrossList.items.filter(item => matchesProjectList(item, repositoryKind, showClosed))
-        : acrossList.items, [acrossList.items, projectList, repositoryKind, showClosed]);
-    const filterByPullStatus = projectPulls && projectPeople === 'mine' && descriptor.features.listStatuses;
+        ? acrossList.items.filter(item => matchesProjectList(item, repositoryKind, showClosed, isMinePullList))
+        : acrossList.items, [acrossList.items, isMinePullList, projectList, repositoryKind, showClosed]);
+    const pullStatusOptions = { includeClosed: projectPulls && showClosed, matchHead: isMinePullList && descriptor.features.listStatuses };
     const singlePullStatusOf = useRepositoryPullStatuses(
         across ? null : directory,
         active && source === 'repository' && !across ? repositoryItems : NO_REFERENCES,
-        { includeClosed: projectPulls && showClosed, matchHead: filterByPullStatus },
+        pullStatusOptions,
     );
     const acrossPullStatusOf = useRepositoryPullStatusesAcross(
         acrossList.contexts,
         active && source === 'repository' && across ? acrossItems : NO_ACROSS_ITEMS,
-        { includeClosed: projectPulls && showClosed, matchHead: filterByPullStatus },
+        pullStatusOptions,
     );
     const pullStatusOf = React.useCallback((reference: RepositoryReference, itemFolder?: string): CachedValue<ChangeRequestListStatus | null> => (
         across ? acrossPullStatusOf(reference, itemFolder ?? null) : singlePullStatusOf(reference)
@@ -254,34 +254,11 @@ export function useReferenceBrowser({
         ? acrossItems.map(reference => ({ source: 'repository', reference, directory: reference.directory }))
         : repositoryItems.map(reference => ({ source: 'repository', reference })),
     [across, acrossItems, repositoryItems]);
-    const minePullStatusOf = filterByPullStatus ? pullStatusOf : null;
-    const minePulls = React.useMemo(() => {
-        if (!minePullStatusOf) return null;
-        const matches: typeof repositoryRows = [];
-        let checking = false;
-        let error: string | null = null;
-        for (const item of repositoryRows) {
-            const result = minePullStatusOf(item.reference, item.directory);
-            if (result.status === 'error') error ??= result.error;
-            else if (result.status !== 'ready') checking = true;
-            else if (result.value?.checks?.state === 'success' && result.value.mergeable === true
-                && !hasRepositoryPullConflict(item.reference, result.value)) matches.push(item);
-        }
-        return { matches, checking, error };
-    }, [minePullStatusOf, repositoryRows]);
-    const checkingPulls = minePulls?.checking ?? false;
-    const pullStatusError = minePulls?.error ?? null;
-    const loadCandidatePage = candidateList.loadMore;
-    const loadMore = React.useCallback(() => {
-        if (!checkingPulls && pullStatusError === null) loadCandidatePage();
-    }, [checkingPulls, loadCandidatePage, pullStatusError]);
-    const list = minePulls ? { ...candidateList, loadMore } : candidateList;
-    const visibleRepositoryItems = minePulls?.matches ?? repositoryRows;
 
     const visibleItems = React.useMemo<ReferencePickerItem[]>(() => {
         if (tracker) return trackerList.items.map((item) => ({ source: 'tracker', provider: tracker, item }));
-        return visibleRepositoryItems;
-    }, [visibleRepositoryItems, trackerList.items, tracker]);
+        return repositoryRows;
+    }, [repositoryRows, trackerList.items, tracker]);
     const itemGroups = React.useMemo(() => {
         if (!groupForItem) return null;
         const groups = new Map<string, ReferenceItemGroup & { items: ReferencePickerItem[] }>();
@@ -375,6 +352,7 @@ export function useReferenceBrowser({
         setHighlightedKey(null);
     }, [setLoadedCount, setQueryState]);
 
+    const { loadMore } = list;
     const moveHighlight = React.useCallback((direction: 1 | -1) => {
         if (items.length === 0) return;
         const index = items.findIndex((item) => referencePickerItemKey(item) === effectiveHighlightKey);
@@ -451,8 +429,6 @@ export function useReferenceBrowser({
         list,
         items,
         itemGroups,
-        checkingPulls,
-        pullStatusError,
         pullStatusOf,
         effectiveHighlightKey,
         highlightedItem,

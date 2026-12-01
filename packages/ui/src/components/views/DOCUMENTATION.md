@@ -231,10 +231,10 @@ unknown counts stay distinct from zero.
 On GitHub projects, `PullRequestView` renders `ProjectPullRequestList` directly
 without an outer sub-surface tab strip. It lists PRs from the bound primary
 repository across all branches, ordered by latest update. Mine combines open
-PRs awaiting the viewer's review and open PRs created by the viewer, filtered
-to PRs with successful checks and confirmed mergeability. The All category has
-an Open or Closed selector. Closed includes merged PRs. The project's saved category is selected,
-with Mine as the default (migrating legacy `reviewRequested` and `created` values).
+PRs awaiting the viewer's review and open PRs created by the viewer, including
+drafts. The All category has an Open or Closed selector. Closed includes
+merged PRs. The project's saved category is selected, with Mine as the
+default (migrating legacy `reviewRequested` and `created` values).
 The existing search applies within that category. It needs no checkout branch or comparison base.
 
 Current project is the default PR scope. All projects includes the currently
