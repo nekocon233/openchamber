@@ -143,4 +143,26 @@ describe('pull request diff requests', () => {
     store.settleReturnRequest(target);
     expect(usePullRequestSelectionStore.getState().openRequests.get(workspaceKey)?.url).toBe('https://github.com/acme/project/pull/14');
   });
+
+  test('Changes can return to the all-projects list or the exact details in its hosting workspace', () => {
+    const store = usePullRequestSelectionStore.getState();
+    const runtime = getRuntimeKey();
+    const workspaceDirectory = '/hosting-project';
+    const changesDirectory = '/source-project';
+    const workspaceKey = pullRequestNavigationKey(runtime, workspaceDirectory);
+    const request = { workspaceDirectory, sourceDirectory: context.directory, url: reference.url, failureBehavior: 'manual' as const, runtimeKey: runtime };
+    const origin = { workspaceDirectory, tab: 'linked' as const, showList: true as const, request, context, reference };
+    for (const to of ['origin', 'details'] as const) {
+      store.requestDiff(changesDirectory, source, origin);
+      const state = usePullRequestSelectionStore.getState();
+      const target = state.diffReturnTargets.get(pullRequestNavigationKey(runtime, changesDirectory));
+      expect(state.changesRepositories.get(changesDirectory)).toBe(context.directory);
+      if (!target) throw new Error('Missing cross-project return target');
+      expect(store.requestReturn(target, to)).toBe(true);
+      const destination = usePullRequestSelectionStore.getState().returnRequests.get(workspaceKey);
+      expect(destination).toMatchObject(to === 'origin' ? { tab: 'project', showList: true } : { tab: 'linked', request });
+      if (to === 'details') expect(destination?.showList).toBeUndefined();
+    }
+    store.clearChangesRepository(changesDirectory);
+  });
 });

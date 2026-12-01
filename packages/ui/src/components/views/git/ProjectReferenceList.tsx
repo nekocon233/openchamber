@@ -38,9 +38,11 @@ export const ProjectReferenceList: React.FC<{
   refreshing: boolean;
   onRefresh: () => void;
   onOpenItem: (item: ReferencePickerItem) => void;
-  renderPullFileStats?: (pull: RepositoryChangeRequestReference) => React.ReactNode;
-  renderPullAction?: (pull: RepositoryChangeRequestReference, rememberScroll: () => void) => React.ReactNode;
-}> = ({ browser, stateOwner, showingList, label, refreshLabel, refreshEnabled, refreshing, onRefresh, onOpenItem, renderPullFileStats, renderPullAction }) => {
+  headerAction?: React.ReactNode;
+  notice?: React.ReactNode;
+  renderPullFileStats?: (pull: RepositoryChangeRequestReference, directory: string | undefined) => React.ReactNode;
+  renderPullAction?: (pull: RepositoryChangeRequestReference, rememberScroll: () => void, directory: string | undefined) => React.ReactNode;
+}> = ({ browser, stateOwner, showingList, label, refreshLabel, refreshEnabled, refreshing, onRefresh, onOpenItem, headerAction, notice, renderPullFileStats, renderPullAction }) => {
   const { t } = useI18n();
   const { isMobile } = browser;
   const openSettings = useOpenSourceControlSettings();
@@ -57,7 +59,7 @@ export const ProjectReferenceList: React.FC<{
 
   return (
     <div hidden={!showingList} className={showingList ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
-      <div className="shrink-0 border-b border-border/60 px-4 py-2">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-4 py-2">
         <SortableTabsStrip
           items={[
             { id: 'mine', label: t('references.projectPulls.group.mine') },
@@ -71,6 +73,7 @@ export const ProjectReferenceList: React.FC<{
           layoutMode="fit"
           intrinsicWidth
         />
+        {headerAction}
       </div>
       <div className="shrink-0 border-b border-border/60 px-4 py-2">
         <ReferenceBrowserSearch
@@ -129,8 +132,9 @@ export const ProjectReferenceList: React.FC<{
             multiselectable={false}
             onOpenSettings={openSettings}
             onSelectItem={openRow}
+            notice={notice}
             renderPullFileStats={renderPullFileStats}
-            renderPullAction={renderPullAction ? pull => renderPullAction(pull, rememberScroll) : undefined}
+            renderPullAction={renderPullAction ? (pull, directory) => renderPullAction(pull, rememberScroll, directory) : undefined}
           />
         ) : null}
       </ScrollableOverlay>

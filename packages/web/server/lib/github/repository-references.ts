@@ -16,6 +16,13 @@ const repositoryReference = ({ name, owner }: z.infer<typeof referenceRepository
   ({ repo: name, owner: owner.login, source: 'origin' });
 const referenceRepositoryResultSchema = z.object({ repository: referenceRepositorySchema });
 
+export async function resolveGitHubReferenceRepository(octokit: Octokit, repo: ReferenceRepo): Promise<ReferenceRepo> {
+  const { repository } = referenceRepositoryResultSchema.parse(await octokit.graphql(REFERENCE_REPOSITORY_QUERY, {
+    owner: repo.owner, repo: repo.repo,
+  }));
+  return repositoryReference(repository);
+}
+
 const repositoryPullsSchema = z.object({
   repository: referenceRepositorySchema.extend({
     pullRequests: z.object({
@@ -80,10 +87,8 @@ async function readRepositoryReferencePage(input: SearchInput, repo: ReferenceRe
     if (input.kind === 'issue') return listRepositoryIssues(args);
     if (input.kind === 'pull') return listRepositoryPullRequests(args);
   }
-  const { repository } = referenceRepositoryResultSchema.parse(await input.octokit.graphql(REFERENCE_REPOSITORY_QUERY, {
-    owner: repo.owner, repo: repo.repo,
-  }));
-  return searchGitHubReferences({ ...input, repos: [repositoryReference(repository)] }, { host, alias: repo });
+  const canonical = await resolveGitHubReferenceRepository(input.octokit, repo);
+  return searchGitHubReferences({ ...input, repos: [canonical] }, { host, alias: repo });
 }
 
 export async function readGitHubReferencePage(input: SearchInput, host: string) {

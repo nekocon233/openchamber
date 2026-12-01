@@ -36,7 +36,7 @@ export function usePullRequestNavigation({ directory, source, context, onLeaveCh
     else useUIStore.getState().openContextPanelTab(workspaceDirectory, { mode: 'pr' });
   };
   const destination = live ?? restored;
-  const returnsToList = destination?.tab === 'project' && destination.showList;
+  const returnsToList = destination?.showList;
   const backLabel = returnsToList
     ? t('gitView.pullRequest.backToList')
     : t(context.provider === 'gitlab' ? 'references.projectPulls.backToMerge' : 'references.projectPulls.backToPull', { number: source.number });
@@ -52,16 +52,16 @@ export function usePullRequestNavigation({ directory, source, context, onLeaveCh
     } else if (restored) {
       onLeaveChanges?.();
       if (restored.navigation) useSessionUIStore.getState().restoreNavigationReturn(restored.navigation);
-      if (restored.tab === 'linked') usePullRequestSelectionStore.getState().requestOpen({
+      if (restored.tab === 'linked' && (!restored.showList || to === 'details')) usePullRequestSelectionStore.getState().requestOpen({
         workspaceDirectory: restored.workspaceDirectory, sourceDirectory: restored.sourceDirectory,
-        url: restored.url, failureBehavior: 'manual',
+        url: restored.url, scope: restored.scope, failureBehavior: 'manual',
       });
       else {
         if (owner.project) useWorkspaceViewStateStore.getState().update('pullRequest', owner.project, previous => ({ ...previous, tab: 'project' }));
         const workspace = workspaceViewKey(runtimeKey, restored.workspaceDirectory);
         if (workspace) useWorkspaceViewStateStore.getState().update('pullRequest', workspace, previous => ({ ...previous, link: null }));
         const list = workspaceViewKey(runtimeKey, restored.workspaceDirectory, workspaceRepositoryIdentity(context));
-        if (list) useWorkspaceViewStateStore.getState().update('pullRequest', list, previous => ({
+        if (list && restored.tab === 'project') useWorkspaceViewStateStore.getState().update('pullRequest', list, previous => ({
           ...previous,
           selectedUrl: restored.showList && to === 'origin' ? null : restored.url,
         }));

@@ -168,6 +168,27 @@ describe('repository review-requested membership', () => {
     expect((await searchGitHubReferences({ ...options, octokit, text: '#1', scope: 'network' })).items).toHaveLength(1);
   });
 
+  it('verifies current Mine membership when looking up a PR across bound repositories', async () => {
+    const called = [];
+    const repos = [{ ...origin, directory: '/app' }];
+    const group = (instance, reviewers) => ({
+      authority: [{ instance }], accountId: instance, repos,
+      octokit: { graphql: async () => {
+        called.push(instance);
+        return { viewer: { login: 'viewer' }, a0: { issueOrPullRequest: pull(1, reviewers) } };
+      } },
+    });
+    const { repos: _repos, ...filters } = options;
+    const groups = [group('github.com', [requestedUser]), group('github.company.test', [])];
+    const input = { ...filters, groups, people: 'mine', text: 'https://github.company.test/acme/app/pull/1', cursor: null,
+      onGroupError: async (_group, error) => { throw error; } };
+    expect((await searchGitHubReferencesAcross(input)).items).toEqual([]);
+    expect(called).toEqual(['github.company.test']);
+    const requested = [groups[0], group('github.company.test', [requestedUser])];
+    expect((await searchGitHubReferencesAcross({ ...input, groups: requested })).items)
+      .toEqual([expect.objectContaining({ number: 1, directory: '/app' })]);
+  });
+
   it('fails unreadable review membership without turning it into an authoritative empty result', async () => {
     const node = pull(1);
     delete node.reviewRequests;

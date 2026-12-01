@@ -58,7 +58,8 @@ const KEY_MARKERS = { pull: '!', issue: '#', discussion: '~' } as const satisfie
 export const referencePickerItemKey = (item: ReferencePickerItem | ReferencePickerSelection): string => {
     if (item.source === 'tracker') return `${item.provider}:${item.item.identifier.toUpperCase()}`;
     const { sourceRepo, number, kind, provider } = item.reference;
-    return `${provider}:${sourceRepo.owner.toLowerCase()}/${sourceRepo.repo.toLowerCase()}${KEY_MARKERS[kind]}${number}`;
+    const key = `${provider}:${sourceRepo.owner.toLowerCase()}/${sourceRepo.repo.toLowerCase()}${KEY_MARKERS[kind]}${number}`;
+    return 'directory' in item && item.directory ? JSON.stringify([item.directory, key]) : key;
 };
 
 export const REPOSITORY_KIND_ICONS = {

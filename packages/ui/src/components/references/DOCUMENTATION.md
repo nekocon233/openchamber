@@ -200,8 +200,11 @@ Reference pickers use listbox options for their selection model.
   The saved project category is restored, defaulting to Mine, and
   legacy saved `reviewRequested` or `created` selections migrate to Mine.
   The panel validates Mine and All separately from the picker and board. It
-  does not preload issues. It requests
-  `scope=repository`. Existing callers keep `network`. Scope joins the list cache key. A hidden panel reads
+  does not preload issues. Both project scopes request `scope=repository`.
+  The All projects option uses the across-repository reader with the same
+  status checks and filters. Each row carries the source directory for its
+  status, file counts and actions, and the list names unreadable repositories.
+  Existing picker and board callers keep `network`. Scope joins the list cache key. A hidden panel reads
   its cached list without fetching or revalidating; an explicit selection
   opens details, so the first row does not fetch a preview by itself. The
   selected PR is also retained as the opened item: revalidating the first page

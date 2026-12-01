@@ -55,12 +55,13 @@ const LinkedPullRequestBody: React.FC<{
   const [now] = React.useState(() => Date.now());
   const sourceStatus = useRepositorySourceStatus(directory);
   const target = parseChangeRequestReference(request.url);
-  const lookupUrl = target?.project
+  const lookupUrl = !request.scope && target?.project
     ? `https://github.com/${target.project.owner.toLowerCase()}/${target.project.name.toLowerCase()}/pull/${target.number}` : request.url;
   const lookup = useRepositoryReferenceList({
     enabled: context !== null && context !== 'missing' && context.provider === 'github',
     directory,
     kind: 'pull',
+    scope: request.scope,
     filter: DEFAULT_REPOSITORY_FILTER,
     query: lookupUrl,
   });

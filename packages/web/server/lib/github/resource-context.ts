@@ -3,7 +3,7 @@ import { fetchPullStack } from './reference-search.js';
 import type { Octokit } from '@octokit/rest';
 import type { ProviderSession } from '../source-control/provider-contract.js';
 import type { ContributorProvenanceRead } from '../git/contributor-provenance-storage.js';
-import type { AcrossContext, AcrossGroup, DiscoveryRepository, GitHubEnvelope } from './contracts.js';
+import type { AcrossContext, AcrossGroup, DiscoveryRepository, GitHubEnvelope, ReferenceRepo } from './contracts.js';
 import type { CI } from './mappers.js';
 
 export type Identity = Pick<ReturnType<typeof mapProject>, 'provider' | 'instance'>;
@@ -68,7 +68,7 @@ interface IncludedFolder {
   directory: string;
   status: 'included' | FolderStatus;
   repo: DiscoveryRepository;
-  repos: import('./repo/fork-detection.js').NetworkRepository[];
+  repos: ReferenceRepo[];
   octokit: Octokit;
   trusted: AcrossContext;
 }

@@ -479,8 +479,8 @@ export const ReferenceBrowserList: React.FC<{
     onSelectItem?: (item: ReferencePickerItem) => void;
     onShow?: () => void;
     notice?: React.ReactNode;
-    renderPullFileStats?: (pull: RepositoryChangeRequestReference) => React.ReactNode;
-    renderPullAction?: (pull: RepositoryChangeRequestReference) => React.ReactNode;
+    renderPullFileStats?: (pull: RepositoryChangeRequestReference, directory: string | undefined) => React.ReactNode;
+    renderPullAction?: (pull: RepositoryChangeRequestReference, directory: string | undefined) => React.ReactNode;
 }> = ({ browser, label, multiselectable, onOpenSettings, rowSelection, onActivate, onSelectItem, onShow, notice, renderPullFileStats, renderPullAction }) => {
     const { t } = useI18n();
     const { source, sourceStatus, list, items, term, descriptor, isMobile, directory, debouncedQuery, repositoryKind, tracker } = browser;
@@ -567,6 +567,7 @@ export const ReferenceBrowserList: React.FC<{
                     const key = referencePickerItemKey(item);
                     const status = item.source === 'repository' ? browser.pullStatusOf(item.reference, item.directory) : null;
                     const selection = rowSelection?.(item, key) ?? null;
+                    const itemDirectory = item.source === 'repository' ? item.directory : undefined;
                     const pull = item.source === 'repository' && item.reference.kind === 'pull' ? item.reference : null;
                     return (
                         <ReferencePickerRow
@@ -575,9 +576,9 @@ export const ReferenceBrowserList: React.FC<{
                             pullStatus={status ? readyValue(status) : null}
                             pullStatusRead={status}
                             showChecks={browser.mode === 'project-pulls' && browser.descriptor.id === 'github'}
-                            pullFileStats={pull ? renderPullFileStats?.(pull) : undefined}
+                            pullFileStats={pull ? renderPullFileStats?.(pull, itemDirectory) : undefined}
                             listItem={projectList}
-                            pullAction={pull ? renderPullAction?.(pull) : undefined}
+                            pullAction={pull ? renderPullAction?.(pull, itemDirectory) : undefined}
                             showRepository={browser.across}
                             highlighted={!isMobile && key === browser.effectiveHighlightKey}
                             checked={selection?.checked ?? null}

@@ -54,14 +54,14 @@ export const PullRequestView: React.FC<{ directory: string; visible?: boolean }>
     if (!visible || !pending) return;
     if (usePullRequestSelectionStore.getState().openRequests.get(navKey) !== pending) return;
     setOpened(pending);
-    setSavedLink({ sourceDirectory: pending.sourceDirectory, url: pending.url });
+    setSavedLink({ sourceDirectory: pending.sourceDirectory, url: pending.url, scope: pending.scope });
     usePullRequestSelectionStore.getState().settleOpenRequest(pending);
   }, [navKey, pending, setSavedLink, visible]);
   React.useEffect(() => {
     if (!visible || !returning || returning.tab !== 'linked') return;
     if (usePullRequestSelectionStore.getState().returnRequests.get(navKey) !== returning) return;
     setOpened(returning.request);
-    setSavedLink({ sourceDirectory: returning.request.sourceDirectory, url: returning.request.url });
+    setSavedLink({ sourceDirectory: returning.request.sourceDirectory, url: returning.request.url, scope: returning.request.scope });
     usePullRequestSelectionStore.getState().settleReturnRequest(returning);
   }, [navKey, returning, setSavedLink, visible]);
   React.useLayoutEffect(() => {
@@ -101,7 +101,7 @@ const RepositoryPullRequestView: React.FC<{ directory: string; visible: boolean 
   const context = binding.contexts.find((candidate) => candidate.provider === 'github');
   React.useEffect(() => {
     if (!returning || returning.tab === 'linked') return;
-    if (host?.provider === 'gitlab' || (context && !hasSameSourceControlReadContext(returning.context, context))) {
+    if (host?.provider === 'gitlab' || (!returning.showList && context && !hasSameSourceControlReadContext(returning.context, context))) {
       usePullRequestSelectionStore.getState().settleReturnRequest(returning);
     }
   }, [context, host?.provider, returning]);

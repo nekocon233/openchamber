@@ -76,6 +76,10 @@ describe('POST /api/source-control/github/references/across', () => {
       const authorization = new Headers(init.headers).get('authorization');
       calls.push({ authorization, variables: body.variables });
       if (unauthorized && authorization === 'token test-account-8') return response({ message: 'Bad credentials' }, 401);
+      if ('repo' in body.variables) {
+        const { owner, repo } = body.variables;
+        return response({ data: { repository: repo === 'hidden' ? null : { name: repo === 'a' ? 'renamed' : repo, owner: { login: owner } } } });
+      }
       const names = [...body.variables.q.matchAll(/repo:acme\/([^ ]+)/g)].map((match) => match[1]);
       return response({ data: { search: { issueCount: names.length, pageInfo: { hasNextPage: false, endCursor: null }, nodes: names.map((name, index) => ({
         __typename: 'Issue', number: index + 1, title: name, url: `https://github.com/acme/${name}/issues/1`,
@@ -165,6 +169,22 @@ describe('POST /api/source-control/github/references/across', () => {
     const result = await search([{ ...context('/a'), bindingRevision: 0 }], { state: 'open', people: 'any', query: '', cursor: null }).expect(200);
     expect(result.body.items).toEqual([expect.objectContaining({ directory: '/a' })]);
     expect(calls).toHaveLength(1);
+  });
+
+  it('searches only the bound repositories in project scope and reports an unreadable repository', async () => {
+    network.mockRejectedValue(new Error('Fork network is unavailable'));
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const contexts = [context('/a'), context('/b'), context('/hidden')];
+    const result = await search(contexts, { scope: 'repository' }).expect(200);
+    expect(result.body.scope).toBe('repository');
+    expect(result.body.items.map(item => [item.directory, item.sourceRepo.repo, item.title])).toEqual([
+      ['/a', 'a', 'renamed'], ['/b', 'b', 'b'],
+    ]);
+    expect(result.body.repositories.map(entry => entry.status)).toEqual(['included', 'included', 'error']);
+    expect(calls.flatMap(call => call.variables.q ?? [])).toEqual(['repo:acme/renamed repo:acme/b is:issue is:open sort:updated-desc']);
+    expect(network).not.toHaveBeenCalled();
+    await search(contexts, { scope: 'repository', query: 'repo:acme/upstream' }).expect(400);
+    expect(calls).toHaveLength(4);
   });
 
   it('rejects malformed composite cursors without searching either account', async () => {

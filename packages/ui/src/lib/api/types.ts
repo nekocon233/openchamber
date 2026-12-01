@@ -1854,7 +1854,7 @@ export type GitHubPullStatusesResult = ChangeRequestListStatusesResult;
 export type GitHubReferencesResult = RepositoryReferencePage;
 export type RepositoryReferencesAcrossSkip = 'no-repo' | 'disconnected' | 'invalid-context' | 'error';
 
-export type RepositoryReferencesAcrossResult = {
+export type RepositoryReferencesAcrossResult = Pick<RepositoryReferenceQuery, 'scope'> & {
   items: Array<RepositoryReference & { directory: string }>;
   cursor: string | null;
   hasMore: boolean;

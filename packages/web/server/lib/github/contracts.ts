@@ -30,7 +30,13 @@ export interface FindBranchPrInput {
   octokit: Octokit; target: RemoteCandidate; branch: string; sourceCandidates: RemoteCandidate[];
   force?: boolean; coverage?: { authoritative: boolean } | null; includeHistory?: boolean;
 }
-export interface ReferenceRepo { owner: string; repo: string; source: 'origin' | 'upstream'; directory?: string }
+export interface ReferenceRepo {
+  owner: string;
+  repo: string;
+  source: 'origin' | 'upstream';
+  directory?: string;
+  alias?: Pick<ReferenceRepo, 'owner' | 'repo' | 'source'>;
+}
 export type Reference = NonNullable<ReturnType<typeof toReference>>;
 export type DetailLineComment = DetailComment & {
   path: string | null; line: number | null; originalLine: number | null;
@@ -77,10 +83,10 @@ export function retainedEntry<Entry>(entries: Entry[], index: number) {
   return entry;
 }
 
-export function referenceDirectory(repos: AcrossGroup['repos'], item: Reference, repoKey: (owner: string, repo: string) => string) {
+export function matchReferenceRepository(repos: AcrossGroup['repos'], item: Reference, repoKey: (owner: string, repo: string) => string) {
   const repo = repos.find((entry) => repoKey(entry.owner, entry.repo) === repoKey(item.sourceRepo.owner, item.sourceRepo.repo));
   if (!repo) throw new Error('Missing reference repository');
-  return repo.directory;
+  return repo;
 }
 
 export function livePage(page: AcrossPage) {

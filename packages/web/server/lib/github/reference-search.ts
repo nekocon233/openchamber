@@ -3,7 +3,7 @@ import { searchMineReferences } from './reference-mine-search.js';
 import { createHash } from 'node:crypto';
 import type { SourceControlJson } from '@openchamber/sdk';
 import { isGraphqlRateLimitError, parseSummaryRefs, summarizeCheckContexts, toDiscussionState } from './pr-summaries.js';
-import { graphqlAliasesSchema, hasProperty, retainedEntry, referenceDirectory, livePage, referenceNodeAt, invalidReferencesCursor, repoKey, updatedAtOf } from './contracts.js';
+import { graphqlAliasesSchema, hasProperty, retainedEntry, matchReferenceRepository, livePage, referenceNodeAt, invalidReferencesCursor, repoKey, updatedAtOf } from './contracts.js';
 import type { Octokit, PullRequestQuery, GitHubEnvelope, SummaryRef, AcrossContext, ReferenceRepo, Reference, DetailLineComment, DetailEntry, StatusDictionary, SearchInput, AcrossGroup, AcrossPosition, CommentPermissions, EditableText, ReferenceDetail, LookupVariables, AcrossPage, AcrossSearchInput } from './contracts.js';
 import {
   DISCUSSION_FRAGMENT,
@@ -39,6 +39,7 @@ export const acrossContextSchema = z.strictObject({
 export const acrossRequestSchema = z.strictObject({
   contexts: z.array(acrossContextSchema),
   kind: z.enum(['issue', 'pull', 'discussion']),
+  scope: z.enum(['repository', 'network']).optional(),
   state: z.enum(['open', 'closed', 'merged', 'all', 'unanswered']).optional(),
   people: z.enum(['any', 'assigned', 'created', 'reviewRequested', 'mine']).optional(),
   labels: z.array(z.string()).optional(),
@@ -462,7 +463,7 @@ const hasViewerReviewRequest = (value: Parameters<typeof viewerReviewRequestsSch
 
 interface RepositoryLookupScope {
   host: string;
-  alias: ReferenceRepo;
+  alias?: ReferenceRepo;
 }
 
 export function parseReferenceLookup(text: string, repos: ReferenceRepo[], kind = 'issue', scope?: RepositoryLookupScope) {
@@ -482,7 +483,7 @@ export function parseReferenceLookup(text: string, repos: ReferenceRepo[], kind 
   const alias = scope?.alias;
   const targets = alias && repoKey(alias.owner, alias.repo) === key
     ? repos
-    : repos.filter(entry => repoKey(entry.owner, entry.repo) === key);
+    : repos.filter(entry => repoKey(entry.owner, entry.repo) === key || (entry.alias && repoKey(entry.alias.owner, entry.alias.repo) === key));
   return { number, repos: targets, family };
 }
 
@@ -668,7 +669,7 @@ function readAcrossCursor(cursor: string, scope: string, searchCount: number) {
   }
 }
 
-export async function searchGitHubReferencesAcross<Group extends AcrossGroup>({ groups, kind, state, people, text, labels = [], cursor, onGroupError }: AcrossSearchInput<Group>) {
+export async function searchGitHubReferencesAcross<Group extends AcrossGroup>({ groups, kind, state, people, text, labels = [], scope: repositoryScope, cursor, onGroupError }: AcrossSearchInput<Group>) {
   const searches = groups.flatMap((group, groupIndex) => {
     const chunks = [];
     for (let offset = 0; offset < group.repos.length; offset += ACROSS_REPO_CHUNK_SIZE) {
@@ -676,13 +677,16 @@ export async function searchGitHubReferencesAcross<Group extends AcrossGroup>({ 
     }
     return chunks;
   });
-  const lookup = parseReferenceLookup(text, [], kind);
+  const boundRepositories = repositoryScope === 'repository';
+  const lookup = parseReferenceLookup(text, [], kind, boundRepositories ? { host: 'github.com' } : undefined);
   if (lookup && cursor) throw invalidReferencesCursor();
-  const scope = createHash('sha256').update(JSON.stringify({
+  const fingerprint = createHash('sha256').update(JSON.stringify({
     kind, state, people, labels, text,
     searches: searches.map(({ group, repos }) => ({ accountId: group.accountId, authority: group.authority,
-      repos: repos.map((repo) => ({ key: repoKey(repo.owner, repo.repo), directory: repo.directory })) })),
-  })).digest('hex');
+      repos: repos.map((repo) => ({ key: repoKey(repo.owner, repo.repo), directory: repo.directory, alias: repo.alias })) })),
+  }));
+  if (boundRepositories) fingerprint.update(repositoryScope);
+  const scope = fingerprint.digest('hex');
   const positions: AcrossPosition[] = cursor
     ? readAcrossCursor(cursor, scope, searches.length)
     : searches.map(() => ({ cursor: null, offset: 0, done: false, total: 0 }));
@@ -690,11 +694,16 @@ export async function searchGitHubReferencesAcross<Group extends AcrossGroup>({ 
     const position = retainedEntry(positions, index);
     if (position.done) return { done: true, items: [], total: position.total };
     try {
-      const page = await searchGitHubReferences({ octokit: group.octokit, repos, kind, state, people, text, labels, cursor: position.cursor });
+      const lookupScope = boundRepositories ? { host: group.authority[0]?.instance ?? 'github.com' } : undefined;
+      const page = await searchGitHubReferences({
+        octokit: group.octokit, repos, kind, state, people, text, labels,
+        scope: repositoryScope ?? 'network', cursor: position.cursor,
+      }, lookupScope);
       if (page.hasMore && !page.cursor) throw new Error('GitHub returned an invalid search cursor');
-      const items = page.items.slice(position.offset).map((item) => ({ ...item,
-        directory: referenceDirectory(repos, item, repoKey),
-      }));
+      const items = page.items.slice(position.offset).map((item) => {
+        const repo = matchReferenceRepository(repos, item, repoKey);
+        return { ...item, sourceRepo: repo.alias ?? item.sourceRepo, directory: repo.directory };
+      });
       return { done: false, items, hasMore: page.hasMore, endCursor: page.cursor, total: page.total };
     } catch (error) {
       return { error };

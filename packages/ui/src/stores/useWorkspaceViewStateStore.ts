@@ -34,8 +34,9 @@ const schemas = {
       (value) => (value === 'reviewRequested' || value === 'created' ? 'mine' : value),
       z.enum(['mine', 'any']).catch('mine'),
     ),
+    projectScope: z.enum(['current', 'all']).catch('current'),
     checksOpen: z.boolean().catch(false),
-    link: z.object({ sourceDirectory: z.string().min(1), url: z.string().url() }).nullable().catch(null),
+    link: z.object({ sourceDirectory: z.string().min(1), url: z.string().url(), scope: z.literal('repository').optional() }).nullable().catch(null),
   }),
   issue: z.object({
     ...projectReferenceFields,
@@ -59,6 +60,7 @@ const schemas = {
     returnTo: z.object({
       workspaceDirectory: z.string().min(1), sourceDirectory: z.string().min(1),
       tab: z.preprocess(value => value === 'branch' ? 'project' : value, z.enum(['project', 'linked'])), url: z.string().url(),
+      scope: z.literal('repository').optional(),
       showList: z.literal(true).optional().catch(undefined),
       repositoryIdentity: z.string(), source: pullSourceSchema,
       navigation: navigationReturnSchema.nullable(),

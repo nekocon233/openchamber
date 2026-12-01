@@ -7,8 +7,9 @@ export function useProjectReferenceListPosition(browser: ReferenceBrowser, state
   const scrollRef = React.useRef<HTMLElement>(null);
   const scrollTop = React.useRef(0);
   const listVisibleRef = React.useRef(false);
+  const previousAcross = React.useRef(browser.across);
   const { people, state } = browser.repositoryFilter;
-  const depthIdentity = JSON.stringify([stateOwner, people, state, browser.query]);
+  const depthIdentity = JSON.stringify([stateOwner, browser.across, people, state, browser.query]);
   const savedDepth = React.useRef({ identity: depthIdentity, count: browser.loadedCount });
   if (savedDepth.current.identity !== depthIdentity) savedDepth.current = { identity: depthIdentity, count: browser.loadedCount };
   React.useEffect(() => {
@@ -18,14 +19,19 @@ export function useProjectReferenceListPosition(browser: ReferenceBrowser, state
   }, [browser, showingList]);
 
   React.useLayoutEffect(() => {
+    if (previousAcross.current !== browser.across) {
+      previousAcross.current = browser.across;
+      scrollTop.current = 0;
+    }
     if (showingList && scrollRef.current) scrollRef.current.scrollTop = scrollTop.current;
     listVisibleRef.current = showingList;
     return () => { listVisibleRef.current = false; };
-  }, [showingList]);
+  }, [browser.across, showingList]);
   const scrollOwnerFor = (people: typeof browser.repositoryFilter.people, state: typeof browser.repositoryFilter.state) => {
     if (!stateOwner) return null;
     const scope = [stateOwner, browser.mode === 'project-issues' ? 'issue-list' : 'list', people, browser.query];
     if (state === 'closed') scope.push(state);
+    if (browser.across) scope.push('all-projects');
     return JSON.stringify(scope);
   };
   useWorkspaceScroll(scrollRef, scrollOwnerFor(people, state),

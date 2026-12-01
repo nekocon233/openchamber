@@ -165,6 +165,7 @@ const referenceDetailResultSchema = z.discriminatedUnion('connected', [
 ]);
 
 const referencesAcrossResultSchema = z.strictObject({
+  scope: z.enum(['repository', 'network']).optional(),
   items: z.array(referenceSchema.and(z.object({ directory: z.string().min(1) }))),
   cursor: z.string().nullable(),
   hasMore: z.boolean(),

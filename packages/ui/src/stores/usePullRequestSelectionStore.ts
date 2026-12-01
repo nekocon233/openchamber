@@ -16,6 +16,7 @@ export interface PullRequestOpenRequest {
   workspaceDirectory: string;
   sourceDirectory: string;
   url: string;
+  scope?: 'repository';
   failureBehavior: BoardLinkFailureBehavior;
 }
 
@@ -28,7 +29,8 @@ interface CiRunOpenRequest {
 
 export type PullRequestReturnLocation = {
   workspaceDirectory: string;
-} & ({ tab: 'project'; showList?: true } | { tab: 'linked'; request: PullRequestOpenRequest });
+  showList?: true;
+} & ({ tab: 'project' } | { tab: 'linked'; request: PullRequestOpenRequest });
 
 type PullRequestDiffOrigin = PullRequestReturnLocation & {
   reference: GitHubPullReference;
@@ -183,7 +185,8 @@ export const usePullRequestSelectionStore = create<PullRequestSelectionState>((s
         workspaceDirectory: originOrRepository.workspaceDirectory,
         sourceDirectory: originOrRepository.context.directory,
         tab: originOrRepository.tab,
-        showList: originOrRepository.tab === 'project' ? originOrRepository.showList : undefined,
+        showList: originOrRepository.showList,
+        scope: originOrRepository.tab === 'linked' ? originOrRepository.request.scope : undefined,
         url: originOrRepository.reference.url,
         repositoryIdentity: workspaceRepositoryIdentity(originOrRepository.context),
         source: { ...source, sourceRepo: source.sourceRepo },
@@ -204,7 +207,11 @@ export const usePullRequestSelectionStore = create<PullRequestSelectionState>((s
       ? rememberRequest(state.diffReturnTargets, key, { ...origin, runtimeKey, directory, source: request })
       : new Map(state.diffReturnTargets);
     if (!origin) diffReturnTargets.delete(key);
-    return { diffRequests, diffReturnTargets };
+    if (!origin || (origin.context.directory === directory && !state.changesRepositories.has(directory))) return { diffRequests, diffReturnTargets };
+    const changesRepositories = new Map(state.changesRepositories);
+    if (origin.context.directory === directory) changesRepositories.delete(directory);
+    else changesRepositories.set(directory, origin.context.directory);
+    return { diffRequests, diffReturnTargets, changesRepositories };
   }),
   clearChangesRepository: (directory) => set((state) => {
     if (!state.changesRepositories.has(directory)) return state;
@@ -239,7 +246,9 @@ export const usePullRequestSelectionStore = create<PullRequestSelectionState>((s
       const workspaceKey = pullRequestNavigationKey(target.runtimeKey, target.workspaceDirectory);
       const openRequests = new Map(state.openRequests);
       openRequests.delete(workspaceKey);
-      const destination = to === 'details' && target.tab === 'project' && target.showList ? { ...target, showList: undefined } : target;
+      const destination = !target.showList ? target
+        : to === 'details' ? { ...target, showList: undefined }
+          : { ...target, tab: 'project' as const };
       return { diffReturnTargets, openRequests, returnRequests: rememberRequest(state.returnRequests, workspaceKey, destination) };
     });
     return true;

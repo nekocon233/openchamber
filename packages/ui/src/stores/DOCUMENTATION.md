@@ -347,8 +347,8 @@ and reopening a window or restarting the app restores its selection without
 replaying that request. `useWorkspaceViewState` subscribes to individual fields,
 uses shared defaults for absent owners, and leaves unrelated records stable.
 
-PR column preferences belong to the runtime and registered project; worktrees
-share those columns. The All status filter, list and detail snapshots name the
+PR column and project scope preferences belong to the runtime and registered
+project. Worktrees share those preferences. The All status filter, list and detail snapshots name the
 workspace and current repository/account/binding authority. Changes identifies its checked-out branch,
 comparison source and, for turn diffs, the conversation. Knowledge uses the same
 project reference and context ID as its server data. Existing zone geometry and

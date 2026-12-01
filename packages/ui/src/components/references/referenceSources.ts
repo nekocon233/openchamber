@@ -245,13 +245,17 @@ export async function refreshProjectPullLists(sourceControl: SourceControlAPI, c
     const generation = getRuntimeEndpointGeneration();
     await sourceControl.refreshProviderReads(context, { lists: true }).catch(() => undefined);
     if (getRuntimeKey() !== runtime || getRuntimeEndpointGeneration() !== generation) return;
+    const matchesBinding = (scope: unknown) => Array.isArray(scope) && scope[0] === context.provider
+        && scope[1] === context.instance && scope[2] === context.accountId && scope[4] === context.repositoryId
+        && scope[5] === context.primaryRemote && scope[6] === context.bindingRevision;
     repositoryLists.invalidate((key) => {
         const value: unknown = JSON.parse(key);
-        if (!Array.isArray(value) || value[0] !== runtime || value[3] !== 'repository' || value[4] !== 'pull') return false;
-        const scope: unknown = value[1];
-        return Array.isArray(scope) && scope[0] === context.provider && scope[1] === context.instance
-            && scope[2] === context.accountId && scope[4] === context.repositoryId
-            && scope[5] === context.primaryRemote && scope[6] === context.bindingRevision;
+        return Array.isArray(value) && value[0] === runtime && value[3] === 'repository' && value[4] === 'pull' && matchesBinding(value[1]);
+    });
+    repositoryAcrossLists.invalidate((key) => {
+        const value: unknown = JSON.parse(key);
+        return Array.isArray(value) && value[0] === runtime && value[2] === 'repository' && value[3] === 'pull'
+            && Array.isArray(value[1]) && value[1].some(folder => Array.isArray(folder) && matchesBinding(folder[1]));
     });
     invalidateRepositoryPullStatuses(context, runtime);
     revalidateReferences();
@@ -333,24 +337,37 @@ const NO_LABELS: readonly string[] = [];
 
 export function useRepositoryAcrossReferenceList(options: {
     enabled: boolean;
+    active?: boolean;
+    scope?: RepositoryReferenceQuery['scope'];
     directories: readonly string[];
     kind: RepositoryReferenceKind;
     filter: RepositoryReferenceFilter;
     query: string;
 }) {
     const { sourceControl } = useRuntimeAPIs();
-    const { enabled, directories, kind, filter, query } = options;
+    const { enabled, active = true, scope, directories, kind, filter, query } = options;
     const { state, people } = filter;
     const contexts = useRepositoryReadContexts(enabled ? directories : NO_DIRECTORIES);
+    const runtimeKey = getRuntimeKey();
+    const generation = getRuntimeEndpointGeneration();
     const text = query.trim();
     const key = enabled && contexts.ready
-        ? JSON.stringify([getRuntimeKey(), contexts.asked.map(({ directory, context }) => [directory, readContextCacheKey(context)]), kind, state, people, text])
+        ? JSON.stringify([runtimeKey, contexts.asked.map(({ directory, context }) => [directory, readContextCacheKey(context)]), scope ?? 'network', kind, state, people, text])
         : null;
     const fetchPage = React.useCallback(async (cursor: string | null): Promise<ListPage<AcrossReference>> => {
+        if (getRuntimeKey() !== runtimeKey || getRuntimeEndpointGeneration() !== generation) {
+            throw new Error(translateMessage('references.picker.error.runtimeChanged'));
+        }
         const search = sourceControl.referencesAcross?.bind(sourceControl);
-        return fetchAcrossPage(search, contexts.asked, { kind, state, people, query: text, cursor });
-    }, [contexts.asked, kind, people, sourceControl, state, text]);
-    const list = useCachedList(repositoryAcrossLists, key, fetchPage);
+        return fetchAcrossPage(search && (async (folders, options) => {
+            const result = await search(folders, options);
+            if (scope === 'repository' && result.scope !== 'repository') {
+                throw new Error(translateMessage('gitView.pullRequest.serverRestartRequired'));
+            }
+            return result;
+        }), contexts.asked, { kind, scope, state, people, query: text, cursor });
+    }, [contexts.asked, generation, kind, people, runtimeKey, scope, sourceControl, state, text]);
+    const list = useCachedList(repositoryAcrossLists, key, fetchPage, active);
     const contextOf = React.useCallback(
         (item: AcrossReference) => contexts.asked.find((entry) => entry.directory === item.directory)?.context ?? null,
         [contexts.asked],
@@ -552,22 +569,28 @@ export function useRepositoryPullStatuses(
     }, [askedOf, directory, liveOf, matchHead, readable]);
 }
 
-export function useRepositoryPullStatusesAcross(contexts: AcrossContexts, items: readonly AcrossReference[]) {
+export function useRepositoryPullStatusesAcross(
+    contexts: AcrossContexts,
+    items: readonly AcrossReference[],
+    { includeClosed = false, matchHead = false }: { includeClosed?: boolean; matchHead?: boolean } = {},
+) {
     const listed = useSourceControlProvider(contexts.provider).features.listStatuses;
     const groups = React.useMemo(
-        () => (listed ? groupPullsByDirectory(items.map((item) => ({ reference: item, directory: item.directory })), contexts.asked) : []),
-        [contexts.asked, items, listed],
+        () => (listed ? groupPullsByDirectory(items.map((item) => ({ reference: item, directory: item.directory })), contexts.asked, includeClosed) : []),
+        [contexts.asked, includeClosed, items, listed],
     );
-    const askedOf = usePullStatusGroups(groups);
+    const askedOf = usePullStatusGroups(groups, undefined, includeClosed);
     const contextOf = React.useCallback(
         (directory: string | null) => contexts.asked.find((entry) => entry.directory === directory)?.context ?? null,
         [contexts.asked],
     );
     const pulls = React.useMemo(() => items.map((item) => ({ reference: item, context: contextOf(item.directory) })), [contextOf, items]);
     const liveOf = useLivePullStatuses(pulls);
-    return (reference: RepositoryReference, directory: string | null): CachedValue<ChangeRequestListStatus | null> => (
-        newerStatus(askedOf(reference, directory), liveOf(reference, contextOf(directory)))
-    );
+    return React.useCallback((reference: RepositoryReference, directory: string | null): CachedValue<ChangeRequestListStatus | null> => {
+        const live = liveOf(reference, contextOf(directory));
+        const liveForHead = !matchHead || (reference.kind === 'pull' && live?.headSha === reference.headSha);
+        return newerStatus(askedOf(reference, directory), liveForHead ? live : null);
+    }, [askedOf, contextOf, liveOf, matchHead]);
 }
 
 const trackerDetailKey = (provider: string, account: string, itemId: string) => JSON.stringify([getRuntimeKey(), provider, account, itemId]);

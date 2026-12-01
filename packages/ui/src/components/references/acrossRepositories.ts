@@ -133,5 +133,5 @@ export async function fetchAcrossPage(
         }
         return { kind: 'unavailable', reason: result.repositories.some((entry) => entry.status === 'disconnected') ? 'disconnected' : 'no-repo' };
     }
-    return { kind: 'page', items: result.items, cursor: result.cursor, hasMore: result.hasMore, skipped: skippedOf(result.repositories) };
+    return { kind: 'page', items: result.items, cursor: result.cursor, hasMore: result.hasMore, total: result.total, skipped: skippedOf(result.repositories) };
 }

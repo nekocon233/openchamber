@@ -60,6 +60,11 @@ const normalizedRepositoryFilter = (filter: RepositoryReferenceFilter, kind: Rep
     labels: filter.labels,
 });
 
+const matchesProjectList = (reference: RepositoryReference, kind: RepositoryReferenceKind, closed: boolean) => (
+    reference.kind === kind && (reference.kind !== 'pull' || !reference.draft)
+    && (closed ? reference.state !== 'open' : reference.state === 'open')
+);
+
 export const IDLE_PULL_STATUS: CachedValue<ChangeRequestListStatus | null> = { status: 'idle' };
 export const readyValue = <T,>(state: CachedValue<T | null>): T | null => (state.status === 'ready' ? state.value : null);
 
@@ -122,7 +127,7 @@ export function useReferenceBrowser({
     const now = useMinuteTickerNow(true);
     const searchRef = React.useRef<HTMLInputElement>(null);
 
-    const across = !projectList && directories !== null;
+    const across = directories !== null;
     const projectProvider = useRepositoryReferenceProvider(across ? null : directory);
     const acrossProvider = useRepositoryAcrossProvider(across ? directories : null);
     const descriptor = useSourceControlProvider(across ? acrossProvider : projectProvider);
@@ -180,7 +185,9 @@ export function useReferenceBrowser({
         query: debouncedQuery,
     });
     const acrossList = useRepositoryAcrossReferenceList({
-        enabled: source === 'repository' && repositoryStatus === 'ready' && across && !awaitingHost,
+        enabled: source === 'repository' && repositoryStatus === 'ready' && across && !awaitingHost && (!projectList || directories.length > 0),
+        active,
+        scope: projectList ? 'repository' : undefined,
         directories: directories ?? NO_DIRECTORIES,
         kind: repositoryKind,
         filter: repositoryFilter,
@@ -202,7 +209,7 @@ export function useReferenceBrowser({
         query: '',
     });
     useRepositoryAcrossReferenceList({
-        enabled: source === 'repository' && repositoryStatus === 'ready' && across,
+        enabled: !projectList && source === 'repository' && repositoryStatus === 'ready' && across,
         directories: directories ?? NO_DIRECTORIES,
         kind: otherRepositoryKind,
         filter: lastRepositoryFilter.get(otherRepositoryKind) ?? DEFAULT_REPOSITORY_FILTER,
@@ -212,40 +219,49 @@ export function useReferenceBrowser({
     useTrackedItems(onScreen ? candidateList.followed : NO_FOLLOWED);
     const showClosed = repositoryFilter.state === 'closed';
     const repositoryItems = React.useMemo(() => projectList
-        ? repositoryList.items.filter(item => item.kind === repositoryKind
-            && (item.kind !== 'pull' || !item.draft)
-            && (showClosed ? item.state !== 'open' : item.state === 'open'))
+        ? repositoryList.items.filter(item => matchesProjectList(item, repositoryKind, showClosed))
         : repositoryList.items, [projectList, repositoryKind, repositoryList.items, showClosed]);
+    const acrossItems = React.useMemo(() => projectList
+        ? acrossList.items.filter(item => matchesProjectList(item, repositoryKind, showClosed))
+        : acrossList.items, [acrossList.items, projectList, repositoryKind, showClosed]);
     const filterByPullStatus = projectPulls && projectPeople === 'mine' && descriptor.features.listStatuses;
     const singlePullStatusOf = useRepositoryPullStatuses(
         across ? null : directory,
         active && source === 'repository' && !across ? repositoryItems : NO_REFERENCES,
         { includeClosed: projectPulls && showClosed, matchHead: filterByPullStatus },
     );
-    const acrossPullStatusOf = useRepositoryPullStatusesAcross(acrossList.contexts, source === 'repository' && across ? acrossList.items : NO_ACROSS_ITEMS);
-    const pullStatusOf = (reference: RepositoryReference, itemFolder?: string): CachedValue<ChangeRequestListStatus | null> => (
-        across ? acrossPullStatusOf(reference, itemFolder ?? null) : singlePullStatusOf(reference)
+    const acrossPullStatusOf = useRepositoryPullStatusesAcross(
+        acrossList.contexts,
+        active && source === 'repository' && across ? acrossItems : NO_ACROSS_ITEMS,
+        { includeClosed: projectPulls && showClosed, matchHead: filterByPullStatus },
     );
+    const pullStatusOf = React.useCallback((reference: RepositoryReference, itemFolder?: string): CachedValue<ChangeRequestListStatus | null> => (
+        across ? acrossPullStatusOf(reference, itemFolder ?? null) : singlePullStatusOf(reference)
+    ), [across, acrossPullStatusOf, singlePullStatusOf]);
     const leftOut = React.useMemo(
         () => (across && source === 'repository' ? leftOutFolders(acrossList.contexts, acrossList.skipped) : []),
         [across, acrossList.contexts, acrossList.skipped, source],
     );
 
-    const minePullStatusOf = filterByPullStatus ? singlePullStatusOf : null;
+    const repositoryRows = React.useMemo<Extract<ReferencePickerItem, { source: 'repository' }>[]>(() => across
+        ? acrossItems.map(reference => ({ source: 'repository', reference, directory: reference.directory }))
+        : repositoryItems.map(reference => ({ source: 'repository', reference })),
+    [across, acrossItems, repositoryItems]);
+    const minePullStatusOf = filterByPullStatus ? pullStatusOf : null;
     const minePulls = React.useMemo(() => {
         if (!minePullStatusOf) return null;
-        const matches: RepositoryReference[] = [];
+        const matches: typeof repositoryRows = [];
         let checking = false;
         let error: string | null = null;
-        for (const reference of repositoryItems) {
-            const result = minePullStatusOf(reference);
+        for (const item of repositoryRows) {
+            const result = minePullStatusOf(item.reference, item.directory);
             if (result.status === 'error') error ??= result.error;
             else if (result.status !== 'ready') checking = true;
             else if (result.value?.checks?.state === 'success' && result.value.mergeable === true
-                && !hasRepositoryPullConflict(reference, result.value)) matches.push(reference);
+                && !hasRepositoryPullConflict(item.reference, result.value)) matches.push(item);
         }
         return { matches, checking, error };
-    }, [minePullStatusOf, repositoryItems]);
+    }, [minePullStatusOf, repositoryRows]);
     const checkingPulls = minePulls?.checking ?? false;
     const pullStatusError = minePulls?.error ?? null;
     const loadCandidatePage = candidateList.loadMore;
@@ -253,13 +269,12 @@ export function useReferenceBrowser({
         if (!checkingPulls && pullStatusError === null) loadCandidatePage();
     }, [checkingPulls, loadCandidatePage, pullStatusError]);
     const list = minePulls ? { ...candidateList, loadMore } : candidateList;
-    const visibleRepositoryItems = minePulls?.matches ?? repositoryItems;
+    const visibleRepositoryItems = minePulls?.matches ?? repositoryRows;
 
     const items = React.useMemo<ReferencePickerItem[]>(() => {
         if (tracker) return trackerList.items.map((item) => ({ source: 'tracker', provider: tracker, item }));
-        if (across) return acrossList.items.map((reference) => ({ source: 'repository', reference, directory: reference.directory }));
-        return visibleRepositoryItems.map((reference) => ({ source: 'repository', reference }));
-    }, [across, acrossList.items, visibleRepositoryItems, trackerList.items, tracker]);
+        return visibleRepositoryItems;
+    }, [visibleRepositoryItems, trackerList.items, tracker]);
 
     const [openedItem, setOpenedItem] = React.useState<ReferencePickerItem | null>(null);
 
@@ -395,6 +410,7 @@ export function useReferenceBrowser({
         source,
         directory,
         across,
+        acrossContexts: acrossList.contexts.asked,
         acrossProvider: across ? acrossList.contexts.provider : null,
         discussions: descriptor.features.discussions,
         leftOut,
