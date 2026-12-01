@@ -343,7 +343,9 @@ The `ci` surface (`views/CiRunsView.tsx`, icon `play-circle`, grouped right afte
 account is connected (`selectAnyGitHubConnected`). In current-project mode,
 switching to a GitLab checkout closes an open CI zone. In all-projects mode,
 other registered GitHub projects keep the surface available. Disconnecting all
-GitHub accounts closes the zone once the auth checks settle.
+GitHub accounts closes the zone once the auth checks settle. An explicit run
+link keeps its preview available so the viewer can see the result or open the
+original URL.
 Clicking a linked `#PR` inside `CiRunDetail` requests that PR and opens the
 Tracker (`mode: 'pr'`).
 

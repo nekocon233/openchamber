@@ -49,6 +49,7 @@ import { useEffectiveGitDirectory, useGitStatus, useGitStore } from '@/stores/us
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { runBackgroundNetworkTask } from '@/lib/background-network';
 import { normalizePath } from '@/lib/pathNormalization';
+import { getRuntimeKey } from '@/lib/runtime-switch';
 import { sessionEvents } from '@/lib/sessionEvents';
 import { getSourceControlAuthKey, useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
 import { useSourceControlProvider, useSourceControlProviders } from '@/lib/source-control/providers/registry';
@@ -57,6 +58,7 @@ import { PROVIDER_FALLBACK_ICON, providerIconSrc, providerSpriteName } from '@/c
 import { useRepositoryHostProvider } from '@/components/references/referenceSources';
 import { hasConnectedProviderInAuthEntries, isProviderAuthSettled } from '@/stores/useSourceControlAuthStore';
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
+import { pullRequestNavigationKey, usePullRequestSelectionStore } from '@/stores/usePullRequestSelectionStore';
 import { useGuestSurfaces } from '@/hooks/useGuestSurfaces';
 import { useGuestBadgeStore } from '@/lib/guests/badge-store';
 import { useGuestListeningStore } from '@/lib/guests/microphone';
@@ -232,6 +234,9 @@ export const ContextPanelRail: React.FC<{ atStart?: boolean }> = ({ atStart = fa
   const changeRequestTerm = repositoryProvider === 'none' ? 'pullRequest' : trackerDescriptor.terminology.changeRequest;
   const githubConnected = useSourceControlAuthStore((state) => hasConnectedProviderInAuthEntries(state.entries, 'github'));
   const githubAllAuthSettled = useSourceControlAuthStore((state) => isProviderAuthSettled(state, 'github'));
+  const hasLinkedCiRun = usePullRequestSelectionStore((state) => Boolean(state.ciOpenRequests.get(
+    pullRequestNavigationKey(getRuntimeKey(), normalizePath(directoryKey) ?? directoryKey),
+  )?.link));
   const { screenWidth } = useDeviceInfo();
   const gitRoot = panelContentDirectory(useDraftSpaceTarget(), effectiveDirectory ?? null);
   const gitDirectory = useEffectiveGitDirectory(gitRoot);
@@ -370,14 +375,14 @@ export const ContextPanelRail: React.FC<{ atStart?: boolean }> = ({ atStart = fa
     closeContextZone(directoryKey, zoneOfMode(contextSurfaceZones, 'pr', defaultZone));
   }, [closeContextZone, contextSurfaceZones, defaultZone, directoryKey, defaultInstanceAuthChecked, hasTrackerItems, pullRequestsAvailable, shownModes]);
   React.useEffect(() => {
-    if (!directoryKey || !githubAllAuthSettled || !shownModes.has('ci')) {
+    if (!directoryKey || !githubAllAuthSettled || !shownModes.has('ci') || hasLinkedCiRun) {
       return;
     }
     if (githubConnected && (showAllWorkspaceProjects || repositoryProvider !== 'gitlab')) {
       return;
     }
     closeContextZone(directoryKey, zoneOfMode(contextSurfaceZones, 'ci', defaultZone));
-  }, [closeContextZone, contextSurfaceZones, defaultZone, directoryKey, githubAllAuthSettled, githubConnected, repositoryProvider, showAllWorkspaceProjects, shownModes]);
+  }, [closeContextZone, contextSurfaceZones, defaultZone, directoryKey, githubAllAuthSettled, githubConnected, hasLinkedCiRun, repositoryProvider, showAllWorkspaceProjects, shownModes]);
 
   const [isSurfacesDialogOpen, setIsSurfacesDialogOpen] = React.useState(false);
 

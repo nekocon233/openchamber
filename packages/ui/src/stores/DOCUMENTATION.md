@@ -1046,6 +1046,10 @@ an older object cannot consume its replacement. A cancelled request cannot be
 captured later by the pane's activation effect. Runtime endpoint reset clears
 the pending map, and retained previews belong to their original runtime.
 
+CI open requests share this workspace key. The list consumes run IDs supplied
+by Work status or a branch. A run link stays active until Back or another CI
+request replaces it, so a related PR can open while the CI preview is retained.
+
 `usePullRequestSelectionStore.ts` keeps optional return targets for PR-to-Changes
 navigation, keyed by runtime and diff directory. A target includes the exact PR,
 bound read context and originating workspace directory.

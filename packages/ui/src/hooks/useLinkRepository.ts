@@ -6,6 +6,7 @@ import type { GitRemote, SourceControlIdentity } from '@/lib/api/types';
 import { discoversNestedRepos } from '@/lib/nestedRepositories';
 import { normalizePath } from '@/lib/pathNormalization';
 import { getRuntimeKey } from '@/lib/runtime-switch';
+import { parseGitHubActionsRunLink } from '@/lib/source-control/githubActionsRunLink';
 import { defaultSourceControlIdentities } from '@/lib/source-control/identity';
 import { repositoryBindingOwner, useRepositoryBindings } from '@/lib/source-control/repository-binding';
 import { repositoryLinkFromRemotes } from '@/lib/source-control/repositoryUrl';
@@ -19,21 +20,21 @@ import { useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
 
 const NO_FOLDERS: string[] = [];
 
-export function useFolderRepositories(root: string | null) {
+export function useFolderRepositories(root: string | null, { checkGitStatus = true } = {}) {
     const { git } = useRuntimeAPIs();
     const homeDirectory = useDirectoryStore((state) => state.homeDirectory);
     const searchesNested = root !== null && discoversNestedRepos(root, homeDirectory);
-    const rootIsGitRepo = useIsGitRepo(root);
+    const rootIsGitRepo = useIsGitRepo(checkGitStatus ? root : null);
     const nestedRepos = useNestedRepos(root);
     const ensureStatus = useGitStore((state) => state.ensureStatus);
     const ensureNestedRepos = useGitStore((state) => state.ensureNestedRepos);
 
     React.useEffect(() => {
-        if (root && rootIsGitRepo === null) void ensureStatus(root, git);
-    }, [ensureStatus, git, root, rootIsGitRepo]);
+        if (checkGitStatus && root && rootIsGitRepo === null) void ensureStatus(root, git);
+    }, [checkGitStatus, ensureStatus, git, root, rootIsGitRepo]);
     React.useEffect(() => {
-        if (root && searchesNested && rootIsGitRepo !== null) void ensureNestedRepos(root);
-    }, [ensureNestedRepos, root, rootIsGitRepo, searchesNested]);
+        if (root && searchesNested && (!checkGitStatus || rootIsGitRepo !== null)) void ensureNestedRepos(root);
+    }, [checkGitStatus, ensureNestedRepos, root, rootIsGitRepo, searchesNested]);
 
     const retry = React.useCallback(() => {
         if (root && searchesNested) void ensureNestedRepos(root, { force: true });
@@ -63,8 +64,10 @@ export type LinkRepository = {
     retry: () => void;
 };
 
-function useMatchingRepository(repositoryUrl: string | null, candidates: readonly string[]) {
+function useMatchingRepository(repositoryUrl: string | null, candidates: readonly string[], githubInstance?: string) {
     const { sourceControl } = useRuntimeAPIs();
+    const runtimeKey = getRuntimeKey();
+    const generation = repositoryBindingOwner.generation;
     const bindings = useRepositoryBindings(candidates, sourceControl);
     const knownIdentities = useSourceControlAuthStore((state) => state.identities);
     const descriptors = useSourceControlProviders();
@@ -73,30 +76,45 @@ function useMatchingRepository(repositoryUrl: string | null, candidates: readonl
         const folders = candidates.map((directory, index): FolderRemotes => {
             const binding = bindings[index];
             if (binding?.read) {
+                let remotes = binding.read.repository.remotes;
+                if (githubInstance) {
+                    const sameInstance = (identity: SourceControlIdentity) => identity.provider === 'github' && identity.instance === githubInstance;
+                    const contexts = binding.contexts.filter(sameInstance);
+                    const primaries = contexts.length > 0 ? contexts : binding.read.binding?.providers.filter(sameInstance) ?? [];
+                    if (primaries.length > 0) remotes = remotes.filter(remote => primaries.some(context => context.primaryRemote === remote.name));
+                }
                 return {
                     directory,
-                    remotes: binding.read.repository.remotes.map((remote) => ({ name: remote.name, fetchUrl: remote.fetch.displayUrl, pushUrl: remote.push.displayUrl })),
+                    remotes: remotes.map((remote) => ({
+                        name: remote.name,
+                        fetchUrl: remote.fetch.displayUrl,
+                        pushUrl: githubInstance ? '' : remote.push.displayUrl,
+                    })),
                 };
             }
             return { directory, remotes: binding?.status === 'error' ? [] : null };
         });
         return folderOfRepository(repositoryUrl, folders, [...knownIdentities, ...defaultSourceControlIdentities(descriptors)], descriptors);
-    }, [bindings, candidates, descriptors, knownIdentities, repositoryUrl]);
-    return { match, bindings };
+    }, [bindings, candidates, descriptors, githubInstance, knownIdentities, repositoryUrl]);
+    const retry = React.useCallback(() => {
+        candidates.forEach((directory, index) => {
+            if (bindings[index]?.status === 'error') void repositoryBindingOwner.reconcile({ runtimeKey, generation, directory }, sourceControl);
+        });
+    }, [bindings, candidates, generation, runtimeKey, sourceControl]);
+    return { match, bindings, retry };
 }
 
-function localLinkRepository(root: string, enabled: boolean, match: string | null, rootIsGitRepo: boolean | null, nestedRepos: NestedRepoDiscovery | undefined, retry: () => void): LinkRepository {
+function localLinkRepository(root: string, enabled: boolean, match: string | null, rootProbePending: boolean, nestedRepos: NestedRepoDiscovery | undefined, bindingFailed: boolean, retry: () => void): LinkRepository {
     if (!enabled) return { status: 'ready', directory: root, owned: false, retry };
-    if (rootIsGitRepo === null) return { status: 'pending', directory: root, owned: false, retry };
+    if (rootProbePending) return { status: 'pending', directory: root, owned: false, retry };
     if (match !== null && match !== 'none') return { status: 'ready', directory: match, owned: true, retry };
     if (nestedRepos === undefined) return { status: 'pending', directory: root, owned: false, retry };
     if (nestedRepos === null) return { status: 'failed', directory: root, owned: false, retry };
     if (match === null) return { status: 'pending', directory: root, owned: false, retry };
-    return { status: 'ready', directory: root, owned: false, retry };
+    return { status: bindingFailed ? 'failed' : 'ready', directory: root, owned: false, retry };
 }
 
-function useRegisteredLinkRepository(root: string, repositoryUrl: string | null): LinkRepository | null {
-    const { sourceControl } = useRuntimeAPIs();
+function useRegisteredLinkRepository(root: string, repositoryUrl: string | null, githubInstance?: string): LinkRepository | null {
     const runtimeKey = getRuntimeKey();
     const generation = repositoryBindingOwner.generation;
     const home = useDirectoryStore(state => state.homeDirectory);
@@ -110,7 +128,7 @@ function useRegisteredLinkRepository(root: string, repositoryUrl: string | null)
     const candidates = React.useMemo(() => [...new Set([
         ...roots, ...discovered.flatMap(repos => Array.isArray(repos) ? repos : []),
     ])], [discovered, roots]);
-    const { match, bindings } = useMatchingRepository(repositoryUrl, candidates);
+    const { match, bindings, retry: retryBindings } = useMatchingRepository(repositoryUrl, candidates, githubInstance);
     const ensureNestedRepos = useGitStore(state => state.ensureNestedRepos);
     React.useEffect(() => {
         if (match !== 'none') return;
@@ -123,10 +141,8 @@ function useRegisteredLinkRepository(root: string, repositoryUrl: string | null)
         roots.forEach((path, index) => {
             if (discovered[index] === null) void ensureNestedRepos(path, { force: true });
         });
-        candidates.forEach((directory, index) => {
-            if (bindings[index]?.status === 'error') void repositoryBindingOwner.reconcile({ runtimeKey, generation, directory }, sourceControl);
-        });
-    }, [bindings, candidates, discovered, ensureNestedRepos, generation, roots, runtimeKey, sourceControl]);
+        retryBindings();
+    }, [discovered, ensureNestedRepos, generation, retryBindings, roots, runtimeKey]);
 
     if (match !== null && match !== 'none') return { status: 'ready', directory: match, owned: true, retry };
     if (match === null || discovered.includes(undefined)) return { status: 'pending', directory: root, owned: false, retry };
@@ -137,15 +153,26 @@ function useRegisteredLinkRepository(root: string, repositoryUrl: string | null)
 export function useLinkRepository(root: string, url: string, options: { enabled?: boolean; searchProjects?: boolean } = {}): LinkRepository {
     const { enabled = true, searchProjects = false } = options;
     const urls = useRepositoryUrlMatcher();
-    const repositoryUrl = enabled ? repositoryUrlOfItemLink(url, urls) : null;
-    const { rootIsGitRepo, nestedRepos, retry } = useFolderRepositories(enabled && root ? root : null);
+    const ciLink = enabled ? parseGitHubActionsRunLink(url)?.link ?? null : null;
+    const repositoryUrl = enabled ? ciLink?.repositoryUrl ?? repositoryUrlOfItemLink(url, urls) : null;
+    const checkGitStatus = ciLink === null;
+    const { rootIsGitRepo, nestedRepos, retry: retryDiscovery } = useFolderRepositories(enabled && root ? root : null, { checkGitStatus });
+    const includeRoot = Boolean(root && (!checkGitStatus || rootIsGitRepo === true));
     const discovered = Array.isArray(nestedRepos) ? nestedRepos : NO_FOLDERS;
     const candidates = React.useMemo(
-        () => (!repositoryUrl ? NO_FOLDERS : rootIsGitRepo === true ? [root, ...discovered] : discovered),
-        [discovered, repositoryUrl, root, rootIsGitRepo],
+        () => (!repositoryUrl ? NO_FOLDERS : includeRoot ? [root, ...discovered] : discovered),
+        [discovered, includeRoot, repositoryUrl, root],
     );
-    const { match } = useMatchingRepository(repositoryUrl, candidates);
-    const local = localLinkRepository(root, enabled, match, rootIsGitRepo, nestedRepos, retry);
-    const registered = useRegisteredLinkRepository(root, searchProjects && !local.owned && local.status !== 'pending' ? repositoryUrl : null);
+    const { match, bindings, retry: retryBindings } = useMatchingRepository(repositoryUrl, candidates, ciLink?.instance);
+    const retry = React.useCallback(() => {
+        retryDiscovery();
+        retryBindings();
+    }, [retryBindings, retryDiscovery]);
+    const local = localLinkRepository(root, enabled, match, checkGitStatus && rootIsGitRepo === null, nestedRepos,
+        bindings.some(binding => binding.status === 'error'), retry);
+    const registered = useRegisteredLinkRepository(root, searchProjects && !local.owned && local.status !== 'pending' ? repositoryUrl : null, ciLink?.instance);
+    if (registered?.status === 'failed' && local.status === 'failed') {
+        return { ...registered, retry: () => { local.retry(); registered.retry(); } };
+    }
     return registered ?? local;
 }

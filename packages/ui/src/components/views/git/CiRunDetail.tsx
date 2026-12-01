@@ -79,7 +79,8 @@ export const CiRunDetail: React.FC<{
   context: SourceControlReadContext;
   workspaceDirectory: string;
   active: boolean;
-}> = ({ runId, initialRun, context, workspaceDirectory, active }) => {
+  linkedUrl?: string;
+}> = ({ runId, initialRun, context, workspaceDirectory, active, linkedUrl }) => {
   const { t } = useI18n();
   const mobileActions = useMobileAppActions();
   const { sourceControl } = useRuntimeAPIs();
@@ -218,23 +219,31 @@ export const CiRunDetail: React.FC<{
     );
   }
 
-  if (!run && entry.status === 'error') {
-    return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-        <p role="alert" className="typography-meta text-[var(--status-error-text)]">
-          {t('ciRuns.loadFailed', { error: entry.error ?? '' })}
-        </p>
-        <Button size="sm" variant="outline" onClick={() => void useCiRunsStore.getState().ensureDetail(sourceControl, context, runId, true)}>
-          {t('settings.sourceControl.transport.retry')}
-        </Button>
-      </div>
-    );
-  }
-
   if (!run) {
+    const failed = entry.status === 'error';
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-        <p className="typography-meta text-muted-foreground">{t('ciRuns.detail.notFound')}</p>
+        {failed ? (
+          <p role="alert" className="typography-meta text-[var(--status-error-text)]">
+            {t('ciRuns.loadFailed', { error: entry.error ?? '' })}
+          </p>
+        ) : (
+          <p className="typography-meta text-muted-foreground">{t('ciRuns.detail.notFound')}</p>
+        )}
+        {failed || linkedUrl ? (
+          <div className="flex flex-wrap justify-center gap-2">
+            {failed ? (
+              <Button size="sm" variant="outline" onClick={() => void useCiRunsStore.getState().ensureDetail(sourceControl, context, runId, true)}>
+                {t('settings.sourceControl.transport.retry')}
+              </Button>
+            ) : null}
+            {linkedUrl ? (
+              <Button size="sm" variant="outline" onClick={() => { void openExternalUrl(linkedUrl); }}>
+                {t('sourceBoard.link.openExternal')}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     );
   }

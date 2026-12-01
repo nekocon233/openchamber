@@ -152,6 +152,27 @@ test('a failed binding in another registered project is retried before resolving
   }
 });
 
+test('a CI link resolves from another project when the chat checkout status is unavailable', async () => {
+  const { useProjectsStore } = await import('@/stores/useProjectsStore');
+  const previous = useProjectsStore.getState().projects;
+  const target = '/registered-project';
+  useProjectsStore.setState({ projects: [{ id: 'host', path: ROOT }, { id: 'target', path: target }] });
+  useGitStore.setState({ nestedReposByRoot: new Map([[ROOT, []], [target, []]]) });
+  const runtime: RuntimeAPIs = {
+    ...apis,
+    git: { ...apis.git, checkIsGitRepository: async () => { throw new Error('Git status unavailable'); } },
+    sourceControl: { ...apis.sourceControl, repositoryBinding: async directory => binding(directory) },
+  };
+  try {
+    await render(<RuntimeAPIContext.Provider value={runtime}>
+      <Harness url="https://github.com/acme/sdk/actions/runs/42" searchProjects />
+    </RuntimeAPIContext.Provider>);
+    expect(current).toMatchObject({ status: 'ready', directory: target, owned: true });
+  } finally {
+    await act(async () => { useProjectsStore.setState({ projects: previous }); });
+  }
+});
+
 test('a failed scan stays retryable and never resolves an unknown link to the root', async () => {
   useGitStore.setState({ nestedReposByRoot: new Map([[ROOT, null]]) });
   await render(<Harness />);
