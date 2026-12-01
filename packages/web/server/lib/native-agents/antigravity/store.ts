@@ -92,6 +92,7 @@ export interface AgyStore {
   taskOutput: (sessionId: string, nativeId: string, directory: string, taskId: string, generation: string) => Promise<AgyTaskOutputResult>;
   loadHistory: (sessionId: string, nativeId: string, directory: string) => Promise<AgyHistoryResult | null>;
   completedGenerations: (nativeId: string) => AgyCompletedGeneration[];
+  watchTurnResponses: (nativeId: string, userStepIndex: number, onResponses: (entries: AgyTranscriptStep[]) => void) => () => void;
   finalResponse: (
     nativeId: string,
     userStepIndex: number | null,
@@ -126,6 +127,7 @@ const SELECT_CHILD_ACTIVITY = `select conversation_id, parent_conversation_id, l
 from conversation_summaries where conversation_id in (select value from json_each(?))`;
 const TRANSCRIPT_CACHE_BYTES = 32 * 1024 * 1024;
 const TRANSCRIPT_CACHE_SESSIONS = 8;
+const ACTIVE_TRANSCRIPT_CHECK_MS = 1_000;
 
 const fileError = z.object({ code: z.string() });
 
@@ -628,6 +630,34 @@ export const createAntigravityStore = ({
         }
       }
       return entries;
+    },
+    watchTurnResponses(nativeId, userStepIndex, onResponses) {
+      const files = [transcriptPath(nativeId, 'transcript_full.jsonl'), transcriptPath(nativeId)];
+      let lastVersion: string | undefined;
+      const timer = setInterval(() => {
+        let transcript: AgyParsedTranscript;
+        try {
+          const versions = files.map((file) => {
+            const stat = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
+            return stat ? fileVersion(stat) : '';
+          });
+          if (!versions.some(Boolean)) return;
+          const version = versions.join('|');
+          if (version === lastVersion) return;
+          transcript = readTranscript(nativeId);
+          lastVersion = version;
+        } catch {
+          return;
+        }
+        const start = transcript.entries.findLastIndex((entry) => entry.type === 'USER_INPUT');
+        if (transcript.entries[start]?.step_index !== userStepIndex) return;
+        const responses = transcript.entries.slice(start + 1).filter((entry) => (
+          entry.type === 'PLANNER_RESPONSE' && entry.status === 'DONE'
+          && entry.content?.trim() && !entry.error?.trim() && !entry.truncated_fields.includes('content')
+        ));
+        if (responses.length > 0) onResponses(responses);
+      }, ACTIVE_TRANSCRIPT_CHECK_MS).unref();
+      return () => clearInterval(timer);
     },
     finalResponse(nativeId, userStepIndex, { allowTruncatedContent = false } = {}) {
       if (!hasTranscript(nativeId) || userStepIndex === null) return null;

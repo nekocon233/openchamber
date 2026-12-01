@@ -101,6 +101,43 @@ describe('Antigravity retained thinking and conversation messages', () => {
     expect(projection.records().map((record) => record.info.id)).toEqual(history.map((record) => record.info.id));
   });
 
+  it('fills a partial reply under its existing identity and absorbs delayed stream deltas', async () => {
+    const events = [];
+    const projection = createAntigravityLiveProjection({
+      sessionId: 'nag_' + NATIVE_ID, nativeId: NATIVE_ID, directory: '/repo',
+      publisher: createNativeEventPublisher({ publishNativeEvent: (event) => events.push(event) }),
+      request: { messageID: 'live-user', sentAt: 1, model: { providerID: 'antigravity-native', modelID: 'test' }, agent: 'build', parts: [] },
+    });
+    const reply = { step_index: 1, step_type: 'agent_response' };
+    await projection.applyStep({ ...reply, state: 'ACTIVE', text_delta: 'Working' }, 2, async () => {});
+    const originalPart = { ...projection.records()[1].parts[0] };
+    const saved = [{ step_index: 1, type: 'PLANNER_RESPONSE', status: 'DONE', content: 'Working here', tool_calls: [] }];
+    projection.restoreSavedResponses(saved, 3);
+    await projection.applyStep({ ...reply, state: 'DONE', text_delta: ' here' }, 4, async () => {});
+    projection.restoreSavedResponses(saved, 5);
+    expect(projection.records()[1].parts).toMatchObject([{ id: originalPart.id, type: 'text', text: 'Working here' }]);
+    expect(events.filter(({ payload }) => payload.type === 'message.part.delta').map(({ payload }) => payload.properties.delta))
+      .toEqual(['Working']);
+  });
+
+  it('keeps later and earlier tools with their own replies after restoring a missing response', async () => {
+    const projection = createAntigravityLiveProjection({
+      sessionId: 'nag_' + NATIVE_ID, nativeId: NATIVE_ID, directory: '/repo',
+      publisher: createNativeEventPublisher({ publishNativeEvent: () => {} }),
+      request: { messageID: 'live-user', sentAt: 1, model: { providerID: 'antigravity-native', modelID: 'test' }, agent: 'build', parts: [] },
+    });
+    const apply = (step) => projection.applyStep(step, 10, async () => {});
+    await apply({ step_index: 1, step_type: 'agent_response', state: 'DONE', text_delta: 'Earlier' });
+    await apply({ step_index: 2, step_type: 'tool', state: 'RUNNING', tool_name: 'run_command' });
+    projection.restoreSavedResponses([{ step_index: 3, content: 'Later', tool_calls: [{ name: 'read_file', args: {} }] }], 11);
+    expect(projection.finalReply().parts[0].text).toBe('Later');
+    await apply({ step_index: 4, step_type: 'tool', state: 'DONE', tool_name: 'read_file' });
+    await apply({ step_index: 2, step_type: 'tool', state: 'DONE', tool_name: 'run_command' });
+    expect(projection.records().slice(1).map(({ parts }) => parts.map((part) => part.tool ?? part.text)))
+      .toEqual([['Earlier', 'bash'], ['Later', 'read']]);
+    expect(projection.finalReply().parts[0].text).toBe('Later');
+  });
+
   it('enriches observed live generations without changing activity or running tools', async () => {
     const events = [];
     const projection = createAntigravityLiveProjection({

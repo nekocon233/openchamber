@@ -49,9 +49,7 @@ import type {
   AgySessionState,
 } from './backend-contract.js';
 
-interface AgySessionHolder {
-  session: AgySessionState | null;
-}
+type AgySessionHolder = { session: AgySessionState | null };
 
 const IDLE_CLOSE_MS = 5 * 60_000;
 const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
@@ -92,11 +90,8 @@ export const createAntigravityBackend = ({
   });
 
   const refreshReasoning = (session: AgySessionState, projection: AgyLiveProjection): void => {
-    try {
-      projection.restoreGenerations(store.completedGenerations(session.nativeId));
-    } catch {
-      return;
-    }
+    try { projection.restoreGenerations(store.completedGenerations(session.nativeId)); }
+    catch { return; }
   };
 
   let modelAliases: Map<string, string> | null = null;
@@ -189,6 +184,7 @@ export const createAntigravityBackend = ({
     const turn = session.turn;
     if (!turn) return;
     if (turn.completion) return turn.completion;
+    turn.stopWatchingResponses?.();
     if (turn.send.antigravity?.manualCompaction) void turn.process?.stop('close');
     turn.completion = (async () => {
       turn.projection.finish({ outcome, response, error, responseStep, time: now() });
@@ -341,6 +337,10 @@ export const createAntigravityBackend = ({
     if (!turn || turn.process !== process || step.conversation_id !== session.nativeId) return;
     const tool = await turn.projection.applyStep(step, now(), async (stepIndex) => {
       await registry.bindAntigravityMessage(session.id, turn.send.messageId, stepIndex, turn.send);
+      if (session.turn !== turn || turn.completion || session.abortRequested) return;
+      turn.stopWatchingResponses ??= store.watchTurnResponses(session.nativeId, stepIndex, (entries) => {
+        if (session.turn === turn && !session.abortRequested) turn.projection.restoreSavedResponses(entries, now());
+      });
     });
     const settledTool = tool && (step.state === 'DONE' || step.state === 'ERROR' || step.state === 'INVALID');
     if (step.step_type === 'agent_response' && step.state === 'DONE') {

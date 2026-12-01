@@ -22,7 +22,7 @@ import type {
 } from '../records.js';
 import type { NativeEventPublisher } from '../publisher.js';
 import type { NativeRegistry, RegistrySendRecord } from '../registry.js';
-import { agyTokenUsage } from './protocol.js';
+import { agyTime, agyTokenUsage } from './protocol.js';
 import type { AgyStepUpdate, AgyTranscriptStep, AgyTranscriptToolCall, AgyUsage } from './protocol.js';
 import { mapAgyTool, agyEditMetadata, agyMissingFileDetails, agyToolInputTruncated, withAgyFileDetails } from './tools.js';
 import { antigravityChecklistSnapshot, AGY_CHECKLIST_PART_TOOL } from './checklist.js';
@@ -76,6 +76,7 @@ export interface AgyLiveProjection {
   finalReply: () => AgyAssistantRecord | null;
   toolPart: (id: string) => NativeToolPart | null;
   restoreGenerations: (entries: readonly AgyCompletedGeneration[]) => void;
+  restoreSavedResponses: (entries: readonly AgyTranscriptStep[], time: number) => void;
   restoreMissingHistory: (history: readonly NativeMessageRecord[], options?: { scope?: 'turn' | 'session' | undefined }) => void;
   userStepIndex: () => number | null;
   applyStep: (step: AgyStepUpdate, time: number, bindUserStep: (stepIndex: number) => Promise<void>) => Promise<NativeToolPart | undefined>;
@@ -173,8 +174,10 @@ export const createAntigravityLiveProjection = ({
   let records = new Map<string, NativeMessageRecord>();
   const tools = new Map<string, NativeToolPart>();
   const unfinishedTools = new Set<string>();
-  let currentAssistant: AgyAssistantRecord | null = null;
-  let currentText: NativeTextPart | null = null;
+  const savedResponseSteps = new Set<number>();
+  const savedToolParents = new Map<number, number>();
+  let latestAssistantStep: number | undefined;
+  let streamedAssistantStep: number | undefined;
   let userStepIndex: number | null = null;
   const selection: AgySelection = {
     providerID: request.model.providerID,
@@ -197,7 +200,8 @@ export const createAntigravityLiveProjection = ({
     tools.set(part.id, part);
     if (part.state.status === 'error' && part.state.error === MISSING_TOOL_RESULT) unfinishedTools.add(part.id);
   };
-  const ensureAssistant = (stepIndex: number, time: number): AgyAssistantRecord => {
+  const ensureAssistant = (stepIndex: number, time: number, savedTime?: number): AgyAssistantRecord => {
+    latestAssistantStep = Math.max(latestAssistantStep ?? stepIndex, stepIndex);
     const id = assistantId(nativeId, stepIndex);
     const existing = records.get(id);
     if (existing && existing.info.role === 'assistant') {
@@ -208,7 +212,7 @@ export const createAntigravityLiveProjection = ({
         id,
         sessionID: sessionId,
         parentID: request.messageID,
-        created: created(time),
+        created: savedTime ?? created(time),
         completed: null,
         ...selection,
         cwd: directory,
@@ -226,7 +230,7 @@ export const createAntigravityLiveProjection = ({
     time: number,
   ): void => {
     const record = ensureAssistant(stepIndex, time);
-    currentAssistant = record;
+    streamedAssistantStep = Math.max(streamedAssistantStep ?? stepIndex, stepIndex);
     let part = record.parts.find((candidate): candidate is NativeTextPart => candidate.type === 'text');
     if (!part) {
       part = buildTextPart({
@@ -239,8 +243,7 @@ export const createAntigravityLiveProjection = ({
       });
       record.parts.push(part);
     }
-    currentText = part;
-    if (delta !== '') {
+    if (delta !== '' && !savedResponseSteps.has(stepIndex)) {
       part.text += delta;
       publisher.delta(directory, {
         sessionID: sessionId,
@@ -270,7 +273,8 @@ export const createAntigravityLiveProjection = ({
     },
 
     finalReply() {
-      return currentAssistant;
+      const record = latestAssistantStep === undefined ? undefined : records.get(assistantId(nativeId, latestAssistantStep));
+      return record?.info.role === 'assistant' ? { info: record.info, parts: record.parts } : null;
     },
 
     toolPart(id) {
@@ -334,6 +338,33 @@ export const createAntigravityLiveProjection = ({
             parts: record.parts,
           });
         }
+      }
+    },
+
+    restoreSavedResponses(entries, time) {
+      for (const entry of entries) {
+        const text = entry.content;
+        if (!text) continue;
+        const savedTime = Math.max(request.sentAt + 1, agyTime(entry.created_at, time));
+        const record = ensureAssistant(entry.step_index, time, savedTime);
+        entry.tool_calls.forEach((_call, index) => savedToolParents.set(entry.step_index + index + 1, entry.step_index));
+        const part = record.parts.find((candidate): candidate is NativeTextPart => candidate.type === 'text');
+        if (part?.text === text || (part && !text.startsWith(part.text))) continue;
+        const end = Math.max(savedTime, record.info.time.created, part?.time.start ?? 0);
+        lastCreated = Math.max(lastCreated, end);
+        if (part) {
+          part.text = text;
+          part.time.end ??= end;
+        } else {
+          record.parts.push(buildTextPart({
+            id: partId(nativeId, entry.step_index, 'text'), sessionID: sessionId, messageID: record.info.id,
+            text, start: end, end,
+          }));
+        }
+        record.info.time.completed ??= end;
+        record.info.finish ??= 'stop';
+        savedResponseSteps.add(entry.step_index);
+        publish(record);
       }
     },
 
@@ -527,15 +558,14 @@ export const createAntigravityLiveProjection = ({
         return undefined;
       }
       if (step.step_type !== 'tool' && step.step_type !== 'subagent') return undefined;
-      const parentStep = currentAssistant
-        ? Number(currentAssistant.info.id.split('_').at(-1))
-        : Math.max(0, step.step_index - 1);
-      const assistant = ensureAssistant(parentStep, time);
-      currentAssistant = assistant;
       const id = partId(nativeId, step.step_index, 'tool');
-      const found = tools.get(id) ?? assistant.parts.find((part) => part.id === id);
-      const previous = found?.type === 'tool' ? found : undefined;
+      const previous = tools.get(id);
       if (previous && previous.state.status !== 'running') return undefined;
+      const parentStep = previous
+        ? Number(previous.messageID.split('_').at(-1))
+        : savedToolParents.get(step.step_index) ?? streamedAssistantStep ?? Math.max(0, step.step_index - 1);
+      const assistant = ensureAssistant(parentStep, time);
+      streamedAssistantStep = Math.max(streamedAssistantStep ?? parentStep, parentStep);
       const info = step.tool_info ?? { name: step.tool_name || 'Antigravity tool', parameters: {}, output: '', error: null };
       const call: AgyTranscriptToolCall = { name: info.name || step.tool_name, args: info.parameters, argumentsEncoded: false };
       const mapped = mapAgyTool(call);
@@ -587,39 +617,35 @@ export const createAntigravityLiveProjection = ({
 
     finish({ outcome, response, error, time, responseStep = null }) {
       const settledAt = created(time);
-      if (responseStep !== null) {
-        currentAssistant = ensureAssistant(responseStep.step_index, time);
-        currentText = currentAssistant.parts.find((part): part is NativeTextPart => part.type === 'text') ?? null;
-        if (responseStep.usage) {
-          const tokens = agyTokenUsage(responseStep.usage);
-          if (tokens !== undefined) currentAssistant.info.tokens = tokens;
-          else delete currentAssistant.info.tokens;
-        }
+      const replyStep = responseStep?.step_index ?? latestAssistantStep ?? (userStepIndex ?? 0) + 1;
+      const reply = ensureAssistant(replyStep, time);
+      latestAssistantStep = replyStep;
+      if (responseStep?.usage) {
+        const tokens = agyTokenUsage(responseStep.usage);
+        if (tokens !== undefined) reply.info.tokens = tokens;
+        else delete reply.info.tokens;
       }
-      if (!currentAssistant) currentAssistant = ensureAssistant((userStepIndex ?? 0) + 1, time);
       if (response !== '') {
-        if (!currentText) {
-          currentText = currentAssistant.parts.find((part): part is NativeTextPart => part.type === 'text') ?? null;
-        }
-        if (!currentText) {
-          currentText = buildTextPart({
-            id: partId(nativeId, Number(currentAssistant.info.id.split('_').at(-1)), 'text'),
+        let textPart = reply.parts.find((part): part is NativeTextPart => part.type === 'text');
+        if (!textPart) {
+          textPart = buildTextPart({
+            id: partId(nativeId, replyStep, 'text'),
             sessionID: sessionId,
-            messageID: currentAssistant.info.id,
+            messageID: reply.info.id,
             text: '',
             start: settledAt,
             end: null,
           });
-          currentAssistant.parts.push(currentText);
+          reply.parts.push(textPart);
         }
-        if (currentText.text !== response) {
-          const delta = response.startsWith(currentText.text) ? response.slice(currentText.text.length) : null;
-          currentText.text = response;
+        if (textPart.text !== response) {
+          const delta = response.startsWith(textPart.text) ? response.slice(textPart.text.length) : null;
+          textPart.text = response;
           if (delta !== null && delta !== '') {
             publisher.delta(directory, {
               sessionID: sessionId,
-              messageID: currentAssistant.info.id,
-              partID: currentText.id,
+              messageID: reply.info.id,
+              partID: textPart.id,
               field: 'text',
               delta,
             });
@@ -648,7 +674,7 @@ export const createAntigravityLiveProjection = ({
         for (const part of record.parts) {
           if (part.type === 'text' && part.time.end === undefined) part.time.end = settledAt;
         }
-        if (outcome !== 'success' && record.info.id === currentAssistant.info.id) {
+        if (outcome !== 'success' && record.info.id === reply.info.id) {
           record.info.error = outcome === 'aborted' ? stoppedError() : unknownError(error);
           record.info.finish = 'error';
         } else if (record.info.finish === undefined) {

@@ -380,6 +380,17 @@ extra work. History overlays fill missing completed edit previews and write cont
 saved inputs without replacing a live failure or a running tool. A history read
 neither invents a live message nor settles a running tool.
 
+### Why active turns also check for saved replies
+
+Antigravity can save a completed progress reply without streaming its text.
+After the native user step binds the active turn, the adapter checks the two
+transcript file versions once a second and reads them only after a change.
+Complete reply text for that user step can fill a missing or partial live part
+under its existing identity. Later deltas for a recovered part cannot append
+the same text again. Saved call indexes attach new live tool frames to their
+owning reply. The check ends with the turn, and the CLI process still owns
+live activity and tool completion.
+
 Malformed complete lines and unknown step types mark history incomplete;
 unterminated trailing writes are not treated as corruption.
 Native `truncated_fields` markers survive in assistant text and tool metadata,

@@ -94,6 +94,7 @@ interface AgyTurnState {
   send: RegistrySendRecordInput;
   process: AgyProcessHandle | null;
   completion: Promise<void> | null;
+  stopWatchingResponses?: () => void;
   reasoningAfterTool?: boolean;
 }
 

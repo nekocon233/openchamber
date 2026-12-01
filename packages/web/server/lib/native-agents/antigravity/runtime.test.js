@@ -63,6 +63,32 @@ const prompt = async (runtime, session, directory, text = 'runtime') => {
 };
 
 describe('Antigravity native runtime', () => {
+  it('publishes a saved reply to an active unified conversation before clients reload history', async () => {
+    const { runtime, directory, fixtureHome, events } = await setup();
+    const model = { providerID: 'antigravity-native', modelID: 'gemini-test' };
+    const session = await runtime.createSession({ backend: 'antigravity', directory, kind: 'unified', selection: { model, agent: 'build' } });
+    const messageID = `ncv_u_${randomUUID()}`;
+    await runtime.prompt(session.id, { directory, messageID, model, agent: 'build', parts: [{ type: 'text', text: 'live-thinking' }] });
+    await vi.waitFor(() => expect(events.some(({ payload }) => payload.type === 'message.part.updated'
+      && payload.properties.part.sessionID === session.id && payload.properties.part.state?.status === 'running')).toBe(true));
+    const native = (await runtime.getSession(session.id, directory)).metadata.openchamber.native.sourceSessionID.slice(4);
+    const file = path.join(fixtureHome, 'brain', native, '.system_generated', 'logs', 'transcript_full.jsonl');
+    const progress = { step_index: 3, type: 'PLANNER_RESPONSE', status: 'DONE', content: 'Saved while the tool runs.' };
+    fs.appendFileSync(file, JSON.stringify(progress) + '\n');
+
+    const published = () => events.filter(({ payload }) => payload.type === 'message.part.updated'
+      && payload.properties.part.sessionID === session.id && payload.properties.part.text === progress.content);
+    await vi.waitFor(() => expect(published()).toHaveLength(1), { timeout: 4_000 });
+    expect((await runtime.statuses(directory))[session.id]).toEqual({ type: 'busy' });
+    const page = await runtime.loadMessages(session.id, directory, { limit: 20 });
+    const shown = published()[0].payload.properties.part;
+    const record = page.records.find(({ info }) => info.id === shown.messageID);
+    expect(record.info.parentID).toBe(messageID);
+    expect(record.parts).toContainEqual(shown);
+    expect(page.records.some(({ parts }) => parts.some((part) => part.state?.status === 'running'))).toBe(true);
+    await runtime.abort(session.id);
+  });
+
   it('shows the attached PR as a reference and keeps an identical example in the user prompt', async () => {
     const { runtime, session, directory, events, requestsFile } = await setup();
     const reference = { kind: 'change-request', provider: 'github', number: 7, title: 'Fixture change',
