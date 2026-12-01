@@ -12,6 +12,10 @@ This module owns the desktop board, the phone board page, their project and repo
 - Across-repository results retain their originating folder for reads and writes. The list discloses omitted repositories and their reasons, naming the affected provider or the provider the search asked, so partial results cannot appear complete.
 - Link resolution prefers a matching origin over another matching remote. A possible origin still loading delays fallback to a fork's upstream; failed remote reads and pending reads remain distinguishable.
 - A focused repository link searches the project's candidate repositories, including submodules under an established root. Pending focus survives discovery and source remounts; when focus selects all repositories, that choice is remembered.
+- A chat or badge link with a matching checkout in another registered project
+  selects that project for the board's lookup. The chat and its Git selection
+  keep their existing directories. Repository discovery completes before a
+  focused link can show an unavailable state.
 - A focus request resolves its item separately from the list search, preserving the user's search. Only the matching result gets previewed and followed. Each request is consumed once, so a previous result cannot satisfy a newer request or reopen after the user moves on.
 - A linked repository item outside the project's ownership is read only through a matching host account. Its read context never becomes a mutation context. A linked item can still be attached to the composer.
 - Changes and Walkthrough use the item's repository and key requests by the folder that reads it. Nested repositories override the view's repository without altering the Git selection. Both links use the selected revision and are absent when the host cannot serve diffs.

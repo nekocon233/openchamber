@@ -48,6 +48,7 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     const accountId = owner === 'other' ? sourceAccount : 'github.com#7';
     const endpoint = { displayUrl: `https://github.com/${owner}/app`, fingerprint: `${owner}-origin` };
     if (url.pathname === '/api/fs/home') return Response.json({ home: '/home/fixture' });
+    if (url.pathname === '/api/fs/git-dirs') return Response.json({ repositories: [] });
     if (url.pathname.endsWith('/location')) return Response.json({ directory: '/repo', project: { id: 'fixture', directory: '/repo', canonical: '/repo' } });
     if (url.pathname.endsWith('/event')) return new Response(new ReadableStream(), { headers: { 'content-type': 'text/event-stream' } });
     if (url.pathname === '/api/source-control/binding') return Response.json({ status: 'bound', revision: bindingRevision,
@@ -166,7 +167,11 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     await useSourceControlProviderRegistry.getState().refresh({ providers: async () => [{
       ...descriptor, features: { ...descriptor.features, referenceSearch: true, referenceDetail: true },
     }] });
-    await act(async () => root.render(<RuntimeAPIContext.Provider value={apis}><SyncProvider sdk={sdk} directory="/repo"><ThemeSystemProvider><I18nProvider><ChatPrLinkProbe directory="/repo" url="https://github.com/acme/app/pull/12/files#diff-1" /><ContextSurfacePanes /></I18nProvider></ThemeSystemProvider></SyncProvider></RuntimeAPIContext.Provider>));
+    await act(async () => root.render(<RuntimeAPIContext.Provider value={apis}><SyncProvider sdk={sdk} directory="/repo"><ThemeSystemProvider><I18nProvider>
+      <ChatPrLinkProbe directory="/repo" url="https://github.com/acme/app/pull/12/files#diff-1" />
+      <ChatPrLinkProbe directory="/repo" url="https://github.com/other/app/pull/76/files?view=split#diff-1" />
+      <ContextSurfacePanes />
+    </I18nProvider></ThemeSystemProvider></SyncProvider></RuntimeAPIContext.Provider>));
     await act(async () => {
       const ui = useUIStore.getState();
       ui.setWorkspaceLayout('editor');
@@ -255,6 +260,11 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     await until(() => linked()?.querySelector('textarea') === chatReply);
     expect(chatReply.value).toBe('chat PR draft');
     expect(linked()?.textContent).toContain('acme PR 12');
+    await goBack();
+
+    await act(async () => container.querySelectorAll<HTMLButtonElement>('[data-chat-pr-link]')[1]?.click());
+    await until(() => linked()?.textContent?.includes('other PR 76 via github.com#8') === true);
+    expect(requests.some(url => url.searchParams.get('directory') === '/repo' && url.searchParams.get('query')?.includes('/other/app/pull/76'))).toBe(false);
     await goBack();
 
     await openLink(77, '/files?view=split#diff-1');

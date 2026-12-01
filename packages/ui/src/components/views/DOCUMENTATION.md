@@ -261,11 +261,13 @@ Desktop GitHub PR links from chat, reference chips, sidebar badges and work
 status reveal this same tool pane and preview the exact linked PR. Repeated
 clicks focus it without toggling the pane closed. The pane follows its saved
 zone and keeps the current conversation, composer and selected project.
-`LinkedPullRequestView` reads through the source directory's repository binding,
-even when another workspace hosts the pane. Its lookup checks the repository
-and number, accepts closed and merged PRs, and shares `PullRequestDetail` with
-the ordinary project list. URL suffixes and anchors do not create another
-preview of the same PR.
+`LinkedPullRequestView` resolves the repository named by a chat link, checking
+the source workspace and then registered projects and their nested checkouts.
+It reads through the matching checkout's binding while the original workspace
+hosts the pane. A link from the PR list already carries its source checkout.
+The lookup checks the repository and number, accepts closed and merged PRs,
+and shares `PullRequestDetail` with the ordinary project list. URL suffixes
+and anchors do not create another preview of the same PR.
 
 The linked preview keeps the project PR view hidden in Activity.
 Back restores their selection, filters, scroll and reply draft. Hiding, moving,

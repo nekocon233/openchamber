@@ -73,8 +73,8 @@ const apis = {
     repositoryBinding: async (directory: string) => directory === ROOT ? binding(ROOT) : childBinding.promise,
   },
 };
-function Harness({ url = LINK, root = ROOT }: { url?: string; root?: string }) {
-  current = useLinkRepository(root, url);
+function Harness({ url = LINK, root = ROOT, searchProjects = false }: { url?: string; root?: string; searchProjects?: boolean }) {
+  current = useLinkRepository(root, url, { searchProjects });
   return null;
 }
 const render = (node: React.ReactNode) => act(async () => {
@@ -128,6 +128,28 @@ test('the root opens its own link without waiting for discovery', async () => {
   await render(<Harness url="https://github.com/acme/root/issues/12" />);
   expect(current).toMatchObject({ status: 'ready', directory: ROOT });
   expect(useGitStore.getState().nestedReposByRoot.get(ROOT)).toBeUndefined();
+});
+
+test('a failed binding in another registered project is retried before resolving the link', async () => {
+  const { useProjectsStore } = await import('@/stores/useProjectsStore');
+  const previous = useProjectsStore.getState().projects;
+  const target = '/registered-project';
+  useProjectsStore.setState({ projects: [{ id: 'host', path: ROOT }, { id: 'target', path: target }] });
+  useGitStore.setState({ nestedReposByRoot: new Map([[ROOT, []], [target, []]]) });
+  let targetReads = 0;
+  const runtime: RuntimeAPIs = { ...apis, sourceControl: { ...apis.sourceControl, repositoryBinding: async directory => {
+    if (directory === target && ++targetReads === 1) throw new Error('Fixture binding failed');
+    return binding(directory);
+  } } };
+  try {
+    await render(<RuntimeAPIContext.Provider value={runtime}><Harness searchProjects /></RuntimeAPIContext.Provider>);
+    expect(current).toMatchObject({ status: 'failed', directory: ROOT, owned: false });
+    await act(async () => current.retry());
+    expect(current).toMatchObject({ status: 'ready', directory: target, owned: true });
+    expect(targetReads).toBe(2);
+  } finally {
+    await act(async () => { useProjectsStore.setState({ projects: previous }); });
+  }
 });
 
 test('a failed scan stays retryable and never resolves an unknown link to the root', async () => {

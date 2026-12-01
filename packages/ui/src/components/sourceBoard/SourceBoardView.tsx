@@ -65,6 +65,7 @@ import { SourceBoardChecksDialog } from './SourceBoardChecksDialog';
 import { SourceBoardLabels, SourceBoardReviewers } from './SourceBoardMetaEditors';
 import { SourceBoardContainerPicker, SourceBoardProjectPicker, SourceBoardRepositoryPicker } from './SourceBoardPickers';
 import { choiceForFocus, resolveBoardTab, shouldRememberAll, useBoardRepository, useLinkRepository } from './boardRepository';
+import { useBoardLinkProject } from '@/hooks/useBoardLinkProject';
 import { isSameRepositoryItemLink } from './openTrackerItem';
 import { usePullAttachments } from './pullAttachments';
 import { useThreadActions } from './threadActions';
@@ -131,12 +132,8 @@ const SourceBoard: React.FC<{ layout: SourceBoardLayout; onLeave?: () => void; o
     const onScreen = layout === 'mobile' || desktopBoardOpen;
     useBoardRevalidation(onScreen);
 
-    const project = projects.find((entry) => entry.id === choice.projectId)
-        ?? projects.find((entry) => entry.id === activeProjectId)
-        ?? projects[0]
-        ?? null;
+    const { project, pendingRepositoryFocus, linkDiscovery } = useBoardLinkProject(projects, choice.projectId, activeProjectId, onScreen);
     const projectRoot = project ? normalizeProjectPath(project.path) : null;
-    const pendingRepositoryFocus = useSourceBoardStore((state) => state.repositoryFocus);
     const focusPending = pendingRepositoryFocus !== null;
     const storedAll = project ? choice.allRepositoriesByProject[project.id] : undefined;
     const repository = useBoardRepository(projectRoot, choiceForFocus({
@@ -220,7 +217,7 @@ const SourceBoard: React.FC<{ layout: SourceBoardLayout; onLeave?: () => void; o
     };
 
     const unresolvedManualLink = pendingRepositoryFocus?.failureBehavior === 'manual' && repository.status === 'ready' && !hasRepository;
-    if (!tab || unresolvedManualLink) {
+    if (!tab || unresolvedManualLink || linkDiscovery) {
         return (
             <>
                 {layout === 'mobile' ? (
@@ -228,8 +225,9 @@ const SourceBoard: React.FC<{ layout: SourceBoardLayout; onLeave?: () => void; o
                 ) : (
                     <div className="flex h-12 shrink-0 items-center gap-1 border-b border-edge px-2">{projectScope}</div>
                 )}
-                {unresolvedManualLink && pendingRepositoryFocus ? (
-                    <SourceBoardLinkFeedback url={pendingRepositoryFocus.query} state="noRepository" />
+                {(unresolvedManualLink || linkDiscovery) && pendingRepositoryFocus ? (
+                    <SourceBoardLinkFeedback url={pendingRepositoryFocus.query} state={linkDiscovery?.status === 'failed' ? 'error' : linkDiscovery ? 'loading' : 'noRepository'}
+                        error={linkDiscovery?.status === 'failed' ? t('gitView.empty.discoverFailed') : null} onRetry={linkDiscovery?.retry} />
                 ) : repository.status === 'ready' && !trackersPending ? (
                     <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center typography-meta text-muted-foreground">
                         <span>{t(projects.length === 0 ? 'sourceBoard.empty.noProjects' : 'sourceBoard.empty.noSource')}</span>
