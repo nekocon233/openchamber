@@ -2,7 +2,7 @@ import type { QuotaAccount } from '@/types/quota';
 import { useDeadlineClock } from '@/hooks/useDurationTicker';
 import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
-import { formatMagpieError, magpieQuotaPace, magpieWorkStatusTrend } from '@/lib/quota/magpie';
+import { formatMagpieError, magpieQuotaPace, magpieQuotaPaceDeadlines, magpieWorkStatusTrend } from '@/lib/quota/magpie';
 import { Icon } from '@/components/icon/Icon';
 import { MagpieQuotaTrendPopover } from './MagpieQuotaTrendPopover';
 import { formatQuotaResetLabel, formatQuotaResetShort, formatQuotaWindowValueLabel, formatWindowLabel } from '@/lib/quota';
@@ -23,10 +23,8 @@ export const MagpieUsage = ({ accounts, compact = false, trends }: {
   const displayMode = useQuotaStore(state => state.displayMode);
   const timeFormat = useUIStore(state => state.timeFormatPreference);
   const deadlines = trends === 'current' ? accounts.flatMap(account => (
-    account.error ? [] : Object.entries(account.windows).flatMap(([name, window]) => {
-      const trend = magpieWorkStatusTrend(name, window);
-      return trend?.matchesSnapshot && trend.cycle ? [trend.cycle.reset] : [];
-    })
+    account.error ? [] : Object.entries(account.windows).flatMap(([name, window]) =>
+      magpieQuotaPaceDeadlines(magpieWorkStatusTrend(name, window)))
   )) : [];
   const now = useDeadlineClock(deadlines);
   const rows = accounts.map(account => {

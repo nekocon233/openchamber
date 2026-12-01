@@ -23,13 +23,20 @@ external response parsing and source identity.
 - Work Status shows the amount and reset on five-hour windows. The Magpie
   trend selector uses the reported duration, the recorded cycle or the raw
   window name to reserve pace labels and charts for other windows.
-- Every signed difference from even pace has a label for a matching snapshot
-  before its reset. Low balances keep their quota tone in either display mode.
+- Rows compare the latest matching quota sample with the current elapsed
+  cycle time. A live pace label ends at reset. Low balances keep their quota
+  tone in either display mode.
 - The plot follows time from left to right. Both series and sample readouts
-  follow the selected quota display mode. Pace compares consumed quota with
-  elapsed cycle time.
+  follow the selected quota display mode. A selected sample's pace uses its
+  recorded time.
 
 ## Decisions
+
+### When the current pace redraws the row
+
+The shared clock redraws at the even pace boundary and at reset. The latest
+quota sample can therefore show a different pace as the cycle progresses
+without new requests or per-second row renders.
 
 ### Why Work Status puts quota trends in a floating panel
 

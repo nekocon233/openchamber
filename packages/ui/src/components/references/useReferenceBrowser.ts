@@ -212,7 +212,9 @@ export function useReferenceBrowser({
     useTrackedItems(onScreen ? candidateList.followed : NO_FOLLOWED);
     const showClosed = repositoryFilter.state === 'closed';
     const repositoryItems = React.useMemo(() => projectList
-        ? repositoryList.items.filter(item => item.kind === repositoryKind && (showClosed ? item.state !== 'open' : item.state === 'open'))
+        ? repositoryList.items.filter(item => item.kind === repositoryKind
+            && (item.kind !== 'pull' || !item.draft)
+            && (showClosed ? item.state !== 'open' : item.state === 'open'))
         : repositoryList.items, [projectList, repositoryKind, repositoryList.items, showClosed]);
     const filterByPullStatus = projectPulls && projectPeople === 'mine' && descriptor.features.listStatuses;
     const singlePullStatusOf = useRepositoryPullStatuses(

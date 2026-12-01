@@ -41,9 +41,24 @@ export function magpieReferenceLeft(cycle: NonNullable<MagpieQuotaTrend['cycle']
 export const magpiePaceDifference = (reference: number, left: number): number =>
   Number((reference - left).toFixed(10));
 
-export function magpieQuotaPace(trend: MagpieQuotaTrend | null | undefined, now: number): number | null {
+function currentPaceSample(trend: MagpieQuotaTrend | null | undefined) {
   const cycle = trend?.cycle;
   const latest = trend?.points.at(-1);
-  if (!cycle || !latest || !trend?.matchesSnapshot || now >= cycle.reset) return null;
-  return magpiePaceDifference(magpieReferenceLeft(cycle, latest.at), latest.left);
+  return cycle && latest && trend?.matchesSnapshot ? { cycle, latest } : null;
+}
+
+export function magpieQuotaPaceDeadlines(trend: MagpieQuotaTrend | null | undefined): number[] {
+  const sample = currentPaceSample(trend);
+  if (!sample) return [];
+  const { cycle, latest } = sample;
+  const evenAt = cycle.reset - (cycle.reset - cycle.start) * (latest.left / 100);
+  if (evenAt < latest.at || evenAt >= cycle.reset) return [cycle.reset];
+  return [evenAt, Math.floor(evenAt) + 1, cycle.reset];
+}
+
+export function magpieQuotaPace(trend: MagpieQuotaTrend | null | undefined, now: number): number | null {
+  const sample = currentPaceSample(trend);
+  if (!sample || now >= sample.cycle.reset) return null;
+  const { cycle, latest } = sample;
+  return magpiePaceDifference(magpieReferenceLeft(cycle, Math.max(now, latest.at)), latest.left);
 }

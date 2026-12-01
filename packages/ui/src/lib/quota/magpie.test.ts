@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { magpieDisplayPercent, magpieQuotaPace, magpieReferenceLeft, magpieWorkStatusTrend } from './magpie';
+import { magpieDisplayPercent, magpieQuotaPace, magpieQuotaPaceDeadlines, magpieReferenceLeft, magpieWorkStatusTrend } from './magpie';
 
 test('preserves small signed pace differences and exact equality', () => {
   const start = Date.parse('2026-11-21T10:00:00Z');
@@ -11,6 +11,23 @@ test('preserves small signed pace differences and exact equality', () => {
   expect(pace(73.84)).toBe(0.01);
   expect(pace(73.85)).toBe(0);
   expect(pace(73.86)).toBe(-0.01);
+});
+
+test('a fixed quota reading crosses even pace as time advances and expires at reset', () => {
+  const start = Date.parse('2026-11-21T10:00:00Z');
+  const day = 24 * 60 * 60_000;
+  const reset = start + 7 * day;
+  const at = start + day;
+  const evenAt = start + 3.5 * day;
+  const trend = { cycle: { start, reset }, points: [{ at, left: 50 }], matchesSnapshot: true };
+  expect(magpieQuotaPace(trend, at)).toBeGreaterThan(0);
+  expect(magpieQuotaPace(trend, at - day)).toBe(magpieQuotaPace(trend, at));
+  expect(magpieQuotaPace(trend, evenAt)).toBe(0);
+  expect(magpieQuotaPace(trend, evenAt + 1)).toBeLessThan(0);
+  expect(magpieQuotaPace(trend, reset)).toBeNull();
+  const historical = { ...trend, matchesSnapshot: false };
+  expect(magpieQuotaPace(historical, evenAt)).toBeNull();
+  expect(magpieQuotaPaceDeadlines(historical)).toEqual([]);
 });
 
 test('five-hour windows have no Work Status trend', () => {

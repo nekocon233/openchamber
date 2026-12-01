@@ -195,6 +195,8 @@ Reference pickers use listbox options for their selection model.
   requests open PRs. All offers Open by default and Closed, which includes
   merged PRs. The active state bounds rows and status reads, including
   number and URL lookups and advanced searches.
+  Both categories hide draft rows after applying tracked state, so a loaded
+  candidate can appear when it becomes ready. Exact links still open details.
   The saved project category is restored, defaulting to Mine, and
   legacy saved `reviewRequested` or `created` selections migrate to Mine.
   The panel validates Mine and All separately from the picker and board. It
