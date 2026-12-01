@@ -3,6 +3,8 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { OpenCode } from '@opencode/client';
+import { buildNativeProvider } from '@/lib/native-agents/providers';
+import { useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { I18nProvider } from '@/lib/i18n';
@@ -14,7 +16,7 @@ import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
 import type { State } from '@/sync/types';
-import type { FormRequest, PermissionRequest, Session } from '@/lib/opencode/model';
+import type { AssistantMessage, FormRequest, PermissionRequest, Session } from '@/lib/opencode/model';
 
 let WorkStatusSubagentsSection: typeof import('./WorkStatusSubagentsSection').WorkStatusSubagentsSection;
 const directory = '/subagent-test';
@@ -293,6 +295,53 @@ describe('subagent status rows', () => {
     await publish({ session: [parent, reader], sessionStatusReady: true, session_status: { reader: { type: 'idle' } } });
     expect(rowContent().textContent).toContain('117.9K');
     expect(rowContent().textContent).not.toContain('2.3M');
+  });
+
+  test('uses the Claude family window until the same child reply reports its window', async () => {
+    const previousProviders = useConfigStore.getState().providers;
+    const opus = {
+      id: 'opus', name: 'Opus', contextWindow: 1_000_000, outputLimit: 128_000,
+      efforts: [], defaultEffort: null, fast: false, input: { image: true, pdf: true },
+    };
+    const models = [
+      opus,
+      { ...opus, id: 'haiku', name: 'Haiku', contextWindow: 200_000 },
+    ];
+    const provider = buildNativeProvider('claude', models);
+    const withCustomModel = buildNativeProvider('claude', [
+      ...models,
+      { ...opus, id: 'connection:gateway:opus', contextWindow: 800_000 },
+    ]);
+    const worker = { ...child, id: 'ncl_f1033b7a-88c5-4b77-bbec-6d63ec3a1188_t_toolu_context' };
+    const reply: AssistantMessage = {
+      id: 'child-reply', sessionID: worker.id, role: 'assistant', time: { created: Date.now() },
+      agent: 'build', providerID: provider.id, modelID: 'claude/claude-opus-5-5',
+      tokens: { input: 2, output: 644, reasoning: 0, cache: { read: 482_952, write: 1_437 } },
+    };
+    const contextValue = () => rowContent().querySelector('[aria-label^="Context "]')?.textContent ?? null;
+    await act(async () => useConfigStore.setState({ providers: [] }));
+    try {
+      await publish({
+        session: [parent, worker],
+        session_status: { [worker.id]: { type: 'busy' } },
+        message: { [worker.id]: [reply] },
+      });
+      expect(contextValue()).toBeNull();
+
+      await act(async () => useConfigStore.setState({ providers: [provider] }));
+      expect(contextValue()).toBe('49%');
+
+      await publish({ session: [parent, { ...worker, model: { providerID: provider.id, id: 'haiku' } }] });
+      expect(contextValue()).toBe('49%');
+
+      await act(async () => useConfigStore.setState({ providers: [withCustomModel] }));
+      expect(contextValue()).toBeNull();
+
+      await publish({ message: { [worker.id]: [{ ...reply, contextWindow: 800_000 }] } });
+      expect(contextValue()).toBe('61%');
+    } finally {
+      await act(async () => useConfigStore.setState({ providers: previousProviders }));
+    }
   });
 
   test('still says when a working subagent has gone silent', async () => {

@@ -3,14 +3,15 @@ import React from 'react';
 import { formatSessionActivityDuration } from '@/components/session/sessionActivityDurationFormat';
 import { useDurationTickerNow } from '@/hooks/useDurationTicker';
 import { useI18n } from '@/lib/i18n';
+import { NATIVE_PROVIDER_CLAUDE } from '@/lib/native-agents/ids';
 import { cn } from '@/lib/utils';
 import { getLastConversationMessage, type Session } from '@/lib/opencode/model';
 import { resolveUsageTone } from '@/lib/quota';
 import { formatRetryCountdown, toRetryTargetTimestamp } from '@/lib/retryCountdown';
-import { findAnsweringModelKey, findSessionModelKey, limitsForAnsweringModel } from '@/lib/routing/contextWindowLimits';
+import { findSessionModelKey, limitsForAnsweringModel } from '@/lib/routing/contextWindowLimits';
 import { useConfigStore } from '@/stores/useConfigStore';
-import { findLatestContextFill } from '@/stores/utils/tokenUtils';
-import { useDirectorySync } from '@/sync/sync-context';
+import { findLatestContextFill, resolveContextReadingLimits } from '@/stores/utils/tokenUtils';
+import { useDirectorySync, useSessionMessagesSelector } from '@/sync/sync-context';
 import type { State } from '@/sync/types';
 import { DEFAULT_CONTEXT_LIMIT } from './contextUsage';
 import {
@@ -47,23 +48,22 @@ const useSubagentActivity = (childId: string, directory: string | null, alertsOn
 
 const useSubagentContextPercent = (child: Session, directory: string | null): number | null => {
   const providers = useConfigStore((state) => state.providers);
-  const tokens = useDirectorySync(
-    React.useCallback((state: State) => {
-      const fill = findLatestContextFill(state.message[child.id] ?? []);
-      return fill?.state === 'measured' ? fill.totalTokens : 0;
-    }, [child.id]),
-    directory ?? undefined,
-  );
-  const answeringKey = useDirectorySync(
-    React.useCallback((state: State) => findAnsweringModelKey(state.message[child.id] ?? []), [child.id]),
-    directory ?? undefined,
-  );
   const sessionKey = findSessionModelKey(child);
-  if (tokens <= 0) return null;
-  const limit = limitsForAnsweringModel(sessionKey, providers).context
-    || limitsForAnsweringModel(answeringKey, providers).context
-    || DEFAULT_CONTEXT_LIMIT;
-  return (tokens / limit) * 100;
+  return useSessionMessagesSelector(
+    child.id,
+    directory ?? undefined,
+    React.useCallback((messages) => {
+      const fill = findLatestContextFill(messages);
+      if (fill?.state !== 'measured' || fill.totalTokens <= 0) return null;
+      const reply = messages[fill.index];
+      if (reply?.role !== 'assistant') return null;
+      const replyModelKey = reply.providerID && reply.modelID ? `${reply.providerID}/${reply.modelID}` : sessionKey;
+      const catalogWindow = limitsForAnsweringModel(replyModelKey, providers).context;
+      const estimate = reply.providerID === NATIVE_PROVIDER_CLAUDE ? 0 : DEFAULT_CONTEXT_LIMIT;
+      const { limit } = resolveContextReadingLimits(reply, catalogWindow, estimate);
+      return limit > 0 ? (fill.totalTokens / limit) * 100 : null;
+    }, [providers, sessionKey]),
+  );
 };
 
 type SubagentContextTone = 'muted' | 'warning' | 'error';

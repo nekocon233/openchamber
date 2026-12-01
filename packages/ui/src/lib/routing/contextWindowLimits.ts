@@ -1,9 +1,12 @@
+import { NATIVE_PROVIDER_CLAUDE } from '@/lib/native-agents/ids';
+
 export type ContextWindowLimits = {
   context: number;
   output: number;
 };
 
 const NO_CONTEXT_WINDOW_LIMITS: ContextWindowLimits = { context: 0, output: 0 };
+const CLAUDE_RESPONSE_FAMILY = /^claude-(opus|sonnet|fable|haiku)(?:-|$)/;
 
 type AnsweringMessage = { role?: string; providerID?: string; modelID?: string };
 
@@ -36,6 +39,11 @@ export const limitsForAnsweringModel = (
   const separator = answeringModelKey.indexOf('/');
   const providerId = answeringModelKey.slice(0, separator);
   const modelId = answeringModelKey.slice(separator + 1);
-  const model = providers.find((provider) => provider.id === providerId)?.models.find((entry) => entry.id === modelId);
+  const models = providers.find((provider) => provider.id === providerId)?.models;
+  let model = models?.find((entry) => entry.id === modelId);
+  if (!model && providerId === NATIVE_PROVIDER_CLAUDE && models && !models.some((entry) => entry.id.startsWith('connection:'))) {
+    const family = CLAUDE_RESPONSE_FAMILY.exec(modelId.slice(modelId.lastIndexOf('/') + 1))?.[1];
+    model = family ? models.find((entry) => entry.id === family) : undefined;
+  }
   return { context: model?.limit?.context ?? 0, output: model?.limit?.output ?? 0 };
 };

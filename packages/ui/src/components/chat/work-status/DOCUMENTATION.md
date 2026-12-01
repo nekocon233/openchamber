@@ -565,8 +565,13 @@ changed the window, so the previous reading stays.
 
 Native responses may report `contextWindow`, their effective configured limit.
 That value takes precedence over the current catalog in the shared header,
-sidebar, work-status and mobile readers. Missing usage is unmeasured; a failed
+sidebar, work-status and mobile readers. Missing usage is unmeasured. A failed
 supplemental read does not erase the previous reading for the same message.
+
+Subagent rows take the window, compaction threshold or catalog model from the
+reply that reported the tokens. A Claude child with no reported limit waits for
+its model to resolve in the catalog.
+
 Direct AGY responses carry the native estimate and automatic compaction
 threshold in `contextCompaction`. Percentages use that threshold, and tooltips
 label it separately from a known model window. Custom API responses use the
