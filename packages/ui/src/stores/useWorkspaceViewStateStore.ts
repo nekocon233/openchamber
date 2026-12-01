@@ -44,6 +44,9 @@ const schemas = {
   issue: z.object({
     ...projectReferenceFields,
     people: z.enum(['mine', 'any']).catch('mine'),
+    link: z.object({
+      sourceDirectory: z.string().min(1), url: z.string().url(), repositoryIdentity: z.string().min(1),
+    }).nullable().catch(null),
   }),
   ci: z.object({
     filter: z.enum(['all', 'active', 'failure', 'branch']).catch('all'),

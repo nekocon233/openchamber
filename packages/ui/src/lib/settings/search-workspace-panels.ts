@@ -6,7 +6,7 @@ export const WORKSPACE_PANEL_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     page: 'general',
     titleKey: 'settings.layout.general.panels.allProjects',
     descriptionKey: 'settings.layout.general.panels.allProjectsInfo',
-    keywords: ['all projects', 'workspace', 'scope', 'pull request', 'ci'],
+    keywords: ['all projects', 'workspace', 'scope', 'pull request', 'issues', 'ci'],
     isAvailable: (ctx) => !ctx.isVSCode,
   },
   {

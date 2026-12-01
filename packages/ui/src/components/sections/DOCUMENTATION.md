@@ -35,7 +35,7 @@ in VS Code and both mobile shells. The profile setting uses the shared
 settings autosave path.
 
 General's Panels and links section has one device preference for showing all
-projects in PR and CI runs. The default uses the current project. The control
+projects in PR, Issues and CI runs. The default uses the current project. The control
 and its search entry `layout.all-workspace-projects` appear on web, Electron and
 both mobile shells. Project knowledge presents one shared list.
 

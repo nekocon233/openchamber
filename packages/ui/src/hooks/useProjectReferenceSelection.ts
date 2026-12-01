@@ -9,7 +9,7 @@ import { parseIssueReference } from '@/lib/source-control/issueReference';
 import { useWorkspaceDraftStore, workspaceReplyDraftKey } from '@/stores/useWorkspaceDraftStore';
 import { readWorkspaceViewState, useWorkspaceViewStateStore } from '@/stores/useWorkspaceViewStateStore';
 
-const ISSUE_LOOKUP_FILTER = { ...DEFAULT_REPOSITORY_FILTER, state: 'all' as const };
+export const ISSUE_LOOKUP_FILTER = { ...DEFAULT_REPOSITORY_FILTER, state: 'all' as const };
 
 export function useProjectReferenceSelection(
   browser: ReferenceBrowser,

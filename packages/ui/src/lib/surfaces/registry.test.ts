@@ -107,6 +107,7 @@ describe('getVisibleContextRailSurfaces', () => {
     expect(shown({}).slice(2, 5)).toEqual(['pr', 'issues', 'ci']);
     expect(shown({ githubConnected: false })).not.toContain('issues');
     expect(shown({ repositoryProvider: 'gitlab' })).not.toContain('issues');
+    expect(shown({ repositoryProvider: 'gitlab', showAllWorkspaceProjects: true })).toContain('issues');
     expect(shown({ isVSCode: true })).not.toContain('issues');
   });
 

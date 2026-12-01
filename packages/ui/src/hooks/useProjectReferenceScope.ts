@@ -1,16 +1,20 @@
 import * as React from 'react';
 import { useShallow } from 'zustand/react/shallow';
+import type { ReferencePickerItem } from '@/components/references/referencePickerItems';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { chooseAutoNestedRepo, discoversNestedRepos } from '@/lib/nestedRepositories';
 import { normalizePath } from '@/lib/pathNormalization';
+import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
+import { formatDirectoryName } from '@/lib/utils';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useGitStore } from '@/stores/useGitStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useSessionUIStore } from '@/sync/session-ui-store';
 
 const NO_DIRECTORIES: readonly string[] = [];
 
-export function useProjectPullDirectories(directory: string, enabled: boolean, active: boolean) {
+export function useProjectReferenceScope(directory: string, enabled: boolean, active: boolean) {
   const { git } = useRuntimeAPIs();
   const home = useDirectoryStore(state => state.homeDirectory);
   const paths = useProjectsStore(useShallow(state => enabled ? state.projects.flatMap(project => normalizePath(project.path) ?? []) : NO_DIRECTORIES));
@@ -34,9 +38,24 @@ export function useProjectPullDirectories(directory: string, enabled: boolean, a
         return checkout;
       }
     })).then(directories => {
-      if (current && isCurrentRuntime()) setDiscovered({ directory, selected, directories: [...new Set([directory, ...directories])] });
+      if (current && isCurrentRuntime()) setDiscovered({ directory, selected, directories: [...new Set([directory, ...directories].filter(Boolean))] });
     });
     return () => { current = false; };
   }, [active, directory, enabled, git, home, matchesScope, paths, selected]);
-  return enabled ? matchesScope ? discovered.directories : NO_DIRECTORIES : null;
+  const directories = enabled ? matchesScope ? discovered.directories : NO_DIRECTORIES : null;
+  const projects = useProjectsStore(state => state.projects);
+  const worktrees = useSessionUIStore(state => state.availableWorktreesByProject);
+  const groupForItem = React.useMemo(() => {
+    if (!directories?.length) return undefined;
+    const groups = new Map(directories.map(checkout => {
+      const project = resolveProjectForSessionDirectory(projects, worktrees, checkout);
+      const label = project?.label?.trim() || formatDirectoryName(project?.path ?? checkout);
+      return [checkout, { key: project?.id ?? checkout, label }];
+    }));
+    return (item: ReferencePickerItem) => {
+      const checkout = item.source === 'repository' ? item.directory ?? directory : directory;
+      return groups.get(checkout) ?? { key: checkout, label: formatDirectoryName(checkout) };
+    };
+  }, [directories, directory, projects, worktrees]);
+  return { directories, groupForItem };
 }
