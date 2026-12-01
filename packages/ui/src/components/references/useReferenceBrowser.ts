@@ -68,6 +68,11 @@ const matchesProjectList = (reference: RepositoryReference, kind: RepositoryRefe
 export const IDLE_PULL_STATUS: CachedValue<ChangeRequestListStatus | null> = { status: 'idle' };
 export const readyValue = <T,>(state: CachedValue<T | null>): T | null => (state.status === 'ready' ? state.value : null);
 
+type ReferenceItemGroup = {
+    key: string;
+    label: string;
+};
+
 export type ReferenceBrowserOptions = {
     mode?: 'references' | 'project-pulls' | 'project-issues';
     projectState?: { owner: string | null; preferences: string | null };
@@ -75,6 +80,7 @@ export type ReferenceBrowserOptions = {
     source: ReferencePickerSource;
     directory: string | null;
     directories?: readonly string[] | null;
+    groupForItem?: (item: ReferencePickerItem) => ReferenceItemGroup;
     isMobile: boolean;
     initialGitHubKind?: RepositoryReferenceKind;
     trackerContainerId?: string | null;
@@ -90,6 +96,7 @@ export function useReferenceBrowser({
     source,
     directory,
     directories = null,
+    groupForItem,
     isMobile,
     initialGitHubKind,
     trackerContainerId,
@@ -271,10 +278,22 @@ export function useReferenceBrowser({
     const list = minePulls ? { ...candidateList, loadMore } : candidateList;
     const visibleRepositoryItems = minePulls?.matches ?? repositoryRows;
 
-    const items = React.useMemo<ReferencePickerItem[]>(() => {
+    const visibleItems = React.useMemo<ReferencePickerItem[]>(() => {
         if (tracker) return trackerList.items.map((item) => ({ source: 'tracker', provider: tracker, item }));
         return visibleRepositoryItems;
     }, [visibleRepositoryItems, trackerList.items, tracker]);
+    const itemGroups = React.useMemo(() => {
+        if (!groupForItem) return null;
+        const groups = new Map<string, ReferenceItemGroup & { items: ReferencePickerItem[] }>();
+        for (const item of visibleItems) {
+            const group = groupForItem(item);
+            const existing = groups.get(group.key);
+            if (existing) existing.items.push(item);
+            else groups.set(group.key, { ...group, items: [item] });
+        }
+        return [...groups.values()];
+    }, [groupForItem, visibleItems]);
+    const items = React.useMemo(() => itemGroups?.flatMap(group => group.items) ?? visibleItems, [itemGroups, visibleItems]);
 
     const [openedItem, setOpenedItem] = React.useState<ReferencePickerItem | null>(null);
 
@@ -431,6 +450,7 @@ export function useReferenceBrowser({
         selectTrackerFilter,
         list,
         items,
+        itemGroups,
         checkingPulls,
         pullStatusError,
         pullStatusOf,

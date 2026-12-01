@@ -240,9 +240,11 @@ The existing search applies within that category. It needs no checkout branch or
 Current project is the default PR scope. All projects includes the currently
 selected checkout and the checkout selected for each registered GitHub
 project. For a parent folder without a selection, the existing automatic
-nested repository rule supplies its checkout. Across-project rows show the
-repository name. Details and Changes use the row's source checkout and
-account. Back restores the hosting workspace's list and its reading position.
+nested repository rule supplies its checkout. The list groups matches by
+their registered project, combining its checkouts under the project label.
+An unregistered checkout uses its directory name. Rows show the repository
+name. Details and Changes use the row's source checkout and account. Back
+restores the hosting workspace's list and its reading position.
 
 The Issues workspace surface uses the same list controls and restoration.
 Mine shows open issues authored by or assigned to the bound GitHub viewer.

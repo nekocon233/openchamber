@@ -6,6 +6,7 @@ import type { SourceControlAuthStatus } from '@/lib/source-control/types';
 import type { ReferenceBrowser } from './useReferenceBrowser';
 
 const ACCOUNT_ID = 'github.com#7';
+const PROJECT_CHECKOUTS = ['/repo', '/other-repo', '/worktree'];
 const ENDPOINT = { displayUrl: 'https://github.com/acme/app', fingerprint: 'origin-fetch' };
 const USER = { provider: 'github' as const, instance: 'github.com', id: '7', username: 'octocat' };
 const CONNECTED: SourceControlAuthStatus = {
@@ -24,7 +25,7 @@ test('project PR browsing isolates filters, pagination and late reads and pauses
   const dom = new Window({ url: 'http://localhost' });
   for (const [name, value] of Object.entries({
     window: dom, document: dom.document, navigator: dom.navigator, location: dom.location, localStorage: dom.localStorage,
-    Element: dom.Element, HTMLElement: dom.HTMLElement, Node: dom.Node, Event: dom.Event, CustomEvent: dom.CustomEvent,
+    Element: dom.Element, HTMLElement: dom.HTMLElement, Node: dom.Node, Event: dom.Event, CustomEvent: dom.CustomEvent, KeyboardEvent: dom.KeyboardEvent,
     MutationObserver: dom.MutationObserver, IS_REACT_ACT_ENVIRONMENT: true,
   })) Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
 
@@ -37,7 +38,7 @@ test('project PR browsing isolates filters, pagination and late reads and pauses
   let holdStatuses = true;
   let releaseStatuses: (() => void) | undefined;
   let releaseOld: (() => void) | undefined;
-  globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
     requests.push(url);
     if (url.pathname === '/api/source-control/binding') return Response.json({
@@ -72,6 +73,16 @@ test('project PR browsing isolates filters, pagination and late reads and pauses
     }
     if (url.pathname === '/api/source-control/github/references/detail') return Response.json({ connected: true,
       detail: { number: Number(url.searchParams.get('number')), comments: [], commentTotal: 0, pull: null } });
+    if (url.pathname.endsWith('/references/across')) {
+      const nextPage = JSON.parse(String(init?.body ?? '{}')).cursor === 'next';
+      const items = nextPage ? [{ ...pull(53), directory: '/worktree' }]
+        : [{ ...pull(51), directory: '/repo' }, { ...pull(52), directory: '/other-repo' }];
+      return Response.json({ scope: 'repository', items, hasMore: !nextPage, cursor: nextPage ? null : 'next', total: 3,
+        repositories: PROJECT_CHECKOUTS.map(directory => ({
+          directory, status: 'included', repo: { owner: 'acme', repo: 'app', url: 'https://github.com/acme/app' },
+        })),
+      });
+    }
     if (url.pathname === '/api/source-control/github/references/status') {
       if (holdStatuses) await new Promise<void>((resolve) => { releaseStatuses = resolve; });
       const numbers = (url.searchParams.get('pulls') ?? '').split(',').map((ref) => Number(ref.split('#')[1]));
@@ -105,7 +116,7 @@ test('project PR browsing isolates filters, pagination and late reads and pauses
   const { revalidateReferences } = await import('./referenceCache');
   const { referencePickerItemKey } = await import('./referencePickerItems');
   const provider = githubLikeDescriptor();
-  const descriptor = { ...provider, features: { ...provider.features, referenceSearch: true, referenceDetail: true, listStatuses: true } };
+  const descriptor = { ...provider, features: { ...provider.features, referenceSearch: true, referenceDetail: true, listStatuses: true, referencesAcross: true } };
   useSourceControlProviderRegistry.setState({ ordered: [descriptor], byId: new Map([[descriptor.id, descriptor]]), status: 'ready', holdsList: true });
   useSourceControlAuthStore.setState({ entries: {
     [getSourceControlAuthKey({ provider: 'github', instance: 'github.com' })]: { status: CONNECTED, isLoading: false, hasChecked: true },
@@ -115,17 +126,22 @@ test('project PR browsing isolates filters, pagination and late reads and pauses
   let board: ReferenceBrowser | undefined;
   const current = () => { if (!project) throw new Error('Project browser has not mounted'); return project; };
   const boardBrowser = () => { if (!board) throw new Error('Board has not mounted'); return board; };
-  const Probe: React.FC<{ mode: 'references' | 'project-pulls'; active?: boolean; directory?: string }> = ({ mode, active = true, directory = '/repo' }) => {
-    const browser = useReferenceBrowser({ source: 'repository', directory, isMobile: false, initialGitHubKind: 'pull', mode, active });
+  const groupForItem: NonNullable<Parameters<typeof useReferenceBrowser>[0]['groupForItem']> = item => ({
+    key: item.source === 'repository' && item.directory === '/other-repo' ? 'other' : 'first',
+    label: 'Same project name',
+  });
+  const Probe: React.FC<{ mode: 'references' | 'project-pulls'; active?: boolean; directory?: string; grouped?: boolean }> = ({ mode, active = true, directory = '/repo', grouped = false }) => {
+    const browser = useReferenceBrowser({ source: 'repository', directory, isMobile: false, initialGitHubKind: 'pull', mode, active,
+      directories: grouped ? PROJECT_CHECKOUTS : null, groupForItem: grouped ? groupForItem : undefined });
     if (mode === 'project-pulls') project = browser;
     else board = browser;
-    return <div>{browser.items.map(referencePickerItemKey).join(',')}</div>;
+    return <div>{grouped ? <input onKeyDown={browser.handleNavigationKey} /> : null}{browser.items.map(referencePickerItemKey).join(',')}</div>;
   };
   const container = document.createElement('div');
   const root = createRoot(container);
-  const render = async (active = true, directory = '/repo') => {
+  const render = async (active = true, directory = '/repo', grouped = false) => {
     await act(async () => root.render(<RuntimeAPIContext.Provider value={apis}><I18nProvider>
-      <Probe mode="references" /><Probe mode="project-pulls" active={active} directory={directory} />
+      <Probe mode="references" /><Probe mode="project-pulls" active={active} directory={directory} grouped={grouped} />
     </I18nProvider></RuntimeAPIContext.Provider>));
   };
   const until = async (predicate: () => boolean) => {
@@ -316,6 +332,21 @@ test('project PR browsing isolates filters, pagination and late reads and pauses
     await until(() => current().list.status === 'error');
     expect(current().list.items).toHaveLength(0);
     expect(current().list.error).toContain('Restart OpenChamber');
+
+    await act(async () => current().setQuery(''));
+    await render(true, '/repo', true);
+    await until(() => numbers().includes(52));
+    expect(numbers()).toEqual([51, 52]);
+    await act(async () => current().list.loadMore());
+    await until(() => numbers().includes(53));
+    expect(current().itemGroups?.map(group => group.key)).toEqual(['first', 'other']);
+    expect(numbers()).toEqual([51, 53, 52]);
+    const input = container.querySelector('input');
+    if (!input) throw new Error('Missing PR search input');
+    await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
+    expect(current().highlightedItem).toMatchObject({ reference: { number: 53 } });
+    await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', ctrlKey: true, bubbles: true })));
+    expect(current().highlightedItem).toMatchObject({ reference: { number: 52 } });
   } finally {
     await act(async () => root.unmount());
     globalThis.fetch = originalFetch;

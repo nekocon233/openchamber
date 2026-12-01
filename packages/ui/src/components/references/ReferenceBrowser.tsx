@@ -552,6 +552,38 @@ export const ReferenceBrowserList: React.FC<{
             </>,
         );
     }
+    const renderRow = (item: ReferencePickerItem) => {
+        const key = referencePickerItemKey(item);
+        const status = item.source === 'repository' ? browser.pullStatusOf(item.reference, item.directory) : null;
+        const selection = rowSelection?.(item, key) ?? null;
+        const itemDirectory = item.source === 'repository' ? item.directory : undefined;
+        const pull = item.source === 'repository' && item.reference.kind === 'pull' ? item.reference : null;
+        return (
+            <ReferencePickerRow
+                key={key}
+                item={item}
+                pullStatus={status ? readyValue(status) : null}
+                pullStatusRead={status}
+                showChecks={browser.mode === 'project-pulls' && browser.descriptor.id === 'github'}
+                pullFileStats={pull ? renderPullFileStats?.(pull, itemDirectory) : undefined}
+                listItem={projectList}
+                pullAction={pull ? renderPullAction?.(pull, itemDirectory) : undefined}
+                showRepository={browser.across}
+                highlighted={!isMobile && key === browser.effectiveHighlightKey}
+                checked={selection?.checked ?? null}
+                diffIncluded={selection?.diffIncluded ?? false}
+                now={browser.now}
+                onHighlight={() => {
+                    if (onSelectItem) onSelectItem(item);
+                    else browser.showItem(key);
+                    onShow?.();
+                }}
+                onToggle={() => selection?.onToggle()}
+                onActivate={() => onActivate?.(item)}
+            />
+        );
+    };
+
     return (
         <>
             {notice}
@@ -563,37 +595,16 @@ export const ReferenceBrowserList: React.FC<{
                     </div>
                 ) : null}
                 {items.length === 0 && !list.hasMore && !pullStatusError ? centered(emptyText()) : null}
-                {items.map((item) => {
-                    const key = referencePickerItemKey(item);
-                    const status = item.source === 'repository' ? browser.pullStatusOf(item.reference, item.directory) : null;
-                    const selection = rowSelection?.(item, key) ?? null;
-                    const itemDirectory = item.source === 'repository' ? item.directory : undefined;
-                    const pull = item.source === 'repository' && item.reference.kind === 'pull' ? item.reference : null;
-                    return (
-                        <ReferencePickerRow
-                            key={key}
-                            item={item}
-                            pullStatus={status ? readyValue(status) : null}
-                            pullStatusRead={status}
-                            showChecks={browser.mode === 'project-pulls' && browser.descriptor.id === 'github'}
-                            pullFileStats={pull ? renderPullFileStats?.(pull, itemDirectory) : undefined}
-                            listItem={projectList}
-                            pullAction={pull ? renderPullAction?.(pull, itemDirectory) : undefined}
-                            showRepository={browser.across}
-                            highlighted={!isMobile && key === browser.effectiveHighlightKey}
-                            checked={selection?.checked ?? null}
-                            diffIncluded={selection?.diffIncluded ?? false}
-                            now={browser.now}
-                            onHighlight={() => {
-                                if (onSelectItem) onSelectItem(item);
-                                else browser.showItem(key);
-                                onShow?.();
-                            }}
-                            onToggle={() => selection?.onToggle()}
-                            onActivate={() => onActivate?.(item)}
-                        />
-                    );
-                })}
+                {browser.itemGroups ? browser.itemGroups.map(group => (
+                    <div key={group.key} role="listitem" className="mt-2 first:mt-0">
+                        <h3 dir="auto" title={group.label} className="truncate px-2.5 py-1 typography-ui-label font-medium oc-group-label oc-ui-start-align">
+                            {group.label}
+                        </h3>
+                        <div role="list" aria-label={group.label} className="flex flex-col gap-1">
+                            {group.items.map(renderRow)}
+                        </div>
+                    </div>
+                )) : items.map(renderRow)}
                 {list.hasMore ? (
                     <div ref={sentinelRef} className="flex justify-center py-3">
                         {list.loadingMore ? <Icon name="loader-4" className="size-4 animate-spin text-muted-foreground" /> : null}

@@ -202,8 +202,11 @@ Reference pickers use listbox options for their selection model.
   The panel validates Mine and All separately from the picker and board. It
   does not preload issues. Both project scopes request `scope=repository`.
   The All projects option uses the across-repository reader with the same
-  status checks and filters. Each row carries the source directory for its
-  status, file counts and actions, and the list names unreadable repositories.
+  status checks and filters. Project groups use the order of their first
+  matching row and keep the provider's row order within each group. Keyboard
+  navigation follows the same order as the rendered list. Each row carries
+  its source directory for status, file counts and actions. The list names
+  unreadable repositories.
   Existing picker and board callers keep `network`. Scope joins the list cache key. A hidden panel reads
   its cached list without fetching or revalidating; an explicit selection
   opens details, so the first row does not fetch a preview by itself. The

@@ -26,7 +26,7 @@ import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { hasSameSourceControlReadContext } from '@/lib/source-control/identity';
 import { useChangeRequestDiffServing } from '@/lib/source-control/providers/registry';
 import { formatChangeRequestLabel } from '@/lib/source-control/providers/terminology';
-import { cn } from '@/lib/utils';
+import { cn, formatDirectoryName } from '@/lib/utils';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { pullRequestNavigationKey, usePullRequestSelectionStore } from '@/stores/usePullRequestSelectionStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -62,10 +62,24 @@ export const ProjectPullRequestList: React.FC<{ directory: string; workspaceDire
     && (!context || context === 'missing' || context.provider === 'github');
   const scope = canSearchProjects ? savedScope : 'current';
   const directories = useProjectPullDirectories(directory, scope === 'all', active);
+  const projects = useProjectsStore(state => state.projects);
+  const worktrees = useSessionUIStore(state => state.availableWorktreesByProject);
+  const groupForItem = React.useMemo(() => {
+    if (!directories?.length) return undefined;
+    const groups = new Map(directories.map(checkout => {
+      const project = resolveProjectForSessionDirectory(projects, worktrees, checkout);
+      const label = project?.label?.trim() || formatDirectoryName(project?.path ?? checkout);
+      return [checkout, { key: project?.id ?? checkout, label }];
+    }));
+    return (item: ReferencePickerItem) => {
+      const checkout = item.source === 'repository' ? item.directory ?? directory : directory;
+      return groups.get(checkout) ?? { key: checkout, label: formatDirectoryName(checkout) };
+    };
+  }, [directories, directory, projects, worktrees]);
   const stateOwner = context && context !== 'missing' ? workspaceViewKey(owner.runtime, workspaceDirectory, workspaceRepositoryIdentity(context))
     : scope === 'all' ? workspaceViewKey(owner.runtime, workspaceDirectory, 'all-projects') : null;
   const browser = useReferenceBrowser({
-    source: 'repository', directory, directories, isMobile, mode: 'project-pulls', active, onScreen: active,
+    source: 'repository', directory, directories, groupForItem, isMobile, mode: 'project-pulls', active, onScreen: active,
     projectState: { owner: stateOwner, preferences: owner.project },
   });
   const scopeTriggerRef = React.useRef<HTMLButtonElement>(null);
