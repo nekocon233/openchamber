@@ -32,12 +32,14 @@ test('each project and runtime retains its own columns without notifying an unch
 
 test('columns, opened entries and unfinished text round trip through page hide and hydration', async () => {
   const a = owner('host-a', '/a');
-  const link = { sourceDirectory: '/b', url: 'https://github.com/acme/app/pull/42', returnToChat: true } as const;
+  const link = { sourceDirectory: '/b', url: 'https://github.com/acme/app/pull/42' } as const;
   const workspaceDetail = { projectId: 'project-b', directory: '/b-worktree', repositoryIdentity: 'bound-repository', runId: '9002' };
   const returnTo = { ...link, workspaceDirectory: '/a', tab: 'linked', repositoryIdentity: 'bound-repository',
     source: { kind: 'pr', number: 42, sourceRepo: { owner: 'acme', repo: 'app' } }, navigation: null } as const;
-  views.getState().update('pullRequest', a, previous => ({ ...previous, link }));
-  views.getState().update('changes', a, previous => ({ ...previous, returnTo }));
+  const legacyLink = { ...link, returnToChat: true };
+  const legacyReturn = { ...returnTo, returnToChat: true };
+  views.getState().update('pullRequest', a, previous => ({ ...previous, link: legacyLink }));
+  views.getState().update('changes', a, previous => ({ ...previous, returnTo: legacyReturn }));
   views.getState().update('knowledge', a, previous => ({ ...previous, tab: 'plans', query: 'design', searchOpen: true,
     entry: { section: 'plans', id: 'p1' }, workspaceDetailProjectId: 'project-b' }));
   views.getState().update('ci', a, previous => ({ ...previous, filter: 'failure', query: 'lint', selectedRunId: '9001', loadedCount: 30, workspaceDetail }));
@@ -50,6 +52,7 @@ test('columns, opened entries and unfinished text round trip through page hide a
   dom.dispatchEvent(new dom.Event('pagehide'));
   await views.persist.rehydrate(); await drafts.persist.rehydrate();
   expect(read(views.getState(), 'pullRequest', a)).toMatchObject({ people: 'mine', allState: 'closed', mineState: 'closed', query: 'fix', link });
+  expect(read(views.getState(), 'pullRequest', a).link).toEqual(link);
   expect(read(views.getState(), 'changes', a).returnTo).toEqual(returnTo);
   expect(read(views.getState(), 'ci', a)).toEqual({ filter: 'failure', query: 'lint', selectedRunId: '9001', loadedCount: 30, workspaceDetail });
   expect(read(views.getState(), 'issue', a)).toEqual(issue);

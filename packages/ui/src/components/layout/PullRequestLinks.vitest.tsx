@@ -1,6 +1,7 @@
 import React, { act } from 'react';
 import { expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
+import type { MobileAppActions } from '@/apps/mobileAppContext';
 import type { GitHubPullReference, SourceControlAuthAccount } from '@/lib/api/types';
 import type { NewSessionDraftState } from '@/sync/session-ui-store';
 
@@ -114,6 +115,8 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
   const { githubLikeDescriptor } = await import('@/lib/source-control/providers/descriptor.fixture');
   const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
   const { ContextSurfacePanes } = await import('./ContextSurfacePanes');
+  const { DedicatedMobileAppProvider } = await import('@/apps/mobileAppContext');
+  const { MobileSourceBoard } = await import('@/components/sourceBoard/SourceBoardView');
   const { TrackerItemView } = await import('@/components/views/TrackerItemView');
   const { ReferenceLinkChipButton } = await import('@/components/chat/message/parts/ReferenceLinkChipButton');
   const { setZoneBody } = await import('./zoneHosts');
@@ -146,8 +149,21 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     if (!tab?.targetPath) return null;
     return <div data-pr-reference-probe>
       <TrackerItemView key={tab.id} url={tab.targetPath} directory="/repo" panelDirectory="/repo"
-        tabId={tab.id} foreign={false} visible returnToChat={tab.returnToChat} />
+        tabId={tab.id} foreign={false} visible />
     </div>;
+  }
+  function MobilePrProbe({ number }: { number: number }) {
+    const [open, setOpen] = React.useState(false);
+    const close = () => setOpen(false);
+    const actions: MobileAppActions = {
+      openChanges: () => {}, openFiles: () => {}, openPlan: () => {}, openReceivedPage: () => {}, openWorkspaceTab: () => {},
+      openChangeRequest: () => {}, closeWorkStatusSheet: () => {},
+      openSourceBoard: () => setOpen(true),
+    };
+    return <DedicatedMobileAppProvider actions={actions}>
+      <ChatPrLinkProbe directory="/repo" url={`https://github.com/other/app/pull/${number}`} />
+      {open ? <div data-mobile-pr-board><MobileSourceBoard onLeave={close} onClose={close} /></div> : null}
+    </DedicatedMobileAppProvider>;
   }
   setZoneBody('left', left);
   setZoneBody('right', right);
@@ -302,7 +318,8 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     await until(() => linked()?.textContent?.includes('other PR 76 via github.com#8') === true);
     expect(requests.some(url => url.searchParams.get('directory') === '/repo' && url.searchParams.get('query')?.includes('/other/app/pull/76'))).toBe(false);
     await sendReview(linked, 'Approve');
-    expect(useUIStore.getState().contextPanelByDirectory['/repo']?.isOpen).toBe(false);
+    expect(linked()).toBeNull();
+    expect(useUIStore.getState().contextPanelByDirectory['/repo']?.isOpen).toBe(true);
     expect(useSessionUIStore.getState().currentSessionId).toBe('conversation-A');
     await finishReview();
 
@@ -326,10 +343,12 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     await until(() => referenceProbe()?.textContent?.includes('other PR 78 via github.com#8') === true);
     expect(requests.some(url => url.searchParams.get('directory') === '/repo' && url.searchParams.get('query')?.includes('/other/app/pull/78'))).toBe(false);
     await sendReview(referenceProbe, 'Request changes');
-    expect(useUIStore.getState().contextPanelByDirectory['/repo']?.tabs.some(tab => tab.targetPath === referenceUrl)).toBe(false);
-    expect(useUIStore.getState().contextPanelByDirectory['/repo']?.isOpen).toBe(false);
+    expect(useUIStore.getState().contextPanelByDirectory['/repo']?.tabs.some(tab => tab.targetPath === referenceUrl)).toBe(true);
+    expect(useUIStore.getState().contextPanelByDirectory['/repo']?.isOpen).toBe(true);
+    expect(referenceProbe()?.textContent).toContain('other PR 78');
     expect(useSessionUIStore.getState().currentSessionId).toBe('conversation-A');
     await finishReview();
+    await closeReferenceTab(referenceUrl);
 
     await openReferenceTab('other', 78);
     await until(() => referenceProbe()?.textContent?.includes('other PR 78 via github.com#8') === true);
@@ -449,6 +468,33 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     });
     expect(linked()).toBeNull();
     expect(usePullRequestSelectionStore.getState().openRequests.size).toBe(0);
+    const standalone = Object.getOwnPropertyDescriptor(window.navigator, 'standalone');
+    const capacitor = Object.getOwnPropertyDescriptor(window, 'Capacitor');
+    try {
+      switchRuntimeEndpoint({ apiBaseUrl: 'http://localhost', runtimeKey: initialRuntime });
+      useGitStore.getState().resetForRuntimeSwitch(initialRuntime);
+      await useSourceControlProviderRegistry.getState().refresh({ providers: async () => [{
+        ...descriptor, features: { ...descriptor.features, referenceSearch: true, referenceDetail: true },
+      }] });
+      for (const [number, installed, native] of [[94, false, false], [95, true, false], [96, true, true]] as const) {
+        Object.defineProperty(window.navigator, 'standalone', { configurable: true, value: installed });
+        Object.defineProperty(window, 'Capacitor', { configurable: true, value: native ? { isNativePlatform: () => true } : undefined });
+        await act(async () => root.render(<RuntimeAPIContext.Provider value={apis}><SyncProvider sdk={sdk} directory="/repo">
+          <ThemeSystemProvider><I18nProvider><MobilePrProbe key={number} number={number} /></I18nProvider></ThemeSystemProvider>
+        </SyncProvider></RuntimeAPIContext.Provider>));
+        await act(async () => container.querySelector<HTMLButtonElement>('[data-chat-pr-link]')?.click());
+        const board = () => container.querySelector('[data-mobile-pr-board]');
+        await until(() => board()?.textContent?.includes(`other PR ${number}`) === true);
+        await sendReview(board, 'Approve');
+        expect(Boolean(board())).toBe(!installed || native);
+        await finishReview();
+      }
+    } finally {
+      if (standalone) Object.defineProperty(window.navigator, 'standalone', standalone);
+      else Reflect.deleteProperty(window.navigator, 'standalone');
+      if (capacitor) Object.defineProperty(window, 'Capacitor', capacitor);
+      else Reflect.deleteProperty(window, 'Capacitor');
+    }
   } finally {
     await act(async () => root.unmount());
     switchRuntimeEndpoint({ apiBaseUrl: 'http://localhost', runtimeKey: initialRuntime });

@@ -349,7 +349,6 @@ export const createContextTabActions: UIStoreSlice<
           dedupeKey,
           label: item.label,
           targetDirectory: targetDirectory === normalizedDirectory ? null : targetDirectory,
-          returnToChat: item.returnToChat,
         }, placement, defaultZone),
       };
       return { contextPanelByDirectory: clampContextPanelRoots(byDirectory, 20) };

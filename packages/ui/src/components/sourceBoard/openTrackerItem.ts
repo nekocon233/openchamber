@@ -97,7 +97,6 @@ export function useShowTrackerItem({ returnToChat }: { returnToChat?: true } = {
                 key: target.source === 'tracker' ? `${target.provider}:${target.identifier}` : repositoryItemOfUrl(url, urls) ?? url,
                 label: trackerItemLabel(url, urls, trackerUrls) ?? url,
                 targetDirectory: project && project.id !== panelProject?.id ? normalizeProjectPath(project.path) : null,
-                returnToChat: target.source === 'repository' ? returnToChat : undefined,
             });
             if (tabId) requestedTabs.add(requestKey(panelDirectory, tabId));
             return true;
@@ -105,7 +104,7 @@ export function useShowTrackerItem({ returnToChat }: { returnToChat?: true } = {
 
         const board = useSourceBoardStore.getState();
         if (target.source === 'tracker') board.focusTrackerItem(target.provider, target.identifier);
-        else if (project) board.focusRepositoryItem(project.id, target.kind, url, undefined, returnToChat);
+        else if (project) board.focusRepositoryItem(project.id, target.kind, url, undefined, mobile ? returnToChat : undefined);
         openBoard(mobile);
         return true;
     }, [mobile, returnToChat, trackerUrls, trackers, urls]);

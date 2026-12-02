@@ -28,8 +28,7 @@ export const LinkedPullRequestView: React.FC<{
   request: PullRequestOpenRequest;
   visible: boolean;
   onBack: () => void;
-  onSubmitted: () => void;
-}> = ({ request, visible, onBack, onSubmitted }) => {
+}> = ({ request, visible, onBack }) => {
   const { sourceControl } = useRuntimeAPIs();
   const discovery = useLinkRepository(request.sourceDirectory, request.url, { enabled: !request.scope, searchProjects: true });
   const { directory } = discovery;
@@ -42,7 +41,7 @@ export const LinkedPullRequestView: React.FC<{
   return (
     <React.Activity mode={visible ? 'visible' : 'hidden'}>
       <LinkedPullRequestBody key={scopeKey} request={request} discovery={discovery} context={context} retryBinding={binding.retry}
-        onBack={onBack} onSubmitted={onSubmitted} />
+        onBack={onBack} />
     </React.Activity>
   );
 };
@@ -53,8 +52,7 @@ const LinkedPullRequestBody: React.FC<{
   context: SourceControlReadContext | 'missing' | null;
   retryBinding: ReturnType<typeof useRepositoryBinding>['retry'];
   onBack: () => void;
-  onSubmitted: () => void;
-}> = ({ request, discovery, context, retryBinding, onBack, onSubmitted }) => {
+}> = ({ request, discovery, context, retryBinding, onBack }) => {
   const { t } = useI18n();
   const [now] = React.useState(() => Date.now());
   const { directory } = discovery;
@@ -114,7 +112,7 @@ const LinkedPullRequestBody: React.FC<{
           githubDetail={detail}
           now={now}
           onChanged={lookup.retry}
-          onSubmitted={onSubmitted}
+          onSubmitted={onBack}
           refreshDetail={refresh}
           pullLinks={<SourceBoardPullLinks
             pull={reference}

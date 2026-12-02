@@ -1,4 +1,5 @@
 import { isDesktopShell, isVSCodeRuntime } from '@/lib/desktop';
+import { getPWADisplayMode } from '@/lib/pwa';
 
 export const isLinuxPlatform = (): boolean => navigator.platform.toLowerCase().startsWith('linux');
 
@@ -7,6 +8,8 @@ export const isCapacitorApp = (): boolean => {
   const capacitor = (window as typeof window & { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
   return capacitor?.isNativePlatform?.() === true || window.location.protocol === 'capacitor:';
 };
+
+export const isInstalledWebPwa = (): boolean => !isCapacitorApp() && getPWADisplayMode() !== 'browser';
 
 export const canKeepScreenAwake = (): boolean => (
   isCapacitorApp() && (getClientPlatform() === 'ios' || 'wakeLock' in navigator)

@@ -18,7 +18,6 @@ export interface PullRequestOpenRequest {
   sourceDirectory: string;
   url: string;
   scope?: 'repository';
-  returnToChat?: true;
   failureBehavior: BoardLinkFailureBehavior;
 }
 
@@ -192,7 +191,6 @@ export const usePullRequestSelectionStore = create<PullRequestSelectionState>((s
         tab: originOrRepository.tab,
         showList: originOrRepository.showList,
         scope: originOrRepository.tab === 'linked' ? originOrRepository.request.scope : undefined,
-        returnToChat: originOrRepository.tab === 'linked' ? originOrRepository.request.returnToChat : undefined,
         url: originOrRepository.reference.url,
         repositoryIdentity: workspaceRepositoryIdentity(originOrRepository.context),
         source: { ...source, sourceRepo: source.sourceRepo },

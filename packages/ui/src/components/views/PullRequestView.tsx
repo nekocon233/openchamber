@@ -15,7 +15,6 @@ import { getRootBranch } from '@/lib/worktrees/worktreeStatus';
 import { useI18n } from '@/lib/i18n';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { useRepositoryHost } from '@/components/references/referenceSources';
-import { dismissSubmittedPullRequest } from '@/components/sourceBoard/dismissSubmittedPullRequest';
 import { normalizePath } from '@/lib/pathNormalization';
 import { ScrollShadow } from '@/components/ui/ScrollShadow';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
@@ -57,14 +56,14 @@ export const PullRequestView: React.FC<{ directory: string; visible?: boolean }>
     if (!visible || !pending) return;
     if (usePullRequestSelectionStore.getState().openRequests.get(navKey) !== pending) return;
     setOpened(pending);
-    setSavedLink({ sourceDirectory: pending.sourceDirectory, url: pending.url, scope: pending.scope, returnToChat: pending.returnToChat });
+    setSavedLink({ sourceDirectory: pending.sourceDirectory, url: pending.url, scope: pending.scope });
     usePullRequestSelectionStore.getState().settleOpenRequest(pending);
   }, [navKey, pending, setSavedLink, visible]);
   React.useEffect(() => {
     if (!visible || !returning || returning.tab !== 'linked') return;
     if (usePullRequestSelectionStore.getState().returnRequests.get(navKey) !== returning) return;
     setOpened(returning.request);
-    setSavedLink({ sourceDirectory: returning.request.sourceDirectory, url: returning.request.url, scope: returning.request.scope, returnToChat: returning.request.returnToChat });
+    setSavedLink({ sourceDirectory: returning.request.sourceDirectory, url: returning.request.url, scope: returning.request.scope });
     usePullRequestSelectionStore.getState().settleReturnRequest(returning);
   }, [navKey, returning, setSavedLink, visible]);
   React.useLayoutEffect(() => {
@@ -73,27 +72,23 @@ export const PullRequestView: React.FC<{ directory: string; visible?: boolean }>
       && usePullRequestSelectionStore.getState().returnRequests.get(navKey) === returning) setSavedLink(null);
   }, [navKey, request, returning, setSavedLink, visible]);
   const closeLink = React.useCallback(() => {
-    if (currentRequest.current !== request) return false;
+    if (currentRequest.current !== request) return;
     const pending = usePullRequestSelectionStore.getState().openRequests.get(pullRequestNavigationKey(runtimeKey, directory));
     if (request) {
-      if (pending && pending !== request) return false;
+      if (pending && pending !== request) return;
       usePullRequestSelectionStore.getState().settleOpenRequest(request);
     }
     const closingPending = pending === request;
     setOpened(previous => closingPending || previous === request ? null : previous);
     setSavedLink(previous => closingPending || (previous === savedLink && previous?.url === request?.url && previous?.sourceDirectory === request?.sourceDirectory) ? null : previous);
-    return true;
   }, [directory, request, runtimeKey, savedLink, setSavedLink]);
-  const submitted = () => {
-    if (closeLink() && request?.returnToChat) dismissSubmittedPullRequest(directory);
-  };
   const reference = request ? parseChangeRequestReference(request.url) : null;
   const key = request ? JSON.stringify([runtimeKey, request.sourceDirectory,
     reference?.project?.owner.toLowerCase(), reference?.project?.name.toLowerCase(), reference?.number]) : '';
   return (
     <>
       <RepositoryPullRequestView directory={directory} visible={visible && !request} />
-      {request ? <LinkedPullRequestView key={key} request={request} visible={visible} onBack={closeLink} onSubmitted={submitted} /> : null}
+      {request ? <LinkedPullRequestView key={key} request={request} visible={visible} onBack={closeLink} /> : null}
     </>
   );
 };

@@ -40,6 +40,7 @@ import type {
     TrackerMappingResult,
 } from '@/lib/api/types';
 import { isRightToLeft, useI18n } from '@/lib/i18n';
+import { isInstalledWebPwa } from '@/lib/platform';
 import { useSourceControlProvider } from '@/lib/source-control/providers/registry';
 import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 import { cn } from '@/lib/utils';
@@ -461,12 +462,11 @@ const SourceBoardBody: React.FC<{
     };
     const focusMatchesPreview = onScreen && focusedLink?.returnToChat && previewItem?.source === 'repository'
         && previewItem.reference.kind === 'pull' && isSameRepositoryItemLink(previewItem.reference.url, focusedLink.query, urls);
-    const submitted = focusMatchesPreview ? () => {
+    const submitted = focusMatchesPreview && isMobile && onLeave && isInstalledWebPwa() ? () => {
         const focus = useSourceBoardStore.getState().repositoryFocus;
         if (focus && focus !== focusedLink) return;
         closeBoardPreview();
-        if (onLeave) onLeave();
-        else useUIStore.getState().setSourceBoardOpen(false);
+        onLeave();
     } : undefined;
     const actions = previewItem ? (
         <SourceBoardActions
@@ -475,7 +475,7 @@ const SourceBoardBody: React.FC<{
             context={readContext}
             onStartWorktree={(target, selection) => setWorktreeRequest({ project: target, selection })}
             onChanged={browser.list.retry}
-            onMergeSubmitted={submitted ?? (isMobile ? closeBoardPreview : undefined)}
+            onMergeSubmitted={submitted ?? (isMobile && !focusMatchesPreview ? closeBoardPreview : undefined)}
             startIn={startIn}
             onLeave={onLeave}
             worktreeAvailable={!readsNestedRepository && !previewLinked}

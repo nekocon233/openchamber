@@ -314,9 +314,11 @@ with the board. The [source-control contract](../../lib/source-control/DOCUMENTA
 owns capability gating, target changes and pending-operation behavior.
 
 Merges, approvals and requests for changes return immediately after dispatch,
-including verdicts that submit a pending review. For a PR link opened from the
-conversation, submission clears the linked preview and closes its pane. A PR
-opened through the project list returns to the list. Squash dispatches directly
+including verdicts that submit a pending review. A project PR detail returns to
+its list. A desktop conversation link restores its retained PR pane, and an
+individual desktop reference tab keeps its detail visible. The installed mobile PWA
+returns from its conversation-linked board preview to the originating
+conversation. Squash dispatches directly
 without a confirmation dialog. Other merge methods confirm before dispatch, and
 cancelling keeps the detail. The navigation clears only the
 submitted detail's selection and preserves the destination's retained state.

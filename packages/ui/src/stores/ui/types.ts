@@ -64,7 +64,6 @@ export type ContextPanelTab = {
   diffScope: PendingDiffScope | null;
   preview: boolean;
   ownerSessionId: string | null;
-  returnToChat?: true;
   touchedAt: number;
 };
 
@@ -80,7 +79,6 @@ export type ContextPanelTabDescriptor = {
   diffScope?: PendingDiffScope | null;
   preview?: boolean;
   ownerSessionId?: string | null;
-  returnToChat?: true;
 };
 
 export type ContextPanelDirectoryState = {
@@ -392,7 +390,7 @@ export interface UIStore {
   setContextEditorTreeWidth: (width: number) => void;
   openContextSurface: (directory: string, mode: ContextPanelMode) => void;
   openContextPanelTab: (directory: string, tab: ContextPanelTabDescriptor, options?: { reveal?: boolean }) => void;
-  openTrackerItem: (directory: string, item: { url: string; key: string; label: string; targetDirectory: string | null; returnToChat?: true }) => string | null;
+  openTrackerItem: (directory: string, item: { url: string; key: string; label: string; targetDirectory: string | null }) => string | null;
   openContextDiff: (directory: string, filePath: string, staged?: boolean, scope?: PendingDiffScope | null) => void;
   openContextFile: (directory: string, filePath: string, options?: { preview?: boolean; expanded?: boolean }) => void;
   pinContextPanelTab: (directory: string, tabID: string) => void;

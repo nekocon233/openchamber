@@ -74,11 +74,12 @@ The list and preview occupy the same phone page. Returning restores the list's o
 
 The project and branch panes reuse the board actions. Their callers own navigation and the shared components report the result.
 
-- Merges, approvals, and requests for changes close a conversation's linked PR
-  preview after dispatch, including on the mobile board. A merge from a mobile
-  board row uses Back to restore the list and its search and filters. Ordinary
-  comments keep the detail available. Non-squash merge methods confirm before
-  dispatch, and squash dispatches directly.
+- An installed mobile PWA returns to the conversation after dispatching a
+  merge, approval, or request for changes from a conversation-linked PR.
+  Browser and native board previews stay open for conversation links. A merge
+  from a mobile board row restores the list with its search and filters.
+  Ordinary comments keep the detail available. Non-squash merge methods
+  confirm before dispatch, and squash dispatches directly.
 - An in-flight merge, review or review-draft change locks its runtime, provider
   instance, credential account and target PR across detail unmounts, worktrees
   and binding revisions. Settling

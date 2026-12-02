@@ -181,7 +181,6 @@ export const createContextPanelTab = (descriptor: ContextPanelTabDescriptor): Co
     diffScope: normalizePendingDiffScope(descriptor.diffScope) ?? (descriptor.stagedDiff === true ? 'staged' : null),
     preview: descriptor.mode === 'file' && descriptor.preview === true,
     ownerSessionId: normalizeBrowserTabOwner(descriptor.mode, descriptor.ownerSessionId),
-    returnToChat: descriptor.mode === 'pr' && normalizedTargetPath && descriptor.returnToChat === true ? true : undefined,
     touchedAt: nextTabTouchAt(),
   };
 };
@@ -234,7 +233,6 @@ export const sanitizeContextPanelTabs = (tabs: unknown): ContextPanelTab[] => {
       diffScope?: unknown;
       preview?: unknown;
       ownerSessionId?: unknown;
-      returnToChat?: unknown;
       touchedAt?: unknown;
     };
 
@@ -277,7 +275,6 @@ export const sanitizeContextPanelTabs = (tabs: unknown): ContextPanelTab[] => {
         candidate.mode,
         typeof candidate.ownerSessionId === 'string' ? candidate.ownerSessionId : null,
       ),
-      returnToChat: candidate.mode === 'pr' && targetPath && candidate.returnToChat === true ? true : undefined,
       touchedAt: typeof candidate.touchedAt === 'number' && Number.isFinite(candidate.touchedAt)
         ? candidate.touchedAt
         : Date.now(),

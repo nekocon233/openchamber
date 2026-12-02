@@ -51,7 +51,6 @@ export function useShowOnBoard({ returnToChat }: { returnToChat?: true } = {}) {
                     workspaceDirectory,
                     sourceDirectory: directory ?? project.path,
                     url,
-                    returnToChat,
                     failureBehavior,
                 });
                 if (!opened) return false;
@@ -61,7 +60,7 @@ export function useShowOnBoard({ returnToChat }: { returnToChat?: true } = {}) {
                 return true;
             }
             // The link itself is the search: it finds that one item, in its own repository.
-            board.focusRepositoryItem(project.id, target.kind, url, failureBehavior, returnToChat);
+            board.focusRepositoryItem(project.id, target.kind, url, failureBehavior, mobile ? returnToChat : undefined);
         }
         if (mobile) mobile.openSourceBoard();
         else useUIStore.getState().setSourceBoardOpen(true);

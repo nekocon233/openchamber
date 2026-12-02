@@ -105,7 +105,7 @@ describe('chat tracker link destinations', () => {
       await clickLink(urls[0]);
       expect(useUIStore.getState().isSourceBoardOpen).toBe(false);
       expect(useUIStore.getState().contextPanelByDirectory['/repo']?.tabs).toMatchObject([{ mode: 'pr' }]);
-      expect(usePullRequestSelectionStore.getState().openRequests.get(pullRequestNavigationKey(getRuntimeKey(), '/repo'))).toMatchObject({ sourceDirectory: '/repo', url: urls[0], failureBehavior: 'manual', returnToChat: true });
+      expect(usePullRequestSelectionStore.getState().openRequests.get(pullRequestNavigationKey(getRuntimeKey(), '/repo'))).toMatchObject({ sourceDirectory: '/repo', url: urls[0], failureBehavior: 'manual' });
       for (const url of urls.slice(1)) await clickLink(url);
       expect(external).toEqual([]);
       expect(useUIStore.getState().isSourceBoardOpen).toBe(true);
