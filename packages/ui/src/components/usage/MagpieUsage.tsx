@@ -2,7 +2,7 @@ import type { QuotaAccount } from '@/types/quota';
 import { useDeadlineClock } from '@/hooks/useDurationTicker';
 import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
-import { formatMagpieError, magpieQuotaPace, magpieQuotaPaceDeadlines, magpieWorkStatusTrend } from '@/lib/quota/magpie';
+import { formatMagpieError, magpieQuotaComparison, magpieQuotaPaceDeadlines, magpieWorkStatusTrend } from '@/lib/quota/magpie';
 import { Icon } from '@/components/icon/Icon';
 import { MagpieQuotaTrendPopover } from './MagpieQuotaTrendPopover';
 import { formatQuotaResetLabel, formatQuotaResetShort, formatQuotaWindowValueLabel, formatWindowLabel } from '@/lib/quota';
@@ -41,7 +41,8 @@ export const MagpieUsage = ({ accounts, compact = false, trends }: {
         const used = window.usedPercent;
         const tone = used !== null && used >= 80 ? 'error' : used !== null && used >= 50 ? 'warning' : 'default';
         const trend = trends ? magpieWorkStatusTrend(label, window) : undefined;
-        const pace = trends === 'current' && !account.error ? magpieQuotaPace(trend, now) : null;
+        const comparison = trends === 'current' && !account.error ? magpieQuotaComparison(trend, now) : null;
+        const pace = comparison?.difference ?? null;
         const paceLabel = pace === null || pace === 0
           ? null
           : t(pace > 0 ? 'chat.workStatus.magpie.pace.fast' : 'chat.workStatus.magpie.pace.slow');
@@ -67,7 +68,7 @@ export const MagpieUsage = ({ accounts, compact = false, trends }: {
           </>}
         />;
         return trend === undefined ? row : (
-          <MagpieQuotaTrendPopover key={label} trend={trend} label={windowLabel} mobile={isMobile}
+          <MagpieQuotaTrendPopover key={label} trend={trend} liveReference={comparison !== null} label={windowLabel} mobile={isMobile}
             rowLabel={[title, windowLabel, value, paceLabel, resetFull].filter(Boolean).join(' · ')}>
             {row}
           </MagpieQuotaTrendPopover>

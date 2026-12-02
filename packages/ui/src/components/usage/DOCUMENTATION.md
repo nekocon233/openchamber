@@ -27,8 +27,10 @@ external response parsing and source identity.
   cycle time. A live pace label ends at reset. Low balances keep their quota
   tone in either display mode.
 - The plot follows time from left to right. Both series and sample readouts
-  follow the selected quota display mode. A selected sample's pace uses its
-  recorded time.
+  follow the selected quota display mode. The default popup uses the row's
+  current-cycle comparison and shows the timestamp of the actual reading.
+  Inspecting a sample compares it at its recorded time. A stale or expired
+  cycle can still show its historical readings.
 
 ## Decisions
 
@@ -43,6 +45,9 @@ without new requests or per-second row renders.
 Hover opens an anchored chart that also accepts pointer travel into its sample
 control. Tap and keyboard activation open the same chart. The quota rows hold
 their position and the chart mounts only while its popup is active.
+
+The popup follows the shared clock while showing the current comparison.
+Browsing recorded samples pauses those updates until the current reading returns.
 
 ### Why one account component serves all readouts
 

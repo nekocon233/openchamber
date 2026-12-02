@@ -1,13 +1,13 @@
 import { expect, test } from 'bun:test';
-import { magpieDisplayPercent, magpieQuotaPace, magpieQuotaPaceDeadlines, magpieReferenceLeft, magpieWorkStatusTrend } from './magpie';
+import { magpieDisplayPercent, magpieQuotaComparison, magpieQuotaPaceDeadlines, magpieReferenceLeft, magpieWorkStatusTrend } from './magpie';
 
 test('preserves small signed pace differences and exact equality', () => {
   const start = Date.parse('2026-11-21T10:00:00Z');
   const reset = start + 5 * 60 * 60_000;
   const at = start + (78 * 60 + 27) * 1_000;
-  const pace = (left: number) => magpieQuotaPace({
+  const pace = (left: number) => magpieQuotaComparison({
     points: [{ at, left }], cycle: { start, reset }, matchesSnapshot: true,
-  }, at);
+  }, at)?.difference;
   expect(pace(73.84)).toBe(0.01);
   expect(pace(73.85)).toBe(0);
   expect(pace(73.86)).toBe(-0.01);
@@ -20,13 +20,14 @@ test('a fixed quota reading crosses even pace as time advances and expires at re
   const at = start + day;
   const evenAt = start + 3.5 * day;
   const trend = { cycle: { start, reset }, points: [{ at, left: 50 }], matchesSnapshot: true };
-  expect(magpieQuotaPace(trend, at)).toBeGreaterThan(0);
-  expect(magpieQuotaPace(trend, at - day)).toBe(magpieQuotaPace(trend, at));
-  expect(magpieQuotaPace(trend, evenAt)).toBe(0);
-  expect(magpieQuotaPace(trend, evenAt + 1)).toBeLessThan(0);
-  expect(magpieQuotaPace(trend, reset)).toBeNull();
+  expect(magpieQuotaComparison(trend, at)?.difference).toBeGreaterThan(0);
+  expect(magpieQuotaComparison(trend, at - day)).toEqual(magpieQuotaComparison(trend, at));
+  expect(magpieQuotaComparison(trend, evenAt)).toEqual({ referenceLeft: 50, difference: 0 });
+  expect(magpieQuotaComparison(trend, evenAt + 1)?.difference).toBeLessThan(0);
+  expect(magpieQuotaComparison(trend, start + 5.25 * day)).toEqual({ referenceLeft: 25, difference: -25 });
+  expect(magpieQuotaComparison(trend, reset)).toBeNull();
   const historical = { ...trend, matchesSnapshot: false };
-  expect(magpieQuotaPace(historical, evenAt)).toBeNull();
+  expect(magpieQuotaComparison(historical, evenAt)).toBeNull();
   expect(magpieQuotaPaceDeadlines(historical)).toEqual([]);
 });
 

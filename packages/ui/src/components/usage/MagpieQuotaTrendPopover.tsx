@@ -4,8 +4,9 @@ import { Icon } from '@/components/icon/Icon';
 import { WorkStatusTouchContext } from '@/components/chat/work-status/touchContext';
 import { GlassRedrawGuard } from '@/components/ui/glass-redraw-guard';
 import { dropdownMenuPopupClass } from '@/components/ui/dropdown-menu.styles';
+import { useDurationTickerNow } from '@/hooks/useDurationTicker';
 import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
-import { magpieDisplayPercent, magpiePaceDifference, magpieReferenceLeft } from '@/lib/quota/magpie';
+import { magpieDisplayPercent, magpiePaceDifference, magpieQuotaComparison, magpieReferenceLeft } from '@/lib/quota/magpie';
 import { formatDateTimeForPreference } from '@/lib/timeFormat';
 import { cn } from '@/lib/utils';
 import { useQuotaStore } from '@/stores/useQuotaStore';
@@ -16,11 +17,13 @@ const CHART_WIDTH = 256;
 const CHART_HEIGHT = 78;
 const INSET = 4;
 
-function MagpieTrendChart({ trend }: { trend: MagpieQuotaTrend }) {
+function MagpieTrendChart({ trend, liveReference }: { trend: MagpieQuotaTrend; liveReference: boolean }) {
   const { t } = useI18n();
   const timeFormat = useUIStore(state => state.timeFormatPreference);
   const showRemaining = useQuotaStore(state => state.displayMode === 'remaining');
   const [sampleIndex, setSampleIndex] = React.useState<number | null>(null);
+  const followCurrent = liveReference && sampleIndex === null;
+  const now = useDurationTickerNow(followCurrent);
   const { points, cycle } = trend;
   const first = points[0];
   const latest = points.at(-1);
@@ -42,17 +45,19 @@ function MagpieTrendChart({ trend }: { trend: MagpieQuotaTrend }) {
   const stamp = (at: number) => formatDateTimeForPreference(at, timeFormat, {
     month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit',
   });
-  const reference = cycle ? magpieReferenceLeft(cycle, sample.at) : null;
+  const current = followCurrent ? magpieQuotaComparison(trend, now) : null;
+  const reference = current?.referenceLeft ?? (cycle ? magpieReferenceLeft(cycle, sample.at) : null);
   const readingAt = stamp(sample.at);
   const actual = percent(display(sample.left));
+  const comparisonKey = current
+    ? showRemaining ? 'chat.workStatus.magpie.trend.currentComparison' : 'chat.workStatus.magpie.trend.currentUsageComparison'
+    : showRemaining ? 'chat.workStatus.magpie.trend.comparison' : 'chat.workStatus.magpie.trend.usageComparison';
   const reading = reference === null
     ? t(showRemaining ? 'chat.workStatus.magpie.trend.reading' : 'chat.workStatus.magpie.trend.usageReading', { at: readingAt, actual })
-    : t(showRemaining ? 'chat.workStatus.magpie.trend.comparison' : 'chat.workStatus.magpie.trend.usageComparison', {
-      at: readingAt, actual, reference: percent(display(reference)),
-    });
+    : t(comparisonKey, { at: readingAt, actual, reference: percent(display(reference)) });
   const actualLabel = t(showRemaining ? 'chat.workStatus.magpie.trend.actual' : 'chat.workStatus.magpie.trend.actualUsage');
   const referenceLabel = t(showRemaining ? 'chat.workStatus.magpie.trend.reference' : 'chat.workStatus.magpie.trend.referenceUsage');
-  const difference = reference === null ? null : magpiePaceDifference(reference, sample.left);
+  const difference = current?.difference ?? (reference === null ? null : magpiePaceDifference(reference, sample.left));
   const summary = difference === null
     ? t('chat.workStatus.magpie.trend.unknownCycle')
     : difference === 0 ? t('chat.workStatus.magpie.trend.onPace') : t(
@@ -140,8 +145,9 @@ function MagpieTrendChart({ trend }: { trend: MagpieQuotaTrend }) {
   );
 }
 
-export function MagpieQuotaTrendPopover({ trend, label, rowLabel, mobile, children }: {
+export function MagpieQuotaTrendPopover({ trend, liveReference, label, rowLabel, mobile, children }: {
   trend: MagpieQuotaTrend | null;
+  liveReference: boolean;
   label: string;
   rowLabel: string;
   mobile: boolean;
@@ -176,7 +182,7 @@ export function MagpieQuotaTrendPopover({ trend, label, rowLabel, mobile, childr
               <Icon name="line-chart" className="size-[13px] shrink-0 text-muted-foreground" />
               <span dir="auto" className="truncate oc-ui-start-align" title={label}>{label}</span>
             </Popover.Title>
-            {trend ? <MagpieTrendChart trend={trend} /> : (
+            {trend ? <MagpieTrendChart trend={trend} liveReference={liveReference} /> : (
               <p className="typography-meta text-muted-foreground">{t('chat.workStatus.magpie.trend.unavailable')}</p>
             )}
           </Popover.Popup>

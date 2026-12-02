@@ -56,9 +56,10 @@ export function magpieQuotaPaceDeadlines(trend: MagpieQuotaTrend | null | undefi
   return [evenAt, Math.floor(evenAt) + 1, cycle.reset];
 }
 
-export function magpieQuotaPace(trend: MagpieQuotaTrend | null | undefined, now: number): number | null {
+export function magpieQuotaComparison(trend: MagpieQuotaTrend | null | undefined, now: number) {
   const sample = currentPaceSample(trend);
   if (!sample || now >= sample.cycle.reset) return null;
   const { cycle, latest } = sample;
-  return magpiePaceDifference(magpieReferenceLeft(cycle, Math.max(now, latest.at)), latest.left);
+  const referenceLeft = magpieReferenceLeft(cycle, Math.max(now, latest.at));
+  return { referenceLeft, difference: magpiePaceDifference(referenceLeft, latest.left) };
 }
