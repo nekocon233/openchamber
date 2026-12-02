@@ -263,10 +263,12 @@ Hosted and native mobile expose `PullRequestView` and `CiRunsView` through adjac
 existing comparison picker remains in Changes.
 
 The shared workspace setting switches PR, Issues and CI between current and all
-projects. PR groups the across-repository results. CI uses a collapsible
-section per project, with the current project open at first. One filter,
-search and refresh toolbar controls the list. Each group owns its repository
-reads and pagination. Current branch uses each group's checkout branch.
+projects. The grouped lists omit project headings when the current filter has
+no matches. CI keeps a group available when its read fails or another page may
+contain matches. Its bounded first-page reads include collapsed and empty
+groups so a new filter, refresh or window refocus can discover matching runs. Polling is
+limited to expanded groups with active runs. The current project opens first,
+and each group owns its repository reads, pagination and branch filter.
 Run details replace the grouped list in the panel. Details, logs and linked
 PRs use the source checkout and the original workspace hosts the pane.
 A direct run request reveals its project's group and opens the requested run.

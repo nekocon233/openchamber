@@ -6,12 +6,12 @@ import { WorkspacePanelBackButton } from '@/components/layout/WorkspacePanelChro
 import type { WorkspaceProjectDetail } from '@/components/layout/WorkspaceProjectGroups';
 import { REFERENCE_META_TEXT, relativeTimeOf } from '@/components/references/referencePickerItems';
 import { useRepositoryReadContext, useRepositorySourceStatus, useRepositoryHost } from '@/components/references/referenceSources';
-import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { getDropdownNavigationKey, shouldDismissDropdown } from '@/components/ui/dropdown-navigation';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { useDurationTickerNow } from '@/hooks/useDurationTicker';
 import { useOpenSourceControlSettings } from '@/hooks/useOpenSourceControlSettings';
+import { useProjectCiListReads, type CiListGroupReader } from '@/hooks/useProjectCiListReads';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useWorkspaceViewOwner } from '@/hooks/useWorkspaceViewOwner';
 import { useWorkspaceScroll, useWorkspaceViewState } from '@/hooks/useWorkspaceViewState';
@@ -33,14 +33,7 @@ import {
 import { CiRunDetail, CiRunStatusGlyph } from './CiRunDetail';
 import { CiRunsControls } from './CiRunsControls';
 import { formatElapsedDuration } from './checkRunState';
-import {
-  IDLE_CI_LIST_ENTRY,
-  getCiRunsListKey,
-  isActiveCiRunStatus,
-  pinCiCacheKey,
-  useCiRunsStore,
-  type CiListFilterInput,
-} from './ciRunsStore';
+import { isActiveCiRunStatus, useCiRunsStore, type CiListFilterInput } from './ciRunsStore';
 
 const LIST_ACTIVE_REFRESH_MS = 20_000;
 const QUERY_DEBOUNCE_MS = 250;
@@ -49,13 +42,12 @@ const normalizeCompare = (value: string): string => value.replace(/\/+$/, '');
 
 type CiTabFilter = 'all' | 'active' | 'failure' | 'branch';
 
-export type GroupedCiList = {
+export type GroupedCiList = CiListGroupReader & {
   filter: CiTabFilter;
   query: string;
   detail: WorkspaceProjectDetail;
   selection: WorkspaceViewStates['ci']['workspaceDetail'];
   openRun: (context: SourceControlReadContext, runId: string) => void;
-  registerRefresh: (refresh: () => Promise<void>) => () => void;
 };
 
 const CiWorkflowRunRow = React.memo(function CiWorkflowRunRow({
@@ -196,7 +188,6 @@ export const ProjectCiList: React.FC<{
   const filterTab = group?.filter ?? savedFilter;
   const query = group?.query ?? savedQuery;
   const openGroupRun = group?.openRun;
-  const registerRefresh = group?.registerRefresh;
 
   const [debouncedQuery, setDebouncedQuery] = React.useState(query);
   React.useEffect(() => {
@@ -246,64 +237,20 @@ export const ProjectCiList: React.FC<{
     query: debouncedQuery || undefined,
   }), [branchFilter, debouncedQuery, statusFilter]);
 
-  const listKey = context && !missingBranchForFilter ? getCiRunsListKey(context, listFilter) : null;
-  const entry = useCiRunsStore((state) => (listKey ? state.lists[listKey] : undefined)) ?? IDLE_CI_LIST_ENTRY;
-
-  React.useEffect(() => {
-    if (!listKey) return undefined;
-    return pinCiCacheKey(listKey);
-  }, [listKey]);
-
   const showingDetail = group?.detail.isOpen ?? selectedRunId !== null;
   const showingList = active && !showingDetail;
-  const hasActiveRuns = entry.items.some((run) => isActiveCiRunStatus(run.status));
-  const now = useDurationTickerNow(showingList && hasActiveRuns);
-
-  const [refreshingFromHost, setRefreshingFromHost] = React.useState(false);
-  const refreshPending = React.useRef(false);
-  const refreshFromHost = React.useCallback(async () => {
-    if (!context || refreshPending.current || missingBranchForFilter) return;
-    const runtime = getRuntimeKey();
-    refreshPending.current = true;
-    setRefreshingFromHost(true);
-    try {
-      await sourceControl.refreshProviderReads(context);
-      if (getRuntimeKey() === runtime) {
-        await useCiRunsStore.getState().ensureList(sourceControl, context, listFilter, true);
-      }
-    } catch (error) {
-      if (getRuntimeKey() === runtime) {
-        toast.error(t('ciRuns.refreshFailed'), error instanceof Error ? { description: error.message } : undefined);
-      }
-    } finally {
-      refreshPending.current = false;
-      setRefreshingFromHost(false);
-    }
-  }, [context, listFilter, missingBranchForFilter, sourceControl, t]);
+  const { entry, empty, hasActiveRuns, refreshingFromHost, refreshFromHost } = useProjectCiListReads(
+    sourceControl, missingBranchForFilter ? null : context, listFilter, showingList, group,
+  );
+  const now = useDurationTickerNow(hasActiveRuns);
 
   React.useEffect(() => {
-    if (!showingList || !context || missingBranchForFilter) return undefined;
-    const unregisterRefresh = registerRefresh?.(refreshFromHost);
-    void useCiRunsStore.getState().ensureList(sourceControl, context, listFilter, false);
-    const revalidateIfStale = () => {
-      if (document.visibilityState === 'visible') {
-        void useCiRunsStore.getState().ensureList(sourceControl, context, listFilter, false);
-      }
-    };
-    window.addEventListener('focus', revalidateIfStale);
-    document.addEventListener('visibilitychange', revalidateIfStale);
-    const timer = hasActiveRuns
-      ? window.setInterval(() => {
-        void useCiRunsStore.getState().ensureList(sourceControl, context, listFilter, true);
-      }, LIST_ACTIVE_REFRESH_MS)
-      : null;
-    return () => {
-      unregisterRefresh?.();
-      window.removeEventListener('focus', revalidateIfStale);
-      document.removeEventListener('visibilitychange', revalidateIfStale);
-      if (timer !== null) window.clearInterval(timer);
-    };
-  }, [context, hasActiveRuns, listFilter, missingBranchForFilter, refreshFromHost, registerRefresh, showingList, sourceControl]);
+    if (!context || !hasActiveRuns || missingBranchForFilter) return undefined;
+    const timer = window.setInterval(() => {
+      void useCiRunsStore.getState().ensureList(sourceControl, context, listFilter, true);
+    }, LIST_ACTIVE_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [context, hasActiveRuns, listFilter, missingBranchForFilter, sourceControl]);
 
   // Restore multi-page depth once per filter/query scope, then clear `savedDepth`
   // so subsequent active refreshes never trigger an endless pagination loop.
@@ -466,7 +413,7 @@ export const ProjectCiList: React.FC<{
     <div className="px-6 py-12 text-center typography-meta text-muted-foreground">
       {t('ciRuns.empty.noBranch')}
     </div>
-  ) : entry.status === 'error' && entry.items.length === 0 ? (
+  ) : entry.error !== null && entry.items.length === 0 ? (
     <div className="flex flex-col items-center justify-center gap-3 px-6 py-12 text-center">
       <p role="alert" className="typography-meta text-[var(--status-error-text)]">
         {t('ciRuns.loadFailed', { error: entry.error ?? '' })}
@@ -483,7 +430,7 @@ export const ProjectCiList: React.FC<{
     <div role="status" className="flex justify-center py-12">
       <Icon name="loader-4" className="size-5 animate-spin text-muted-foreground" />
     </div>
-  ) : entry.items.length === 0 ? (
+  ) : empty ? (
     <div className="px-6 py-12 text-center typography-meta text-muted-foreground">
       {t(filterTab === 'all' && !debouncedQuery ? 'ciRuns.empty.all' : 'ciRuns.empty.filtered')}
     </div>

@@ -1,6 +1,7 @@
 import React, { act } from 'react';
-import { afterAll, expect, test } from 'bun:test';
+import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
+import { githubLikeDescriptor, gitlabLikeDescriptor } from '@/lib/source-control/providers/descriptor.fixture';
 import type { SourceControlAuthStatus } from '@/lib/source-control/types';
 
 const ACCOUNT_ID = 'github.com#7';
@@ -95,6 +96,13 @@ for (const [name, value] of Object.entries({
 }
 
 const originalFetch = globalThis.fetch;
+
+beforeAll(async () => {
+  const { useSourceControlProviderRegistry } = await import('@/lib/source-control/providers/registry');
+  await useSourceControlProviderRegistry.getState().refresh({
+    providers: async () => [githubLikeDescriptor(), gitlabLikeDescriptor()],
+  });
+});
 
 afterAll(async () => {
   globalThis.fetch = originalFetch;
@@ -636,4 +644,118 @@ test('CiRunsView renders GitLab unsupported notice when bound repository is GitL
     root.unmount();
   });
   registerRuntimeAPIs(null);
+});
+
+test('the all-projects CI list omits empty groups and can refresh them into view', async () => {
+  const { createRoot } = await import('react-dom/client');
+  const { I18nProvider } = await import('@/lib/i18n');
+  const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
+  const { registerRuntimeAPIs } = await import('@/contexts/runtimeAPIRegistry');
+  const { createWebAPIs } = await import('../../../../../web/src/api/index');
+  const { useGitStore } = await import('@/stores/useGitStore');
+  const { useProjectsStore } = await import('@/stores/useProjectsStore');
+  const { useUIStore } = await import('@/stores/useUIStore');
+  const { getSourceControlAuthKey, useSourceControlAuthStore } = await import('@/stores/useSourceControlAuthStore');
+  const { CiRunsView } = await import('../CiRunsView');
+
+  const alpha = { id: 'ci-alpha', path: '/ci-alpha', label: 'Alpha' };
+  const beta = { id: 'ci-beta', path: '/ci-beta', label: 'Beta' };
+  const savedProjects = useProjectsStore.getState().projects;
+  const savedScope = useUIStore.getState().showAllWorkspaceProjects;
+  const { directories, activeDirectory } = useGitStore.getState();
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(async () => Response.json({ repositories: [] }), originalFetch);
+  useProjectsStore.setState({ projects: [alpha, beta] });
+  useUIStore.setState({ showAllWorkspaceProjects: true });
+  for (const project of [alpha, beta]) {
+    useGitStore.getState().setActiveDirectory(project.path);
+    const current = useGitStore.getState().getDirectoryState(project.path);
+    if (!current) throw new Error('Expected a registered checkout');
+    useGitStore.setState(state => ({ directories: new Map(state.directories).set(project.path, { ...current, isGitRepo: true }) }));
+  }
+
+  let betaResult: 'empty' | 'error' | 'hasRuns' = 'empty';
+  const base = createWebAPIs();
+  const apis = {
+    ...base,
+    sourceControl: {
+      ...base.sourceControl,
+      authStatus: async () => CONNECTED,
+      repositoryBinding: async (directory: string) => ({
+        status: 'bound' as const,
+        revision: 1,
+        repository: {
+          supported: true, repositoryId: directory, configRevision: 'rev', bare: false,
+          remotes: [{ name: 'origin', fetch: ENDPOINT, push: ENDPOINT }],
+        },
+        binding: {
+          repositoryId: directory, configRevision: 'rev', revision: 1, state: 'bound' as const,
+          providers: [{ provider: 'github' as const, instance: 'github.com', accountId: ACCOUNT_ID, primaryRemote: 'origin',
+            readiness: 'ready' as const, endpoint: ENDPOINT }],
+          remotes: [], auxiliary: [],
+        },
+      }),
+      ciRunsList: async (context: Parameters<typeof base.sourceControl.ciRunsList>[0]) => {
+        const isBeta = context.directory === beta.path;
+        if (isBeta && betaResult === 'error') throw new Error('CI temporarily unavailable');
+        const items = !isBeta || betaResult === 'hasRuns' ? [makeRun(isBeta ? '52' : '51', 'completed', 'failure')] : [];
+        return { project: PROJECT, items, page: 1, hasMore: false };
+      },
+      refreshProviderReads: async () => {},
+    },
+  };
+  useSourceControlAuthStore.setState(state => ({
+    entries: { ...state.entries, [getSourceControlAuthKey(CONNECTED)]: { status: CONNECTED, isLoading: false, hasChecked: true } },
+  }));
+  registerRuntimeAPIs(apis);
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const heading = (projectId: string) => container.querySelector<HTMLButtonElement>(`[data-workspace-project-group="${projectId}"]:not([hidden]) h3 button`);
+  let now = Date.now();
+  const clock = spyOn(Date, 'now').mockImplementation(() => now);
+  const refresh = async () => {
+    const refreshButton = container.querySelector<HTMLButtonElement>('button[aria-label="Refresh PR status"]');
+    expect(refreshButton).toBeTruthy();
+    await act(async () => refreshButton?.click());
+  };
+
+  try {
+    await act(async () => root.render(
+      <RuntimeAPIContext.Provider value={apis}>
+        <I18nProvider><CiRunsView directory={alpha.path} /></I18nProvider>
+      </RuntimeAPIContext.Provider>,
+    ));
+    expect(heading(alpha.id)).toBeTruthy();
+    expect(heading(beta.id)).toBeNull();
+
+    betaResult = 'error';
+    await refresh();
+    expect(heading(beta.id)?.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => heading(beta.id)?.click());
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('CI temporarily unavailable');
+
+    betaResult = 'hasRuns';
+    await refresh();
+    expect(container.querySelector(`[data-workspace-project-group="${beta.id}"] [role="option"]`)?.textContent).toContain('Commit for 52');
+    await act(async () => heading(beta.id)?.click());
+    expect(heading(beta.id)?.getAttribute('aria-expanded')).toBe('false');
+
+    betaResult = 'empty';
+    await refresh();
+    expect(heading(beta.id)).toBeNull();
+    betaResult = 'hasRuns';
+    now += 31_000;
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(heading(beta.id)?.getAttribute('aria-expanded')).toBe('false');
+  } finally {
+    await act(async () => root.unmount());
+    clock.mockRestore();
+    registerRuntimeAPIs(null);
+    useProjectsStore.setState({ projects: savedProjects });
+    useUIStore.setState({ showAllWorkspaceProjects: savedScope });
+    useGitStore.setState({ directories, activeDirectory });
+    globalThis.fetch = previousFetch;
+    container.remove();
+  }
 });

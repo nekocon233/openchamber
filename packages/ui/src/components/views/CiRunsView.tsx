@@ -132,6 +132,16 @@ function WorkspaceCiRuns({ directory, visible = true }: CiRunsViewProps) {
   const [filter, setFilter] = useWorkspaceViewState('ci', listOwner, 'filter');
   const [query, setQuery] = useWorkspaceViewState('ci', listOwner, 'query');
   const [workspaceDetail, setWorkspaceDetail] = useWorkspaceViewState('ci', listOwner, 'workspaceDetail');
+  const [emptyProjects, setEmptyProjects] = React.useState<ReadonlySet<string>>(() => new Set());
+  const reportEmptyProject = React.useCallback((projectId: string, empty: boolean) => {
+    setEmptyProjects(previous => {
+      if (previous.has(projectId) === empty) return previous;
+      const next = new Set(previous);
+      if (empty) next.add(projectId);
+      else next.delete(projectId);
+      return next;
+    });
+  }, []);
   const refreshers = React.useRef(new Set<() => Promise<void>>());
   const [refreshing, setRefreshing] = React.useState(false);
   const registerRefresh = React.useCallback((refresh: () => Promise<void>) => {
@@ -156,17 +166,21 @@ function WorkspaceCiRuns({ directory, visible = true }: CiRunsViewProps) {
         reveal={request && requested ? { projectId: requested.id, request } : undefined} visible={visible}
         searching={filter !== 'all' || query.trim().length > 0} listLabel={t('gitView.pullRequest.tab.ci')}
         scrollOwner={listOwner ? JSON.stringify([listOwner, 'scroll', filter, query.trim()]) : null}
+        keepListProjectsMounted includesProject={project => !emptyProjects.has(project.id)}
+        notice={projects.every(project => emptyProjects.has(project.id)) ? (
+          <p role="status" className="px-6 py-12 text-center typography-meta text-muted-foreground">{t('ciRuns.empty.filtered')}</p>
+        ) : null}
         detailProjectId={workspaceDetail?.projectId ?? null}
         onCloseDetail={id => setWorkspaceDetail(current => current?.projectId === id ? null : current)}
         toolbar={<CiRunsControls filter={filter} query={query} onSelect={setFilter} onChange={setQuery}
           onRefresh={() => void refresh()} refreshing={refreshing} />}>
-        {(project, groupVisible, detail) => {
+        {(project, groupVisible, detail, listVisible) => {
           const selection = workspaceDetail?.projectId === project.id ? workspaceDetail : null;
           const source = request && project.id === requested?.id ? request.sourceDirectory
             : selection?.directory ?? handoff.checkouts.get(project.id) ?? (project.id === currentProject?.id ? directory : project.path);
           return (
             <RepositoryCiRuns directory={source} workspaceDirectory={directory} visible={groupVisible}
-              group={{ detail, filter, query, registerRefresh, selection,
+              group={{ detail, filter, query, registerRefresh, selection, projectId: project.id, listVisible, reportEmptyProject,
                 openRun: (context, runId) => setWorkspaceDetail({
                   projectId: project.id, directory: context.directory, repositoryIdentity: workspaceRepositoryIdentity(context), runId,
                 }),
@@ -185,7 +199,8 @@ const RepositoryCiRuns: React.FC<CiRunsViewProps & {
   acceptsRequest?: boolean;
 }> = ({ directory, visible = true, workspaceDirectory = directory, group, acceptsRequest = true }) => {
   const { git, sourceControl } = useRuntimeAPIs();
-  const { rootIsGitRepo, gitDirectory, nestedRepos } = useNestedGitDirectory(directory, { enabled: visible });
+  const reading = visible || group?.listVisible === true;
+  const { rootIsGitRepo, gitDirectory, nestedRepos } = useNestedGitDirectory(directory, { enabled: reading });
   const isGitRepo = useIsGitRepo(gitDirectory ?? null);
   const binding = useRepositoryBinding(gitDirectory, sourceControl);
   const host = useRepositoryHost(gitDirectory ?? directory);
@@ -199,11 +214,11 @@ const RepositoryCiRuns: React.FC<CiRunsViewProps & {
   })));
 
   React.useEffect(() => {
-    if (!visible) return;
+    if (!reading) return;
     if (gitDirectory && gitDirectory !== directory && isGitRepo === null) {
       void ensureStatus(gitDirectory, git);
     }
-    if (!ciPending) return;
+    if (!visible || !ciPending) return;
     if (!directory || host?.provider === 'gitlab') {
       usePullRequestSelectionStore.getState().settleCiRunRequest(ciPending);
       return;
@@ -216,7 +231,7 @@ const RepositoryCiRuns: React.FC<CiRunsViewProps & {
     ) {
       selectNestedRepo(directory, ciPending.sourceDirectory);
     }
-  }, [ciPending, directory, ensureStatus, git, gitDirectory, host?.provider, isGitRepo, nestedRepos, rootIsGitRepo, selectNestedRepo, visible]);
+  }, [ciPending, directory, ensureStatus, git, gitDirectory, host?.provider, isGitRepo, nestedRepos, reading, rootIsGitRepo, selectNestedRepo, visible]);
 
   const context = binding.contexts.find((candidate) => candidate.provider === 'github');
   const scopeKey = JSON.stringify([
@@ -241,9 +256,10 @@ const RepositoryCiRuns: React.FC<CiRunsViewProps & {
   }
 
   return (
-    <React.Activity mode={visible ? 'visible' : 'hidden'}>
-      <div className={group ? 'flex min-w-0 flex-col' : 'flex h-full min-h-0 flex-col'} data-ci-runs-directory={group ? undefined : directory}>
-        {directory && rootIsGitRepo === false && Array.isArray(nestedRepos) && nestedRepos.length > (group ? 1 : 0) ? (
+    <React.Activity mode={reading ? 'visible' : 'hidden'}>
+      <div hidden={!visible} className={!visible ? 'hidden' : group ? 'flex min-w-0 flex-col' : 'flex h-full min-h-0 flex-col'}
+        data-ci-runs-directory={group ? undefined : directory}>
+        {visible && directory && rootIsGitRepo === false && Array.isArray(nestedRepos) && nestedRepos.length > (group ? 1 : 0) ? (
           <div className={group ? 'px-2.5 py-1' : 'shrink-0 border-b border-border/60 px-4 py-2'}>
             <NestedRepoPicker
               repositories={nestedRepos}

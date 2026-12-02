@@ -46,6 +46,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - No built-in Recent section. Users build their own sidebar sections, a Recent one included.
 - The desktop tool rail uses equal spacing and a single order for built-in and extension buttons.
 - Session lists omit the built-in Projects heading in every grouping. Project rows and named custom groups are visible in their chosen order.
+- All-project PR, Issue and CI lists omit project headings with no matching items to keep the list focused on results.
 - The conversation header's session picker shows either the list or its section settings in one popup. The editor rail puts Sessions immediately above Configure panels.
 - Desktop profiles without a saved workspace layout open the editor alongside chat by default.
 - The repository's DevHMR action and auto-discovery have no idle run shortcut. The project actions chooser keeps both.

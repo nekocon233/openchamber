@@ -13,7 +13,7 @@ export type WorkspaceProjectDetail = {
 
 export function WorkspaceProjectGroups({
   projects, currentId, reveal, visible, searching, toolbar, listLabel, scrollOwner, includesProject, detailProjectId, onCloseDetail,
-  projectHeadings = true, notice, children,
+  projectHeadings = true, keepListProjectsMounted = false, notice, children,
 }: {
   projects: readonly PanelProject[];
   currentId: string | null;
@@ -27,8 +27,9 @@ export function WorkspaceProjectGroups({
   detailProjectId: string | null;
   onCloseDetail: (projectId: string) => void;
   projectHeadings?: boolean;
+  keepListProjectsMounted?: boolean;
   notice?: React.ReactNode;
-  children: (project: PanelProject, visible: boolean, detail: WorkspaceProjectDetail) => React.ReactNode;
+  children: (project: PanelProject, visible: boolean, detail: WorkspaceProjectDetail, listVisible: boolean) => React.ReactNode;
 }) {
   const [choices, setChoices] = React.useState<ReadonlyMap<string, boolean>>(() => new Map());
   const [searchChoices, setSearchChoices] = React.useState<ReadonlyMap<string, boolean>>(() => new Map());
@@ -36,6 +37,7 @@ export function WorkspaceProjectGroups({
   const [detailHost, setDetailHost] = React.useState<HTMLDivElement | null>(null);
   const detailProject = projects.find(project => project.id === detailProjectId);
   const listVisible = visible && !detailProject;
+  const readList = listVisible && keepListProjectsMounted;
   const { scrollRef, listRef, rememberOpener, restoreFocus } = useWorkspaceListReturn(scrollOwner, listVisible);
 
   if (!searching && searchChoices.size > 0) setSearchChoices(new Map());
@@ -73,11 +75,11 @@ export function WorkspaceProjectGroups({
                 <section role={projectHeadings ? 'listitem' : 'presentation'} hidden={!listed}
                   className={listed ? (projectHeadings ? 'mt-2 first:mt-0' : 'contents') : 'hidden'}
                   key={project.path} data-workspace-project-group={projectHeadings ? project.id : undefined}>
-                  {projectHeadings ? <WorkspaceProjectGroupHeading label={project.label} expanded={expanded}
+                  {projectHeadings && listed ? <WorkspaceProjectGroupHeading label={project.label} expanded={expanded}
                     onToggle={() => (searching ? setSearchChoices : setChoices)(previous => new Map(previous).set(project.id, !expanded))} /> : null}
-                  {isOpen || requested || choices.has(project.id) || searchChoices.has(project.id) || (listed && expanded) ? (
-                    <React.Activity mode={active ? 'visible' : 'hidden'}>
-                      {children(project, active, detail)}
+                  {readList || isOpen || requested || choices.has(project.id) || searchChoices.has(project.id) || (listed && expanded) ? (
+                    <React.Activity mode={active || readList ? 'visible' : 'hidden'}>
+                      {children(project, active, detail, listVisible)}
                     </React.Activity>
                   ) : null}
                 </section>

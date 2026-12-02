@@ -62,6 +62,7 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
 - On desktop a hidden window still reports the document as visible because background throttling is off, so the poll follows the shell's own visibility events. A queried starting state can leave a window that starts hidden stopped for good.
 - After a stream gap the head of the list is read, because sessions created during the gap arrive in no event. Deletions wait for the next full sweep.
 - Hooks that mirror server-owned catalogs (guests, marks, source control, trackers, quota providers) re-read after a control-stream reconnect. A change made during the gap was announced to nobody.
+- CI list reads on mount, refocus and explicit refresh follow the open list, including collapsed projects and projects omitted for having no results.
 - The server owns the browser provider choice. When the chosen extension is paused, removed or loses approval, the server writes `builtin` back and announces a reset; the hook mirrors that into the store and tells the user.
 - Notifications read the app's control stream; a separate `EventSource` would consume another HTTP/1.1 connection slot in every browser tab.
 - A hook that only reads a store leaves catalog loading and runtime switching to the surface that owns it.

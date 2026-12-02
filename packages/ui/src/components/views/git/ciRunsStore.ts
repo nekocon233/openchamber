@@ -64,7 +64,7 @@ export interface CiListFilterInput {
   query?: string;
 }
 
-interface CiListEntry {
+export interface CiListEntry {
   status: 'idle' | 'loading' | 'ready' | 'error';
   items: CiWorkflowRun[];
   firstPageCount: number;
