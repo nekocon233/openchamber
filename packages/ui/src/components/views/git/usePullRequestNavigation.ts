@@ -11,11 +11,12 @@ import { useWorkspaceViewState } from '@/hooks/useWorkspaceViewState';
 import { useWorkspaceViewStateStore, workspaceRepositoryIdentity, workspaceViewKey } from '@/stores/useWorkspaceViewStateStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 
-export function usePullRequestNavigation({ directory, source, context, onLeaveChanges }: {
+export function usePullRequestNavigation({ directory, source, context, onLeaveChanges, onReturnToConversation }: {
   directory: string | null;
   source: PullRequestSource | null;
   context: SourceControlReadContext | null;
   onLeaveChanges?: () => void;
+  onReturnToConversation?: () => void;
 }) {
   const { t } = useI18n();
   const mobile = useMobileAppActions();
@@ -37,21 +38,29 @@ export function usePullRequestNavigation({ directory, source, context, onLeaveCh
   };
   const destination = live ?? restored;
   const returnsToList = destination?.showList;
-  const backLabel = returnsToList
+  const returnsToConversation = Boolean(onReturnToConversation && destination?.tab === 'project' && destination.returnToConversation);
+  const backLabel = returnsToConversation ? t('header.mainSurface.backToChat') : returnsToList
     ? t('gitView.pullRequest.backToList')
     : t(context.provider === 'gitlab' ? 'references.projectPulls.backToMerge' : 'references.projectPulls.backToPull', { number: source.number });
-  const detailsLabel = returnsToList ? t('references.projectPulls.viewDetails', {
+  const detailsLabel = returnsToList && !returnsToConversation ? t('references.projectPulls.viewDetails', {
     reference: context.provider === 'gitlab' ? `MR !${source.number}` : `PR #${source.number}`,
   }) : null;
   const navigate = (to: 'origin' | 'details') => {
     if (live) {
-      if (!usePullRequestSelectionStore.getState().requestReturn(live, to)) return;
+      const openConversation = returnsToConversation && to === 'origin';
+      if (!usePullRequestSelectionStore.getState().requestReturn(live, openConversation ? 'conversation' : to)) return;
       onLeaveChanges?.();
       live.restoreWorkspace?.();
-      openPullRequest(live.workspaceDirectory);
+      if (openConversation) onReturnToConversation?.();
+      else openPullRequest(live.workspaceDirectory);
     } else if (restored) {
       onLeaveChanges?.();
       if (restored.navigation) useSessionUIStore.getState().restoreNavigationReturn(restored.navigation);
+      if (returnsToConversation && to === 'origin') {
+        setSaved(null);
+        onReturnToConversation?.();
+        return;
+      }
       if (restored.tab === 'linked' && (!restored.showList || to === 'details')) usePullRequestSelectionStore.getState().requestOpen({
         workspaceDirectory: restored.workspaceDirectory, sourceDirectory: restored.sourceDirectory,
         url: restored.url, scope: restored.scope, failureBehavior: 'manual',
@@ -70,5 +79,5 @@ export function usePullRequestNavigation({ directory, source, context, onLeaveCh
       openPullRequest(restored.workspaceDirectory);
     }
   };
-  return { backLabel, detailsLabel, navigate, isMobile: Boolean(mobile) };
+  return { backLabel, detailsLabel, navigate, isMobile: Boolean(mobile), returnsToConversation };
 }

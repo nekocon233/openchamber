@@ -150,8 +150,9 @@ export const ReviewSubmitButton: React.FC<{
     voteLabels?: ChangeRequestVoteLabel[];
     className?: string;
     labelClassName?: string;
+    compact?: boolean;
     onVerdictDispatched?: () => void;
-}> = ({ review, provider, voteLabels, className, labelClassName, onVerdictDispatched }) => {
+}> = ({ review, provider, voteLabels, className, labelClassName, compact = false, onVerdictDispatched }) => {
     const { t } = useI18n();
     const { isMobile } = useDeviceInfo();
     const [open, setOpen] = React.useState(false);
@@ -168,9 +169,10 @@ export const ReviewSubmitButton: React.FC<{
     if (isMobile) {
         return (
             <>
-                <Button variant="outline" className={cn('flex-shrink-0', className)} aria-label={label} onClick={() => setOpen(true)}>
+                <Button variant="outline" size={compact && count === 0 ? 'icon' : undefined}
+                    className={cn('flex-shrink-0', className)} aria-label={label} onClick={() => setOpen(true)}>
                     <Icon name="search-eye" className="size-4" />
-                    {label}
+                    {compact ? (count > 0 ? <span aria-hidden className="tabular-nums">{count}</span> : null) : label}
                 </Button>
                 <MobileOverlayPanel open={open} onClose={() => setOpen(false)} title={t('review.submit.button')}>
                     <div className="p-3">{form}</div>

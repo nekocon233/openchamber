@@ -41,6 +41,7 @@ import type {
 } from '@/lib/api/types';
 import { isRightToLeft, useI18n } from '@/lib/i18n';
 import { isInstalledWebPwa } from '@/lib/platform';
+import { useOpenFocusedMobilePullReview } from '@/hooks/useOpenLinkedPullReview';
 import { useSourceControlProvider } from '@/lib/source-control/providers/registry';
 import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 import { cn } from '@/lib/utils';
@@ -491,6 +492,11 @@ const SourceBoardBody: React.FC<{
 
     const [checksOpenFor, setChecksOpenFor] = React.useState<string | null>(null);
     const previewPull = previewItem?.source === 'repository' && previewItem.reference.kind === 'pull' ? previewItem.reference : null;
+    const pullLinks = previewPull && actionProject && readContext ? {
+        pull: previewPull, project: actionProject, repository: tab === 'repository' ? readFolder : null, context: readContext,
+        projectOwnsDirectory, currentDirectory, onLeave, revision: browser.previewRevision,
+    } : null;
+    useOpenFocusedMobilePullReview(isMobile && focusMatchesPreview ? focusedLink ?? null : null, pullLinks, closeBoardPreview);
     const previewKey = previewItem ? referencePickerItemKey(previewItem) : null;
     const checksDialog = previewPull && readContext ? (
         <SourceBoardChecksDialog
@@ -665,18 +671,7 @@ const SourceBoardBody: React.FC<{
                     onLatestRevision={browser.previewRevision === null}
                 />
             ) : undefined}
-            pullLinks={previewItem?.source === 'repository' && previewItem.reference.kind === 'pull' && actionProject && readContext ? (
-                <SourceBoardPullLinks
-                    pull={previewItem.reference}
-                    project={actionProject}
-                    repository={tab === 'repository' ? readFolder : null}
-                    context={readContext}
-                    projectOwnsDirectory={projectOwnsDirectory}
-                    currentDirectory={currentDirectory}
-                    onLeave={onLeave}
-                    revision={browser.previewRevision}
-                />
-            ) : null}
+            pullLinks={pullLinks ? <SourceBoardPullLinks {...pullLinks} /> : null}
         />
     );
 

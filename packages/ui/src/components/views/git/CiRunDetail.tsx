@@ -13,6 +13,7 @@ import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useWorkspaceScroll } from '@/hooks/useWorkspaceViewState';
 import type { CIRun, CiWorkflowRun, SourceControlReadContext } from '@/lib/api/types';
 import { useI18n } from '@/lib/i18n';
+import { isHostedMobileWeb } from '@/lib/runtimeSurface';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { formatDateTimeForPreference } from '@/lib/timeFormat';
 import { openExternalUrl } from '@/lib/url';
@@ -372,7 +373,7 @@ export const CiRunDetail: React.FC<{
                           sourceDirectory: context.directory,
                           url: pr.url,
                           failureBehavior: 'manual',
-                          openReview: mobileActions ? undefined : true,
+                          openReview: mobileActions && !isHostedMobileWeb() ? undefined : true,
                         });
                         if (!opened) {
                           void openExternalUrl(pr.url);

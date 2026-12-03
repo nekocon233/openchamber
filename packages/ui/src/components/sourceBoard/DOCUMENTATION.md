@@ -78,6 +78,9 @@ The list and preview occupy the same phone page. Returning restores the list's o
 
 The project and branch panes reuse the board actions. Their callers own navigation and the shared components report the result.
 
+- The phone web shell opens Changes after resolving a chat's GitHub PR against
+  its bound repository. Changes reads the review details using that binding and
+  retains the return target for the conversation.
 - An installed mobile PWA returns to the conversation after dispatching a
   merge, approval, or request for changes from a conversation-linked PR.
   Browser and native board previews stay open for conversation links. A merge

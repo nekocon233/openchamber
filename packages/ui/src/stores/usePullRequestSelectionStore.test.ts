@@ -136,6 +136,22 @@ describe('pull request diff requests', () => {
     expect(usePullRequestSelectionStore.getState().diffReturnTargets.has(key)).toBe(false);
   });
 
+  test('returning to a conversation consumes its target without opening the PR list', () => {
+    const store = usePullRequestSelectionStore.getState();
+    const runtime = getRuntimeKey();
+    const workspaceDirectory = '/conversation-worktree';
+    const diffKey = pullRequestNavigationKey(runtime, context.directory);
+    store.requestDiff(context.directory, source, { workspaceDirectory, tab: 'project', showList: true,
+      returnToConversation: true, context, reference });
+    const target = usePullRequestSelectionStore.getState().diffReturnTargets.get(diffKey);
+    if (!target) throw new Error('Conversation target missing');
+    expect(store.requestReturn(target, 'conversation')).toBe(true);
+    expect(store.requestReturn(target, 'conversation')).toBe(false);
+    const state = usePullRequestSelectionStore.getState();
+    expect(state.diffReturnTargets.has(diffKey)).toBe(false);
+    expect(state.returnRequests.has(pullRequestNavigationKey(runtime, workspaceDirectory))).toBe(false);
+  });
+
   test('linked previews return to their original request and a later explicit open wins', () => {
     const store = usePullRequestSelectionStore.getState();
     const runtime = getRuntimeKey();

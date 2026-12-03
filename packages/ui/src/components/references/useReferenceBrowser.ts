@@ -59,9 +59,9 @@ const normalizedRepositoryFilter = (filter: RepositoryReferenceFilter, kind: Rep
     labels: filter.labels,
 });
 
-const matchesProjectList = (reference: RepositoryReference, kind: RepositoryReferenceKind, state: 'all' | 'open' | 'closed', includeDrafts: boolean) => (
+const matchesProjectList = (reference: RepositoryReference, kind: RepositoryReferenceKind, state: 'open' | 'closed', includeDrafts: boolean) => (
     reference.kind === kind && (includeDrafts || reference.kind !== 'pull' || !reference.draft)
-    && (state === 'all' || (state === 'closed' ? reference.state !== 'open' : reference.state === 'open'))
+    && (state === 'closed' ? reference.state !== 'open' : reference.state === 'open')
 );
 
 export const IDLE_PULL_STATUS: CachedValue<ChangeRequestListStatus | null> = { status: 'idle' };
@@ -124,8 +124,7 @@ export function useReferenceBrowser({
     }), [rememberedFilter, trackerDescriptor]);
     const stateOwner = projectList ? projectState?.owner ?? null : null;
     const [projectAllState, setProjectAllState] = useWorkspaceViewState(viewKind, stateOwner, 'allState');
-    const projectMineState: 'all' | 'open' = projectPulls ? 'all' : 'open';
-    const projectStatus = projectPeople === 'any' ? projectAllState : projectMineState;
+    const projectStatus = projectPeople === 'any' ? projectAllState : 'open';
     const [query, setQueryState] = useWorkspaceViewState(viewKind, stateOwner, 'query');
     const [selectionUrl, setSelectionUrl] = useWorkspaceViewState(viewKind, stateOwner, 'selectedUrl');
     const [loadedCount, setLoadedCount] = useWorkspaceViewState(viewKind, stateOwner, 'loadedCount');
@@ -233,7 +232,7 @@ export function useReferenceBrowser({
     const acrossItems = React.useMemo(() => projectList
         ? acrossList.items.filter(item => matchesProjectList(item, repositoryKind, projectStatus, isMinePullList))
         : acrossList.items, [acrossList.items, isMinePullList, projectList, projectStatus, repositoryKind]);
-    const pullStatusOptions = { includeClosed: projectPulls && projectStatus !== 'open', matchHead: isMinePullList && descriptor.features.listStatuses };
+    const pullStatusOptions = { includeClosed: projectPulls && projectStatus === 'closed', matchHead: isMinePullList && descriptor.features.listStatuses };
     const singlePullStatusOf = useRepositoryPullStatuses(
         across ? null : directory,
         active && source === 'repository' && !across ? repositoryItems : NO_REFERENCES,
@@ -414,7 +413,7 @@ export function useReferenceBrowser({
     };
 
     return {
-        mode, selectionUrl, loadedCount, setLoadedCount, projectAllState, projectMineState,
+        mode, selectionUrl, loadedCount, setLoadedCount, projectAllState,
         source,
         directory,
         across,

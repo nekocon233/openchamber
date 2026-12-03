@@ -33,7 +33,7 @@ interface CiRunOpenRequest {
 export type PullRequestReturnLocation = {
   workspaceDirectory: string;
   showList?: true;
-} & ({ tab: 'project' } | { tab: 'linked'; request: PullRequestOpenRequest });
+} & ({ tab: 'project'; returnToConversation?: true } | { tab: 'linked'; request: PullRequestOpenRequest });
 
 type PullRequestDiffOrigin = PullRequestReturnLocation & {
   reference: GitHubPullReference;
@@ -87,7 +87,7 @@ interface PullRequestSelectionState {
   /** Drops `source` once Changes has taken it, so it never comes back on another branch. */
   settleDiffRequest: (directory: string, source: PullRequestSource) => void;
   bindDiffRequest: (directory: string, source: PullRequestSource, context: SourceControlReadContext) => void;
-  requestReturn: (target: PullRequestReturnTarget, to?: 'origin' | 'details') => boolean;
+  requestReturn: (target: PullRequestReturnTarget, to?: 'origin' | 'details' | 'conversation') => boolean;
   settleReturnRequest: (target: PullRequestReturnTarget) => void;
 }
 
@@ -191,6 +191,7 @@ export const usePullRequestSelectionStore = create<PullRequestSelectionState>((s
         sourceDirectory: originOrRepository.context.directory,
         tab: originOrRepository.tab,
         showList: originOrRepository.showList,
+        returnToConversation: originOrRepository.tab === 'project' ? originOrRepository.returnToConversation : undefined,
         scope: originOrRepository.tab === 'linked' ? originOrRepository.request.scope : undefined,
         url: originOrRepository.reference.url,
         repositoryIdentity: workspaceRepositoryIdentity(originOrRepository.context),
@@ -243,6 +244,7 @@ export const usePullRequestSelectionStore = create<PullRequestSelectionState>((s
   requestReturn: (target, to = 'origin') => {
     const key = pullRequestNavigationKey(target.runtimeKey, target.directory);
     if (target.runtimeKey !== getRuntimeKey() || get().diffReturnTargets.get(key) !== target) return false;
+    if (to === 'conversation' && (target.tab !== 'project' || !target.returnToConversation)) return false;
     const owner = workspaceViewKey(target.runtimeKey, target.directory, 'pr-navigation');
     if (owner) useWorkspaceViewStateStore.getState().update('changes', owner, previous => ({ ...previous, returnTo: null }));
     set(state => {
@@ -251,6 +253,11 @@ export const usePullRequestSelectionStore = create<PullRequestSelectionState>((s
       const workspaceKey = pullRequestNavigationKey(target.runtimeKey, target.workspaceDirectory);
       const openRequests = new Map(state.openRequests);
       openRequests.delete(workspaceKey);
+      if (to === 'conversation') {
+        const returnRequests = new Map(state.returnRequests);
+        returnRequests.delete(workspaceKey);
+        return { diffReturnTargets, openRequests, returnRequests };
+      }
       const destination = !target.showList ? target
         : to === 'details' ? { ...target, showList: undefined }
           : { ...target, tab: 'project' as const };

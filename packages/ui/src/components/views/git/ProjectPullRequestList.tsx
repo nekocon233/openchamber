@@ -18,6 +18,7 @@ import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import type { RepositoryChangeRequestReference, SourceControlReadContext } from '@/lib/api/types';
 import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
+import { isHostedMobileWeb } from '@/lib/runtimeSurface';
 import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { hasSameSourceControlReadContext } from '@/lib/source-control/identity';
@@ -204,7 +205,8 @@ export const ProjectPullRequestList: React.FC<{ directory: string; workspaceDire
                 event.stopPropagation();
                 rememberScroll();
                 const provider = itemDirectory ? contextsByDirectory.get(itemDirectory)?.provider : diffContext?.provider;
-                if (provider === 'github' && !mobile && !runtime.isVSCode && useUIStore.getState().workspaceLayout === 'editor') {
+                const opensReview = mobile ? isHostedMobileWeb() : !runtime.isVSCode && useUIStore.getState().workspaceLayout === 'editor';
+                if (provider === 'github' && opensReview) {
                   openRow({ source: 'repository', reference: pull, directory: itemDirectory });
                 } else {
                   openDetails(pull, itemDirectory);

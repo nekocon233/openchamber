@@ -27,6 +27,9 @@ remain in their existing neighbouring modules.
   section folds independently. The resident diff keeps its file and scroll
   while either section is folded. Closing the tool zone returns file navigation
   to the resident document.
+- The phone web review uses the same foldable sections with a bounded height
+  above the full-width file diff. The entire mobile preview scrolls, including
+  its header and actions. Review submission follows the comparison's head.
 - A docked PR detail reads the exact reference against the comparison's current
   repository binding. The detail can retry a failed lookup while the comparison
   retains its own selection and controls.

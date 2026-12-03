@@ -71,6 +71,7 @@ export const resolveHostedSurface = (): HostedSurface => {
 };
 
 export const isMobileSurfaceRuntime = (): boolean => detectHostedSurface() === 'mobile';
+export const isHostedMobileWeb = (): boolean => isMobileSurfaceRuntime() && !isCapacitorApp();
 
 export const watchHostedSurfaceViewport = (): (() => void) => {
   if (typeof window === 'undefined') return () => {};

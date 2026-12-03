@@ -58,7 +58,7 @@ export const ProjectReferenceList: React.FC<{
           ]}
           activeId={people}
           onSelect={id => {
-            if (id === 'mine' || id === 'any') selectListFilter(id, id === 'mine' ? browser.projectMineState : browser.projectAllState);
+            if (id === 'mine' || id === 'any') selectListFilter(id, id === 'mine' ? 'open' : browser.projectAllState);
           }}
           variant="active-pill"
           layoutMode="fit"

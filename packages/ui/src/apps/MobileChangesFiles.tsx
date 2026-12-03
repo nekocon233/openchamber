@@ -54,7 +54,7 @@ export const MobileDiffDetail: React.FC<{
   fileExists: boolean;
   unavailableReason?: 'nested_repository' | 'untracked_directory' | null;
   error?: string | null;
-  onBack: () => void;
+  onBack?: () => void;
   onRetry?: () => void;
   onExpandContextRequest?: (request: ContextExpansionRequest) => void;
   pendingContextExpansion?: ContextExpansionRequest | null;
@@ -73,14 +73,14 @@ export const MobileDiffDetail: React.FC<{
   return (
     <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
       <header className={cn(MOBILE_HEADER_CLASS, 'border-b border-edge text-foreground')}>
-        <button
+        {onBack ? <button
           type="button"
           className={MOBILE_HEADER_BUTTON_CLASS}
           aria-label={t('header.actions.backAria')}
           onClick={onBack}
         >
           <Icon name="arrow-left" className="size-5" />
-        </button>
+        </button> : null}
         <div className="min-w-0 flex-1 px-1" title={previousPath ? `${previousPath} → ${path}` : path}>
           <h2 dir="ltr" className={cn('oc-ui-start-align truncate', MOBILE_HEADER_TITLE_CLASS)}>{fileName}</h2>
           <p className="flex min-w-0 items-baseline gap-1.5 typography-micro text-muted-foreground">
@@ -189,7 +189,8 @@ export const MobileComparisonFileList: React.FC<{
   collapsedDirectories: ReadonlySet<string>;
   onToggleDirectory: (path: string) => void;
   onSelect: (path: string) => void;
-}> = ({ files, viewMode, collapsedDirectories, onToggleDirectory, onSelect }) => {
+  selectedPath?: string | null;
+}> = ({ files, viewMode, collapsedDirectories, onToggleDirectory, onSelect, selectedPath }) => {
   const { t } = useI18n();
   const rows = React.useMemo(
     () => (viewMode === 'tree' ? buildDiffTreeRows(files, collapsedDirectories) : []),
@@ -244,8 +245,10 @@ export const MobileComparisonFileList: React.FC<{
               {renderGuides(row.depth)}
               <button
                 type="button"
-                className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-start touch-manipulation focus:outline-none active:bg-interactive-hover"
+                className={cn('flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-start touch-manipulation focus:outline-none active:bg-interactive-hover',
+                  selectedPath === file.path && 'bg-interactive-selection')}
                 style={indentStyle}
+                aria-current={selectedPath === file.path ? 'true' : undefined}
                 onClick={() => onSelect(file.path)}
               >
                 <span className="w-4 shrink-0 text-center typography-micro font-semibold uppercase" style={{ color: statusColor }} aria-label={statusLabel}>{file.status}</span>
@@ -260,7 +263,9 @@ export const MobileComparisonFileList: React.FC<{
           return <li key={file.path}>
             <button
               type="button"
-              className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-start touch-manipulation focus:outline-none active:bg-interactive-hover"
+              className={cn('flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-start touch-manipulation focus:outline-none active:bg-interactive-hover',
+                selectedPath === file.path && 'bg-interactive-selection')}
+              aria-current={selectedPath === file.path ? 'true' : undefined}
               onClick={() => onSelect(file.path)}
             >
               <span className="w-4 shrink-0 text-center typography-micro font-semibold uppercase" style={{ color: statusColor }} aria-label={statusLabel}>{file.status}</span>

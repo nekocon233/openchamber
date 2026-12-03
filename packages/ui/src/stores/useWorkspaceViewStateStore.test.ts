@@ -93,7 +93,7 @@ test('retired branch tabs, split people categories, and Changes returns restore 
     ci: { [a]: { filter: 'branch', query: 'build' } },
     changes: {
       [a]: { pullRequest: source, pullRequestIdentity: returnTo.repositoryIdentity, returnTo },
-      [b]: { returnTo: { ...returnTo, tab: 'project', showList: true } },
+      [b]: { returnTo: { ...returnTo, tab: 'project', showList: true, returnToConversation: true } },
     },
   } }, version: 0 }));
   await views.persist.rehydrate();
@@ -104,6 +104,7 @@ test('retired branch tabs, split people categories, and Changes returns restore 
   expect(read(views.getState(), 'ci', a)).toMatchObject({ filter: 'branch', query: 'build' });
   expect(read(views.getState(), 'changes', a)).toMatchObject({ pullRequest: source, returnTo: { ...returnTo, tab: 'project' } });
   expect(read(views.getState(), 'changes', b).returnTo?.showList).toBe(true);
+  expect(read(views.getState(), 'changes', b).returnTo?.returnToConversation).toBe(true);
 });
 
 test('a save acknowledgement keeps newer typing and other drafts', () => {

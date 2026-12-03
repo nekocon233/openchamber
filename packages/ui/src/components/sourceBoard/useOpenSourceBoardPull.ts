@@ -38,7 +38,9 @@ export const useOpenSourceBoardPull = () => {
             currentDirectory: currentDirectory ?? null,
             owned: Boolean(currentDirectory && projectOwnsDirectory(currentDirectory)),
         });
-        const restoreWorkspace = returnTo && !projectOwnsDirectory(currentDirectory)
+        const fromConversation = returnTo?.tab === 'project' && returnTo.returnToConversation;
+        const changesMobileDirectory = mobile && target.mobileDirectory !== currentDirectory;
+        const restoreWorkspace = returnTo && (fromConversation || changesMobileDirectory || !projectOwnsDirectory(currentDirectory))
             ? useSessionUIStore.getState().captureNavigationReturn(returnTo.workspaceDirectory)
             : undefined;
         const navigationReturn = restoreWorkspace && returnTo
