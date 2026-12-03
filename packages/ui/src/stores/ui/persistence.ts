@@ -29,16 +29,28 @@ const persistedWorkspaceLayoutSchema = z.object({
   workspaceLayout: z.enum(['classic', 'editor']).optional().catch(undefined),
   editorChatSplitRatio: z.number().refine(validEditorSplitRatio).catch(0.5).optional(),
   editorToolPanelWidth: z.number().finite().transform((width) => clampContextPanelWidth(width)).catch(320).optional(),
+  pullRequestReviewLayout: z.object({
+    detailsOpen: z.boolean().optional().catch(undefined),
+    filesOpen: z.boolean().optional().catch(undefined),
+    fileShare: z.number().min(0).max(100).optional().catch(undefined),
+  }).optional().catch(undefined),
 }).catch({});
 
 export const uiStorePersistOptions: PersistOptions<UIStore, unknown> = {
   merge: (persistedState, currentState) => {
     const layout = persistedWorkspaceLayoutSchema.parse(persistedState);
+    const review = layout.pullRequestReviewLayout;
+    const currentReview = currentState.pullRequestReviewLayout;
     const merged = Object.assign({}, currentState, persistedState, {
       workStatusOverlayOpen: false,
       workspaceLayout: layout.workspaceLayout ?? currentState.workspaceLayout,
       editorChatSplitRatio: layout.editorChatSplitRatio ?? currentState.editorChatSplitRatio,
       editorToolPanelWidth: layout.editorToolPanelWidth ?? currentState.editorToolPanelWidth,
+      pullRequestReviewLayout: review ? {
+        detailsOpen: review.detailsOpen ?? currentReview.detailsOpen,
+        filesOpen: review.filesOpen ?? currentReview.filesOpen,
+        fileShare: review.fileShare ?? currentReview.fileShare,
+      } : currentReview,
     });
     const placement = zonePlacementSchema.parse(merged.contextSurfaceZones);
     return {
@@ -415,6 +427,7 @@ export const uiStorePersistOptions: PersistOptions<UIStore, unknown> = {
     diffHideWhitespace: state.diffHideWhitespace,
     diffFileListMode: state.diffFileListMode,
     diffFileTreeWidth: state.diffFileTreeWidth,
+    pullRequestReviewLayout: state.pullRequestReviewLayout,
     walkthroughTocWidth: state.walkthroughTocWidth,
     gitChangesViewMode: state.gitChangesViewMode,
     toolJsonViewMode: state.toolJsonViewMode,

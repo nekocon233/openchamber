@@ -13,6 +13,7 @@ import { hasSameSourceControlReadContext } from '@/lib/source-control/identity';
 import { useSourceControlProvider } from '@/lib/source-control/providers/registry';
 import { repositoryItemLink } from '@/lib/source-control/repositoryLinks';
 import { cn } from '@/lib/utils';
+import { useUIStore } from '@/stores/useUIStore';
 import { PullRequestDetail } from '../git/PullRequestDetail';
 
 const LOOKUP_FILTER = { ...DEFAULT_REPOSITORY_FILTER, state: 'all' as const };
@@ -109,9 +110,7 @@ export function PullRequestReviewSidebar({ context, sourceRepo, number, retryBin
     children: React.ReactNode;
 }) {
     const { t } = useI18n();
-    const [detailsOpen, setDetailsOpen] = React.useState(true);
-    const [filesOpen, setFilesOpen] = React.useState(true);
-    const [fileShare, setFileShare] = React.useState(50);
+    const { detailsOpen, filesOpen, fileShare } = useUIStore(state => state.pullRequestReviewLayout);
     const detailsId = React.useId();
     const filesId = React.useId();
     const drag = React.useRef<ReviewDrag | null>(null);
@@ -125,7 +124,7 @@ export function PullRequestReviewSidebar({ context, sourceRepo, number, retryBin
             if (!active) return;
             drag.current = null;
             active.element.style.removeProperty(LIVE_FILE_SHARE);
-            handle.setAttribute('aria-valuenow', String(Math.round(active.startShare)));
+            handle.setAttribute('aria-valuenow', String(Math.round(useUIStore.getState().pullRequestReviewLayout.fileShare)));
         };
     }, []);
 
@@ -139,7 +138,8 @@ export function PullRequestReviewSidebar({ context, sourceRepo, number, retryBin
         event.preventDefault();
         event.currentTarget.focus({ preventScroll: true });
         event.currentTarget.setPointerCapture(event.pointerId);
-        drag.current = { element, pointerId: event.pointerId, startY: event.clientY, startShare: fileShare, available, fileShare };
+        const startShare = useUIStore.getState().pullRequestReviewLayout.fileShare;
+        drag.current = { element, pointerId: event.pointerId, startY: event.clientY, startShare, available, fileShare: startShare };
     };
 
     const moveResize = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -157,17 +157,17 @@ export function PullRequestReviewSidebar({ context, sourceRepo, number, retryBin
         if (!active || active.pointerId !== event.pointerId) return;
         drag.current = null;
         active.element.style.removeProperty(LIVE_FILE_SHARE);
-        setFileShare(active.fileShare);
+        useUIStore.getState().setPullRequestReviewFileShare(active.fileShare);
     };
 
     const resizeWithKeyboard = (event: React.KeyboardEvent<HTMLDivElement>) => {
         if (drag.current || !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
         event.preventDefault();
-        setFileShare(current => {
-            if (event.key === 'Home') return 0;
-            if (event.key === 'End') return 100;
-            return clampFileShare(current + (event.key === 'ArrowUp' ? 5 : -5));
-        });
+        const ui = useUIStore.getState();
+        const current = ui.pullRequestReviewLayout.fileShare;
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? 100
+            : clampFileShare(current + (event.key === 'ArrowUp' ? 5 : -5));
+        ui.setPullRequestReviewFileShare(next);
     };
 
     return (
@@ -175,7 +175,7 @@ export function PullRequestReviewSidebar({ context, sourceRepo, number, retryBin
             mobile ? 'max-h-[52%] shrink-0' : 'flex-1', mobile && split && 'h-[calc(min(16rem,32dvh)_+_4.5rem)]')}
             style={split ? { gridTemplateRows: reviewSplitRows(dividerHeight, fileShare) } : undefined}>
             <ReviewSection id={detailsId} label={t('contextPanel.mode.pr')} mobile={mobile} split={split}
-                expanded={detailsOpen} onToggle={() => setDetailsOpen(value => !value)}>
+                expanded={detailsOpen} onToggle={() => useUIStore.getState().togglePullRequestReviewSection('detailsOpen')}>
                 <ReviewDetails context={context} sourceRepo={sourceRepo} number={number} retryBinding={retryBinding}
                     onSubmitted={onSubmitted} mobile={mobile} comparisonHead={comparisonHead} />
             </ReviewSection>
@@ -192,7 +192,7 @@ export function PullRequestReviewSidebar({ context, sourceRepo, number, retryBin
                     )} />
             ) : <div className="h-px shrink-0 bg-edge-muted" />}
             <ReviewSection id={filesId} label={t('diffView.section.files')} mobile={mobile} split={split}
-                expanded={filesOpen} onToggle={() => setFilesOpen(value => !value)}>{children}</ReviewSection>
+                expanded={filesOpen} onToggle={() => useUIStore.getState().togglePullRequestReviewSection('filesOpen')}>{children}</ReviewSection>
         </div>
     );
 }

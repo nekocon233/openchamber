@@ -159,6 +159,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'diffHideWhitespace'
   | 'diffFileListMode'
   | 'diffFileTreeWidth'
+  | 'pullRequestReviewLayout'
   | 'walkthroughTocWidth'
   | 'gitChangesViewMode'
   | 'toolJsonViewMode'
@@ -394,6 +395,7 @@ export const createInitialUIState = (): Pick<UIStore,
   diffHideWhitespace: false,
   diffFileListMode: 'flat',
   diffFileTreeWidth: 240,
+  pullRequestReviewLayout: { detailsOpen: true, filesOpen: true, fileShare: 50 },
   walkthroughTocWidth: 224,
   gitChangesViewMode: 'flat',
   toolJsonViewMode: 'summary',

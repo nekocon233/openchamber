@@ -1110,6 +1110,10 @@
       "scope": "device",
       "local": true
     },
+    "pullRequestReviewLayout": {
+      "scope": "device",
+      "local": true
+    },
     "showTerminalQuickKeysOnDesktop": {
       "scope": "device",
       "local": true

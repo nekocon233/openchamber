@@ -256,6 +256,39 @@ test('the shared tool width preserves classic widths and is local to the device'
   } finally { useUIStore.persist.setOptions(options); }
 });
 
+test('PR review folds and split round trip in device storage', async () => {
+  const ui = useUIStore.getState();
+  expect(ui.pullRequestReviewLayout).toEqual({ detailsOpen: true, filesOpen: true, fileShare: 50 });
+  ui.togglePullRequestReviewSection('detailsOpen');
+  ui.setPullRequestReviewFileShare(0);
+  expect(useUIStore.getState().pullRequestReviewLayout).toEqual({ detailsOpen: false, filesOpen: true, fileShare: 0 });
+  ui.setPullRequestReviewFileShare(100);
+  expect(useUIStore.getState().pullRequestReviewLayout.fileShare).toBe(100);
+  ui.setPullRequestReviewFileShare(72.5);
+  ui.togglePullRequestReviewSection('filesOpen');
+  for (const invalid of [NaN, Infinity, -1, 101]) ui.setPullRequestReviewFileShare(invalid);
+  const savedLayout = { detailsOpen: false, filesOpen: false, fileShare: 72.5 };
+  expect(useUIStore.getState().pullRequestReviewLayout).toEqual(savedLayout);
+  expect(readAutoSaveSnapshot()).not.toHaveProperty('pullRequestReviewLayout');
+
+  const options = useUIStore.persist.getOptions();
+  let savedSnapshot = options.partialize?.(useUIStore.getState());
+  try {
+    useUIStore.persist.setOptions({ storage: {
+      getItem: () => ({ version: options.version, state: savedSnapshot }), setItem: () => undefined, removeItem: () => undefined,
+    } });
+    useUIStore.setState({ pullRequestReviewLayout: ui.pullRequestReviewLayout });
+    await useUIStore.persist.rehydrate();
+    expect(useUIStore.getState().pullRequestReviewLayout).toEqual(savedLayout);
+    savedSnapshot = {};
+    await useUIStore.persist.rehydrate();
+    expect(useUIStore.getState().pullRequestReviewLayout).toEqual(savedLayout);
+    savedSnapshot = { pullRequestReviewLayout: { detailsOpen: 'yes', filesOpen: true, fileShare: 101 } };
+    await useUIStore.persist.rehydrate();
+    expect(useUIStore.getState().pullRequestReviewLayout).toEqual({ ...savedLayout, filesOpen: true });
+  } finally { useUIStore.persist.setOptions(options); }
+});
+
 test('Remote Desktop opens in the resident editor without touching zones or split ratio, and toggles via the rail', async () => {
   const ui = useUIStore.getState();
   ui.setEditorChatSplitRatio(0.61);

@@ -673,6 +673,7 @@ export const LOCAL_DEVICE_KEYS = [
   'walkthroughTocWidth',
   'diffFileListMode',
   'diffFileTreeWidth',
+  'pullRequestReviewLayout',
   'showTerminalQuickKeysOnDesktop',
   'dockBadgeEnabled',
   'alwaysShowScrollbars',

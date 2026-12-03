@@ -18,8 +18,10 @@ Neighbouring stores still own terminal state and the files view's open paths.
 - There is one `useUIStore` instance for all action groups.
 - Initial arrays, maps, templates, and keyboard preferences are created when
   the store initializer runs.
-- Persistence keeps the `ui-store` key, version 30, migration ordering, and
-  the same saved fields.
+- The `ui-store` snapshot uses version 31. All projects and pull requests share
+  one device-local review layout with two fold states and a saved split.
+  Hydration adopts each valid field and keeps the current value for missing
+  or malformed fields.
 - Context-tab actions retain their terminal and files-view side effects.
 - Editor Stats has its own transient visibility. Chat page actions close only
   Classic Stats, which shares the chat area with other pages.

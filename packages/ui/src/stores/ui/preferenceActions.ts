@@ -53,6 +53,8 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setDiffFileLayout'
   | 'setDiffFileListMode'
   | 'setDiffFileTreeWidth'
+  | 'togglePullRequestReviewSection'
+  | 'setPullRequestReviewFileShare'
   | 'setDiffWrapLines'
   | 'setDiffHideWhitespace'
   | 'setWalkthroughTocWidth'
@@ -97,7 +99,7 @@ export const createPreferenceActions: UIStoreSlice<
   | 'resetAllShortcutOverrides'
   | 'setFileEditorKeymap'
   | 'setFileEditorVimMappings'
-> = (set) => ({
+> = (set, get) => ({
   setFollowUpBehavior: (value) => {
     set({ followUpBehavior: value });
   },
@@ -298,6 +300,17 @@ export const createPreferenceActions: UIStoreSlice<
 
   setDiffFileTreeWidth: (width) => {
     set({ diffFileTreeWidth: Math.round(width) });
+  },
+
+  togglePullRequestReviewSection: (section) => {
+    const layout = get().pullRequestReviewLayout;
+    set({ pullRequestReviewLayout: { ...layout, [section]: !layout[section] } });
+  },
+
+  setPullRequestReviewFileShare: (share) => {
+    const layout = get().pullRequestReviewLayout;
+    if (!Number.isFinite(share) || share < 0 || share > 100 || share === layout.fileShare) return;
+    set({ pullRequestReviewLayout: { ...layout, fileShare: share } });
   },
 
   setDiffWrapLines: (wrap) => {

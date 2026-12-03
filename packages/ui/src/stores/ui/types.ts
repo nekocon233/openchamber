@@ -113,6 +113,12 @@ type EventStreamStatus =
 
 export type LegacyZoneSizes = { sizes: Partial<Record<ContextZone, number>>; touchedAt: number };
 
+type PullRequestReviewLayout = {
+  detailsOpen: boolean;
+  filesOpen: boolean;
+  fileShare: number;
+};
+
 export interface UIStore {
   workspaceLayout: WorkspaceLayout;
   editorChatSplitRatio: number;
@@ -286,6 +292,7 @@ export interface UIStore {
   diffHideWhitespace: boolean;
   diffFileListMode: 'flat' | 'tree';
   diffFileTreeWidth: number;
+  pullRequestReviewLayout: PullRequestReviewLayout;
   walkthroughTocWidth: number;
   gitChangesViewMode: 'flat' | 'tree';
   toolJsonViewMode: 'summary' | 'formatted' | 'raw';
@@ -556,6 +563,8 @@ export interface UIStore {
   setDiffHideWhitespace: (hide: boolean) => void;
   setDiffFileListMode: (mode: 'flat' | 'tree') => void;
   setDiffFileTreeWidth: (width: number) => void;
+  togglePullRequestReviewSection: (section: 'detailsOpen' | 'filesOpen') => void;
+  setPullRequestReviewFileShare: (share: number) => void;
   setWalkthroughTocWidth: (width: number) => void;
   setGitChangesViewMode: (mode: 'flat' | 'tree') => void;
   setToolJsonViewMode: (mode: 'summary' | 'formatted' | 'raw') => void;
