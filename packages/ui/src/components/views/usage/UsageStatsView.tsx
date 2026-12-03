@@ -131,8 +131,8 @@ export function UsageStatsView({ className }: { className?: string }): React.Rea
   }, [intlLocale]);
 
   return (
-    <ScrollableOverlay outerClassName={cn('h-full', className)} disableHorizontal>
-      <div className="mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 py-4 sm:px-6">
+    <ScrollableOverlay outerClassName={cn('@container/usage-stats h-full', className)} disableHorizontal>
+      <div className="mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 py-4 @xl/usage-stats:px-6">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <SettingsChipGroup
             value={range}
@@ -241,7 +241,7 @@ function UsageReport({ stats, range, formats, tools }: { stats: UsageStats; rang
   const today = range === '1d';
   return (
     <>
-      <div className={cn('grid grid-cols-2 gap-2', today ? 'sm:grid-cols-2' : 'sm:grid-cols-3')}>
+      <div className={cn('grid grid-cols-2 gap-2', !today && '@xl/usage-stats:grid-cols-3')}>
         <StatTile
           label={t('usageStats.metric.sessions')}
           value={formats.integer.format(stats.sessions)}
@@ -422,7 +422,7 @@ function TokenComposition({ stats, formats }: { stats: UsageStats; formats: Form
               />
             ))}
         </div>
-        <div className="grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-x-4 gap-y-1 @xl/usage-stats:grid-cols-4">
           {segments.map((segment) => (
             <div key={segment.key} className="flex min-w-0 items-center gap-1.5">
               <span className={cn('size-2 shrink-0 rounded-full', TOKEN_SEGMENT_CLASSES[segment.key])} aria-hidden="true" />
@@ -455,7 +455,7 @@ function EfficiencyTiles({ stats, formats }: { stats: UsageStats; formats: Forma
   const reasoning = tokensComplete && coverage.reasoning.missing === 0 ? reasoningShare(stats.tokens) : null;
   return (
     <Section title={t('usageStats.efficiency.title')}>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-2 @xl/usage-stats:grid-cols-3">
         <StatTile label={t('usageStats.efficiency.cacheHitRate')} value={hitRate === null ? '—' : formats.percent.format(hitRate)} />
         <StatTile
           label={t('usageStats.efficiency.costPerSession')}
@@ -520,7 +520,7 @@ function ToolsSection({ state, formats }: { state: ToolsState; formats: Formats 
   return (
     <Section title={t('usageStats.tools.title')}>
       <SourcesNotice sources={tools.sources} />
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 @xl/usage-stats:grid-cols-4">
         <StatTile label={t('usageStats.tools.calls')} value={formats.integer.format(tools.totals.calls)} />
         <StatTile label={t('usageStats.tools.successRate')} value={successRate === null ? '—' : formats.percent.format(successRate)} />
         <StatTile label={t('usageStats.tools.failed')} value={formats.integer.format(tools.totals.failed)} />
@@ -617,7 +617,7 @@ function ModelUsage({ models, formats }: { models: UsageModel[]; formats: Format
                   <span className="flex min-w-0 flex-1 items-baseline gap-1.5 truncate" title={`${providerName} · ${model.providerID}/${model.modelID}`}>
                     <span className="truncate typography-ui-label text-foreground">{name}</span>
                     {model.variant ? <span className="shrink-0 typography-micro text-muted-foreground">{model.variant}</span> : null}
-                    <span className="hidden shrink-0 typography-micro text-muted-foreground sm:inline">{providerName}</span>
+                    <span className="hidden shrink-0 typography-micro text-muted-foreground @xl/usage-stats:inline">{providerName}</span>
                   </span>
                   <span className="shrink-0 typography-micro tabular-nums text-muted-foreground">
                     {dimension === 'steps'

@@ -33,7 +33,7 @@ test('app actions work with the session list closed and retain the update dialog
     button.click();
   });
   try {
-    useUIStore.setState({ isSidebarOpen: false, isSettingsDialogOpen: false, isUsageStatsPageOpen: false, isHelpDialogOpen: false, isAboutDialogOpen: false });
+    useUIStore.setState({ workspaceLayout: 'editor', isSidebarOpen: false, isSettingsDialogOpen: false, isUsageStatsPageOpen: false, isEditorUsageStatsOpen: false, isHelpDialogOpen: false, isAboutDialogOpen: false });
     useUpdateStore.setState({ available: false, runtimeType: 'web', info: null });
     await act(async () => root.render(<I18nProvider><AppActions /></I18nProvider>));
     expect(buttons()).toHaveLength(4);
@@ -41,9 +41,20 @@ test('app actions work with the session list closed and retain the update dialog
     expect(useUIStore.getState().isSettingsDialogOpen).toBe(true);
     await click(0);
     expect(useUIStore.getState().isSettingsDialogOpen).toBe(false);
+    await act(async () => useUIStore.getState().setArchivePageOpen(true));
+    await click(1);
+    expect(buttons()[1].getAttribute('aria-pressed')).toBe('true');
+    expect(useUIStore.getState().isArchivePageOpen).toBe(true);
+    await act(async () => useUIStore.getState().closeMainSurfaces());
+    expect(buttons()[1].getAttribute('aria-pressed')).toBe('true');
+    await click(1);
+    expect(buttons()[1].getAttribute('aria-pressed')).toBe('false');
+
+    await act(async () => useUIStore.getState().setWorkspaceLayout('classic'));
+    await act(async () => useUIStore.getState().setArchivePageOpen(true));
     await click(1);
     expect(useUIStore.getState().isUsageStatsPageOpen).toBe(true);
-    expect(buttons()[1].getAttribute('aria-pressed')).toBe('true');
+    expect(useUIStore.getState().isArchivePageOpen).toBe(false);
     await click(1);
     expect(useUIStore.getState().isUsageStatsPageOpen).toBe(false);
     await click(2);

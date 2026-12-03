@@ -3,7 +3,7 @@ import type { Part, TextPart } from '@/lib/opencode/model';
 import { CONTEXT_METADATA_KEY, type ContextPartPayload } from '@/lib/messages/contextParts';
 import { unknownProviderDescriptor } from '@/lib/source-control/providers/descriptor';
 import { gitlabLikeDescriptor } from '@/lib/source-control/providers/descriptor.fixture';
-import { normalizeUserDisplayParts } from './normalizeUserDisplayParts';
+import { linkedItemOfDisplayPart, normalizeUserDisplayParts } from './normalizeUserDisplayParts';
 
 // SAFETY: a synthetic context part as the composer builds it; normalization
 // reads only its identity, type, text and metadata.
@@ -58,5 +58,39 @@ describe('normalizeUserDisplayParts', () => {
     expect(normalizeUserDisplayParts([pastedExample], generic)).toEqual([pastedExample]);
     const anotherPr = echoedText('different', 'https://github.com/acme/other/pull/12');
     expect(normalizeUserDisplayParts([anotherPr, snapshot], generic)).toEqual([anotherPr, snapshot]);
+  });
+
+  test('recovers an echoed issue reference while preserving literal or unrelated text', () => {
+    const url = 'https://github.com/acme/app/issues/391';
+    const prompt = echoedText('prompt', `Check ${url}#issuecomment-123`);
+    const project = { provider: 'github', instance: 'github.com', id: 'acme/app' };
+    const issue = { ...project, project, number: 391, title: 'Fix login', url, state: 'open', body: 'Issue details' };
+    const header = 'Source control issue context (JSON)\n';
+    const snapshot = echoedText('context', header + JSON.stringify({ project, issue, comments: [{ body: 'A comment' }] }));
+
+    const parts = normalizeUserDisplayParts([prompt, snapshot], generic);
+    expect(parts[0]).toBe(prompt);
+    expect(parts[1]).toMatchObject({ id: 'context', type: 'file', filename: 'Issue #391: Fix login', url });
+    expect(linkedItemOfDisplayPart(parts[1])).toEqual({ kind: 'repository-issue', provider: 'github', number: 391, title: 'Fix login', url });
+    expect(snapshot.text).toContain('A comment');
+
+    const literal = echoedText('literal', `${url}\n\n${snapshot.text}`);
+    expect(normalizeUserDisplayParts([literal], generic)).toEqual([literal]);
+    const anotherIssue = echoedText('different', 'https://github.com/acme/other/issues/391');
+    expect(normalizeUserDisplayParts([anotherIssue, snapshot], generic)).toEqual([anotherIssue, snapshot]);
+    const inconsistent = echoedText('inconsistent', header + JSON.stringify({ project, issue: { ...issue, project: { ...project, id: 'acme/other' } }, comments: [] }));
+    expect(normalizeUserDisplayParts([prompt, inconsistent], generic)).toEqual([prompt, inconsistent]);
+  });
+
+  test('recovers the issue format sent before provider-neutral attachments', () => {
+    const url = 'https://github.com/acme/app/issues/6';
+    const prompt = echoedText('prompt', url);
+    const context = echoedText('context', 'GitHub issue context (JSON)\n' + JSON.stringify({
+      repo: { owner: 'acme', repo: 'app', url: 'https://github.com/acme/app' },
+      issue: { number: 6, title: 'Old issue', url, state: 'closed' },
+      comments: [],
+    }));
+    const [, reference] = normalizeUserDisplayParts([prompt, context], generic);
+    expect(reference).toMatchObject({ type: 'file', filename: 'Issue #6: Old issue', url });
   });
 });

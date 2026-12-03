@@ -181,6 +181,10 @@ export const createNavigationActions: UIStoreSlice<
   },
 
   setUsageStatsPageOpen: (open) => {
+    if (get().workspaceLayout === 'editor') {
+      set({ isEditorUsageStatsOpen: open });
+      return;
+    }
     set((state) => (open
       ? { isUsageStatsPageOpen: true, isSourceBoardOpen: false, isOverviewOpen: false, isArchivePageOpen: false, isIntegrationsCatalogOpen: false, isScheduledTasksDialogOpen: false, worktreesPageProjectId: null, spacesPageProjectId: null, runOverviewKey: null, openGuestPageId: null, ...clearPageFullscreen(state) }
       : { isUsageStatsPageOpen: false }));

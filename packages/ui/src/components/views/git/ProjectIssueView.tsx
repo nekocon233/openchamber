@@ -1,5 +1,6 @@
 import * as React from 'react';
 
+import { useMobileAppActions } from '@/apps/mobileAppContext';
 import type { CachedValue } from '@/components/references/referenceCache';
 import { ReferencePreview } from '@/components/references/ReferencePreview';
 import type { ReferencePickerItem } from '@/components/references/referencePickerItems';
@@ -31,6 +32,7 @@ import { useGitStore, useIsGitRepo } from '@/stores/useGitStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useWorkspaceDraftStore, workspaceReplyDraftKey } from '@/stores/useWorkspaceDraftStore';
 import { workspaceRepositoryIdentity, workspaceViewKey, type WorkspaceViewStates } from '@/stores/useWorkspaceViewStateStore';
+import { TrackerItemView } from '../TrackerItemView';
 import { GitRepositoryUnreadableState } from './GitRepositoryUnreadableState';
 import { NestedRepoPicker } from './NestedRepoPicker';
 import { NestedRepoResolutionStates } from './NestedRepoResolutionStates';
@@ -39,7 +41,29 @@ import { ProjectReferenceBackButton, ProjectReferenceList } from './ProjectRefer
 type IssueReference = Extract<RepositoryReference, { kind: 'issue' }>;
 type IssueLink = NonNullable<WorkspaceViewStates['issue']['link']>;
 
-export const ProjectIssueView: React.FC<{ directory: string; visible: boolean }> = ({ directory, visible }) => {
+type IssueViewProps = { directory: string; visible: boolean };
+
+export const ProjectIssueView: React.FC<IssueViewProps> = ({ directory, visible }) => {
+  const mobile = useMobileAppActions();
+  const owner = useWorkspaceViewOwner(directory);
+  const [link, setLink] = useWorkspaceViewState('issue', mobile ? null : owner.workspace, 'workspaceLink');
+  return (
+    <>
+      <RepositoryIssueView directory={directory} visible={visible && !link} />
+      {visible && link ? (
+        <div className="flex h-full min-h-0 flex-col">
+          <ProjectReferenceBackButton onBack={() => setLink(previous => previous === link ? null : previous)} />
+          <div className="min-h-0 flex-1">
+            <TrackerItemView key={JSON.stringify([link.sourceDirectory, link.url])} url={link.url}
+              tabId="issues" directory={link.sourceDirectory} panelDirectory={directory} foreign={link.sourceDirectory !== directory} visible />
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+};
+
+const RepositoryIssueView: React.FC<IssueViewProps> = ({ directory, visible }) => {
   const { t } = useI18n();
   const { runtime, sourceControl } = useRuntimeAPIs();
   const showAllProjects = useUIStore(state => state.showAllWorkspaceProjects === true);

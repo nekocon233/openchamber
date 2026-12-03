@@ -103,6 +103,10 @@ operation contracts belong to the runtime APIs and source-control modules.
 
 ### Interaction and layout
 
+- The desktop Issue tab keeps an explicit link and its source checkout in the
+  runtime's workspace navigation state. Going back restores the Issue list,
+  its filters, and its selected item. Link previews follow the Tracker item's
+  repository discovery and binding rules.
 - Revert actions require confirmation because they sit beside staging actions
   and an adjacent click must not discard work. Revert-all deduplicates paths
   shared by staged and unstaged groups.

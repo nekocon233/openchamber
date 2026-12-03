@@ -157,6 +157,7 @@ function useVisitedRepositoryTabs<Tab extends { key: string }>(
 
 export const ContextSurfacePanes: React.FC = () => {
   const editorLayout = useIsEditorWorkspaceLayout();
+  const editorStatsOpen = useUIStore((state) => editorLayout && state.isEditorUsageStatsOpen);
   const [classicEditorHost, setClassicEditorHost] = React.useState<HTMLDivElement | null>(null);
   const [editorDiffHost, setEditorDiffHost] = React.useState<HTMLDivElement | null>(null);
   const [editorDesktopHost, setEditorDesktopHost] = React.useState<HTMLDivElement | null>(null);
@@ -188,7 +189,7 @@ export const ContextSurfacePanes: React.FC = () => {
 
   const tabs = React.useMemo(() => panelState?.tabs ?? [], [panelState?.tabs]);
 
-  // A page covering the chat (Archive, Usage, ...) covers the bottom zone
+  // A page covering the chat covers the bottom zone
   // under it too; its frame closes then (ContextPanel), and so must its panes.
   const chatCovered = useChatCoverageStore((state) => state.covered);
 
@@ -554,7 +555,7 @@ export const ContextSurfacePanes: React.FC = () => {
       })}
       {diffTabs.map((tab) => {
         const active = diffZone.activeTab?.id === tab.id;
-        const detailVisible = editorLayout ? editorDiffState === 'active' : diffZone.isOpen && active;
+        const detailVisible = editorLayout ? !editorStatsOpen && editorDiffState === 'active' : diffZone.isOpen && active;
         return (
           <ZonePane
             key={tab.id}
@@ -659,8 +660,8 @@ export const ContextSurfacePanes: React.FC = () => {
         if (editorLayout && tab.mode === DESKTOP_PANEL_MODE) {
           const desktopState = getEditorDesktopTabState(panelState, placement, defaultZone);
           if (desktopState === 'closed') return null;
-          const active = desktopState === 'active';
-          const isFullscreen = active && guestFullscreen?.id === DESKTOP_GUEST_ID && guestFullscreen.surface === 'panel';
+          const isFullscreen = desktopState === 'active' && guestFullscreen?.id === DESKTOP_GUEST_ID && guestFullscreen.surface === 'panel';
+          const active = desktopState === 'active' && (isFullscreen || !editorStatsOpen);
           return (
             <ZonePane
               key={tab.id}

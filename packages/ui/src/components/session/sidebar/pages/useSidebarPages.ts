@@ -38,7 +38,7 @@ export const useSidebarPages = (enabled: boolean): readonly SidebarPage[] => {
   const isSourceBoardOpen = useUIStore((state) => state.isSourceBoardOpen);
   const isScheduledOpen = useUIStore((state) => state.isScheduledTasksDialogOpen);
   const isArchiveOpen = useUIStore((state) => state.isArchivePageOpen);
-  const isUsageOpen = useUIStore((state) => state.isUsageStatsPageOpen);
+  const isUsageOpen = useUIStore((state) => state.workspaceLayout === 'editor' ? state.isEditorUsageStatsOpen : state.isUsageStatsPageOpen);
   const isIntegrationsCatalogOpen = useUIStore((state) => state.isIntegrationsCatalogOpen);
   const openGuestPageId = useUIStore((state) => state.openGuestPageId);
   const enterpriseMode = useEnterpriseMode();

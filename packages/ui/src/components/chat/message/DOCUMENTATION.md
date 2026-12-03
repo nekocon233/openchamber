@@ -44,10 +44,9 @@ turn projection and scroll-follow policy.
   neighbouring visible turns continuous. Linked-item display parts preserve
   their context identity and stay client-only; their backing data stays outside
   the ordinary file shape. Provider descriptor changes refresh chip labels.
-- A native history may echo attached PR context as a separate text part.
-  Display normalization recovers its chip when the generated snapshot names
-  the same PR as the prompt link. The stored prompt still carries the full
-  context.
+- A native history may echo attached Issue or PR context as a separate text
+  part. Display normalization recovers its chip when a valid snapshot names
+  the same linked item as the prompt. The stored prompt carries the full context.
 - Message comparison includes tool output, synthetic shell-action state and
   compaction summaries, so streamed state changes reach memoized rows.
 - Image preview measurements belong to their URL. An effect-based reset can

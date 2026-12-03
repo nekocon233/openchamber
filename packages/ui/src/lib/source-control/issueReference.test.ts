@@ -13,6 +13,11 @@ describe('parseIssueReference', () => {
       identity: { provider: 'github', instance: 'github.com' },
       project: { owner: 'openchamber', name: 'openchamber' },
     });
+    expect(parseIssueReference('https://github.com/acme/issues/issues/17#issuecomment-3')).toEqual({
+      number: 17,
+      identity: { provider: 'github', instance: 'github.com' },
+      project: { owner: 'acme', name: 'issues' },
+    });
   });
 
   test('parses GitLab issue URLs with nested groups', () => {

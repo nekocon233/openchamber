@@ -16,6 +16,10 @@ This module owns the desktop board, the phone board page, their project and repo
   selects that project for the board's lookup. The chat and its Git selection
   keep their existing directories. Repository discovery completes before a
   focused link can show an unavailable state.
+- Desktop chat links and chips for GitHub issues select the workspace's Issue
+  tab. The preview resolves the URL from the link's source directory and can
+  find other registered repositories. The phone board handles these links in
+  its own page.
 - A focus request resolves its item separately from the list search, preserving the user's search. Only the matching result gets previewed and followed. Each request is consumed once, so a previous result cannot satisfy a newer request or reopen after the user moves on.
 - A linked repository item outside the project's ownership is read only through a matching host account. Its read context never becomes a mutation context. A linked item can still be attached to the composer.
 - Changes and Walkthrough use the item's repository and key requests by the folder that reads it. Nested repositories override the view's repository without altering the Git selection. Both links use the selected revision and are absent when the host cannot serve diffs.

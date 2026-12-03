@@ -97,6 +97,9 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
 
 ## Invariants
 
+- Editor layout shows Stats in the resident editor. It stays open through
+  conversation navigation and yields when a file, Changes document or Remote
+  Desktop is selected. Classic layout shows Stats as a chat page.
 - Zone placement belongs to a whole surface. A rail icon, panel tab, header or
   nested terminal strip moves that surface once on drop. Targets are measured
   at drag start; only hover state changes before release. A gesture outside its

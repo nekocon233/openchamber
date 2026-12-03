@@ -95,7 +95,11 @@ export const createContextTabActions: UIStoreSlice<
     const key = normalizeContextPanelDirectoryKey(directory);
     set((state) => {
       const panel = state.contextPanelByDirectory[key];
-      if (!panel || !panel.tabs.some((tab) => tab.mode === 'diff') || panel.editorDiffTab === value) return state;
+      if (!panel || !panel.tabs.some((tab) => tab.mode === 'diff')) return state;
+      const isEditorUsageStatsOpen = value !== 'active' && state.isEditorUsageStatsOpen;
+      if (panel.editorDiffTab === value) {
+        return isEditorUsageStatsOpen === state.isEditorUsageStatsOpen ? state : { isEditorUsageStatsOpen };
+      }
       const defaultZone = getDefaultContextZone(state.workspaceLayout);
       const currentDiffState = getEditorDiffTabState(panel, state.contextSurfaceZones, defaultZone);
       const currentDesktopState = getEditorDesktopTabState(panel, state.contextSurfaceZones, defaultZone);
@@ -104,7 +108,7 @@ export const createContextTabActions: UIStoreSlice<
         : value === 'closed' && currentDiffState === 'active'
           ? nextResidentTabOnClose(panel, state.contextSurfaceZones, defaultZone, 'diff').editorDesktopTab
           : panel.editorDesktopTab;
-      return { contextPanelByDirectory: {
+      return { isEditorUsageStatsOpen, contextPanelByDirectory: {
         ...state.contextPanelByDirectory,
         [key]: { ...panel, editorDiffTab: value, editorDesktopTab, touchedAt: Date.now(),
           tabs: value === 'active' ? panel.tabs.map((tab) => tab.mode === 'diff' ? { ...tab, touchedAt: nextTabTouchAt() } : tab) : panel.tabs },
@@ -119,7 +123,10 @@ export const createContextTabActions: UIStoreSlice<
       const prev = state.contextPanelByDirectory[key];
       const hasDesktopTab = Boolean(prev?.tabs.some((tab) => tab.mode === DESKTOP_PANEL_MODE));
       if (value !== 'active' && !hasDesktopTab) return state;
-      if (prev && hasDesktopTab && prev.editorDesktopTab === value) return state;
+      const isEditorUsageStatsOpen = value !== 'active' && state.isEditorUsageStatsOpen;
+      if (prev && hasDesktopTab && prev.editorDesktopTab === value) {
+        return isEditorUsageStatsOpen === state.isEditorUsageStatsOpen ? state : { isEditorUsageStatsOpen };
+      }
       const current = touchContextPanelState(prev, state.contextSurfaceZones, defaultZone);
       const currentDiffState = getEditorDiffTabState(current, state.contextSurfaceZones, defaultZone);
       const currentDesktopState = getEditorDesktopTabState(current, state.contextSurfaceZones, defaultZone);
@@ -146,6 +153,7 @@ export const createContextTabActions: UIStoreSlice<
             { reveal: false },
           );
       return {
+        isEditorUsageStatsOpen,
         contextPanelByDirectory: clampContextPanelRoots({
           ...state.contextPanelByDirectory,
           [key]: nextPanel,
@@ -317,6 +325,7 @@ export const createContextTabActions: UIStoreSlice<
       return {
         contextPanelByDirectory: clampContextPanelRoots(byDirectory, 20),
         contextEditorVisible: showsFile || state.contextEditorVisible,
+        isEditorUsageStatsOpen: !(residentFile && showsFile || revealsResidentDiff || revealsResidentDesktop) && state.isEditorUsageStatsOpen,
       };
     });
     if (residentFile && showsFile && nextTab.targetPath) {
@@ -573,6 +582,7 @@ export const createContextTabActions: UIStoreSlice<
       return {
         contextPanelByDirectory: clampContextPanelRoots(byDirectory, 20),
         contextEditorVisible: showsFile || state.contextEditorVisible,
+        isEditorUsageStatsOpen: !(residentFile || residentDiff || residentDesktop) && state.isEditorUsageStatsOpen,
       };
     });
     if (residentFile && selectedTab?.targetPath) {

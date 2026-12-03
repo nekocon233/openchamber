@@ -19,6 +19,13 @@ export const parseIssueReference = (value: string): IssueReference | null => {
   try {
     const url = new URL(trimmed);
     const segments = url.pathname.split('/').filter(Boolean);
+    if (url.hostname.toLowerCase() === 'github.com') {
+      const [owner, name, kind, id] = segments;
+      const number = Number(id);
+      return owner && name && kind?.toLowerCase() === 'issues' && id && /^\d+$/.test(id) && Number.isSafeInteger(number) && number > 0
+        ? { number, identity: { provider: 'github', instance: 'github.com' }, project: { owner, name } }
+        : null;
+    }
     const separatorIndex = segments.findIndex((segment, index) => (
       segment === '-' && segments[index + 1] === 'issues'
     ));
@@ -35,12 +42,9 @@ export const parseIssueReference = (value: string): IssueReference | null => {
     const name = segments[projectNameIndex];
     if (!owner || !name) return null;
 
-    const github = url.hostname.toLowerCase() === 'github.com' && separatorIndex < 0;
     return {
       number,
-      identity: github
-        ? { provider: 'github', instance: 'github.com' }
-        : { provider: 'gitlab', instance: url.origin },
+      identity: { provider: 'gitlab', instance: url.origin },
       project: { owner, name },
     };
   } catch {

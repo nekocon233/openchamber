@@ -4,6 +4,7 @@ import type { FilePart, Part, TextPart } from '@/lib/opencode/model';
 import { isSameRepositoryItemLink } from '@/components/sourceBoard/boardLinkTarget';
 import { isEmptyTextPart } from './partUtils';
 import { readContextPart, type ContextPartPayload } from '@/lib/messages/contextParts';
+import { parseIssueReference } from '@/lib/source-control/issueReference';
 import { formatChangeRequestLabel } from '@/lib/source-control/providers/terminology';
 import { readSourceControlProvider, type SourceControlDescriptorOf } from '@/lib/source-control/providers/registry';
 import { sourceControlProviderIdSchema } from '@/lib/source-control/providers/descriptor';
@@ -11,30 +12,80 @@ import { repositoryIssueLinkMime, trackerItemLinkMime } from '@/lib/messages/att
 import { findWebLinks } from '../composer/referenceLinks';
 
 const LEGACY_ISSUE_PROVIDER = 'github';
-const LEGACY_CHANGE_REQUEST_HEADER = 'Source control change request context (JSON)\n';
+const ISSUE_CONTEXT_HEADER = 'Source control issue context (JSON)\n';
+const LEGACY_ISSUE_CONTEXT_HEADER = 'GitHub issue context (JSON)\n';
+const CHANGE_REQUEST_CONTEXT_HEADER = 'Source control change request context (JSON)\n';
+const ECHOED_REFERENCE_HEADERS = [ISSUE_CONTEXT_HEADER, LEGACY_ISSUE_CONTEXT_HEADER, CHANGE_REQUEST_CONTEXT_HEADER] as const;
+
+const referenceSchema = z.object({
+    provider: sourceControlProviderIdSchema,
+    number: z.number().int().positive(),
+    title: z.string(),
+    url: z.url({ protocol: /^https?$/ }),
+});
+
+const issueProjectSchema = z.object({
+    provider: sourceControlProviderIdSchema,
+    instance: z.string().min(1),
+    id: z.string().min(1),
+});
+const issueStateSchema = z.enum(['open', 'closed']);
+
+const echoedIssueSchema = z.object({
+    project: issueProjectSchema,
+    issue: referenceSchema.extend({
+        project: issueProjectSchema,
+        instance: z.string().min(1),
+        state: issueStateSchema,
+    }),
+    comments: z.array(z.unknown()),
+});
+
+const legacyEchoedIssueSchema = z.object({
+    repo: z.object({ owner: z.string(), repo: z.string() }).nullable(),
+    issue: referenceSchema.omit({ provider: true }).extend({ state: issueStateSchema }),
+    comments: z.array(z.unknown()),
+});
 
 const echoedChangeRequestSchema = z.object({
     identity: z.object({ provider: sourceControlProviderIdSchema, instance: z.string().min(1) }),
-    changeRequest: z.object({
-        provider: sourceControlProviderIdSchema,
-        number: z.number().int().positive(),
-        title: z.string(),
-        url: z.url({ protocol: /^https?$/ }),
-    }),
+    changeRequest: referenceSchema,
     issueComments: z.array(z.unknown()),
     reviewComments: z.array(z.unknown()),
     files: z.array(z.unknown()),
     fetchedAt: z.number().finite(),
 });
 
-function readEchoedChangeRequest(text: string, links: readonly string[]): ContextPartPayload | null {
-    if (links.length === 0 || !text.startsWith(LEGACY_CHANGE_REQUEST_HEADER)) return null;
+const echoedReferenceHeader = (text: string) => ECHOED_REFERENCE_HEADERS
+    .find(header => text.startsWith(header));
+
+function readEchoedReference(text: string, links: readonly string[]): ContextPartPayload | null {
+    if (links.length === 0) return null;
+    const header = echoedReferenceHeader(text);
+    if (!header) return null;
+    const namesLink = (url: string) => links.some(link => link === url || isSameRepositoryItemLink(link, url));
     try {
-        const snapshot = echoedChangeRequestSchema.safeParse(JSON.parse(text.slice(LEGACY_CHANGE_REQUEST_HEADER.length))).data;
+        const raw: unknown = JSON.parse(text.slice(header.length));
+        if (header === ISSUE_CONTEXT_HEADER) {
+            const snapshot = echoedIssueSchema.safeParse(raw).data;
+            if (!snapshot) return null;
+            const { project, issue: { project: source, provider, instance, number, title, url } } = snapshot;
+            if (project.id !== source.id || project.provider !== provider || source.provider !== provider
+                || project.instance !== instance || source.instance !== instance || !namesLink(url)) return null;
+            return { kind: 'repository-issue', provider, number, title, url };
+        }
+        if (header === LEGACY_ISSUE_CONTEXT_HEADER) {
+            const snapshot = legacyEchoedIssueSchema.safeParse(raw).data;
+            if (!snapshot) return null;
+            const { number, title, url } = snapshot.issue;
+            const reference = parseIssueReference(url);
+            return reference?.identity?.provider === 'github' && reference.number === number && namesLink(url)
+                ? { kind: 'repository-issue', provider: 'github', number, title, url } : null;
+        }
+        const snapshot = echoedChangeRequestSchema.safeParse(raw).data;
         if (!snapshot || snapshot.identity.provider !== snapshot.changeRequest.provider) return null;
         const request = snapshot.changeRequest;
-        return links.some(link => link === request.url || isSameRepositoryItemLink(link, request.url))
-            ? { kind: 'change-request', ...request } : null;
+        return namesLink(request.url) ? { kind: 'change-request', ...request } : null;
     } catch {
         return null;
     }
@@ -79,7 +130,7 @@ const linkedItems = new WeakMap<Part, InlineLinkedItem>();
 export const linkedItemOfDisplayPart = (part: Part): InlineLinkedItem | null => linkedItems.get(part) ?? null;
 
 const linkAttachmentPart = (part: TextPart, descriptorOf: SourceControlDescriptorOf, promptLinks: readonly string[]): FilePart | null => {
-    const payload = readContextPart(part) ?? readEchoedChangeRequest(part.text, promptLinks);
+    const payload = readContextPart(part) ?? readEchoedReference(part.text, promptLinks);
     if (!payload) return null;
     const display = displayPartOf(part, payload, descriptorOf);
     if (display && (payload.kind === 'repository-issue' || payload.kind === 'repository-discussion' || payload.kind === 'change-request')) {
@@ -150,8 +201,8 @@ const displayPartOf = (part: TextPart, payload: ContextPartPayload, descriptorOf
 export const normalizeUserDisplayParts = (parts: Part[], descriptorOf: SourceControlDescriptorOf = readSourceControlProvider): Part[] => {
     const redundantFileUrls = redundantCommentFileUrls(parts);
     const prompt = parts.find((part) => part.type === 'text');
-    const promptLinks = prompt && !prompt.text.startsWith(LEGACY_CHANGE_REQUEST_HEADER) && !readContextPart(prompt)
-        && parts.some(part => part !== prompt && part.type === 'text' && part.text.startsWith(LEGACY_CHANGE_REQUEST_HEADER))
+    const promptLinks = prompt && !echoedReferenceHeader(prompt.text) && !readContextPart(prompt)
+        && parts.some(part => part !== prompt && part.type === 'text' && echoedReferenceHeader(part.text))
         ? findWebLinks(prompt.text).map(({ link }) => link) : [];
     return parts
         .filter((part) => {

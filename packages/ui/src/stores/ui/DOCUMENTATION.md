@@ -21,6 +21,8 @@ Neighbouring stores still own terminal state and the files view's open paths.
 - Persistence keeps the `ui-store` key, version 30, migration ordering, and
   the same saved fields.
 - Context-tab actions retain their terminal and files-view side effects.
+- Editor Stats has its own transient visibility. Chat page actions close only
+  Classic Stats, which shares the chat area with other pages.
 - A mobile Remote Desktop URL queues an item after the workspace opener
   accepts its tab. A refused open leaves any pending item in place.
 - Browser tab IDs share one module-level sequence across user and agent tabs.

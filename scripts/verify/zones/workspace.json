@@ -174,27 +174,33 @@
     },
     {
       "id": "pages",
-      "name": "Pages that cover the chat",
-      "sources": ["packages/ui/src/components/session/sidebar/pages/useSidebarPages.ts", "packages/ui/src/components/layout/MainLayout.tsx", "packages/ui/src/components/layout/Header.tsx", "packages/ui/src/components/views/ArchiveView.tsx"],
-      "what": "Archive, Stats and the other sidebar pages take the chat's place one at a time, and Back to chat leaves them.",
-      "reach": "Pages in the left sidebar; the arrow at the start of the header.",
-      "proof": "Opening Stats while Archive shows replaces Archive; Back to chat shows the composer again.",
+      "name": "Archive and editor Stats",
+      "sources": ["packages/ui/src/components/session/sidebar/pages/useSidebarPages.ts", "packages/ui/src/components/layout/MainLayout.tsx", "packages/ui/src/components/layout/Header.tsx", "packages/ui/src/components/layout/FileEditorPane.tsx", "packages/ui/src/components/views/ArchiveView.tsx"],
+      "what": "Archive covers the chat. In the editor layout, Stats opens beside the chat.",
+      "reach": "Pages in the left sidebar, the chat header and the editor header.",
+      "proof": "Back to chat closes Archive while Stats stays open in the editor and the composer reappears.",
       "scenarios": [
         {
           "id": "one-at-a-time",
           "kind": "path",
-          "title": "Stats replaces an open Archive, and Back to chat returns to the session",
+          "title": "Stats stays open in the editor when leaving Archive",
           "steps": [
+            {"do": "settings", "values": {"workspaceLayout": "editor"}},
             {"do": "session.create", "as": "s", "title": "Workspace pages"},
             {"do": "open", "session": "s"},
             {"do": "click", "on": "sidebar.page", "text": "Archive", "exact": true},
             {"do": "see", "on": "archive.page"},
             {"do": "gone", "on": "composer.editor"},
             {"do": "click", "on": "sidebar.page", "text": "Stats", "exact": true},
-            {"do": "gone", "on": "archive.page"},
+            {"do": "see", "on": "archive.page"},
+            {"do": "see", "on": "editor.closeStats"},
             {"do": "see", "on": "header.backToChat"},
             {"do": "click", "on": "header.backToChat"},
             {"do": "gone", "on": "header.backToChat"},
+            {"do": "see", "on": "composer.editor"},
+            {"do": "see", "on": "editor.closeStats"},
+            {"do": "click", "on": "editor.closeStats"},
+            {"do": "gone", "on": "editor.closeStats"},
             {"do": "see", "on": "composer.editor"}
           ]
         }

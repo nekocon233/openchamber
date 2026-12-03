@@ -34,6 +34,8 @@ OpenCode project-ID resolution.
   only the rendered bar omits them. Output includes reasoning as model production.
 - Activity time runs left to right in every language because tooltip placement
   and keyboard navigation both measure from the left.
+- Report columns follow the width of the report pane, so the middle editor
+  can use the compact layout inside a wide desktop window.
 
 ## Decisions
 

@@ -43,6 +43,7 @@ const schemas = {
   issue: z.object({
     ...projectReferenceFields,
     people: z.enum(['mine', 'any']).catch('mine'),
+    workspaceLink: z.object({ sourceDirectory: z.string().min(1), url: z.url({ protocol: /^https?$/ }) }).nullable().catch(null),
     link: z.object({
       sourceDirectory: z.string().min(1), url: z.string().url(), repositoryIdentity: z.string().min(1),
     }).nullable().catch(null),

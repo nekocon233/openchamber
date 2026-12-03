@@ -3,7 +3,9 @@ import { Icon } from '@/components/icon/Icon';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { DiffViewIcon } from '@/components/icons/DiffIcon';
 import { SortableTabsStrip } from '@/components/ui/sortable-tabs-strip';
+import { Button } from '@/components/ui/button';
 import { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu';
+import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import type { FileEditorHandle } from '@/components/views/FilesView';
 import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
 import { useI18n } from '@/lib/i18n';
@@ -22,6 +24,8 @@ import { useDefaultContextZone, useIsEditorWorkspaceLayout } from './workspaceLa
 import { useWorkspaceHosts } from './workspaceHosts';
 
 const FilesView = lazyWithChunkRecovery(() => import('@/components/views/FilesView').then((m) => ({ default: m.FilesView })));
+const UsageStatsView = lazyWithChunkRecovery(() => import('@/components/views/usage/UsageStatsView').then((m) => ({ default: m.UsageStatsView })));
+const closeStats = () => useUIStore.getState().setUsageStatsPageOpen(false);
 
 /** One editor instance moves between the classic file panel and the fixed workspace column. */
 export const FileEditorPane: React.FC<{
@@ -36,6 +40,7 @@ export const FileEditorPane: React.FC<{
   const editorLayout = useIsEditorWorkspaceLayout();
   const residentHost = useWorkspaceHosts((state) => state.editor);
   const panel = useUIStore((state) => state.contextPanelByDirectory[directoryKey]);
+  const showsStats = useUIStore((state) => editorLayout && state.isEditorUsageStatsOpen);
   const placement = useUIStore((state) => state.contextSurfaceZones);
   const defaultZone = useDefaultContextZone();
   const selectedPath = useFilesViewTabsStore((state) => state.byRoot[directoryKey]?.selectedPath ?? null);
@@ -46,9 +51,9 @@ export const FileEditorPane: React.FC<{
   const sectionRef = React.useRef<HTMLElement | null>(null);
   const files = React.useMemo(() => panel?.tabs.filter((tab) => tab.mode === 'file' && tab.targetPath) ?? [], [panel?.tabs]);
   const diffState = getEditorDiffTabState(panel, placement, defaultZone);
-  const showsDiff = editorLayout && diffState === 'active';
+  const showsDiff = editorLayout && !showsStats && diffState === 'active';
   const desktopState = getEditorDesktopTabState(panel, placement, defaultZone);
-  const showsDesktop = editorLayout && desktopState === 'active';
+  const showsDesktop = editorLayout && !showsStats && desktopState === 'active';
   const tabs = panel?.tabs.filter((tab) =>
     (tab.mode === 'file' && tab.targetPath)
     || (tab.mode === 'diff' && diffState !== 'closed')
@@ -84,17 +89,26 @@ export const FileEditorPane: React.FC<{
     useUIStore.getState().closeContextFile(directoryKey, path);
   }, [directoryKey]);
   React.useEffect(() => {
+    if (showsStats) return registerCloseTabTarget(closeStats, sectionRef);
     if (!showsDiff && !showsDesktop) return;
     return registerCloseTabTarget(() => {
       if (showsDesktop) useUIStore.getState().setEditorDesktopTabState(directoryKey, 'closed');
       else useUIStore.getState().setEditorDiffTabState(directoryKey, 'closed');
     }, sectionRef);
-  }, [directoryKey, showsDesktop, showsDiff]);
+  }, [directoryKey, showsDesktop, showsDiff, showsStats]);
 
   return (
     <MovablePane host={editorLayout ? residentHost : classicHost}>
       <section ref={sectionRef} data-file-editor="true" className={cn('relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-background', editorLayout && 'oc-panel-edge rounded-[10px]')}>
-        {editorLayout && <header className="flex min-h-10 shrink-0 items-stretch border-b border-border">
+        {showsStats ? <header className="flex min-h-10 shrink-0 items-center justify-between gap-2 border-b border-border px-2">
+          <div className="flex min-w-0 items-center gap-1.5 px-1 typography-ui-label">
+            <Icon name="bar-chart" className="size-3.5 shrink-0" />
+            <span className="truncate">{t('usageStats.title')}</span>
+          </div>
+          <Button variant="ghost" size="icon" onClick={closeStats} aria-label={t('contextPanel.tab.closeTabAria', { label: t('usageStats.title') })}>
+            <Icon name="close" className="size-4" />
+          </Button>
+        </header> : editorLayout && <header className="flex min-h-10 shrink-0 items-stretch border-b border-border">
           {tabs.length > 0 ? (
             <>
               <SortableTabsStrip
@@ -152,10 +166,11 @@ export const FileEditorPane: React.FC<{
         <div className="relative min-h-0 flex-1">
           <div ref={onDiffHostChange} data-editor-diff-host="" className={cn('absolute inset-0', !showsDiff && 'hidden')} />
           <div ref={onDesktopHostChange} data-editor-desktop-host="" className={cn('absolute inset-0', !showsDesktop && 'hidden')} />
-          {loaded && <div className={cn('absolute inset-0', (files.length === 0 || showsDiff || showsDesktop) && 'hidden')}>
-            <React.Suspense fallback={null}><FilesView editorRef={editorRef} mode="editor-only" visible={files.length > 0 && !showsDiff && !showsDesktop && (editorLayout || classicVisible)} onCloseFile={onCloseFile} /></React.Suspense>
+          {loaded && <div className={cn('absolute inset-0', (files.length === 0 || showsDiff || showsDesktop || showsStats) && 'hidden')}>
+            <React.Suspense fallback={null}><FilesView editorRef={editorRef} mode="editor-only" visible={files.length > 0 && !showsDiff && !showsDesktop && !showsStats && (editorLayout || classicVisible)} onCloseFile={onCloseFile} /></React.Suspense>
           </div>}
-          {files.length === 0 && !showsDiff && !showsDesktop && <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+          {showsStats ? <ErrorBoundary><React.Suspense fallback={null}><UsageStatsView /></React.Suspense></ErrorBoundary> : null}
+          {files.length === 0 && !showsDiff && !showsDesktop && !showsStats && <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
             <Icon name="file-code" className="h-12 w-12 text-muted-foreground/50" />
             <div className="typography-ui-header text-foreground">{t('contextPanel.editorEmpty.title')}</div>
             <div className="max-w-sm typography-micro text-muted-foreground">{t('contextPanel.editorEmpty.description')}</div>

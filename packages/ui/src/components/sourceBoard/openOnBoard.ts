@@ -15,10 +15,11 @@ import { usePullRequestSelectionStore } from '@/stores/usePullRequestSelectionSt
 import { useSessionUIStore } from '@/sync/session-ui-store';
 
 import { boardTargetOfUrl } from './boardLinkTarget';
+import { showWorkspaceIssue } from './openTrackerItem';
 
 /**
- * Shows a GitHub PR in the desktop PR pane; other tracker links use the
- * issues and PRs board in the project of `directory`. False, with nothing opened,
+ * Shows GitHub links in the desktop PR and Issue panes. Other tracker links
+ * use the issues and PRs board in the project of `directory`. False, with nothing opened,
  * for anything the board cannot show here: another kind of link, VS Code, a
  * project that is not open, Linear while it is not connected.
  */
@@ -44,12 +45,14 @@ export function useShowOnBoard({ returnToChat }: { returnToChat?: true } = {}) {
                 directory ?? null,
             );
             if (!project) return false;
+            const sourceDirectory = directory ?? project.path;
+            const workspaceDirectory = resolveEffectiveDirectory() ?? sourceDirectory;
+            if (!mobile && target.kind === 'issue' && showWorkspaceIssue(url, workspaceDirectory, sourceDirectory)) return true;
             if (!mobile && !useUIStore.getState().isMobile && target.kind === 'pull'
                 && parseChangeRequestReference(url)?.identity?.provider === 'github') {
-                const workspaceDirectory = resolveEffectiveDirectory() ?? directory ?? project.path;
                 const opened = usePullRequestSelectionStore.getState().requestOpen({
                     workspaceDirectory,
-                    sourceDirectory: directory ?? project.path,
+                    sourceDirectory,
                     url,
                     failureBehavior,
                 });

@@ -24,7 +24,7 @@ export function AppActions({ orientation = 'vertical', tooltipSide = 'top', show
   const { t } = useI18n();
   const isDesktopRemote = useDesktopRemoteHostActive();
   const settingsOpen = useUIStore((state) => state.isSettingsDialogOpen);
-  const usageOpen = useUIStore((state) => state.isUsageStatsPageOpen);
+  const usageOpen = useUIStore((state) => state.workspaceLayout === 'editor' ? state.isEditorUsageStatsOpen : state.isUsageStatsPageOpen);
   const helpOpen = useUIStore((state) => state.isHelpDialogOpen);
   const aboutOpen = useUIStore((state) => state.isAboutDialogOpen);
   const [updateOpen, setUpdateOpen] = React.useState(false);

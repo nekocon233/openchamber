@@ -6,14 +6,17 @@ import { resolveEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import type { RepositoryReferenceKind } from '@/lib/api/types';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { normalizeProjectPath, resolveProjectForSessionDirectory } from '@/lib/projectResolution';
+import { getRuntimeKey } from '@/lib/runtime-switch';
+import { parseIssueReference } from '@/lib/source-control/issueReference';
 import { formatChangeRequestReference } from '@/lib/source-control/providers/terminology';
 import { useRepositoryUrlMatcher, type RepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
-import { openExternalUrl } from '@/lib/url';
+import { isExternalHttpUrl, openExternalUrl } from '@/lib/url';
 import { useTrackerUrlMatcher, type TrackerUrlMatcher } from '@/lib/trackers/matchTrackerUrl';
 import { isTrackerConnected, useTrackerAuthStore } from '@/stores/useTrackerAuthStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSourceBoardStore } from '@/stores/useSourceBoardStore';
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
+import { useWorkspaceViewStateStore, workspaceViewKey } from '@/stores/useWorkspaceViewStateStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { joinProjectPath } from '@/lib/source-control/projectPath';
 
@@ -25,6 +28,18 @@ const openBoard = (mobile: ReturnType<typeof useMobileAppActions>) => {
     if (mobile) mobile.openSourceBoard();
     else useUIStore.getState().setSourceBoardOpen(true);
 };
+
+export function showWorkspaceIssue(url: string, workspaceDirectory: string, sourceDirectory: string): boolean {
+    const issue = isExternalHttpUrl(url) ? parseIssueReference(url) : null;
+    const ui = useUIStore.getState();
+    if (ui.isMobile || issue?.identity?.provider !== 'github') return false;
+    const owner = workspaceViewKey(getRuntimeKey(), workspaceDirectory);
+    if (!owner) return false;
+    useWorkspaceViewStateStore.getState().update('issue', owner, previous => ({ ...previous, workspaceLink: { url, sourceDirectory } }));
+    if (ui.isSourceBoardOpen) ui.setSourceBoardOpen(false);
+    ui.openContextPanelTab(workspaceDirectory, { mode: 'issues' });
+    return true;
+}
 
 export const trackerTargetOfUrl = (url: string, urls: RepositoryUrlMatcher, trackerUrls: TrackerUrlMatcher): TrackerTarget | null => {
     const item = trackerUrls(url);
@@ -91,6 +106,8 @@ export function useShowTrackerItem({ returnToChat }: { returnToChat?: true } = {
 
         const panelDirectory = mobile ? undefined : resolveEffectiveDirectory();
         if (panelDirectory) {
+            if (project && target.source === 'repository' && target.kind === 'issue'
+                && showWorkspaceIssue(url, panelDirectory, directory ?? project.path)) return true;
             const panelProject = resolveProjectForSessionDirectory(projects, worktreesByProject, panelDirectory);
             const tabId = useUIStore.getState().openTrackerItem(panelDirectory, {
                 url,

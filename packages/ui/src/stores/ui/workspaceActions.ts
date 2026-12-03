@@ -112,6 +112,8 @@ export const createWorkspaceActions: UIStoreSlice<
   setWorkspaceLayout: (layout) => {
     set((state) => state.workspaceLayout === layout ? state : {
       workspaceLayout: layout,
+      isUsageStatsPageOpen: false,
+      isEditorUsageStatsOpen: false,
       contextPanelByDirectory: reconcileContextPanelPlacement(state.contextPanelByDirectory, state.contextSurfaceZones, getDefaultContextZone(layout)),
     });
   },
