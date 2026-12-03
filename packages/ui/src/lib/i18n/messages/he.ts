@@ -1909,6 +1909,7 @@ export const dict = {
   'diffView.fileTree.collapseDirectoryAria': 'כווץ את {path}',
   'diffView.fileTree.expandDirectoryAria': 'הרחב את {path}',
   'diffView.fileTree.resize': 'שנה את גודל עץ הקבצים',
+  'diffView.fileTree.resizeHeight': 'שינוי גובה עץ הקבצים',
   'diffView.state.selectSessionDirectory': 'יש לבחור תיקיית הפעלה כדי לראות הבדלים',
   'diffView.state.loadingRepositoryStatus': 'טוען את מצב המאגר…',
   'diffView.state.notGitRepository': 'זה לא מאגר Git. אפשר להשתמש בכרטיסייה Git כדי לאתחל מאגר או להחליף תיקייה.',

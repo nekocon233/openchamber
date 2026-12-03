@@ -2115,6 +2115,7 @@ export const dict: Record<I18nKey, string> = {
   "diffView.fileTree.collapseDirectoryAria": "折叠 {path}",
   "diffView.fileTree.expandDirectoryAria": "展开 {path}",
   "diffView.fileTree.resize": "调整文件树宽度",
+  'diffView.fileTree.resizeHeight': '调整文件树高度',
   'diffView.state.selectSessionDirectory': '请选择会话目录以查看差异',
   'diffView.state.loadingRepositoryStatus': '正在加载仓库状态...',
   'diffView.state.notGitRepository': '当前不是 Git 仓库。请在 Git 标签中初始化或切换目录。',

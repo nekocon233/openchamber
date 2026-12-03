@@ -27,6 +27,10 @@ remain in their existing neighbouring modules.
   section folds independently. The resident diff keeps its file and scroll
   while either section is folded. Closing the tool zone returns file navigation
   to the resident document.
+- The separator between open review sections redistributes their height by
+  pointer or keyboard. Folding either section preserves the split for when
+  both reopen. Drag updates stay in the sidebar so the diff keeps its layout
+  and scroll position.
 - The phone web review uses the same foldable sections with a bounded height
   above the full-width file diff. The entire mobile preview scrolls, including
   its header and actions. Review submission follows the comparison's head.

@@ -2132,6 +2132,7 @@ export const dict: Record<I18nKey, string> = {
   "diffView.fileTree.collapseDirectoryAria": "摺疊 {path}",
   "diffView.fileTree.expandDirectoryAria": "展開 {path}",
   "diffView.fileTree.resize": "調整檔案樹寬度",
+  'diffView.fileTree.resizeHeight': '調整檔案樹高度',
   'diffView.state.selectSessionDirectory': '請選擇會話目錄以查看差異',
   'diffView.state.loadingRepositoryStatus': '正在載入儲存庫狀態...',
   'diffView.state.notGitRepository': '目前不是 Git 儲存庫。請在 Git 標籤中初始化或切換目錄。',

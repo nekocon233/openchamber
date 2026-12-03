@@ -2019,6 +2019,7 @@ export const dict = {
   "diffView.fileTree.collapseDirectoryAria": "{path} daralt",
   "diffView.fileTree.expandDirectoryAria": "{path} genişlet",
   "diffView.fileTree.resize": "Dosya ağacını yeniden boyutlandır",
+  'diffView.fileTree.resizeHeight': 'Dosya ağacının yüksekliğini ayarla',
   'diffView.state.selectSessionDirectory': 'Diff\'leri görüntülemek için bir session dizini seçin',
   'diffView.state.loadingRepositoryStatus': 'Depo durumu yükleniyor...',
   'diffView.state.notGitRepository': 'Bu bir git deposu değil. Başlatmak veya dizin değiştirmek için Git sekmesini kullanın.',

@@ -1889,6 +1889,7 @@ export const dict = {
   "diffView.fileTree.collapseDirectoryAria": "{path} einklappen",
   "diffView.fileTree.expandDirectoryAria": "{path} ausklappen",
   "diffView.fileTree.resize": "Dateibaum-Breite ändern",
+  'diffView.fileTree.resizeHeight': 'Höhe des Dateibaums anpassen',
   'diffView.state.selectSessionDirectory': 'Wählen Sie ein Sitzungsverzeichnis aus, um Unterschiede anzuzeigen',
   'diffView.state.loadingRepositoryStatus': 'Repository-Status wird geladen...',
   'diffView.state.notGitRepository': 'Kein Git-Repository. Verwenden Sie den Git-Tab, um es zu initialisieren oder ein Verzeichnis zu wechseln.',
