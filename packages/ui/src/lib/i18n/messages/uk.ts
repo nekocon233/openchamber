@@ -2111,6 +2111,7 @@ export const dict: Record<I18nKey, string> = {
   "diffView.fileTree.collapseDirectoryAria": "Згорнути {path}",
   "diffView.fileTree.expandDirectoryAria": "Розгорнути {path}",
   "diffView.fileTree.resize": "Змінити ширину дерева файлів",
+  'diffView.fileTree.resizeHeight': 'Змінити висоту дерева файлів',
   "diffView.state.selectSessionDirectory": "Вибрати каталог сесії, щоб переглянути відмінності",
   "diffView.state.loadingRepositoryStatus": "Завантаження статусу сховища...",
   "diffView.state.notGitRepository": "Це не Git-репозиторій. Скористайтеся вкладкою Git, щоб ініціалізувати або змінити каталог.",

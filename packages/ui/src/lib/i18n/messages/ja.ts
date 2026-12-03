@@ -2146,6 +2146,7 @@ export const dict: Record<I18nKey, string> = {
   "diffView.fileTree.collapseDirectoryAria": "{path} を折りたたむ",
   "diffView.fileTree.expandDirectoryAria": "{path} を展開",
   "diffView.fileTree.resize": "ファイルツリーの幅を変更",
+  'diffView.fileTree.resizeHeight': 'ファイルツリーの高さを調整',
   'diffView.state.selectSessionDirectory': 'セッションディレクトリを選択して差分を表示',
   'diffView.state.loadingRepositoryStatus': 'リポジトリステータスを読み込み中...',
   'diffView.state.notGitRepository': 'Gitリポジトリではありません。Gitタブを使用して初期化するかディレクトリを変更してください。',

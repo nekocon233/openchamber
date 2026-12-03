@@ -2150,6 +2150,7 @@ export const dict: Record<I18nKey, string> = {
   "diffView.fileTree.collapseDirectoryAria": "{path} 접기",
   "diffView.fileTree.expandDirectoryAria": "{path} 펼치기",
   "diffView.fileTree.resize": "파일 트리 크기 조정",
+  'diffView.fileTree.resizeHeight': '파일 트리 높이 조절',
   'diffView.state.selectSessionDirectory': '변경사항을 볼 세션 디렉터리를 선택하세요',
   'diffView.state.loadingRepositoryStatus': '레포지토리 상태 로드 중…',
   'diffView.state.notGitRepository': 'Git 레포지토리가 아닙니다. Git 탭에서 초기화하거나 디렉터리를 변경하세요.',

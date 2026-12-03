@@ -2152,6 +2152,7 @@ export const dict = {
   'diffView.fileTree.collapseDirectoryAria': 'Collapse {path}',
   'diffView.fileTree.expandDirectoryAria': 'Expand {path}',
   'diffView.fileTree.resize': 'Resize file tree',
+  'diffView.fileTree.resizeHeight': 'Adjust file tree height',
   'diffView.state.selectSessionDirectory': 'Select a session directory to view diffs',
   'diffView.state.loadingRepositoryStatus': 'Loading repository status...',
   'diffView.state.notGitRepository': 'Not a git repository. Use the Git tab to initialize or change directories.',

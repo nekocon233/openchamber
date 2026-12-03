@@ -2534,6 +2534,7 @@ export const dict: Record<I18nKey, string> = {
   "diffView.fileTree.collapseDirectoryAria": "Zwiń {path}",
   "diffView.fileTree.expandDirectoryAria": "Rozwiń {path}",
   "diffView.fileTree.resize": "Zmień szerokość drzewa plików",
+  'diffView.fileTree.resizeHeight': 'Zmień wysokość drzewa plików',
   'diffView.selector.selectFile': 'Wybierz plik',
   'diffView.state.cleanWorkingTree': 'Drzewo robocze jest czyste, brak zmian do wyświetlenia',
   'diffView.state.noLastTurnChanges': 'Brak zmian z ostatniej tury do wyświetlenia',

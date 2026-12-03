@@ -2111,6 +2111,7 @@ export const dict: Record<I18nKey, string> = {
   "diffView.fileTree.collapseDirectoryAria": "Contraer {path}",
   "diffView.fileTree.expandDirectoryAria": "Expandir {path}",
   "diffView.fileTree.resize": "Cambiar el ancho del árbol de archivos",
+  'diffView.fileTree.resizeHeight': 'Ajustar la altura del árbol de archivos',
   "diffView.state.selectSessionDirectory": "Selecciona un directorio de sesión para ver diferencias",
   "diffView.state.loadingRepositoryStatus": "Cargando estado del repositorio...",
   "diffView.state.notGitRepository": "No es un repositorio Git. Usa la pestaña Git para inicializar o cambiar de directorio.",

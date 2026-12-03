@@ -1890,6 +1890,7 @@ export const dict = {
   "diffView.fileTree.collapseDirectoryAria": "Réduire {path}",
   "diffView.fileTree.expandDirectoryAria": "Développer {path}",
   "diffView.fileTree.resize": "Redimensionner l’arborescence des fichiers",
+  'diffView.fileTree.resizeHeight': 'Ajuster la hauteur de l’arborescence des fichiers',
   'diffView.state.selectSessionDirectory': 'Sélectionnez un répertoire de session pour afficher les différences',
   'diffView.state.loadingRepositoryStatus': 'Chargement de l\'état du dépôt...',
   'diffView.state.notGitRepository': 'Pas un dépôt git. Utilisez l\'onglet Git pour initialiser ou modifier des répertoires.',

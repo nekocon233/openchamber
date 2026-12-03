@@ -2016,6 +2016,7 @@ export const dict = {
   'diffView.fileTree.collapseDirectoryAria': '{path} samenvouwen',
   'diffView.fileTree.expandDirectoryAria': '{path} uitvouwen',
   'diffView.fileTree.resize': 'Grootte van bestandsboom wijzigen',
+  'diffView.fileTree.resizeHeight': 'Hoogte van de bestandsboom aanpassen',
   'diffView.state.selectSessionDirectory': 'Kies een sessiemap om diffs te bekijken',
   'diffView.state.loadingRepositoryStatus': 'Repositorystatus laden...',
   'diffView.state.notGitRepository': 'Geen git-repository. Gebruik het tabblad Git om te initialiseren of van map te wisselen.',

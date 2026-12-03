@@ -1915,6 +1915,7 @@ export const dict: Record<I18nKey, string> = {
   'diffView.fileTree.collapseDirectoryAria': 'طي {path}',
   'diffView.fileTree.expandDirectoryAria': 'توسيع {path}',
   'diffView.fileTree.resize': 'تغيير حجم شجرة الملفات',
+  'diffView.fileTree.resizeHeight': 'ضبط ارتفاع شجرة الملفات',
   'diffView.state.selectSessionDirectory': 'اختر مجلد جلسة لعرض الفروقات',
   'diffView.state.loadingRepositoryStatus': 'جارٍ تحميل حالة المستودع…',
   'diffView.state.notGitRepository': 'ليس مستودع Git. استخدم علامة تبويب Git للتهيئة أو لتغيير المجلد.',
