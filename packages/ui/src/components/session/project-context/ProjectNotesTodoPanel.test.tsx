@@ -389,31 +389,14 @@ test('bursts share one read and changes during that read earn only one trailing 
   expect(host.textContent).toContain('Peer note');
 });
 
-test('search opens from its button, filters the list, and closing it clears the filter', async () => {
+test('lists both notes with no search control', async () => {
   serverContext = { ...serverContext, notes: [peerNote, { ...peerNote, id: 'other-note', body: 'Release checklist' }] };
   await mount();
+
+  expect(host.querySelector('button[aria-label="Search chats"]')).toBeNull();
   expect(host.querySelectorAll('li')).toHaveLength(2);
-
-  const searchButton = host.querySelector<HTMLButtonElement>('button[aria-label="Search chats"]');
-  if (!searchButton) throw new Error('Search button missing');
-  await act(async () => searchButton.click());
-  expect(searchButton.getAttribute('aria-pressed')).toBe('true');
-
-  const input = Array.from(browser.document.querySelectorAll('input'))
-    .find(element => element.getAttribute('aria-label') === 'Search chats');
-  const setter = Object.getOwnPropertyDescriptor(browser.HTMLInputElement.prototype, 'value')?.set;
-  if (!input || !setter) throw new Error('Search field missing');
-  await act(async () => {
-    setter.call(input, 'Release');
-    input.dispatchEvent(new browser.Event('input', { bubbles: true }));
-  });
-  expect(host.querySelectorAll('li')).toHaveLength(1);
-
-  const close = host.querySelector<HTMLButtonElement>('button[aria-label="Close search"]');
-  if (!close) throw new Error('Close control missing');
-  await act(async () => close.click());
-  expect(host.querySelector('[role="search"]')).toBeNull();
-  expect(host.querySelectorAll('li')).toHaveLength(2);
+  expect(host.textContent).toContain('Peer note');
+  expect(host.textContent).toContain('Release checklist');
 });
 
 test('going back from an open note returns to where the list was', async () => {

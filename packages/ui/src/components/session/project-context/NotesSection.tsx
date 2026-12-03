@@ -1,4 +1,3 @@
-import { matchesRankQuery } from '@/lib/search/fuzzySearch';
 import React from 'react';
 
 import { toast } from '@/components/ui';
@@ -232,7 +231,6 @@ export const NotesSection: React.FC<{
   projectRef: ProjectRef;
   notes: ProjectNote[];
   disabled: boolean;
-  query: string;
   pinnedNoteIds: ReadonlySet<string>;
   onTogglePinned?: (noteId: string, pinned: boolean) => Promise<boolean>;
   openNoteId: string | null;
@@ -240,9 +238,8 @@ export const NotesSection: React.FC<{
   split: boolean;
   showEntryBack?: boolean;
   showComposer?: boolean;
-  showEmpty?: boolean;
   loaded: boolean;
-}> = ({ projectRef, notes, disabled, query, pinnedNoteIds, onTogglePinned, openNoteId, onOpenNote, split, showEntryBack = true, showComposer = true, showEmpty = true, loaded }) => {
+}> = ({ projectRef, notes, disabled, pinnedNoteIds, onTogglePinned, openNoteId, onOpenNote, split, showEntryBack = true, showComposer = true, loaded }) => {
   const { t } = useI18n();
   const viewOwner = React.useContext(WorkspaceViewScope);
   const runtimeKey = React.useRef(getRuntimeKey()).current;
@@ -255,9 +252,9 @@ export const NotesSection: React.FC<{
 
   const visibleNotes = React.useMemo(
     () => notes.filter((note) => (
-      !pendingDeletes.has(noteDeleteKey(projectRef, note.id)) && matchesRankQuery([note.body], query)
+      !pendingDeletes.has(noteDeleteKey(projectRef, note.id))
     )),
-    [notes, pendingDeletes, projectRef, query],
+    [notes, pendingDeletes, projectRef],
   );
 
   const openNote = React.useMemo(
@@ -349,13 +346,7 @@ export const NotesSection: React.FC<{
         onSubmit={handleAdd}
       /> : null}
 
-      {visibleNotes.length === 0 ? (
-        showEmpty && query.trim() ? (
-          <p className="px-1 typography-meta text-muted-foreground">
-            {t('rightSidebar.contextNotesTodo.search.noResults', { query: query.trim() })}
-          </p>
-        ) : null
-      ) : (
+      {visibleNotes.length > 0 ? (
         <ul className="flex flex-col gap-1.5">
           {visibleNotes.map((note) => (
             <NoteCard
@@ -369,7 +360,7 @@ export const NotesSection: React.FC<{
             />
           ))}
         </ul>
-      )}
+      ) : null}
     </div>
   );
 

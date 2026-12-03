@@ -8,15 +8,13 @@ import { useI18n } from '@/lib/i18n';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { cn } from '@/lib/utils';
 
-export function WorkspacePanelToolbar({ tabs, search }: { tabs: React.ReactNode; search: React.ReactNode }) {
+export function WorkspacePanelToolbar({ tabs, search }: { tabs: React.ReactNode; search?: React.ReactNode }) {
   return (
     <>
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-4 py-2">
         {tabs}
       </div>
-      <div className="shrink-0 border-b border-border/60 px-4 py-2">
-        {search}
-      </div>
+      {search && <div className="shrink-0 border-b border-border/60 px-4 py-2">{search}</div>}
     </>
   );
 }

@@ -1,4 +1,3 @@
-import { matchesRankQuery } from '@/lib/search/fuzzySearch';
 import React from 'react';
 
 import { useEmojiPicker } from '@/components/emoji/useEmojiPicker';
@@ -342,18 +341,16 @@ const MemoryView: React.FC<{
 
 export const MemorySection: React.FC<{
   projectPath: string | null;
-  query: string;
   openMemoryId: string | null;
   onOpenMemory: (memoryId: string | null) => void;
   split: boolean;
   showEntryBack?: boolean;
-}> = ({ projectPath, query, openMemoryId, onOpenMemory, split, showEntryBack = true }) => {
+}> = ({ projectPath, openMemoryId, onOpenMemory, split, showEntryBack = true }) => {
   const { t } = useI18n();
   const owner = React.useContext(WorkspaceViewScope);
   const runtimeKey = React.useRef(getRuntimeKey()).current;
   const [scope, setScope] = useWorkspaceViewState('knowledge', owner, 'memoryScope');
   const [scopePicked, setScopePicked] = useWorkspaceViewState('knowledge', owner, 'memoryScopePicked');
-  const [followedQuery, setFollowedQuery] = useWorkspaceViewState('knowledge', owner, 'memoryQuery');
 
   const globalEntries = useAgentMemoryStore((state) => state.global);
   const projectEntries = useAgentMemoryStore((state) => selectProjectMemoryForPath(state, projectPath));
@@ -390,26 +387,10 @@ export const MemorySection: React.FC<{
 
   const visibleEntries = React.useMemo(
     () => entries.filter((entry) => (
-      !pendingDeletes.has(memoryDeleteKey(scope, entry.id)) && matchesRankQuery([entry.title, entry.body], query)
+      !pendingDeletes.has(memoryDeleteKey(scope, entry.id))
     )),
-    [entries, pendingDeletes, query, scope],
+    [entries, pendingDeletes, scope],
   );
-
-  // The section strip counts both scopes, so a search whose hits are all in
-  // the other one would open on "no matches". Follow the search there, the
-  // way the strip follows it between sections.
-  // Only when the query changes, so a scope picked by hand stays picked.
-  React.useEffect(() => {
-    const trimmed = query.trim();
-    if (trimmed === followedQuery || !scopeLoaded || scopeFailed) return;
-    setFollowedQuery(trimmed);
-    if (!trimmed || visibleEntries.length > 0) return;
-    const otherScope: AgentMemoryScope = scope === 'global' ? 'project' : 'global';
-    const otherEntries = otherScope === 'global' ? globalEntries : projectEntries;
-    if (otherEntries.some((entry) => matchesRankQuery([entry.title, entry.body], query))) {
-      setScope(otherScope);
-    }
-  }, [followedQuery, globalEntries, projectEntries, query, scope, scopeFailed, scopeLoaded, setFollowedQuery, setScope, visibleEntries.length]);
 
   const openEntry = React.useMemo(
     () => (openMemoryId ? entries.find((entry) => entry.id === openMemoryId) ?? null : null),
@@ -543,9 +524,7 @@ export const MemorySection: React.FC<{
         </p>
       ) : visibleEntries.length === 0 ? (
         <p className="typography-meta text-muted-foreground">
-          {query.trim()
-            ? t('rightSidebar.contextNotesTodo.memory.empty.noMatches')
-            : t('rightSidebar.contextNotesTodo.memory.empty.nothing')}
+          {t('rightSidebar.contextNotesTodo.memory.empty.nothing')}
         </p>
       ) : (
         <ul className="flex flex-col gap-1.5">

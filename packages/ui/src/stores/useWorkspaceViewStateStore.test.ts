@@ -39,7 +39,7 @@ test('columns, opened entries and unfinished text round trip through page hide a
   const legacyReturn = { ...returnTo, returnToChat: true };
   views.getState().update('pullRequest', a, previous => ({ ...previous, link: legacyLink }));
   views.getState().update('changes', a, previous => ({ ...previous, returnTo: legacyReturn }));
-  views.getState().update('knowledge', a, previous => ({ ...previous, tab: 'plans', query: 'design', searchOpen: true,
+  views.getState().update('knowledge', a, previous => ({ ...previous, tab: 'plans',
     entry: { section: 'plans', id: 'p1' }, workspaceDetailProjectId: 'project-b' }));
   views.getState().update('ci', a, previous => ({ ...previous, filter: 'failure', query: 'lint', selectedRunId: '9001', loadedCount: 30, workspaceDetail }));
   const issueLink = { sourceDirectory: '/b', url: 'https://github.com/acme/other/issues/37' };
@@ -58,7 +58,7 @@ test('columns, opened entries and unfinished text round trip through page hide a
   expect(read(views.getState(), 'issue', a)).toEqual(issue);
   expect(read(views.getState(), 'issue', allIssues).link).toEqual(boundIssueLink);
   expect(read(views.getState(), 'issue', owner('host-b', '/a'))).toMatchObject({ selectedUrl: null, workspaceLink: null });
-  expect(read(views.getState(), 'knowledge', a)).toMatchObject({ tab: 'plans', query: 'design', entry: { section: 'plans', id: 'p1' }, workspaceDetailProjectId: 'project-b' });
+  expect(read(views.getState(), 'knowledge', a)).toMatchObject({ tab: 'plans', entry: { section: 'plans', id: 'p1' }, workspaceDetailProjectId: 'project-b' });
   expect(drafts.getState().drafts[a]?.value).toBe('Unfinished reply');
 });
 
@@ -66,11 +66,15 @@ test('a malformed window does not erase valid projects or valid fields', async (
   flushDeferredSafeStorage();
   const a = owner('host-a', '/valid');
   dom.localStorage.setItem('openchamber.workspace-views.v1', JSON.stringify({ state: { snapshots: { knowledge: {
-    [a]: { tab: 'todos', query: 42, entry: { section: 'todos', id: '1' } },
+    [a]: { tab: 'todos', memoryScope: 42, query: 'old filter', searchOpen: true, memoryQuery: 'old filter', entry: { section: 'todos', id: '1' } },
     invalid: { tab: 'plans' }, '[null,"/other"]': { tab: 'memory' },
   } } }, version: 0 }));
   await views.persist.rehydrate();
-  expect(read(views.getState(), 'knowledge', a)).toMatchObject({ tab: 'todos', query: '', entry: { section: 'todos', id: '1' } });
+  const knowledge = read(views.getState(), 'knowledge', a);
+  expect(knowledge).toMatchObject({ tab: 'todos', memoryScope: 'project', entry: { section: 'todos', id: '1' } });
+  expect(knowledge).not.toHaveProperty('query');
+  expect(knowledge).not.toHaveProperty('searchOpen');
+  expect(knowledge).not.toHaveProperty('memoryQuery');
   expect(Object.keys(views.getState().snapshots.knowledge)).toEqual([a]);
 });
 

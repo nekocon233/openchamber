@@ -8,8 +8,7 @@ drawer.
 
 | File | Owns |
 |---|---|
-| `ProjectNotesTodoPanel.tsx` | container: store subscription, visible-owner observation, failure toast, header tabs and search toggle, open entry, the todo write |
-| `KnowledgeSearchBar.tsx` | the floating search bar |
+| `ProjectNotesTodoPanel.tsx` | container: store subscription, visible-owner observation, failure toast, header tabs, open entry, the todo write |
 | `NotesSection.tsx` | note list, per-note title/preview, the open note, pin, delete |
 | `NoteEditor.tsx` | the note editor: Markdown that reads formatted while you type |
 | `TodosSection.tsx` | todo list, add/toggle/edit/delete/clear, drag reorder, the plan a todo belongs to |
@@ -32,13 +31,8 @@ drawer.
 
 ## Layout
 
-The section tabs are the context panel's header, with a search button at their
-end, beside the panel's own expand and close buttons. Under them the active
-section takes the whole panel. In the mobile drawer, which has no panel header,
-the same row sits at the top of the panel. The sections were a resizable column
-on the right until four short entries were taking a quarter of the panel's
-width from the notes they navigate, then a strip under a search field, which
-cost two rows for what one header holds.
+The section tabs sit in the context panel's header. The active section fills
+the panel. In the mobile drawer the tabs sit at the top of the panel.
 
 When the labelled tabs do not fit, the active tab keeps its label and the
 others show an icon and their count; the mobile drawer always does this. When
@@ -48,24 +42,8 @@ first two forms. A
 fixed width threshold it replaced went stale as tabs, counts and translations
 grew, and the row scrolled sideways between the threshold and the real width.
 
-Search is a toggle. The button opens a bar floating over the top of the list,
-the way the chat's search floats over the conversation; opening it moves
-nothing underneath. An earlier version pushed the list down to make room, and
-the whole panel jumped each time search opened. Escape or the close button closes
-it and clears the query, so a list never stays filtered by text nobody can see.
-The bar hides while an entry is open and comes back with the list.
-
-The project has no title row. The search names it ("Search openchamber",
-"Search Chats") in the button's tooltip and the bar's placeholder, which is
-where the panel says whose knowledge it shows.
-
-One search covers every section. Sections divide, and search is the one thing
-that division would hurt — you do not always remember whether something was
-written as a note or lives in a plan — so each tab carries its own match count,
-and the bar says so when no section has a match. Memory counts both of its
-scopes, so when a search only matches the scope that is not selected, the
-memory tab switches to it. Memory also shows how many entries are new or
-changed since the user last looked, as a separate `+N` next to the total.
+Each tab shows the entry count. Memory shows how many entries are new or
+changed since the user last looked as a separate count beside the total.
 
 ## Wide panel: list and entry side by side
 
@@ -75,8 +53,7 @@ and a dragged-wide one behave the same) notes, plans and memory switch to
 beside it, the selected card marked. Nothing replaces the list, so there is no
 back control and no position to restore; Escape closes the entry and leaves a
 quiet hint ("Select a note…"). A panel with no saved selection opens no entry. A remembered entry is restored
-without focusing its editor or enabling a save. The search bar floats over the
-list column there, so it never covers the entry's toolbar.
+without focusing its editor or enabling a save.
 
 Opened notes and memories keep a readable line length (`max-w-3xl`) at any
 width. Todos open nothing, so a wide panel shows them as one centred column of
@@ -136,8 +113,7 @@ and Cancel; Ctrl/Cmd+Enter saves, Escape cancels, and IME composition keeps its
 normal key behavior. Blank text cannot be saved. The draft stays local through
 peer refreshes and save failure. A successful edit replaces only that item's
 text through PATCH, retaining its completion, position, id and creation time.
-While editing, the row stays visible even if the query stops matching its new
-text. The editor is keyed by runtime and project, so changing owner cannot
+The editor is keyed by runtime and project, so changing owner cannot
 apply its draft to another project's same-id todo. A todo removed elsewhere is
 refreshed away and is never recreated by Save.
 
@@ -482,14 +458,14 @@ Changes from another client reach the panel through `lib/projectContextSync.ts`.
 The desktop context panel and the mobile keep-alive drawer pass `visible` through `ProjectContextPanel`. Passing `visible: false` stops observation without unmounting the panel's local note drafts. An open note with unsaved typing still keeps its own body when a fresh server snapshot arrives.
 
 Project knowledge shows one flat list for the runtime independently of the PR
-and CI project-scope setting. One category strip and search field apply across
-registered projects. The single composer creates entries in the current
+and CI project-scope setting. One category strip applies across registered
+projects. The single composer creates entries in the current
 project. Existing edits, todo actions and new worktrees use the entry's source
 project. Agent memory and session pins belong to the current conversation's
 project.
 
 Opening a note, plan or memory replaces the list in the panel. Back retains
-the category, query and scroll position. The shared view saves which project
+the category and scroll position. The shared view saves which project
 supplied the detail, and that project owns the selected entry and draft.
 An explicit plan request can open its source project from any category.
 
@@ -520,26 +496,14 @@ tabs there is exactly one scroller: the section body. The host
 (`RightSidebarTabs`) therefore sets `overflow-hidden`; putting a scroller there
 again would nest one inside the other.
 
-The active section, search visibility/query, open entry, memory scope, todo
+The active section, open entry, memory scope, todo
 expansion/edit state and reading positions persist per runtime and project in
 the workspace view store. The command palette and agent plan-open requests
 select that same state owner. A panel remount or app restart restores it without
 opening every other project or starting background reads.
 
-## Search
-
-One query in the container filters every section, and the tabs double as the
-result summary.
-
-If the active tab has no matches and another does, the panel follows the search
-there. Without that, typing a query whose hits live elsewhere shows an empty
-list and the user has to guess which tab to try.
-
-Filtering is display-only: every mutation still acts on the full list, so
-reordering or clearing completed todos while a filter is active cannot drop
-hidden items. Each project restores its own query and search visibility. Hydrating that query
-does not repeat automatic section selection and override a saved manual choice;
-subsequent search edits retain the usual cross-section behavior.
+The lists show every entry in the selected category or memory scope. Old saved
+search fields are ignored. Scroll positions saved without a filter still apply.
 
 ## Restored input
 
@@ -577,9 +541,7 @@ is compared with an authoritative load before any automatic save is allowed.
   unchanged Markdown.
 - Returning from an entry restores its section's scroll position and focuses the
   card or plan button that opened it. Switching sections forgets that position.
-- Search follows matches only when the query changes, so a manually chosen empty
-  tab or memory scope remains chosen. Match counts exclude pending deletions and
-  use the same matching rules as the displayed lists.
+- Entry counts exclude pending deletions, matching the entries in each list.
 - Plan creation and moves recheck the visible project and entry after awaiting.
   A completed operation cannot open over a different entry or another project's
   plan with the same id. Show-plan requests run after section resets so those

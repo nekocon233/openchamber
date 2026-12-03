@@ -78,13 +78,10 @@ const schemas = {
   }),
   knowledge: z.object({
     tab: z.enum(['notes', 'todos', 'plans', 'memory']).catch('notes'),
-    query: text,
-    searchOpen: z.boolean().catch(false),
     entry: z.object({ section: z.enum(['notes', 'todos', 'plans', 'memory']), id: z.string().min(1) }).nullable().catch(null),
     workspaceDetailProjectId: nullableText,
     memoryScope: z.enum(['project', 'global']).catch('project'),
     memoryScopePicked: z.boolean().catch(false),
-    memoryQuery: text,
     expandedTodos: paths,
     editingTodo: nullableText,
     planViewMode: z.enum(['preview', 'edit']).optional().catch(undefined),

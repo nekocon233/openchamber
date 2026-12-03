@@ -27,14 +27,11 @@ import type { WorkspaceProjectDetail } from '@/components/layout/WorkspaceProjec
 import { useInContextPanelHeader } from '@/components/layout/contextPanelHeaderSlotContext';
 import { useProjectTodoSend } from './useProjectTodoSend';
 import { sortTodosWithCompletedLast } from './todoList';
-import { KnowledgeSearchBar } from './KnowledgeSearchBar';
 import { KnowledgeBackButton } from './KnowledgeEntryView';
 import { KnowledgeSplit } from './KnowledgeSplit';
-import { Button } from '@/components/ui/button';
 import { DelegatedTooltip } from '@/components/ui/row-tooltip';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { memoryDeleteKey, noteDeleteKey, planDeleteKey, usePendingKnowledgeDeletes } from './pendingKnowledgeDeletes';
-import { matchesRankQuery } from '@/lib/search/fuzzySearch';
 import { useSessionKnowledgePins } from './useSessionKnowledgePins';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 
@@ -45,7 +42,6 @@ const PlanView = React.lazy(() => import('@/components/views/PlanView').then((mo
 interface ProjectNotesTodoPanelProps {
   projectRef: ProjectRef | null;
   visible?: boolean;
-  projectLabel?: string | null;
   canCreateWorktree?: boolean;
   group?: GroupedProjectKnowledge;
   sessionKnowledge?: boolean;
@@ -58,13 +54,10 @@ type ProjectContextTab = 'notes' | 'todos' | 'plans' | 'memory';
 
 export type GroupedProjectKnowledge = {
   tab: ProjectContextTab;
-  query: string;
   detail: WorkspaceProjectDetail;
   canCreate: boolean;
   openDetail: () => void;
 };
-
-const TAB_ORDER: ProjectContextTab[] = ['notes', 'todos', 'plans', 'memory'];
 
 const SPLIT_MIN_WIDTH = 1040;
 const NO_PINS: ReadonlySet<string> = new Set();
@@ -72,7 +65,6 @@ const NO_PINS: ReadonlySet<string> = new Set();
 export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
   projectRef,
   visible = true,
-  projectLabel,
   canCreateWorktree = false,
   group,
   sessionKnowledge = true,
@@ -153,22 +145,6 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
     : requestedTab;
   const split = wide && activeTab !== 'todos';
 
-  const [savedQuery, setQuery] = useWorkspaceViewState('knowledge', stateOwner, 'query');
-  const query = group ? (groupDetailOpen ? '' : group.query) : savedQuery;
-  const [searchOpen, setSearchOpen] = useWorkspaceViewState('knowledge', stateOwner, 'searchOpen');
-  const [searchFocusRequest, setSearchFocusRequest] = React.useState(0);
-  const closeSearch = React.useCallback(() => {
-    setSearchOpen(false);
-    setQuery('');
-  }, [setQuery, setSearchOpen]);
-  const toggleSearch = React.useCallback(() => {
-    if (searchOpen) {
-      closeSearch();
-      return;
-    }
-    setSearchOpen(true);
-    setSearchFocusRequest((request) => request + 1);
-  }, [closeSearch, searchOpen, setSearchOpen]);
   /**
    * The entry being read, shown in place of its section's list. Plans used to
    * open as a separate context-panel tab, and notes and memories expanded
@@ -216,7 +192,6 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
     setOpenEntry({ section: 'plans', id: movedId });
     setPlanViewGeneration((generation) => generation + 1);
   }, []);
-  const trimmedQuery = query.trim().toLowerCase();
 
   const todos = React.useMemo(
     () => sortTodosWithCompletedLast(contextEntry.todos),
@@ -227,17 +202,15 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
   const pendingDeletes = usePendingKnowledgeDeletes();
   const counts = React.useMemo(() => ({
     notes: contextEntry.notes.filter((note) => (
-      !(projectRef && pendingDeletes.has(noteDeleteKey(projectRef, note.id))) && matchesRankQuery([note.body], query)
+      !(projectRef && pendingDeletes.has(noteDeleteKey(projectRef, note.id)))
     )).length,
-    todos: todos.filter((todo) => matchesRankQuery([todo.text], query)).length,
+    todos: todos.length,
     plans: contextEntry.plans.filter((plan) => (
-      !(projectRef && pendingDeletes.has(planDeleteKey(projectRef, plan.id))) && matchesRankQuery([plan.title], query)
+      !(projectRef && pendingDeletes.has(planDeleteKey(projectRef, plan.id)))
     )).length,
-    memory: [
-      ...globalMemory.filter((entry) => !pendingDeletes.has(memoryDeleteKey('global', entry.id))),
-      ...projectMemory.filter((entry) => !pendingDeletes.has(memoryDeleteKey('project', entry.id))),
-    ].filter((entry) => matchesRankQuery([entry.title, entry.body], query)).length,
-  }), [contextEntry.notes, contextEntry.plans, globalMemory, pendingDeletes, projectMemory, projectRef, query, todos]);
+    memory: globalMemory.filter((entry) => !pendingDeletes.has(memoryDeleteKey('global', entry.id))).length
+      + projectMemory.filter((entry) => !pendingDeletes.has(memoryDeleteKey('project', entry.id))).length,
+  }), [contextEntry.notes, contextEntry.plans, globalMemory, pendingDeletes, projectMemory, projectRef, todos.length]);
 
   const globalViewedAt = useUIStore((state) => state.agentMemoryViewedAt[memoryViewKey('global', null)] ?? 0);
   const projectViewedAt = useUIStore(
@@ -301,28 +274,8 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
     openEntryIn('plans', planRequest.planId);
   }, [activeTab, group, openEntryIn, planRequest, projectContextId, setStoredTab, visible]);
 
-  // Follow the search to where the matches are. Without this, typing a query
-  // whose hits are all in another tab shows an empty list and the user has to
-  // guess which tab to try. Only moves off a tab that has nothing, and only
-  // when the query changes: a tab the user picks by hand while searching
-  // stays picked, even when it has no matches.
-  const followedQueryRef = React.useRef({ owner: stateOwner, query: trimmedQuery });
-  if (followedQueryRef.current.owner !== stateOwner) followedQueryRef.current = { owner: stateOwner, query: trimmedQuery };
-  React.useEffect(() => {
-    if (group || trimmedQuery === followedQueryRef.current.query) {
-      return;
-    }
-    followedQueryRef.current.query = trimmedQuery;
-    if (!trimmedQuery || counts[activeTab] > 0) {
-      return;
-    }
-    const withMatches = TAB_ORDER.find((tab) => counts[tab] > 0);
-    if (withMatches) {
-      setStoredTab(withMatches);
-    }
-  }, [activeTab, counts, group, setStoredTab, trimmedQuery]);
-
-  useWorkspaceScroll(listScrollerRef, stateOwner ? JSON.stringify([stateOwner, 'knowledge-list', activeTab, query]) : null,
+  // Keep scroll positions saved while the list had no search filter.
+  useWorkspaceScroll(listScrollerRef, stateOwner ? JSON.stringify([stateOwner, 'knowledge-list', activeTab, '']) : null,
     contextEntry.loaded && !group && !split && listShown, visible && !group, 'data-knowledge-entry-id');
 
   const handlePersistTodos = React.useCallback(
@@ -363,14 +316,6 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
   }
 
   const entryOpen = openIdIn(activeTab) !== null;
-  const showSearchBar = !group && searchOpen && (split || !entryOpen);
-
-  const projectTitle = projectLabel?.trim()
-    || projectRef.path.split('/').filter(Boolean).pop()
-    || projectRef.path;
-  const searchLabel = t('rightSidebar.contextNotesTodo.search.placeholderInProject', { project: projectTitle });
-  const nothingFound = trimmedQuery.length > 0 && sections.every((section) => section.count === 0);
-
   const renderSectionTab = (section: typeof sections[number], showLabel: boolean, interactive: boolean) => {
     const isActive = activeTab === section.id;
     const unseenTitle = t('rightSidebar.contextNotesTodo.memory.unseenTitle', { count: section.unseen });
@@ -437,22 +382,6 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
           {sections.map((section) => renderSectionTab(section, activeTab === section.id, false))}
         </div>
       </div>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={toggleSearch}
-            aria-pressed={searchOpen}
-            className={cn('h-7 w-7 flex-shrink-0 p-0', searchOpen && 'bg-interactive-selection text-interactive-selection-foreground')}
-            aria-label={searchLabel}
-          >
-            <Icon name="search" className="h-3.5 w-3.5" />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom" sideOffset={6}>{searchOpen ? t('chat.search.close') : searchLabel}</TooltipContent>
-      </Tooltip>
     </div>
   );
 
@@ -461,7 +390,6 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
       key={stateOwner}
       projectRef={projectRef}
       plans={contextEntry.plans}
-      query={query}
       pinnedPlanIds={sessionKnowledge ? pinnedPlanIds : NO_PINS}
       onTogglePinned={sessionKnowledge ? (planId, pinned) => toggleSessionPin('plan', planId, pinned) : undefined}
       selectedPlanId={split ? openPlanId : null}
@@ -506,7 +434,6 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
           projectRef={projectRef}
           notes={contextEntry.notes}
           disabled={isLoading}
-          query={query}
           pinnedNoteIds={sessionKnowledge ? pinnedNoteIds : NO_PINS}
           onTogglePinned={sessionKnowledge ? (noteId, pinned) => toggleSessionPin('note', noteId, pinned) : undefined}
           openNoteId={openIdIn('notes')}
@@ -514,7 +441,6 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
           split={split}
           showEntryBack={!group}
           showComposer={!group || group.canCreate}
-          showEmpty={!group}
         />
       ) : null}
 
@@ -528,7 +454,6 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
             projectPath={projectRef.path}
             plans={contextEntry.plans}
             onOpenPlan={openPlanFromTodo}
-            query={query}
             disabled={isLoading}
             canCreateWorktree={canCreateWorktree}
             sendingTodoId={send.sendingTodoId}
@@ -546,7 +471,6 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
         <MemorySection
           key={stateOwner}
           projectPath={projectRef.path}
-          query={query}
           openMemoryId={openIdIn('memory')}
           onOpenMemory={openMemory}
           split={split}
@@ -577,12 +501,6 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
             <div className="flex flex-shrink-0 px-3 pt-2">{toolbar}</div>
           )}
           <div className="relative min-h-0 min-w-0 flex-1">
-            {showSearchBar ? (
-              <div className={cn('pointer-events-none absolute top-2 z-20', split ? 'inset-s-3' : 'inset-e-3')}>
-                <KnowledgeSearchBar query={query} onQueryChange={setQuery} placeholder={searchLabel}
-                  nothingFound={nothingFound} focusRequest={searchFocusRequest} onClose={closeSearch} />
-              </div>
-            ) : null}
             {group && !groupDetailOpen ? (
               <div ref={listScrollerRef} className="px-2.5">{content}</div>
             ) : (

@@ -1,4 +1,3 @@
-import { matchesRankQuery } from '@/lib/search/fuzzySearch';
 import React from 'react';
 
 import { toast } from '@/components/ui';
@@ -52,7 +51,6 @@ export const PlanProgressLabel: React.FC<{ progress: ProjectPlanProgress }> = ({
 export const PlansSection: React.FC<{
   projectRef: ProjectRef;
   plans: ProjectPlanLink[];
-  query: string;
   onOpenPlan: (plan: { id: string; title: string; projectRef: ProjectRef }) => void;
   pinnedPlanIds: ReadonlySet<string>;
   onTogglePinned?: (planId: string, pinned: boolean) => Promise<boolean>;
@@ -60,7 +58,7 @@ export const PlansSection: React.FC<{
   showComposer?: boolean;
   showEmpty?: boolean;
   onPlanMoved: (projectId: string, previousId: string, movedId: string) => void;
-}> = ({ projectRef, plans, query, onOpenPlan, pinnedPlanIds, onTogglePinned, selectedPlanId, showComposer = true, showEmpty = true, onPlanMoved }) => {
+}> = ({ projectRef, plans, onOpenPlan, pinnedPlanIds, onTogglePinned, selectedPlanId, showComposer = true, showEmpty = true, onPlanMoved }) => {
   const { t } = useI18n();
   const runtimeKey = React.useRef(getRuntimeKey()).current;
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -173,9 +171,9 @@ export const PlansSection: React.FC<{
 
   const visiblePlans = React.useMemo(
     () => plans.filter((plan) => (
-      !pendingDeletes.has(planDeleteKey(projectRef, plan.id)) && matchesRankQuery([plan.title], query)
+      !pendingDeletes.has(planDeleteKey(projectRef, plan.id))
     )),
-    [pendingDeletes, plans, projectRef, query],
+    [pendingDeletes, plans, projectRef],
   );
 
   const handleOpenPlan = React.useCallback(
@@ -241,9 +239,7 @@ export const PlansSection: React.FC<{
 
       {visiblePlans.length === 0 ? (
         showEmpty ? <p className="px-1 typography-meta text-muted-foreground">
-          {query.trim()
-            ? t('rightSidebar.contextNotesTodo.search.noResults', { query: query.trim() })
-            : t('rightSidebar.contextNotesTodo.plans.empty')}
+          {t('rightSidebar.contextNotesTodo.plans.empty')}
         </p> : null
       ) : (
         <ul className="flex flex-col">

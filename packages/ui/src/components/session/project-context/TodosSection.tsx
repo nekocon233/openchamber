@@ -1,4 +1,3 @@
-import { matchesRankQuery } from '@/lib/search/fuzzySearch';
 import React from 'react';
 import {
   DndContext,
@@ -137,10 +136,8 @@ export const TodosSection: React.FC<{
   todos: ProjectTodoItem[];
   loaded: boolean;
   readFailed: boolean;
-  /** Panel-wide filter. Mutations still act on the full list. */
   plans: ProjectPlanLink[];
   onOpenPlan: (planId: string) => void;
-  query: string;
   disabled: boolean;
   canCreateWorktree: boolean;
   sendingTodoId: string | null;
@@ -159,7 +156,6 @@ export const TodosSection: React.FC<{
   todos,
   plans,
   onOpenPlan,
-  query,
   disabled,
   loaded,
   readFailed,
@@ -266,10 +262,6 @@ export const TodosSection: React.FC<{
   const completedTodoCount = todos.filter((todo) => todo.completed).length;
   const planTitles = React.useMemo(() => new Map(plans.map((plan) => [plan.id, plan.title])), [plans]);
   const todosById = React.useMemo(() => new Map(todos.map((todo) => [todo.id, todo])), [todos]);
-  const visibleTodos = React.useMemo(
-    () => todos.filter((todo) => todo.id === editingTodoId || matchesRankQuery([todo.text], query)),
-    [editingTodoId, query, todos],
-  );
 
   return (
     <div className="space-y-2">
@@ -292,11 +284,9 @@ export const TodosSection: React.FC<{
       ) : null}
 
       <div className={sharedList ? undefined : 'rounded-lg border border-edge bg-background/40'}>
-        {visibleTodos.length === 0 ? (
+        {todos.length === 0 ? (
           sharedList ? null : <p className="px-3 py-3 typography-meta text-muted-foreground">
-            {query.trim()
-              ? t('rightSidebar.contextNotesTodo.search.noResults', { query: query.trim() })
-              : t('rightSidebar.contextNotesTodo.todo.empty')}
+            {t('rightSidebar.contextNotesTodo.todo.empty')}
           </p>
         ) : (
           <DndContext
@@ -305,11 +295,11 @@ export const TodosSection: React.FC<{
             onDragEnd={handleTodoReorder}
           >
             <SortableContext
-              items={visibleTodos.map((todo) => todo.id)}
+              items={todos.map((todo) => todo.id)}
               strategy={verticalListSortingStrategy}
             >
               <ul className="divide-y divide-edge">
-                {visibleTodos.map((todo) => {
+                {todos.map((todo) => {
                   const isExpandedTodo = expandedTodoIds.includes(todo.id);
                   const isEditingTodo = editingTodoId === todo.id;
                   const planId = todo.planId;
