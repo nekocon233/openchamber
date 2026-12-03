@@ -44,6 +44,9 @@ window focus, acknowledgement deadlines, and document-navigation fallback.
   New routes go underneath it so a buried guard cannot consume a later Back press.
   Route replacements correct the guard URL; the entry beneath resolves to the
   same destination when Back reaches it.
+- An open mobile PR, Issues or CI tab is recorded on the Back guard so a reload
+  restores the drawer at that tab. Moving the guard to a new route carries the
+  tab with it. Closing the drawer clears the tab from the guard.
 - A native dev-server preview guard belongs to the displayed page's ID. The
   page's navigations sit above it so Back exhausts them before leaving the preview.
 - Cold session opens may guess the directory before the global session list

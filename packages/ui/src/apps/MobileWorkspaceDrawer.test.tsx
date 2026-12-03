@@ -369,6 +369,7 @@ test('MobileWorkspaceDrawer exposes standalone PR and CI tabs, retains visited p
     expect(stripButtons.map((button) => button.getAttribute('aria-label') ?? button.textContent?.trim())).toEqual([
       'Git',
       'Pull Request',
+      'Issues',
       'CI runs',
       'Files',
       'Terminal',

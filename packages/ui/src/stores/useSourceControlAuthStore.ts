@@ -22,25 +22,18 @@ export const hasConnectedProviderInAuthEntries = (
   }
 });
 
-export const isProviderAuthSettled = (
-  state: { identities: SourceControlIdentity[]; entries: Record<string, SourceControlAuthEntry> },
-  provider: string,
-  runtimeKey: string = getRuntimeKey(),
+export const areSourceControlAccountsDisconnected = (
+  state: Pick<SourceControlAuthStore, 'identities' | 'identitiesLoaded' | 'identitiesError' | 'entries'>,
+  provider?: SourceControlIdentity['provider'],
 ): boolean => {
-  const matchingIdentities = state.identities.filter((identity) => identity.provider === provider);
-  if (matchingIdentities.length > 0) {
-    return matchingIdentities.every((identity) => (
-      state.entries[JSON.stringify([runtimeKey, identity.provider, identity.instance])]?.hasChecked === true
-    ));
-  }
-  return Object.entries(state.entries).some(([key, entry]) => {
-    if (!entry.hasChecked) return false;
-    try {
-      const parsed: unknown = JSON.parse(key);
-      return Array.isArray(parsed) && parsed[0] === runtimeKey && parsed[1] === provider;
-    } catch {
-      return false;
-    }
+  if (!state.identitiesLoaded || state.identitiesError !== null) return false;
+  const identities = provider ? state.identities.filter((identity) => identity.provider === provider) : state.identities;
+  return identities.length > 0 && identities.every((identity) => {
+    const entry = state.entries[getSourceControlAuthKey(identity)];
+    if (!entry?.hasChecked || entry.isLoading) return false;
+    if (entry.status?.status === 'unsupported') return true;
+    return entry.status?.status === 'disconnected'
+      && !entry.status.accounts?.some((account) => account.status === 'valid' && accountUsableByIdentity(account, true));
   });
 };
 

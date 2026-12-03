@@ -5,7 +5,8 @@ import { observeNativeKeyboardHeight, resetHardwareKeyboardDetection, startHardw
 import { hasOpenBackLayer, subscribeBackLayers } from '@/lib/mobileBackLayers';
 import { KEYBOARD_EASING_CSS, KEYBOARD_HIDE_MS, KEYBOARD_SHOW_MS, keyboardKeyframes } from '@/lib/mobileKeyboardTiming';
 import { writeMobileKeyboardVar } from '@/lib/mobileKeyboardInsets';
-import { isBackGuardEntry, pushBackGuard } from '@/lib/router/backGuard';
+import { isBackGuardEntry, pushBackGuard, replaceBackGuardWorkspaceTab } from '@/lib/router/backGuard';
+import type { RepositoryContextPanelMode } from '@/lib/surfaces/modes';
 
 export const isCapacitorMobileApp = (): boolean => {
   if (typeof window === 'undefined') return false;
@@ -470,30 +471,35 @@ export const useNativeAndroidBackButton = (onBack: () => boolean): void => {
 export const useMobileWebBackButton = (
   handleBack: () => boolean,
   shellLayerOpen: boolean,
+  workspaceTab: RepositoryContextPanelMode | null = null,
 ): void => {
-  const shellLayerOpenRef = React.useRef(shellLayerOpen);
+  const shellRef = React.useRef({ shellLayerOpen, workspaceTab });
   const onGuardRef = React.useRef(false);
   const retiringGuardRef = React.useRef(false);
 
   const reconcileGuard = React.useCallback(() => {
     if (retiringGuardRef.current) return;
     const onGuard = isBackGuardEntry();
-    const layerOpen = shellLayerOpenRef.current || hasOpenBackLayer();
+    const { shellLayerOpen, workspaceTab } = shellRef.current;
+    const layerOpen = shellLayerOpen || hasOpenBackLayer();
     onGuardRef.current = onGuard || layerOpen;
     if (layerOpen && !onGuard) {
-      pushBackGuard();
-    } else if (!layerOpen && onGuard) {
-      retiringGuardRef.current = true;
-      window.history.back();
+      pushBackGuard(workspaceTab);
+    } else if (onGuard) {
+      replaceBackGuardWorkspaceTab(workspaceTab);
+      if (!layerOpen) {
+        retiringGuardRef.current = true;
+        window.history.back();
+      }
     }
   }, []);
 
   React.useEffect(() => {
     if (isCapacitorMobileApp()) return;
-    shellLayerOpenRef.current = shellLayerOpen;
+    shellRef.current = { shellLayerOpen, workspaceTab };
     reconcileGuard();
     return subscribeBackLayers(reconcileGuard);
-  }, [reconcileGuard, shellLayerOpen]);
+  }, [reconcileGuard, shellLayerOpen, workspaceTab]);
 
   React.useEffect(() => {
     if (isCapacitorMobileApp()) return;

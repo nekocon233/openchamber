@@ -51,12 +51,11 @@ import { runBackgroundNetworkTask } from '@/lib/background-network';
 import { normalizePath } from '@/lib/pathNormalization';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { sessionEvents } from '@/lib/sessionEvents';
-import { getSourceControlAuthKey, useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
+import { areSourceControlAccountsDisconnected, hasConnectedProviderInAuthEntries, useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
 import { useSourceControlProvider, useSourceControlProviders } from '@/lib/source-control/providers/registry';
 import type { SourceControlProviderDescriptor } from '@/lib/source-control/providers/descriptor';
 import { PROVIDER_FALLBACK_ICON, providerIconSrc, providerSpriteName } from '@/components/sourceControl/providerIconSprite';
-import { useRepositoryHostProvider } from '@/components/references/referenceSources';
-import { hasConnectedProviderInAuthEntries, isProviderAuthSettled } from '@/stores/useSourceControlAuthStore';
+import { useRepositoryHost, useRepositoryHostProvider } from '@/components/references/referenceSources';
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
 import { pullRequestNavigationKey, usePullRequestSelectionStore } from '@/stores/usePullRequestSelectionStore';
 import { useGuestSurfaces } from '@/hooks/useGuestSurfaces';
@@ -223,17 +222,14 @@ export const ContextPanelRail: React.FC<{ atStart?: boolean }> = ({ atStart = fa
   const editorLayout = useIsEditorWorkspaceLayout();
   const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
   const providers = useSourceControlProviders();
-  const defaultInstanceAuthChecked = useSourceControlAuthStore((state) => providers.some((descriptor) => (
-    descriptor.instances.defaultInstance !== null
-    && state.entries[getSourceControlAuthKey({ provider: descriptor.id, instance: descriptor.instances.defaultInstance })]?.hasChecked === true
-  )));
+  const sourceControlDisconnected = useSourceControlAuthStore(areSourceControlAccountsDisconnected);
   const sourceControlConnected = useSourceControlAuthStore((state) => Object.values(state.entries)
     .some((entry) => entry.status?.status === 'connected'));
   const repositoryProvider = useRepositoryHostProvider(directoryKey || null);
   const trackerDescriptor = useSourceControlProvider(repositoryProvider === 'none' ? null : repositoryProvider ?? providers[0]?.id);
   const changeRequestTerm = repositoryProvider === 'none' ? 'pullRequest' : trackerDescriptor.terminology.changeRequest;
   const githubConnected = useSourceControlAuthStore((state) => hasConnectedProviderInAuthEntries(state.entries, 'github'));
-  const githubAllAuthSettled = useSourceControlAuthStore((state) => isProviderAuthSettled(state, 'github'));
+  const githubDisconnected = useSourceControlAuthStore((state) => areSourceControlAccountsDisconnected(state, 'github'));
   const hasLinkedCiRun = usePullRequestSelectionStore((state) => Boolean(state.ciOpenRequests.get(
     pullRequestNavigationKey(getRuntimeKey(), normalizePath(directoryKey) ?? directoryKey),
   )?.link));
@@ -368,21 +364,21 @@ export const ContextPanelRail: React.FC<{ atStart?: boolean }> = ({ atStart = fa
   }, [contextRailHiddenSurfaces, contextRailOrder, githubConnected, guestSurfaces, pullRequestsAvailable, receivedPagesShown, repositoryProvider, screenWidth, showAllWorkspaceProjects, tabs, trackerDescriptor, workflowsShown]);
 
   const hasTrackerItems = tabs.some((tab) => tab.mode === 'pr' && tab.targetPath);
+  const ciOnGitLab = useRepositoryHost(
+    !showAllWorkspaceProjects && shownModes.has('ci') && repositoryProvider === 'gitlab' ? directoryKey : null,
+  )?.provider === 'gitlab';
   React.useEffect(() => {
-    if (!directoryKey || !defaultInstanceAuthChecked || pullRequestsAvailable || hasTrackerItems || !shownModes.has('pr')) {
+    if (!directoryKey || !sourceControlDisconnected || pullRequestsAvailable || hasTrackerItems || !shownModes.has('pr')) {
       return;
     }
     closeContextZone(directoryKey, zoneOfMode(contextSurfaceZones, 'pr', defaultZone));
-  }, [closeContextZone, contextSurfaceZones, defaultZone, directoryKey, defaultInstanceAuthChecked, hasTrackerItems, pullRequestsAvailable, shownModes]);
+  }, [closeContextZone, contextSurfaceZones, defaultZone, directoryKey, hasTrackerItems, pullRequestsAvailable, shownModes, sourceControlDisconnected]);
   React.useEffect(() => {
-    if (!directoryKey || !githubAllAuthSettled || !shownModes.has('ci') || hasLinkedCiRun) {
-      return;
-    }
-    if (githubConnected && (showAllWorkspaceProjects || repositoryProvider !== 'gitlab')) {
+    if (!directoryKey || !shownModes.has('ci') || hasLinkedCiRun || (!githubDisconnected && !ciOnGitLab)) {
       return;
     }
     closeContextZone(directoryKey, zoneOfMode(contextSurfaceZones, 'ci', defaultZone));
-  }, [closeContextZone, contextSurfaceZones, defaultZone, directoryKey, githubAllAuthSettled, githubConnected, hasLinkedCiRun, repositoryProvider, showAllWorkspaceProjects, shownModes]);
+  }, [ciOnGitLab, closeContextZone, contextSurfaceZones, defaultZone, directoryKey, githubDisconnected, hasLinkedCiRun, shownModes]);
 
   const [isSurfacesDialogOpen, setIsSurfacesDialogOpen] = React.useState(false);
 

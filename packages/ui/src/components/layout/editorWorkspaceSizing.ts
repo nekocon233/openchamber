@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { isRepositoryContextPanelMode } from '@/lib/surfaces/modes';
 import { EDITOR_WORKSPACE_MIN_WIDTH } from '@/lib/workspace/editorSplit';
 import { getSidebarWidth } from '@/lib/workspace/sidebarGeometry';
 import { getZoneView, isZoneShown, resolveZoneActiveTab, withZoneView } from '@/lib/workspace/zones';
@@ -8,10 +9,22 @@ type Panel = 'left' | 'right' | 'sessions';
 type UIState = ReturnType<typeof useUIStore.getState>;
 export const useWorkspaceOverlay = create<{ panel: Panel | null }>(() => ({ panel: null }));
 
+const restoredRepositoryPanel = (state: UIState, directory: string): Panel | null => {
+  const panel = state.contextPanelByDirectory[directory];
+  if (!panel) return null;
+  const candidates = (['left', 'right'] as const).flatMap((side) => {
+    if (!getZoneView(panel, side).isOpen) return [];
+    const tab = resolveZoneActiveTab(panel, state.contextSurfaceZones, side, 'left');
+    return tab && isRepositoryContextPanelMode(tab.mode) ? [{ side, touchedAt: tab.touchedAt }] : [];
+  });
+  return candidates.sort((a, b) => b.touchedAt - a.touchedAt)[0]?.side ?? null;
+};
+
 export const followEditorWorkspaceFit = (row: HTMLElement, directory: string): (() => void) => {
   const rail = row.querySelector<HTMLElement>('[data-workspace-rail]');
   const hidden = new Map<Panel, string | null>();
   let adjusting = false;
+  let initialFit = true;
   const panelOpen = (state: UIState, key: Panel) => key === 'sessions' ? state.isSidebarOpen
     : isZoneShown(state.contextPanelByDirectory[directory], state.contextSurfaceZones, key, 'left');
   const panelWidth = (state: UIState, key: Panel) => {
@@ -41,6 +54,10 @@ export const followEditorWorkspaceFit = (row: HTMLElement, directory: string): (
     if (adjusting || row.clientWidth === 0) return;
     adjusting = true;
     try {
+      if (initialFit) {
+        initialFit = false;
+        opened ??= restoredRepositoryPanel(useUIStore.getState(), directory);
+      }
       let floating = useWorkspaceOverlay.getState().panel;
       if (floating && !panelOpen(useUIStore.getState(), floating)) floating = null;
       if (opened) hidden.delete(opened);

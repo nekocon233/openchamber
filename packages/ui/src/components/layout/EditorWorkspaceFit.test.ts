@@ -95,6 +95,42 @@ test('a visible overlay docks when enough space returns', () => {
   expect(useUIStore.getState().contextPanelByDirectory['/repo'].zones.left.isOpen).toBe(true);
 });
 
+for (const mode of ['pr', 'issues', 'ci'] as const) {
+  test(`an open ${mode} tab survives the initial fit as an overlay`, () => {
+    width = 0;
+    useUIStore.getState().openContextSurface('/repo', mode);
+    stop = followEditorWorkspaceFit(row, '/repo');
+
+    width = 1024;
+    resize();
+    expect(useWorkspaceOverlay.getState().panel).toBe('left');
+    expect(useUIStore.getState().contextPanelByDirectory['/repo'].zones.left.isOpen).toBe(true);
+
+    width = 1600;
+    resize();
+    expect(useWorkspaceOverlay.getState().panel).toBeNull();
+    expect(useUIStore.getState().contextPanelByDirectory['/repo'].zones.left.isOpen).toBe(true);
+  });
+}
+
+test('the latest open repository tool takes the overlay when both zones were saved open', () => {
+  width = 1024;
+  const ui = useUIStore.getState();
+  ui.setContextSurfaceZones({ ci: 'right' });
+  ui.openContextSurface('/repo', 'pr');
+  ui.openContextSurface('/repo', 'ci');
+  stop = followEditorWorkspaceFit(row, '/repo');
+
+  expect(useWorkspaceOverlay.getState().panel).toBe('right');
+  expect(useUIStore.getState().contextPanelByDirectory['/repo'].isOpen).toBe(true);
+  expect(useUIStore.getState().contextPanelByDirectory['/repo'].zones.left.isOpen).toBe(false);
+
+  width = 1600;
+  resize();
+  expect(useWorkspaceOverlay.getState().panel).toBeNull();
+  expect(useUIStore.getState().contextPanelByDirectory['/repo'].zones.left.isOpen).toBe(true);
+});
+
 test('switching tools uses the shared width and leaves fitted columns in place', () => {
   width = 1330;
   const ui = useUIStore.getState();

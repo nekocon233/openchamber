@@ -19,6 +19,8 @@ const BUILT_IN_CONTEXT_PANEL_MODES = [
 type BuiltInContextPanelMode = (typeof BUILT_IN_CONTEXT_PANEL_MODES)[number];
 export type PluginContextPanelMode = `plugin:${string}`;
 export type ContextPanelMode = BuiltInContextPanelMode | PluginContextPanelMode;
+export const REPOSITORY_CONTEXT_PANEL_MODES = ['pr', 'issues', 'ci'] as const;
+export type RepositoryContextPanelMode = (typeof REPOSITORY_CONTEXT_PANEL_MODES)[number];
 
 const PLUGIN_MODE = /^plugin:[a-z][a-z0-9-]*$/;
 
@@ -31,6 +33,10 @@ export const isPluginContextPanelMode = (mode: string): mode is PluginContextPan
 export const isContextPanelMode = (mode: string): mode is ContextPanelMode => {
   return BUILT_IN_MODE_SET.has(mode) || isPluginContextPanelMode(mode);
 };
+
+export const isRepositoryContextPanelMode = (mode: string): mode is RepositoryContextPanelMode => (
+  REPOSITORY_CONTEXT_PANEL_MODES.some((candidate) => candidate === mode)
+);
 
 export const pluginIdFromMode = (mode: PluginContextPanelMode): string => mode.slice('plugin:'.length);
 

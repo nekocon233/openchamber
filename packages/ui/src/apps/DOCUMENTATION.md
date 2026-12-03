@@ -6,7 +6,7 @@
 
 `MobileShell` in `MobileApp` owns the phone and tablet surfaces, Settings among them.
 
-The workspace drawer and tablet panel share the PR, Issues and CI views, including their runtime and repository selection. Their tabs sit together after Git. Mobile extension panels use the SDK manifest's phone opt-in. The built-in Remote Desktop panel opts in and disconnects its viewer when hidden. Its iframe owns the mobile keyboard control.
+The workspace drawer and tablet panel share the PR, Issues and CI views, including their runtime and repository selection. Their tabs sit together after Git. `useMobileWorkspace` owns the drawer's active tab and visibility, including restoration from browser history. Mobile extension panels use the SDK manifest's phone opt-in. The built-in Remote Desktop panel opts in and disconnects its viewer when hidden. Its iframe owns the mobile keyboard control.
 
 The header opens Work Status in a bottom sheet. The section selector appears beside Close. Native checklists and background tasks appear in this sheet. An MCP deep link opens Settings.
 
@@ -162,7 +162,7 @@ Each webview owns its own stores. A small parsed request preserves the originati
 
 ### Why mobile web holds one back guard and not one history entry per layer
 
-Popups, overlay sheets and the Settings stages open and close without passing through the shell, so entries per layer would drift from what is on screen, and each layer closed through the UI would leave an empty Back press. One entry on top of the stack needs only one fact, whether anything can be closed, and `popstate` from it can only be Back, which is how Forward stays out of the ladder. The cost is the browser's own rule for `pushState`: arming the guard drops any Forward entries, so opening a layer after going Back ends the way back to the later route.
+Popups, overlay sheets and the Settings stages open and close without passing through the shell, so entries per layer would drift from what is on screen, and each layer closed through the UI would leave an empty Back press. One entry on top of the stack marks that Back can dismiss a layer. The drawer can also restore a repository tab from that entry after reload. `popstate` from the guard can only be Back, which is how Forward stays out of the ladder. Arming the guard drops any Forward entries because the browser does that on `pushState`.
 
 ### Why one panel at a time and not a full-cover workspace drawer on an unfolded foldable
 

@@ -157,6 +157,9 @@ would not fit. It restores only panels it folded automatically. Manually reopeni
 a panel in that space makes it an overlay; at most one overlay is open. Its
 trigger, an outside click or Escape closes it. Editors, terminals and open menus
 retain their own Escape handling. Enough room docks an open overlay again.
+On the first measurable fit, a saved open PR, Issues or CI tool can float as it
+does when opened by the user. The most recently used repository tool takes the
+overlay when multiple saved zones compete for space.
 
 Panel width limits reserve both fixed columns and exclude floating panels.
 The fit controller measures the frame including navigation and reserves the
@@ -332,21 +335,21 @@ so after a restart it would show whatever that project has checked out.
 The rail icon is the project's host: its provider's sprite icon, else the mark
 the descriptor serves as an icon URL (`providerIconSrc`), or `ticket-2` for a
 project with no host. While the host is still unknown the rail shows the first
-registered provider, as it did before hosts were read. Closing a Tracker whose
-account disconnected waits until any provider's default instance has answered
-an auth check.
+registered provider, as it did before hosts were read. An open Tracker closes
+after all configured instances confirm disconnection. Pending and failed
+auth reads preserve the workspace's open state.
 
 ## CI runs
 
 The `ci` surface (`views/CiRunsView.tsx`, icon `play-circle`, grouped right after
 `pr` in `changes`) hosts GitHub Actions workflow runs independently of the Tracker.
 `getVisibleContextRailSurfaces` shows `ci` on the desktop rail only when a GitHub
-account is connected (`selectAnyGitHubConnected`). In current-project mode,
-switching to a GitLab checkout closes an open CI zone. In all-projects mode,
-other registered GitHub projects keep the surface available. Disconnecting all
-GitHub accounts closes the zone once the auth checks settle. An explicit run
-link keeps its preview available so the viewer can see the result or open the
-original URL.
+account is connected. In current-project mode, a discovered GitLab checkout
+closes an open CI zone. In all-projects mode, other registered GitHub projects
+keep the surface available. The zone also closes when every configured GitHub
+instance confirms disconnection. Pending binding or auth reads and temporary
+failures preserve the workspace's open state. An explicit run link keeps its
+preview available so the viewer can see the result or open the original URL.
 Clicking a linked `#PR` inside `CiRunDetail` requests that PR and opens the
 Tracker (`mode: 'pr'`).
 

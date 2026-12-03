@@ -12,6 +12,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { AppRouteState } from '@/lib/router';
 import type { Session } from '@/lib/opencode/model';
+import type { RepositoryContextPanelMode } from '@/lib/surfaces/modes';
 
 for (const [folder, names] of [
   ['behavior', ['BehaviorPage']],
@@ -74,8 +75,9 @@ const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { SettingsView } = await import('@/components/views/SettingsView');
 const { useMobileWebBackButton } = await import('./mobileNativeChrome');
+const { pushRouteEntry, readBackGuardWorkspaceTab } = await import('@/lib/router/backGuard');
 
-type EntryState = { route?: AppRouteState; __openchamberBackGuard?: boolean } | null;
+type EntryState = { route?: AppRouteState; __openchamberBackGuard?: boolean; __openchamberWorkspaceTab?: string } | null;
 type Entry = { state: EntryState; url: string };
 
 /** Browser session history: a push drops the forward entries, traversal is async. */
@@ -184,8 +186,10 @@ const Popup: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   );
 };
 
-const Shell: React.FC = () => {
-  const [open, setOpen] = React.useState<Record<string, boolean>>({});
+const Shell: React.FC<{ repositoryTab?: RepositoryContextPanelMode }> = ({ repositoryTab }) => {
+  const [open, setOpen] = React.useState<Record<string, boolean>>(() => ({
+    drawer: repositoryTab !== undefined && readBackGuardWorkspaceTab() === repositoryTab,
+  }));
   const settingsBack = React.useRef<(() => boolean) | null>(null);
   const registerBackHandler = React.useCallback((handler: (() => boolean) | null) => {
     settingsBack.current = handler;
@@ -212,7 +216,7 @@ const Shell: React.FC = () => {
     return false;
   }, [close, open]);
 
-  useMobileWebBackButton(handleBack, Boolean(open.settings || open.drawer));
+  useMobileWebBackButton(handleBack, Boolean(open.settings || open.drawer), open.drawer ? repositoryTab : null);
 
   return (
     <I18nProvider>
@@ -238,8 +242,8 @@ const inApp = () => history.entries[history.index].url !== OUTSIDE;
 let container: HTMLElement;
 let root: Root;
 
-const mountShell = async () => {
-  await act(async () => root.render(<Shell />));
+const mountShell = async (repositoryTab?: RepositoryContextPanelMode) => {
+  await act(async () => root.render(<Shell repositoryTab={repositoryTab} />));
   await settle();
 };
 
@@ -447,14 +451,15 @@ describe('useMobileWebBackButton', () => {
     await act(async () => openSession('fork', { directory: '/project' }));
     await settle();
     useGlobalSessionsStore.setState({ loadSessions });
-    expect(dom.location.search).toBe('?session=parent');
+    const parentRoute = dom.location.search;
+    expect(new URLSearchParams(parentRoute).get('session')).toBe('parent');
 
     await hide('drawer');
-    expect(dom.location.search).toBe('?session=parent');
+    expect(dom.location.search).toBe(parentRoute);
     expect(useSessionUIStore.getState().currentSessionId).toBe('parent');
 
     await press('back');
-    expect(dom.location.search).toBe('?session=a');
+    expect(new URLSearchParams(dom.location.search).get('session')).toBe('a');
     expect(shell.ladderRuns).toBe(0);
   });
 
@@ -485,6 +490,29 @@ describe('useMobileWebBackButton', () => {
     await press('back');
     expect(inApp()).toBe(false);
     expect(shell.ladderRuns).toBe(0);
+  });
+
+  test('accepts a saved repository tab only on a Back guard entry', () => {
+    history.replaceState({ __openchamberWorkspaceTab: 'ci' }, '');
+    expect(readBackGuardWorkspaceTab()).toBeNull();
+    history.pushState({ __openchamberBackGuard: true, __openchamberWorkspaceTab: 'terminal' }, '');
+    expect(readBackGuardWorkspaceTab()).toBeNull();
+  });
+
+  test('an open repository tab survives a route change and reload, and Back closes it', async () => {
+    await mountShell('ci');
+    await show('drawer');
+    await mountShell('issues');
+    pushRouteEntry({}, '?session=b');
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await mountShell('issues');
+
+    expect(visible('drawer')).toBe(true);
+    await press('back');
+    expect(visible('drawer')).toBe(false);
+    expect(dom.location.search).toBe('?session=b');
+    expect(readBackGuardWorkspaceTab()).toBeNull();
   });
 
   test('does nothing on Capacitor, where the native button owns back', async () => {

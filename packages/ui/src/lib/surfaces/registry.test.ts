@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { getSourceControlAuthKey, isProviderAuthSettled } from '@/stores/useSourceControlAuthStore';
+import { areSourceControlAccountsDisconnected, getSourceControlAuthKey } from '@/stores/useSourceControlAuthStore';
 
 import {
   CONTEXT_SURFACES,
@@ -111,21 +111,49 @@ describe('getVisibleContextRailSurfaces', () => {
     expect(shown({ isVSCode: true })).not.toContain('issues');
   });
 
-  test('waits for every configured GitHub instance before considering GitHub auth settled', () => {
+  test('requires complete, successful account checks before treating GitHub as disconnected', () => {
     const githubCom = { provider: 'github' as const, instance: 'github.com' };
     const enterprise = { provider: 'github' as const, instance: 'ghe.example.com' };
-    const entries = {
-      [getSourceControlAuthKey(githubCom)]: { status: null, isLoading: false, hasChecked: true },
-      [getSourceControlAuthKey(enterprise)]: { status: null, isLoading: true, hasChecked: false },
-    };
-    expect(isProviderAuthSettled({ identities: [githubCom, enterprise], entries }, 'github')).toBe(false);
-    expect(isProviderAuthSettled({
-      identities: [githubCom, enterprise],
+    const gitlab = { provider: 'gitlab' as const, instance: 'https://gitlab.com' };
+    const unavailable = { status: null, isLoading: true, hasChecked: false };
+    const disconnected = (identity: typeof githubCom | typeof enterprise | typeof gitlab) => ({
+      status: { ...identity, status: 'disconnected' as const, connected: false as const },
+      isLoading: false,
+      hasChecked: true,
+    });
+    const inventory = {
+      identities: [githubCom, enterprise, gitlab],
+      identitiesLoaded: true,
+      identitiesError: null,
       entries: {
-        ...entries,
-        [getSourceControlAuthKey(enterprise)]: { status: null, isLoading: false, hasChecked: true },
+        [getSourceControlAuthKey(githubCom)]: disconnected(githubCom),
+        [getSourceControlAuthKey(gitlab)]: disconnected(gitlab),
+        [getSourceControlAuthKey(enterprise)]: unavailable,
       },
-    }, 'github')).toBe(true);
+    };
+    expect(areSourceControlAccountsDisconnected(inventory)).toBe(false);
+    const allDisconnected = {
+      ...inventory,
+      entries: {
+        ...inventory.entries,
+        [getSourceControlAuthKey(enterprise)]: disconnected(enterprise),
+      },
+    };
+    expect(areSourceControlAccountsDisconnected(allDisconnected, 'github')).toBe(true);
+    expect(areSourceControlAccountsDisconnected({ ...allDisconnected, identitiesLoaded: false }, 'github')).toBe(false);
+    expect(areSourceControlAccountsDisconnected({ ...allDisconnected, identitiesError: 'offline' }, 'github')).toBe(false);
+    for (const status of ['temporarily-unavailable', 'unreachable'] as const) {
+      expect(areSourceControlAccountsDisconnected({
+        ...inventory,
+        entries: {
+          ...inventory.entries,
+          [getSourceControlAuthKey(enterprise)]: {
+            ...disconnected(enterprise),
+            status: { ...enterprise, status, connected: false },
+          },
+        },
+      }, 'github')).toBe(false);
+    }
   });
 
   test('offers Workflows only while the caller says so, and never in VS Code', () => {
