@@ -120,6 +120,8 @@ operation contracts belong to the runtime APIs and source-control modules.
 - Check and failed-step expansion state belongs to the caller so closing the
   list does not erase it. Mounted previews keep a live clock because the Git
   panel can remain mounted for hours.
+- Workflow jobs in CI detail start expanded. Manual folds follow the job ID
+  through refreshes that add or reorder jobs.
 - Integration cannot be cancelled or closed while its operation runs; its
   dialog remains available to show progress. Net-deletion celebration waits
   for the push when a commit includes one.

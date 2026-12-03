@@ -26,12 +26,13 @@ const toggled = (previous: Set<string>, key: string): Set<string> => {
   return next;
 };
 
-export const useCheckRunExpansion = () => {
-  const [runs, setRuns] = React.useState<Set<string>>(() => new Set());
+export const useCheckRunExpansion = ({ defaultRunExpanded = false }: { defaultRunExpanded?: boolean } = {}) => {
+  const [toggledRuns, setToggledRuns] = React.useState<Set<string>>(() => new Set());
   const [steps, setSteps] = React.useState<Set<string>>(() => new Set());
-  const toggleRun = React.useCallback((key: string) => setRuns((previous) => toggled(previous, key)), []);
+  const toggleRun = React.useCallback((id: string) => setToggledRuns((previous) => toggled(previous, id)), []);
   const toggleStep = React.useCallback((key: string) => setSteps((previous) => toggled(previous, key)), []);
-  return { runs, steps, toggleRun, toggleStep };
+  const isRunExpanded = (id: string) => toggledRuns.has(id) ? !defaultRunExpanded : defaultRunExpanded;
+  return { isRunExpanded, steps, toggleRun, toggleStep };
 };
 
 export type CheckRunExpansion = ReturnType<typeof useCheckRunExpansion>;

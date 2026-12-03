@@ -23,7 +23,7 @@ export function CiRunsControls({ filter, query, onSelect, onChange, onRefresh, r
 }) {
   const { t } = useI18n();
   const { isMobile } = useDeviceInfo();
-  const refreshLabel = t('gitView.pr.actions.refresh');
+  const refreshLabel = t('sourceBoard.list.refresh');
   const tabs = (['all', 'active', 'failure', 'branch'] as const).map(id => ({
     id, label: t(`ciRuns.filter.${id}`),
   }));

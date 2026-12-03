@@ -258,14 +258,13 @@ export const CheckRunList: React.FC<{
   const { t } = useI18n();
   return (
     <div className="flex flex-col gap-1.5">
-      {runs.map((run, idx) => {
-        const runKey = `${run.id ?? 'run'}:${run.name}:${idx}`;
+      {runs.map((run) => {
         const isRunning = run.status === 'in_progress';
         const failed = isFailedConclusion(run.conclusion);
         const isSkipped = run.conclusion === 'skipped' || run.conclusion === 'neutral';
         const isSuccess = run.conclusion === 'success';
         const isQueued = !isRunning && !failed && !isSkipped && !isSuccess;
-        const expanded = expansion.runs.has(runKey);
+        const expanded = expansion.isRunExpanded(run.id);
         const steps = run.job?.steps ?? [];
         const completedSteps = steps.filter((step) => step.status === 'completed').length;
         const canViewLog = Boolean(jobLogController && run.status === 'completed');
@@ -281,11 +280,12 @@ export const CheckRunList: React.FC<{
           ? formatElapsedDuration(run.startedAt, undefined, now)
           : formatElapsedDuration(run.startedAt, run.completedAt);
         return (
-          <div key={runKey} className={cn('rounded-md', failed ? 'bg-[var(--status-error-background)]/60' : 'oc-tile')}>
+          <div key={run.id} className={cn('rounded-md', failed ? 'bg-[var(--status-error-background)]/60' : 'oc-tile')}>
             <button
               type="button"
               disabled={!hasDetails}
-              onClick={() => expansion.toggleRun(runKey)}
+              aria-expanded={hasDetails ? expanded : undefined}
+              onClick={() => expansion.toggleRun(run.id)}
               className="flex w-full items-center gap-2 px-2.5 py-2 text-start disabled:cursor-default"
             >
               {isRunning ? (

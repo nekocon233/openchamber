@@ -170,7 +170,13 @@ test('ProjectCiList queries CI runs, opens detail, views logs, attaches failed c
               name: 'lint',
               status: 'completed',
               conclusion: 'success',
-              job: { runId, jobId: '801', name: 'lint', workflowName: 'CI', steps: [] },
+              job: {
+                runId,
+                jobId: '801',
+                name: 'lint',
+                workflowName: 'CI',
+                steps: [{ name: 'Run lint', status: 'completed', conclusion: 'success', number: 1 }],
+              },
             },
             {
               provider: 'github',
@@ -281,13 +287,17 @@ test('ProjectCiList queries CI runs, opens detail, views logs, attaches failed c
   });
   await flush();
 
-  // Failed job auto-expanded showing failed step and annotation.
+  // Job steps and annotations are visible when the detail opens.
   expect(container.textContent).toContain('unit-tests');
   expect(container.textContent).toContain('Expected true');
   expect(container.textContent).toContain('Run bun test');
+  expect(container.textContent).toContain('Run lint');
+  expect(requests.some((url) => url.pathname.endsWith('/ci/job-log'))).toBe(false);
 
   // Load job log on demand.
-  const viewLogBtn = [...container.querySelectorAll('button')].find((btn) => btn.textContent?.includes('View log'));
+  const failedJob = [...container.querySelectorAll('button')].find((btn) => btn.textContent?.trim() === 'unit-tests');
+  const viewLogBtn = [...(failedJob?.parentElement?.querySelectorAll('button') ?? [])]
+    .find((btn) => btn.textContent?.includes('View log'));
   expect(viewLogBtn).toBeTruthy();
   await act(async () => {
     viewLogBtn?.click();
@@ -715,7 +725,7 @@ test('the all-projects CI list omits empty groups and can refresh them into view
   let now = Date.now();
   const clock = spyOn(Date, 'now').mockImplementation(() => now);
   const refresh = async () => {
-    const refreshButton = container.querySelector<HTMLButtonElement>('button[aria-label="Refresh PR status"]');
+    const refreshButton = container.querySelector<HTMLButtonElement>('button[aria-label="Refresh list"]');
     expect(refreshButton).toBeTruthy();
     await act(async () => refreshButton?.click());
   };

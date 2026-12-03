@@ -86,10 +86,9 @@ export const CiRunDetail: React.FC<{
   const mobileActions = useMobileAppActions();
   const { sourceControl } = useRuntimeAPIs();
   const timeFormatPreference = useUIStore((state) => state.timeFormatPreference);
-  const expansion = useCheckRunExpansion();
+  const expansion = useCheckRunExpansion({ defaultRunExpanded: true });
   const [openLogs, setOpenLogs] = React.useState<Set<string>>(() => new Set());
   const [manualRefreshing, setManualRefreshing] = React.useState(false);
-  const autoExpandedRef = React.useRef(false);
 
   const detailKey = getCiRunDetailKey(context, runId);
   const entry = useCiRunsStore((state) => state.details[detailKey]) ?? IDLE_CI_DETAIL_ENTRY;
@@ -122,18 +121,6 @@ export const CiRunDetail: React.FC<{
     }, DETAIL_ACTIVE_REFRESH_MS);
     return () => window.clearInterval(interval);
   }, [active, context, isRunning, runId, sourceControl]);
-
-  // Expand failed jobs automatically on initial arrival so failure details show immediately.
-  React.useEffect(() => {
-    if (autoExpandedRef.current || jobs.length === 0) return;
-    autoExpandedRef.current = true;
-    jobs.forEach((job, idx) => {
-      if (isFailedConclusion(job.conclusion)) {
-        const runKey = `${job.id ?? 'run'}:${job.name}:${idx}`;
-        if (!expansion.runs.has(runKey)) expansion.toggleRun(runKey);
-      }
-    });
-  }, [expansion, jobs]);
 
   const refreshFromHost = async () => {
     if (manualRefreshing) return;
@@ -285,8 +272,8 @@ export const CiRunDetail: React.FC<{
                 variant="ghost"
                 disabled={manualRefreshing || entry.refreshing}
                 onClick={() => void refreshFromHost()}
-                aria-label={t('gitView.pr.actions.refresh')}
-                title={t('gitView.pr.actions.refresh')}
+                aria-label={t('references.picker.preview.refresh')}
+                title={t('references.picker.preview.refresh')}
               >
                 <Icon name="refresh" className={cn('size-4', (manualRefreshing || entry.refreshing) && 'animate-spin')} />
               </Button>
