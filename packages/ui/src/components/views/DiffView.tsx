@@ -35,6 +35,7 @@ import { useDiffViewFileSelection } from './diffView/useDiffViewFileSelection';
 import { useDiffViewFind } from './diffView/useDiffViewFind';
 import { useDiffViewEditor } from './diffView/useDiffViewEditor';
 import { DiffViewToolbar } from './diffView/DiffViewToolbar';
+import { PullRequestReviewSidebar } from './diffView/PullRequestReviewSidebar';
 import { MultiFileDiffEntry } from './diffView/MultiFileDiffEntry';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { cn } from '@/lib/utils';
@@ -135,7 +136,8 @@ export const DiffView: React.FC<DiffViewProps> = ({
     const diffWrapLines = diffWrapLinesStore;
     const forcedStaged = activeDiffScope === 'staged' ? true : activeDiffScope === 'working' ? false : null;
     const isMobileLayout = isMobile || screenWidth <= 768;
-    const isTreeMode = diffFileListMode === 'tree' && !isMobileLayout;
+    const editorPrComparison = Boolean(fileListHost) && activeDiffScope === 'pr' && binding.contexts[0]?.provider === 'github' && !isMobileLayout;
+    const isTreeMode = (editorPrComparison || diffFileListMode === 'tree') && !isMobileLayout;
     const showReviewAction = Boolean(currentSessionId) && activeDiffScope !== 'turn' && activeDiffScope !== 'commit' && activeDiffScope !== 'pr' && !isMobileLayout && !isVSCodeRuntime();
     const showWalkthroughAction = activeDiffScope !== 'turn' && !isMobileLayout && !isVSCodeRuntime();
     const showFileSidebar = !fileListHost && !hideStackedFileSidebar && !isMobileLayout && screenWidth >= 1024;
@@ -226,6 +228,8 @@ export const DiffView: React.FC<DiffViewProps> = ({
         setPinnedStackedTarget, pendingScrollFrameRef, pinSelectedFileHeaderToTopOnNavigate, scrollRequestNonce,
     });
     const treeReviewState = activeDiffScope === 'pr' ? fileReviewState : undefined;
+    const reviewTarget = editorPrComparison && selectedPr?.sourceRepo && pullRequestContext?.provider === 'github' && !pullRequestContext.linked
+        ? { context: pullRequestContext, sourceRepo: selectedPr.sourceRepo, number: selectedPr.number } : null;
     const hasHostedPrFileTree = isTreeMode && activeDiffScope === 'pr' && Boolean(fileListHost?.isZoneOpen && fileListHost.host);
     const { stackedEntryCount, stackedEntriesPending } = useDiffViewStackedEntries({
         isTreeMode, effectiveDirectory, activeDiffScope, changedFiles, scrollRequestNonce,
@@ -264,7 +268,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
     };
     const renderFileNavigation = () => (
         <div className="flex min-w-0 items-center gap-1">
-            <PullRequestNavigation compact navigation={pullRequestNavigation} />
+            <PullRequestNavigation compact navigation={pullRequestNavigation} showDetails={!(reviewTarget && fileListHost?.visible)} />
             <DiffFileTypeFilter options={fileFilter.options} excludedTypes={fileFilter.excludedTypes} hiddenCount={fileFilter.hiddenCount} onChange={fileFilter.setTypes} />
         </div>
     );
@@ -508,7 +512,14 @@ export const DiffView: React.FC<DiffViewProps> = ({
         {fileListHost ? <MovablePane host={fileListHost.host}>
             <section data-editor-diff-list="" className={cn('absolute inset-0 flex flex-col overflow-hidden bg-background', !fileListHost.visible && 'hidden')}>
                 <ContextPanelHeaderSlotProvider value={fileListHeaderSlot}><ContextPanelHeaderToolbar preserveTitle>{renderFileNavigation()}</ContextPanelHeaderToolbar></ContextPanelHeaderSlotProvider>
-                {renderContent(true)}
+                {reviewTarget ? (
+                    <React.Activity mode={fileListHost.visible ? 'visible' : 'hidden'}>
+                        <PullRequestReviewSidebar key={diffOwner} {...reviewTarget} retryBinding={binding.retry}
+                            onSubmitted={() => pullRequestNavigation?.navigate('origin')}>
+                            {renderContent(true)}
+                        </PullRequestReviewSidebar>
+                    </React.Activity>
+                ) : renderContent(true)}
             </section>
         </MovablePane> : null}
         {!fileListHost?.visible && inPanelHeader ? <ContextPanelHeaderToolbar preserveTitle>{renderFileNavigation()}</ContextPanelHeaderToolbar> : null}
@@ -517,7 +528,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
                     hasFiles={changedFiles.length > 0}
                     isMobileLayout={isMobileLayout}
                     diffFileListMode={diffFileListMode}
-                    setDiffFileListMode={setDiffFileListMode}
+                    setDiffFileListMode={editorPrComparison ? undefined : setDiffFileListMode}
                     diffWrapLines={diffWrapLines}
                     setDiffWrapLines={setDiffWrapLines}
                     diffWrapLinesStore={diffWrapLinesStore}

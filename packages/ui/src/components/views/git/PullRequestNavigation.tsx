@@ -7,7 +7,8 @@ import type { usePullRequestNavigation } from './usePullRequestNavigation';
 export const PullRequestNavigation: React.FC<{
   navigation: ReturnType<typeof usePullRequestNavigation>;
   compact?: boolean;
-}> = ({ navigation, compact = false }) => {
+  showDetails?: boolean;
+}> = ({ navigation, compact = false, showDetails = true }) => {
   if (!navigation) return null;
   const { backLabel, detailsLabel, navigate, isMobile } = navigation;
   const buttonClass = cn('min-w-0', compact && isMobile && 'size-9');
@@ -17,7 +18,7 @@ export const PullRequestNavigation: React.FC<{
         <Icon name="arrow-left" className="size-4" />
         {!compact && <span className="truncate">{backLabel}</span>}
       </Button>
-      {detailsLabel && (
+      {showDetails && detailsLabel && (
         <Button variant="ghost" size="sm" className={buttonClass} title={detailsLabel} aria-label={detailsLabel} onClick={() => navigate('details')}>
           <Icon name="file-text" className="size-4" />
           {!compact && <span className="truncate">{detailsLabel}</span>}

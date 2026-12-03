@@ -37,7 +37,7 @@ export function useProjectReferenceListPosition(browser: ReferenceBrowser, state
   useWorkspaceScroll(scrollRef, scrollOwnerFor(people, state),
     showingList && browser.list.status === 'ready' && (browser.list.items.length >= savedDepth.current.count || !browser.list.hasMore), showingList);
 
-  const selectListFilter = (nextPeople: 'mine' | 'any', nextState: typeof browser.projectAllState) => {
+  const selectListFilter = (nextPeople: 'mine' | 'any', nextState: typeof browser.projectAllState | typeof browser.projectMineState) => {
     if (nextPeople === people && nextState === state) return;
     const scrollOwner = scrollOwnerFor(nextPeople, nextState);
     if (scrollOwner) useWorkspaceViewStateStore.getState().update('scroll', scrollOwner, () => WORKSPACE_VIEW_DEFAULTS.scroll);

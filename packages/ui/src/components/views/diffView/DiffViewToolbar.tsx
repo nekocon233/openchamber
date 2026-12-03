@@ -18,7 +18,7 @@ interface DiffViewToolbarProps {
     hasFiles: boolean;
     isMobileLayout: boolean;
     diffFileListMode: 'flat' | 'tree';
-    setDiffFileListMode: (mode: 'flat' | 'tree') => void;
+    setDiffFileListMode?: (mode: 'flat' | 'tree') => void;
     diffWrapLines: boolean;
     setDiffWrapLines: (wrap: boolean) => void;
     diffWrapLinesStore: boolean;
@@ -51,7 +51,7 @@ export function DiffViewToolbar({
                 if (!showWalkthroughButton) return null;
                 return { label: t('walkthrough.action.open'), icon: <Icon name="route" className="size-4" />, on: false, select: openWalkthrough };
             case 'tree':
-                if (isMobileLayout) return null;
+                if (isMobileLayout || !setDiffFileListMode) return null;
                 return {
                     label: t('diffView.fileTree.showAsTree'),
                     icon: <Icon name="node-tree" className="size-4" />,

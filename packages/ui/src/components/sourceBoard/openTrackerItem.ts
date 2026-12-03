@@ -14,7 +14,8 @@ import { isExternalHttpUrl, openExternalUrl } from '@/lib/url';
 import { useTrackerUrlMatcher, type TrackerUrlMatcher } from '@/lib/trackers/matchTrackerUrl';
 import { isTrackerConnected, useTrackerAuthStore } from '@/stores/useTrackerAuthStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
-import { useSourceBoardStore } from '@/stores/useSourceBoardStore';
+import { usePullRequestSelectionStore } from '@/stores/usePullRequestSelectionStore';
+import { useSourceBoardStore, type BoardLinkFailureBehavior } from '@/stores/useSourceBoardStore';
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
 import { useWorkspaceViewStateStore, workspaceViewKey } from '@/stores/useWorkspaceViewStateStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -38,6 +39,17 @@ export function showWorkspaceIssue(url: string, workspaceDirectory: string, sour
     useWorkspaceViewStateStore.getState().update('issue', owner, previous => ({ ...previous, workspaceLink: { url, sourceDirectory } }));
     if (ui.isSourceBoardOpen) ui.setSourceBoardOpen(false);
     ui.openContextPanelTab(workspaceDirectory, { mode: 'issues' });
+    return true;
+}
+
+export function showWorkspacePullRequest(url: string, workspaceDirectory: string, sourceDirectory: string, failureBehavior: BoardLinkFailureBehavior): boolean {
+    const ui = useUIStore.getState();
+    if (ui.isMobile || !usePullRequestSelectionStore.getState().requestOpen({
+        workspaceDirectory, sourceDirectory, url, failureBehavior,
+        openReview: ui.workspaceLayout === 'editor' ? true : undefined,
+    })) return false;
+    if (ui.isSourceBoardOpen) ui.setSourceBoardOpen(false);
+    ui.openContextPanelTab(workspaceDirectory, { mode: 'pr' });
     return true;
 }
 
@@ -108,6 +120,8 @@ export function useShowTrackerItem({ returnToChat }: { returnToChat?: true } = {
         if (panelDirectory) {
             if (project && target.source === 'repository' && target.kind === 'issue'
                 && showWorkspaceIssue(url, panelDirectory, directory ?? project.path)) return true;
+            if (project && target.source === 'repository' && target.kind === 'pull' && useUIStore.getState().workspaceLayout === 'editor'
+                && showWorkspacePullRequest(url, panelDirectory, directory ?? project.path, 'automatic')) return true;
             const panelProject = resolveProjectForSessionDirectory(projects, worktreesByProject, panelDirectory);
             const tabId = useUIStore.getState().openTrackerItem(panelDirectory, {
                 url,

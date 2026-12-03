@@ -4,18 +4,16 @@ import { useMobileAppActions } from '@/apps/mobileAppContext';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { resolveEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
-import { parseChangeRequestReference } from '@/lib/source-control/changeRequestReference';
 import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { openExternalUrl } from '@/lib/url';
 import { useLinearAuthStore } from '@/stores/useLinearAuthStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSourceBoardStore, type BoardLinkFailureBehavior } from '@/stores/useSourceBoardStore';
 import { useUIStore } from '@/stores/useUIStore';
-import { usePullRequestSelectionStore } from '@/stores/usePullRequestSelectionStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 
 import { boardTargetOfUrl } from './boardLinkTarget';
-import { showWorkspaceIssue } from './openTrackerItem';
+import { showWorkspaceIssue, showWorkspacePullRequest } from './openTrackerItem';
 
 /**
  * Shows GitHub links in the desktop PR and Issue panes. Other tracker links
@@ -48,20 +46,7 @@ export function useShowOnBoard({ returnToChat }: { returnToChat?: true } = {}) {
             const sourceDirectory = directory ?? project.path;
             const workspaceDirectory = resolveEffectiveDirectory() ?? sourceDirectory;
             if (!mobile && target.kind === 'issue' && showWorkspaceIssue(url, workspaceDirectory, sourceDirectory)) return true;
-            if (!mobile && !useUIStore.getState().isMobile && target.kind === 'pull'
-                && parseChangeRequestReference(url)?.identity?.provider === 'github') {
-                const opened = usePullRequestSelectionStore.getState().requestOpen({
-                    workspaceDirectory,
-                    sourceDirectory,
-                    url,
-                    failureBehavior,
-                });
-                if (!opened) return false;
-                const ui = useUIStore.getState();
-                if (ui.isSourceBoardOpen) ui.setSourceBoardOpen(false);
-                ui.openContextPanelTab(workspaceDirectory, { mode: 'pr' });
-                return true;
-            }
+            if (!mobile && target.kind === 'pull' && showWorkspacePullRequest(url, workspaceDirectory, sourceDirectory, failureBehavior)) return true;
             // The link itself is the search: it finds that one item, in its own repository.
             board.focusRepositoryItem(project.id, target.kind, url, failureBehavior, mobile ? returnToChat : undefined);
         }

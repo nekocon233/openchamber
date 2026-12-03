@@ -372,6 +372,7 @@ export const CiRunDetail: React.FC<{
                           sourceDirectory: context.directory,
                           url: pr.url,
                           failureBehavior: 'manual',
+                          openReview: mobileActions ? undefined : true,
                         });
                         if (!opened) {
                           void openExternalUrl(pr.url);

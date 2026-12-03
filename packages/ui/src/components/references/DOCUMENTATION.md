@@ -192,9 +192,9 @@ the preview. For providers without a diff, the title opens the preview directly.
 Reference pickers use listbox options for their selection model.
 
 - The PR side panel uses `useReferenceBrowser` in `project-pulls` mode. Mine
-  includes drafts. Mine and All remember their own choice of Open or Closed,
-  defaulting to Open. Closed includes merged PRs. The active state bounds rows and status
-  reads, including number and URL lookups and advanced searches.
+  includes drafts and requests every state. All remembers Open or Closed and
+  defaults to Open. Closed includes merged PRs. The active state bounds rows
+  and status reads, including number and URL lookups and advanced searches.
   All hides draft rows after applying tracked state, so a loaded PR can
   appear when it becomes ready. Exact links can open draft details.
   The saved project category is restored, defaulting to Mine, and

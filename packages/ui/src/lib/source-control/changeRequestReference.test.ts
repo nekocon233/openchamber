@@ -10,6 +10,11 @@ describe('change-request references', () => {
       identity: { provider: 'github', instance: 'github.com' },
       project: { owner: 'openchamber', name: 'openchamber' },
     });
+    expect(parseChangeRequestReference('https://github.com/acme/pull/pull/17/files')).toEqual({
+      number: 17,
+      identity: { provider: 'github', instance: 'github.com' },
+      project: { owner: 'acme', name: 'pull' },
+    });
     expect(parseChangeRequestReference('https://gitlab.example.com/platform/tools/project/-/merge_requests/15')).toEqual({
       number: 15,
       identity: { provider: 'gitlab', instance: 'https://gitlab.example.com' },

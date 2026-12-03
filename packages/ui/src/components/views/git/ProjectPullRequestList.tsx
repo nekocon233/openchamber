@@ -3,6 +3,7 @@ import { useProjectReferenceBack, useProjectReferenceSelection } from '@/hooks/u
 import { useWorkspaceViewOwner } from '@/hooks/useWorkspaceViewOwner';
 import * as React from 'react';
 
+import { useMobileAppActions } from '@/apps/mobileAppContext';
 import { Icon } from '@/components/icon/Icon';
 import { referencePickerItemKey, type ReferencePickerItem } from '@/components/references/referencePickerItems';
 import { invalidateRepositoryPullStatuses, useRepositoryReadContext } from '@/components/references/referenceSources';
@@ -48,6 +49,7 @@ export const ProjectPullRequestList: React.FC<{ directory: string; workspaceDire
   const { t } = useI18n();
   const { runtime, sourceControl } = useRuntimeAPIs();
   const { isMobile } = useDeviceInfo();
+  const mobile = useMobileAppActions();
   const context = useRepositoryReadContext(directory);
   const diffServing = useChangeRequestDiffServing(context && context !== 'missing' ? context.provider : undefined);
   const openPull = useOpenSourceBoardPull();
@@ -201,7 +203,12 @@ export const ProjectPullRequestList: React.FC<{ directory: string; workspaceDire
               title={label} aria-label={label} onClick={(event) => {
                 event.stopPropagation();
                 rememberScroll();
-                openDetails(pull, itemDirectory);
+                const provider = itemDirectory ? contextsByDirectory.get(itemDirectory)?.provider : diffContext?.provider;
+                if (provider === 'github' && !mobile && !runtime.isVSCode && useUIStore.getState().workspaceLayout === 'editor') {
+                  openRow({ source: 'repository', reference: pull, directory: itemDirectory });
+                } else {
+                  openDetails(pull, itemDirectory);
+                }
               }}>
               <Icon name="file-text" className="size-3.5" />
             </Button>

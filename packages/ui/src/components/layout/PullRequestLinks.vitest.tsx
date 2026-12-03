@@ -86,10 +86,10 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
           status: 'M',
           insertions: 1,
           deletions: 1,
-          patch: `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -1 +1 @@\n-before\n+after\n`,
         }],
       });
     }
+    if (url.pathname === '/api/walkthrough/pr-file-diff') return Response.json({ error: 'File diff unavailable' }, { status: 503 });
     if (url.pathname.endsWith('/pr/review/pending')) return Response.json({ headSha: 'a'.repeat(40), open: true, ownPull: false, review: null });
     if (url.pathname.endsWith('/repo/upstream')) return Response.json({ connected: true, isFork: false, upstream: null });
     if (url.pathname.endsWith('/themes')) return Response.json({ themes: [] });
@@ -220,7 +220,6 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     </I18nProvider></ThemeSystemProvider></SyncProvider></RuntimeAPIContext.Provider>));
     await act(async () => {
       const ui = useUIStore.getState();
-      ui.setWorkspaceLayout('editor');
       ui.setContextSurfaceZones({ pr: 'right', diff: 'right' });
       ui.openContextPanelTab('/repo', { mode: 'pr' });
     });
@@ -243,6 +242,7 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     expect(useUIStore.getState().contextPanelByDirectory['/repo']?.isOpen).toBe(true);
     expect(right.querySelector('input')?.value).toBe('retained search');
     await finishReview();
+    await act(async () => useUIStore.getState().setWorkspaceLayout('editor'));
     const openRowChanges = async () => {
       const row = right.querySelector<HTMLElement>('[role="listitem"]');
       if (!row) throw new Error('Missing PR row');
@@ -251,19 +251,30 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
       expect(useUIStore.getState().contextPanelByDirectory['/repo']?.editorDiffTab).toBe('active');
     };
     await openRowChanges();
-    expect(right.querySelector('textarea')).toBeNull();
+    await until(() => Boolean(right.querySelector('textarea')));
+    const section = (name: string) => [...right.querySelectorAll<HTMLButtonElement>('button[aria-expanded][aria-controls]')]
+      .find(button => button.textContent?.trim() === name);
+    const details = section('Pull Request');
+    const files = section('Files');
+    if (!details || !files) throw new Error('Missing PR review sections');
+    expect(details.getAttribute('aria-expanded')).toBe('true');
+    expect(files.getAttribute('aria-expanded')).toBe('true');
+    await act(async () => details.click());
+    expect(details.getAttribute('aria-expanded')).toBe('false');
+    expect(files.getAttribute('aria-expanded')).toBe('true');
+    await act(async () => files.click());
+    expect(files.getAttribute('aria-expanded')).toBe('false');
+    expect(useUIStore.getState().contextPanelByDirectory['/repo']?.editorDiffTab).toBe('active');
     await until(() => Boolean(document.querySelector('button[aria-label="Back to list"]')));
     await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Back to list"]')?.click());
     await until(() => Boolean(right.querySelector('[role="listitem"]')));
     expect(useUIStore.getState().contextPanelByDirectory['/repo']?.editorDiffTab).toBe('closed');
     expect(right.querySelector('input')?.value).toBe('retained search');
-    expect(right.querySelector('textarea')).toBeNull();
+    const hiddenReply = right.querySelector('textarea');
+    expect(Boolean(hiddenReply && !hiddenReply.closest('[hidden], .hidden'))).toBe(false);
 
-    await openRowChanges();
-    await until(() => Boolean(document.querySelector('button[aria-label="View PR #7 details"]')));
-    await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="View PR #7 details"]')?.click());
-    expect(useUIStore.getState().contextPanelByDirectory['/repo']?.editorDiffTab).toBe('closed');
     await act(async () => useUIStore.getState().setWorkspaceLayout('classic'));
+    await act(async () => right.querySelector<HTMLButtonElement>('button[aria-label="View PR #7 details"]')?.click());
     await until(() => Boolean(right.querySelector('textarea')));
     const originalReply = right.querySelector('textarea');
     if (!originalReply) throw new Error('Missing normal reply');

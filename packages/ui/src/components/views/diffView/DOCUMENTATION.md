@@ -23,6 +23,13 @@ remain in their existing neighbouring modules.
 - The pull request file tree marks files with the viewer's review comments
   or drafts. A rename matches either path, and compact or collapsed
   directories inherit marks from the files they contain after filtering.
+- Editor layout docks GitHub PR details above the changed-file tree. Each
+  section folds independently. The resident diff keeps its file and scroll
+  while either section is folded. Closing the tool zone returns file navigation
+  to the resident document.
+- A docked PR detail reads the exact reference against the comparison's current
+  repository binding. The detail can retry a failed lookup while the comparison
+  retains its own selection and controls.
 - Find uses the viewer's exact index-to-working or HEAD-to-index side. The
   combined HEAD-to-working fallback cache cannot supply those search results,
   and renames read their source separately from destination-only batch reads.

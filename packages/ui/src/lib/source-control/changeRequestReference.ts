@@ -31,14 +31,14 @@ export const parseChangeRequestReference = (value: string): ChangeRequestReferen
 
   const segments = url.pathname.split('/').filter(Boolean);
   if (url.hostname.toLowerCase() === 'github.com') {
-    const pullIndex = segments.findIndex((segment) => segment === 'pull');
-    if (pullIndex !== 2 || pullIndex + 1 >= segments.length) return null;
-    const number = positiveNumber(segments[pullIndex + 1]);
+    const [owner, name, marker, id] = segments;
+    if (!owner || !name || marker !== 'pull' || !id) return null;
+    const number = positiveNumber(id);
     if (!number) return null;
     return {
       number,
       identity: { provider: 'github', instance: 'github.com' },
-      project: { owner: segments[0], name: segments[1] },
+      project: { owner, name },
     };
   }
 

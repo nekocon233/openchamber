@@ -103,6 +103,9 @@ operation contracts belong to the runtime APIs and source-control modules.
 
 ### Interaction and layout
 
+- An explicit GitHub PR link in desktop Editor layout opens the Changes
+  document after its reference resolves. Its handoff clears the link preview so
+  returning to the PR list cannot reopen the document.
 - The desktop Issue tab keeps an explicit link and its source checkout in the
   runtime's workspace navigation state. Going back restores the Issue list,
   its filters, and its selected item. Link previews follow the Tracker item's

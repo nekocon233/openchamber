@@ -59,9 +59,9 @@ const normalizedRepositoryFilter = (filter: RepositoryReferenceFilter, kind: Rep
     labels: filter.labels,
 });
 
-const matchesProjectList = (reference: RepositoryReference, kind: RepositoryReferenceKind, closed: boolean, includeDrafts: boolean) => (
+const matchesProjectList = (reference: RepositoryReference, kind: RepositoryReferenceKind, state: 'all' | 'open' | 'closed', includeDrafts: boolean) => (
     reference.kind === kind && (includeDrafts || reference.kind !== 'pull' || !reference.draft)
-    && (closed ? reference.state !== 'open' : reference.state === 'open')
+    && (state === 'all' || (state === 'closed' ? reference.state !== 'open' : reference.state === 'open'))
 );
 
 export const IDLE_PULL_STATUS: CachedValue<ChangeRequestListStatus | null> = { status: 'idle' };
@@ -124,7 +124,7 @@ export function useReferenceBrowser({
     }), [rememberedFilter, trackerDescriptor]);
     const stateOwner = projectList ? projectState?.owner ?? null : null;
     const [projectAllState, setProjectAllState] = useWorkspaceViewState(viewKind, stateOwner, 'allState');
-    const [projectMineState, setProjectMineState] = useWorkspaceViewState('pullRequest', projectPulls ? stateOwner : null, 'mineState');
+    const projectMineState: 'all' | 'open' = projectPulls ? 'all' : 'open';
     const projectStatus = projectPeople === 'any' ? projectAllState : projectMineState;
     const [query, setQueryState] = useWorkspaceViewState(viewKind, stateOwner, 'query');
     const [selectionUrl, setSelectionUrl] = useWorkspaceViewState(viewKind, stateOwner, 'selectedUrl');
@@ -226,15 +226,14 @@ export function useReferenceBrowser({
     });
     const list = source === 'repository' ? (across ? acrossList : repositoryList) : trackerList;
     useTrackedItems(onScreen ? list.followed : NO_FOLLOWED);
-    const showClosed = repositoryFilter.state === 'closed';
     const isMinePullList = projectPulls && projectPeople === 'mine';
     const repositoryItems = React.useMemo(() => projectList
-        ? repositoryList.items.filter(item => matchesProjectList(item, repositoryKind, showClosed, isMinePullList))
-        : repositoryList.items, [isMinePullList, projectList, repositoryKind, repositoryList.items, showClosed]);
+        ? repositoryList.items.filter(item => matchesProjectList(item, repositoryKind, projectStatus, isMinePullList))
+        : repositoryList.items, [isMinePullList, projectList, projectStatus, repositoryKind, repositoryList.items]);
     const acrossItems = React.useMemo(() => projectList
-        ? acrossList.items.filter(item => matchesProjectList(item, repositoryKind, showClosed, isMinePullList))
-        : acrossList.items, [acrossList.items, isMinePullList, projectList, repositoryKind, showClosed]);
-    const pullStatusOptions = { includeClosed: projectPulls && showClosed, matchHead: isMinePullList && descriptor.features.listStatuses };
+        ? acrossList.items.filter(item => matchesProjectList(item, repositoryKind, projectStatus, isMinePullList))
+        : acrossList.items, [acrossList.items, isMinePullList, projectList, projectStatus, repositoryKind]);
+    const pullStatusOptions = { includeClosed: projectPulls && projectStatus !== 'open', matchHead: isMinePullList && descriptor.features.listStatuses };
     const singlePullStatusOf = useRepositoryPullStatuses(
         across ? null : directory,
         active && source === 'repository' && !across ? repositoryItems : NO_REFERENCES,
@@ -331,14 +330,10 @@ export function useReferenceBrowser({
         if (projectList) {
             const people = patch.people ?? projectPeople;
             if (people !== 'mine' && people !== 'any') return;
-            const savedState = people === 'any' ? projectAllState : projectMineState;
-            const state = (people === 'any' || projectPulls) && (patch.state === 'open' || patch.state === 'closed') ? patch.state : savedState;
-            if (people === projectPeople && state === savedState) return;
+            const nextAllState = people === 'any' && (patch.state === 'open' || patch.state === 'closed') ? patch.state : projectAllState;
+            if (people === projectPeople && nextAllState === projectAllState) return;
             if (people !== projectPeople) setProjectPeople(people);
-            if (state !== savedState) {
-                const setState = people === 'any' ? setProjectAllState : setProjectMineState;
-                setState(state);
-            }
+            if (nextAllState !== projectAllState) setProjectAllState(nextAllState);
             setLoadedCount(0);
             setHighlightedKey(null);
             return;

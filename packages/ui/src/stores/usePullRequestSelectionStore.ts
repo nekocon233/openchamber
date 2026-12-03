@@ -19,6 +19,7 @@ export interface PullRequestOpenRequest {
   url: string;
   scope?: 'repository';
   failureBehavior: BoardLinkFailureBehavior;
+  openReview?: true;
 }
 
 interface CiRunOpenRequest {

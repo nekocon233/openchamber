@@ -5,11 +5,13 @@ import { DEFAULT_REPOSITORY_FILTER } from '@/components/references/referencePick
 import { useRepositoryReadContext, useRepositoryReferenceDetail, useRepositoryReferenceList, useRepositorySourceStatus } from '@/components/references/referenceSources';
 import { isSameRepositoryItemLink } from '@/components/sourceBoard/boardLinkTarget';
 import { SourceBoardPullLinks } from '@/components/sourceBoard/SourceBoardActions';
+import type { PullLinkProps } from '@/components/sourceBoard/useOpenSourceBoardPull';
 import { useLinkRepository, type LinkRepository } from '@/components/sourceBoard/boardRepository';
 import { SourceBoardLinkFeedback, type BoardLinkFeedbackState } from '@/components/sourceBoard/SourceBoardLinkFeedback';
 import { useBoardRevalidation } from '@/components/sourceBoard/useBoardRevalidation';
 import { Button } from '@/components/ui/button';
 import { resolveEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
+import { useOpenLinkedPullReview } from '@/hooks/useOpenLinkedPullReview';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import type { GitHubPullReference, SourceControlReadContext } from '@/lib/api/types';
 import { useI18n } from '@/lib/i18n';
@@ -96,6 +98,18 @@ const LinkedPullRequestBody: React.FC<{
     value ?? null,
   );
   const project = projectFor(directory);
+  const returnTo = { workspaceDirectory: request.workspaceDirectory, tab: 'linked' as const,
+    request: request.openReview ? { ...request, openReview: undefined } : request };
+  const links: PullLinkProps | null = reference && context && context !== 'missing' && context.provider === 'github' ? {
+    pull: reference,
+    context,
+    repository: directory,
+    project: project ?? { id: '', path: directory },
+    projectOwnsDirectory: value => Boolean(project && projectFor(value)?.id === project.id),
+    currentDirectory: request.workspaceDirectory,
+    returnTo,
+  } : null;
+  useOpenLinkedPullReview(request, links, onBack);
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-linked-pull-request-url={request.url} data-source-directory={directory}>
@@ -105,24 +119,16 @@ const LinkedPullRequestBody: React.FC<{
           {t('header.actions.backAria')}
         </Button>
       </div>
-      {reference && context && context !== 'missing' && context.provider === 'github' ? (
+      {links ? (
         <PullRequestDetail
-          reference={reference}
-          context={context}
+          reference={links.pull}
+          context={links.context}
           githubDetail={detail}
           now={now}
           onChanged={lookup.retry}
           onSubmitted={onBack}
           refreshDetail={refresh}
-          pullLinks={<SourceBoardPullLinks
-            pull={reference}
-            repository={directory}
-            project={project ?? { id: '', path: directory }}
-            context={context}
-            projectOwnsDirectory={(value) => Boolean(project && projectFor(value)?.id === project.id)}
-            currentDirectory={resolveEffectiveDirectory()}
-            returnTo={{ workspaceDirectory: request.workspaceDirectory, tab: 'linked', request }}
-          />}
+          pullLinks={<SourceBoardPullLinks {...links} currentDirectory={resolveEffectiveDirectory()} />}
         />
       ) : (
         <SourceBoardLinkFeedback url={request.url} state={state} error={discovery.status === 'failed' ? t('gitView.empty.discoverFailed') : lookup.error} onRetry={() => {

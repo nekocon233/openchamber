@@ -74,7 +74,7 @@ export const ProjectReferenceList: React.FC<{
             }
           }}
           trailing={<>
-            {people === 'any' || browser.mode === 'project-pulls' ? (
+            {people === 'any' ? (
               <DropdownMenu>
                 <DropdownMenuTrigger
                   ref={stateTriggerRef}

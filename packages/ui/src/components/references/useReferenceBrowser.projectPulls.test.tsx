@@ -165,10 +165,10 @@ test('project PR browsing isolates filters, pagination and late reads and pauses
   try {
     await render();
     await until(() => current().list.status === 'ready');
-    expect(current().repositoryFilter).toEqual({ state: 'open', people: 'mine', labels: [] });
+    expect(current().repositoryFilter).toEqual({ state: 'all', people: 'mine', labels: [] });
     expect(listRequests()).toHaveLength(1);
     expect(listRequests()[0]?.searchParams.get('kind')).toBe('pull');
-    expect(listRequests()[0]?.searchParams.get('state')).toBe('open');
+    expect(listRequests()[0]?.searchParams.get('state')).toBe('all');
     expect(listRequests()[0]?.searchParams.get('people')).toBe('mine');
     await until(() => releaseStatuses !== undefined);
     expect(numbers()).toEqual([1, 2]);
@@ -205,7 +205,7 @@ test('project PR browsing isolates filters, pagination and late reads and pauses
     });
 
     await act(async () => boardBrowser().selectRepositoryFilter({ state: 'open', people: 'created' }));
-    expect(current().repositoryFilter).toEqual({ state: 'open', people: 'mine', labels: [] });
+    expect(current().repositoryFilter).toEqual({ state: 'all', people: 'mine', labels: [] });
     await act(async () => current().list.loadMore());
     await until(() => numbers().length === 3);
     expect(current().list.hasMore).toBe(false);
@@ -265,7 +265,7 @@ test('project PR browsing isolates filters, pagination and late reads and pauses
     await act(async () => current().selectRepositoryFilter({ people: 'assigned' }));
     expect(current().repositoryFilter.people).toBe('any');
     await act(async () => current().selectRepositoryFilter({ people: 'mine' }));
-    expect(current().repositoryFilter).toEqual({ state: 'open', people: 'mine', labels: [] });
+    expect(current().repositoryFilter).toEqual({ state: 'all', people: 'mine', labels: [] });
     expect(current().projectAllState).toBe('closed');
     await until(() => numbers().includes(2) && !numbers().includes(4));
     await act(async () => current().selectRepositoryKind('issue'));
@@ -286,9 +286,8 @@ test('project PR browsing isolates filters, pagination and late reads and pauses
     expect(current().items[1]).toMatchObject({ reference: { number: 11, draft: false } });
 
     await act(async () => current().setQuery('terminal'));
-    await until(() => current().list.items.some(item => 'number' in item && item.number === 92));
-    expect(current().items).toEqual([]);
-    expect(requests.filter(url => url.pathname.endsWith('/references/status')).some(url => /#9[23]/.test(url.searchParams.get('pulls') ?? ''))).toBe(false);
+    await until(() => numbers().includes(92));
+    expect(states()).toEqual(['merged', 'closed']);
 
     await act(async () => current().selectRepositoryFilter({ people: 'any' }));
     expect(current().repositoryFilter.state).toBe('closed');
@@ -303,11 +302,11 @@ test('project PR browsing isolates filters, pagination and late reads and pauses
     await act(async () => current().selectRepositoryFilter({ people: 'mine', state: 'closed' }));
     await until(() => numbers().includes(92));
     expect(states()).toEqual(['merged', 'closed']);
-    expect(listRequests().some(url => url.searchParams.get('people') === 'mine' && url.searchParams.get('state') === 'closed')).toBe(true);
+    expect(listRequests().filter(url => url.searchParams.get('people') === 'mine').every(url => url.searchParams.get('state') === 'all')).toBe(true);
     await act(async () => current().selectRepositoryFilter({ people: 'any' }));
     expect(current().repositoryFilter.state).toBe('open');
     await act(async () => current().selectRepositoryFilter({ people: 'mine' }));
-    expect(current().repositoryFilter.state).toBe('closed');
+    expect(current().repositoryFilter.state).toBe('all');
     await act(async () => current().selectRepositoryFilter({ people: 'any' }));
 
     await act(async () => { current().setQuery('draft'); boardBrowser().setQuery('draft'); });
