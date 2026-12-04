@@ -12,7 +12,7 @@ import { directoryMayHaveActiveProjectAction, useTerminalStore } from '@/stores/
 import { useFilesViewTabsStore } from '../useFilesViewTabsStore';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { noteBrowserTabOpenedWithAddress, requestBrowserTabLoad } from '@/lib/browser/devServerWait';
-import { getZoneView, resolveZoneActiveTabId, withZoneView, zoneOfMode, getDefaultContextZone } from '@/lib/workspace/zones';
+import { CONTEXT_ZONES, getZoneView, resolveZoneActiveTab, resolveZoneActiveTabId, withZoneView, zoneOfMode, getDefaultContextZone, type ContextZone } from '@/lib/workspace/zones';
 import type { ContextPanelTab, ContextPanelDirectoryState, UIStore, UIStoreSlice } from './types';
 import {
   normalizeDirectoryPath,
@@ -72,6 +72,7 @@ export const createContextTabActions: UIStoreSlice<
   | 'setEditorDesktopTabState'
   | 'openRemoteDesktopUrl'
   | 'openContextSurface'
+  | 'retainAllProjectPanels'
   | 'openContextPanelTab'
   | 'openTrackerItem'
   | 'openContextDiff'
@@ -264,19 +265,67 @@ export const createContextTabActions: UIStoreSlice<
     state.openContextPanelTab(normalizedDirectory, { mode });
   },
 
+  retainAllProjectPanels: (from, to, supportsAcrossReferences) => {
+    set((state) => {
+      const source = state.contextPanelByDirectory[from];
+      if (!source || !state.showAllWorkspaceProjects || !to || from === to) return state;
+      const placement = state.contextSurfaceZones;
+      const defaultZone = getDefaultContextZone(state.workspaceLayout);
+      let destination: ContextPanelDirectoryState | undefined;
+      let expanded: ContextZone | undefined;
+      for (const zone of CONTEXT_ZONES) {
+        const view = getZoneView(source, zone);
+        const tab = view.isOpen ? resolveZoneActiveTab(source, placement, zone, defaultZone) : null;
+        if (!tab || !(tab.mode === 'notes' || tab.mode === 'ci'
+          || ((tab.mode === 'pr' || tab.mode === 'issues') && supportsAcrossReferences))) continue;
+
+        const panel = destination ?? touchContextPanelState(state.contextPanelByDirectory[to], placement, defaultZone);
+        const branch = tab.mode === 'pr' && tab.targetPath ? source.tabs.find(isTrackerBranchTab) : undefined;
+        const incoming = (branch ? [branch, tab] : [tab]).map(entry => {
+          const target = entry.targetDirectory ?? from;
+          return entry.mode === 'notes' ? entry : { ...entry, targetDirectory: target === to ? null : target };
+        });
+        const tabs = panel.tabs.map(entry => incoming.find(moved => moved.id === entry.id) ?? entry);
+        tabs.push(...incoming.filter(moved => !panel.tabs.some(entry => entry.id === moved.id)));
+        destination = withZoneView({
+          ...panel,
+          tabs,
+          widthByMode: { ...panel.widthByMode, [tab.mode]: source.widthByMode[tab.mode] },
+          heightByMode: { ...panel.heightByMode, [tab.mode]: source.heightByMode[tab.mode] },
+        }, zone, { ...view, activeTabId: tab.id });
+        if (view.expanded) expanded = zone;
+      }
+      if (!destination) return state;
+      if (expanded) {
+        for (const zone of CONTEXT_ZONES) {
+          if (zone !== expanded && getZoneView(destination, zone).expanded) {
+            destination = withZoneView(destination, zone, { expanded: false });
+          }
+        }
+      }
+      return {
+        contextPanelByDirectory: clampContextPanelRoots({ ...state.contextPanelByDirectory, [to]: destination }, 20),
+      };
+    });
+  },
+
   openContextPanelTab: (directory, tab, options) => {
     const normalizedDirectory = normalizeDirectoryPath((directory || '').trim());
     if (!normalizedDirectory) {
       return;
     }
 
+    const currentState = get();
+    const keepsSharedSource = currentState.showAllWorkspaceProjects && !tab.targetPath && (tab.mode === 'pr' || tab.mode === 'issues');
+    const retainedTarget = keepsSharedSource
+      ? currentState.contextPanelByDirectory[normalizedDirectory]?.tabs.find(entry => entry.mode === tab.mode && !entry.targetPath)?.targetDirectory
+      : null;
+    const targetDirectory = normalizeContextTargetDirectory(tab.targetDirectory === undefined ? retainedTarget : tab.targetDirectory);
     // Working in the panel's own directory is the default, stored as no target.
     const nextTab = tab.mode !== 'chat' && contextPanelModeKeepsTargetDirectory(tab.mode)
       ? {
           ...tab,
-          targetDirectory: normalizeContextTargetDirectory(tab.targetDirectory) === normalizedDirectory
-            ? null
-            : normalizeContextTargetDirectory(tab.targetDirectory),
+          targetDirectory: targetDirectory === normalizedDirectory ? null : targetDirectory,
         }
       : tab;
 

@@ -36,7 +36,7 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 type CiRunsViewProps = { directory: string; visible?: boolean };
 
 /** Standalone GitHub Actions CI workflow runs surface for desktop and mobile workspaces. */
-export const CiRunsView: React.FC<CiRunsViewProps> = ({ directory, visible = true }) => {
+export const CiRunsView: React.FC<CiRunsViewProps & { workspaceDirectory?: string }> = ({ directory, workspaceDirectory = directory, visible = true }) => {
   const { runtime } = useRuntimeAPIs();
   const showAllProjects = useUIStore(state => state.showAllWorkspaceProjects === true);
   const request = usePullRequestSelectionStore(state => state.ciOpenRequests.get(
@@ -47,12 +47,12 @@ export const CiRunsView: React.FC<CiRunsViewProps> = ({ directory, visible = tru
     <>
       <React.Activity mode={link ? 'hidden' : 'visible'}>
         {showAllProjects && !runtime.isVSCode
-          ? <WorkspaceCiRuns directory={directory} visible={visible && !link} />
+          ? <WorkspaceCiRuns directory={directory} workspaceDirectory={workspaceDirectory} visible={visible && !link} />
           : <RepositoryCiRuns directory={directory} visible={visible && !link} />}
       </React.Activity>
       {request && link ? (
         <React.Activity mode={visible ? 'visible' : 'hidden'}>
-          <LinkedCiRun sourceDirectory={request.sourceDirectory} workspaceDirectory={directory} runId={request.runId} link={link}
+          <LinkedCiRun sourceDirectory={request.sourceDirectory} workspaceDirectory={workspaceDirectory} runId={request.runId} link={link}
             active={visible} onBack={() => usePullRequestSelectionStore.getState().settleCiRunRequest(request)} />
         </React.Activity>
       ) : null}
@@ -113,7 +113,7 @@ function LinkedCiRun({ sourceDirectory, workspaceDirectory, runId, link, active,
   );
 }
 
-function WorkspaceCiRuns({ directory, visible = true }: CiRunsViewProps) {
+function WorkspaceCiRuns({ directory, workspaceDirectory, visible = true }: CiRunsViewProps & { workspaceDirectory: string }) {
   const { t } = useI18n();
   const checkout = normalizePath(directory);
   const owner = useProjectContextOwner(checkout);
@@ -180,7 +180,7 @@ function WorkspaceCiRuns({ directory, visible = true }: CiRunsViewProps) {
             : selection?.directory ?? handoff.checkouts.get(project.id) ?? (project.id === currentProject?.id ? directory : project.path);
           return (
             <RepositoryCiRuns directory={source} workspaceDirectory={directory} visible={groupVisible}
-              group={{ detail, filter, query, registerRefresh, selection, projectId: project.id, listVisible, reportEmptyProject,
+              group={{ detail, filter, query, registerRefresh, selection, projectId: project.id, listVisible, reportEmptyProject, workspaceDirectory,
                 openRun: (context, runId) => setWorkspaceDetail({
                   projectId: project.id, directory: context.directory, repositoryIdentity: workspaceRepositoryIdentity(context), runId,
                 }),

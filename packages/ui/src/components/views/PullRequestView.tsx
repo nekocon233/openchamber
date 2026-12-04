@@ -34,9 +34,9 @@ import { useWorkspaceViewState } from '@/hooks/useWorkspaceViewState';
 import { useUIStore } from '@/stores/useUIStore';
 
 /** A link temporarily previews its own repository without replacing the workspace's retained list. */
-export const PullRequestView: React.FC<{ directory: string; visible?: boolean }> = ({ directory, visible = true }) => {
+export const PullRequestView: React.FC<{ directory: string; workspaceDirectory?: string; visible?: boolean }> = ({ directory, workspaceDirectory = directory, visible = true }) => {
   const runtimeKey = useGitStore(state => state.runtimeKey);
-  const navKey = pullRequestNavigationKey(runtimeKey, directory);
+  const navKey = pullRequestNavigationKey(runtimeKey, workspaceDirectory);
   const pending = usePullRequestSelectionStore(state => state.openRequests.get(navKey));
   const returning = usePullRequestSelectionStore(state => state.returnRequests.get(navKey));
   const [opened, setOpened] = React.useState<PullRequestOpenRequest | null>(null);
@@ -44,8 +44,8 @@ export const PullRequestView: React.FC<{ directory: string; visible?: boolean }>
   const owner = useWorkspaceViewOwner(directory);
   const [savedLink, setSavedLink] = useWorkspaceViewState('pullRequest', owner.workspace, 'link');
   const restoredLink = React.useMemo<PullRequestOpenRequest | null>(() => savedLink ? {
-    ...savedLink, runtimeKey, workspaceDirectory: directory, failureBehavior: 'manual',
-  } : null, [directory, runtimeKey, savedLink]);
+    ...savedLink, runtimeKey, workspaceDirectory, failureBehavior: 'manual',
+  } : null, [runtimeKey, savedLink, workspaceDirectory]);
   // Normal list view consumes its own return request when Activity reconnects.
   // Drop the link before that child effect can remove the request.
   if (visible && returning && returning.tab !== 'linked' && opened) setOpened(null);
@@ -73,7 +73,7 @@ export const PullRequestView: React.FC<{ directory: string; visible?: boolean }>
   }, [navKey, request, returning, setSavedLink, visible]);
   const closeLink = React.useCallback(() => {
     if (currentRequest.current !== request) return;
-    const pending = usePullRequestSelectionStore.getState().openRequests.get(pullRequestNavigationKey(runtimeKey, directory));
+    const pending = usePullRequestSelectionStore.getState().openRequests.get(navKey);
     if (request) {
       if (pending && pending !== request) return;
       usePullRequestSelectionStore.getState().settleOpenRequest(request);
@@ -81,20 +81,20 @@ export const PullRequestView: React.FC<{ directory: string; visible?: boolean }>
     const closingPending = pending === request;
     setOpened(previous => closingPending || previous === request ? null : previous);
     setSavedLink(previous => closingPending || (previous === savedLink && previous?.url === request?.url && previous?.sourceDirectory === request?.sourceDirectory) ? null : previous);
-  }, [directory, request, runtimeKey, savedLink, setSavedLink]);
+  }, [navKey, request, savedLink, setSavedLink]);
   const reference = request ? parseChangeRequestReference(request.url) : null;
   const key = request ? JSON.stringify([runtimeKey, request.sourceDirectory,
     reference?.project?.owner.toLowerCase(), reference?.project?.name.toLowerCase(), reference?.number]) : '';
   return (
     <>
-      <RepositoryPullRequestView directory={directory} visible={visible && !request} />
-      {request ? <LinkedPullRequestView key={key} request={request} visible={visible} onBack={closeLink} /> : null}
+      <RepositoryPullRequestView directory={directory} workspaceDirectory={workspaceDirectory} visible={visible && !request} />
+      {request ? <LinkedPullRequestView key={key} request={request} workspaceDirectory={workspaceDirectory} visible={visible} onBack={closeLink} /> : null}
     </>
   );
 };
 
 /** Repository browsing stays available even when the checkout cannot create a PR. */
-const RepositoryPullRequestView: React.FC<{ directory: string; visible: boolean }> = ({ directory, visible }) => {
+const RepositoryPullRequestView: React.FC<{ directory: string; workspaceDirectory: string; visible: boolean }> = ({ directory, workspaceDirectory, visible }) => {
   const { runtime, sourceControl } = useRuntimeAPIs();
   const showAllProjects = useUIStore(state => state.showAllWorkspaceProjects === true);
   const acrossProjects = showAllProjects && !runtime.isVSCode && Boolean(sourceControl.referencesAcross);
@@ -102,7 +102,7 @@ const RepositoryPullRequestView: React.FC<{ directory: string; visible: boolean 
   const isGitRepo = useIsGitRepo(gitDirectory ?? null);
   const binding = useRepositoryBinding(gitDirectory, sourceControl);
   const host = useRepositoryHost(gitDirectory ?? directory);
-  const returning = usePullRequestSelectionStore(state => state.returnRequests.get(pullRequestNavigationKey(getRuntimeKey(), directory)));
+  const returning = usePullRequestSelectionStore(state => state.returnRequests.get(pullRequestNavigationKey(getRuntimeKey(), workspaceDirectory)));
   const selectNestedRepo = useGitStore((state) => state.selectNestedRepo);
   const context = binding.contexts.find((candidate) => candidate.provider === 'github');
   React.useEffect(() => {
@@ -133,7 +133,7 @@ const RepositoryPullRequestView: React.FC<{ directory: string; visible: boolean 
         ) : null}
         {!acrossProjects && host?.provider === 'gitlab'
           ? <CurrentBranchPullRequestView directory={directory} />
-          : <ProjectPullRequestList key={scopeKey} directory={gitDirectory ?? directory} workspaceDirectory={directory} active={visible} />}
+          : <ProjectPullRequestList key={scopeKey} directory={gitDirectory ?? directory} scopeDirectory={directory} workspaceDirectory={workspaceDirectory} active={visible} />}
       </div>
     </React.Activity>
   );

@@ -33,6 +33,8 @@ import { useUIStore } from '@/stores/useUIStore';
 import { useGitStore } from '@/stores/useGitStore';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useOnDemandComponent } from '@/hooks/useOnDemandComponent';
+import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
+import { pullRequestNavigationKey, usePullRequestSelectionStore } from '@/stores/usePullRequestSelectionStore';
 import { normalizePath } from '@/lib/pathNormalization';
 import { useDraftSpaceTarget } from '@/lib/spaces/useDraftSpaceTarget';
 import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
@@ -64,13 +66,27 @@ const MobileRepositoryPane: React.FC<{
   onFailure: () => void;
 }> = ({ tab, visible, onFailure }) => {
   const draftSpace = useDraftSpaceTarget();
-  const directory = normalizePath(panelContentDirectory(draftSpace, useEffectiveDirectory())) ?? '';
+  const workspaceDirectory = normalizePath(panelContentDirectory(draftSpace, useEffectiveDirectory())) ?? '';
   const runtimeKey = useGitStore(state => state.runtimeKey);
+  const { sourceControl } = useRuntimeAPIs();
+  const across = useUIStore(state => state.showAllWorkspaceProjects) && (tab === 'ci' || Boolean(sourceControl.referencesAcross));
+  const runRequest = usePullRequestSelectionStore(state => tab === 'ci'
+    ? state.ciOpenRequests.get(pullRequestNavigationKey(runtimeKey, workspaceDirectory))
+    : undefined);
   const View = useOnDemandComponent(visible, repositoryPaneLoaders[tab], onFailure);
+  const [scope, setScope] = React.useState({ runtimeKey, directory: workspaceDirectory, runRequest });
+  const opensRun = visible && runRequest && scope.runRequest !== runRequest;
+  const directory = across && scope.runtimeKey === runtimeKey && scope.directory && !opensRun
+    ? scope.directory
+    : workspaceDirectory;
+  const seenRunRequest = visible ? runRequest : scope.runtimeKey === runtimeKey ? scope.runRequest : undefined;
+  if (scope.runtimeKey !== runtimeKey || scope.directory !== directory || scope.runRequest !== seenRunRequest) {
+    setScope({ runtimeKey, directory, runRequest: seenRunRequest });
+  }
   return (
     <PauseClock paused={!visible}>
-      {draftSpace?.kind === 'preparing' ? <SpacePreparing />
-        : View ? <View key={JSON.stringify([runtimeKey, directory])} directory={directory} visible={visible} /> : null}
+      {draftSpace?.kind === 'preparing' && (!across || !directory) ? <SpacePreparing />
+        : View ? <View key={JSON.stringify([runtimeKey, directory])} directory={directory} workspaceDirectory={workspaceDirectory} visible={visible} /> : null}
     </PauseClock>
   );
 };

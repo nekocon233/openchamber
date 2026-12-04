@@ -97,6 +97,15 @@ The project and branch panes reuse the board actions. Their callers own navigati
 - Failure and partial success retain unposted text. Draft acknowledgement follows
   the successful receipt, independently of navigation. Pending-review retries
   retain the existing idempotency record and review-state refresh lock.
+- PR previews place direct approval beside the merge actions. Approval uses the
+  reply form's input, pending review check and submission lock. A queued merge
+  shows its queue state, and an enabled automatic merge offers its cancellation.
+
+### Why the footer approval uses the reply form
+
+The footer and reply area share one review draft and one pending-review read.
+The approval control mounts in the footer slot so it submits the exact text
+and revision the reply form holds.
 
 ### Why squash dispatches immediately without confirmation
 

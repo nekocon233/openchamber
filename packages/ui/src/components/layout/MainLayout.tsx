@@ -17,6 +17,7 @@ import { useLayoutAnimationMs } from '@/hooks/useLayoutAnimationMs';
 import { TitlebarLeftControls } from './TitlebarLeftControls';
 import { ContextPanel } from './ContextPanel';
 import { ContextSurfacePanes } from './ContextSurfacePanes';
+import { useKeepAllProjectPanels } from '@/hooks/useKeepAllProjectPanels';
 import { ZoneDropOverlay } from './ZoneDropOverlay';
 import { ZoneFitArbiter } from './ZoneFitArbiter';
 import { followZonePlacementOfOtherWindows } from './zoneSync';
@@ -164,6 +165,7 @@ export const MainLayout: React.FC = () => {
     useSessionListSync({ isVSCode: false });
     usePaletteShortcuts();
     useTerminalSessionKeepalive();
+    useKeepAllProjectPanels();
     const isolatedSpacesEnabled = useUIStore((state) => state.isolatedSpacesEnabled);
     const setIsMobile = useUIStore((state) => state.setIsMobile);
     const isSettingsDialogOpen = useUIStore((state) => state.isSettingsDialogOpen);

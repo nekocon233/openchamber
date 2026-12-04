@@ -4,6 +4,10 @@ Notes, todos, saved plans, and agent memory for the active project. Rendered by
 the `notes` surface in the desktop context rail and by the mobile workspace
 drawer.
 
+A visible all-project panel keeps its displayed project memory during chat
+navigation. Closing the memory view returns the observer to the conversation's
+project. Session pins are always resolved from the selected conversation.
+
 ## Files
 
 | File | Owns |

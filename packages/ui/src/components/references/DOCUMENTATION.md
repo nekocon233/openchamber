@@ -23,6 +23,8 @@ every source, GitHub, Linear and each extension, as its own row.
 - Unsaved comment drafts include the writing account's provider, instance and account id in their scope, with an empty account marker while unknown. Switching that scope closes the current editor. Comment and item draft stores each retain at most 20 drafts, dropping the oldest.
 - Closing or unmounting the image viewer restores application shortcuts, including when its preview disappears while the viewer is open.
 - A replacement scroll element owns a separate saved offset. Crossing the phone layout threshold or retrying a boundary must not restore an earlier element's offset into it.
+- Repository PR previews with a reply form and an action footer let the same
+  form render its direct approval control in that footer.
 
 ## Decisions
 

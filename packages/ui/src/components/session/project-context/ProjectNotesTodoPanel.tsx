@@ -83,7 +83,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
   const { pinnedNoteIds, pinnedPlanIds, togglePin: toggleSessionPin } = useSessionKnowledgePins(sessionKnowledge);
 
   const memoryEnabled = useUIStore((state) => (
-    sessionKnowledge && state.agentMemoryFeatureAvailable && state.agentMemoryToolEnabled
+    (sessionKnowledge || group?.tab === 'memory') && state.agentMemoryFeatureAvailable && state.agentMemoryToolEnabled
   ));
   const memoryDisabledByServer = useAgentMemoryStore((state) => state.disabled);
   const memoryVisible = memoryEnabled && !memoryDisabledByServer;

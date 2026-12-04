@@ -90,7 +90,8 @@ export const normalizeContextTargetDirectory = (value: string | null | undefined
 };
 
 export const contextPanelModeKeepsTargetDirectory = (mode: ContextPanelMode): boolean => {
-  return mode === 'terminal' || mode === 'chat' || mode === 'pr' || mode === 'diff' || mode === 'walkthrough';
+  return mode === 'terminal' || mode === 'chat' || mode === 'pr' || mode === 'issues' || mode === 'ci'
+    || mode === 'diff' || mode === 'walkthrough';
 };
 
 export const isTrackerBranchTab = (tab: { mode: ContextPanelMode; targetPath: string | null }): boolean => (

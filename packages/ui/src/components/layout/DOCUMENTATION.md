@@ -17,6 +17,13 @@ CI search expands matching project groups. Returning to All runs with an empty
 search restores the usual expansion choices. A group can keep reading while
 collapsed or omitted to decide whether its heading belongs in the list.
 
+With all projects enabled, a visible PR, Issues, CI, or Project knowledge
+pane follows the user across project switches. The receiving zone keeps the
+open tab and its size. A repository pane keeps its source directory, and new
+navigation requests use the workspace hosting it. Knowledge keeps its list
+order, open entry, memory source and add form. Session pins follow the selected
+conversation.
+
 ## Context panel file tab menu
 
 The menu of a file tab in `ContextPanel.tsx` acts on the right-clicked tab,
@@ -290,6 +297,12 @@ Editors, terminals, walkthroughs and extension pages retain undo, sessions,
 reading position and unsent form state in one detached host element. Moving
 that element between zone bodies preserves their React state; moveBefore also
 preserves DOM state where supported, while Electron webviews still reload on moves.
+
+### Why the all-project panel follows navigation synchronously
+
+An intermediate closed zone would disconnect the visible pane and restart
+its reads on reopen. The selection travels with the directory update, before
+an explicit tab or link request in the destination can choose a different pane.
 
 ### Why the visible Remote Desktop pane enters fullscreen
 

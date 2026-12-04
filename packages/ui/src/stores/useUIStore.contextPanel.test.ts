@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { z } from 'zod';
 import { CONTEXT_SURFACES, sortContextSurfaces } from '../lib/surfaces/registry';
+import { getZoneView, resolveZoneActiveTab } from '../lib/workspace/zones';
 import {
   forgetBrowserTabOpenedWithAddress,
   subscribeBrowserTabLoadRequests,
@@ -18,6 +19,49 @@ const originalPersistOptions = useUIStore.persist.getOptions();
 beforeEach(() => {
   useUIStore.setState({ workspaceLayout: 'classic', contextPanelByDirectory: {}, contextRailOrder: [], contextZoneSizes: {} });
   useTerminalStore.getState().clearAll();
+});
+
+test('switching workspaces carries visible all-project panels with their original source', () => {
+  const state = useUIStore.getState();
+  useUIStore.setState({ showAllWorkspaceProjects: true, contextSurfaceZones: { ci: 'left', notes: 'bottom' } });
+  const activeTab = (directory: string, zone: 'left' | 'right' | 'bottom') => {
+    const { contextPanelByDirectory, contextSurfaceZones } = useUIStore.getState();
+    const panel = contextPanelByDirectory[directory];
+    return panel && getZoneView(panel, zone).isOpen ? resolveZoneActiveTab(panel, contextSurfaceZones, zone) : null;
+  };
+  try {
+    state.openContextPanelTab('/alpha', { mode: 'pr' });
+    state.openContextPanelTab('/alpha', { mode: 'ci' });
+    state.openContextPanelTab('/alpha', { mode: 'notes' });
+    state.openContextPanelTab('/alpha', { mode: 'issues' }, { reveal: false });
+    state.openContextPanelTab('/beta', { mode: 'git' });
+    state.retainAllProjectPanels('/alpha', '/beta', true);
+
+    expect(activeTab('/beta', 'right')).toMatchObject({ mode: 'pr', targetDirectory: '/alpha' });
+    expect(activeTab('/beta', 'left')).toMatchObject({ mode: 'ci', targetDirectory: '/alpha' });
+    expect(activeTab('/beta', 'bottom')).toMatchObject({ mode: 'notes' });
+    expect(getContextPanelTabs('/beta').map(tab => tab.mode)).toEqual(['git', 'ci', 'pr', 'notes']);
+
+    state.openContextPanelTab('/beta', { mode: 'pr' });
+    state.retainAllProjectPanels('/beta', '/gamma', true);
+    expect(activeTab('/gamma', 'right')).toMatchObject({ mode: 'pr', targetDirectory: '/alpha' });
+
+    const tracker = state.openTrackerItem('/gamma', { url: 'https://github.com/fixture/app/pull/7', key: 'fixture/app#7', label: '#7', targetDirectory: null });
+    if (!tracker) throw new Error('Expected a Tracker tab');
+    state.retainAllProjectPanels('/gamma', '/delta', true);
+    expect(getContextPanelTabs('/delta').filter(tab => tab.mode === 'pr').map(tab => [tab.id, tab.targetDirectory])).toEqual([
+      ['pr', '/alpha'], [tracker, '/gamma'],
+    ]);
+    expect(activeTab('/delta', 'right')?.id).toBe(tracker);
+    state.closeContextPanelTab('/delta', tracker);
+    expect(activeTab('/delta', 'right')?.id).toBe('pr');
+
+    state.setShowAllWorkspaceProjects(false);
+    state.retainAllProjectPanels('/delta', '/epsilon', true);
+    expect(getContextPanelTabs('/epsilon')).toEqual([]);
+  } finally {
+    useUIStore.setState({ showAllWorkspaceProjects: false, contextSurfaceZones: {} });
+  }
 });
 
 describe('useUIStore preview file tabs', () => {

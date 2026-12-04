@@ -1,4 +1,3 @@
-import { useWorkspaceChildKey, useWorkspaceScroll } from '@/hooks/useWorkspaceViewState';
 import * as React from 'react';
 
 import { SimpleMarkdownRenderer } from '@/components/chat/MarkdownRenderer';
@@ -8,7 +7,6 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
-import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type {
   CISummary,
@@ -43,7 +41,7 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import { buildReferenceTimeline, type ReferenceCommentItem, type ReferenceTimelineEntry } from './referenceTimeline';
 import { ChecksGlyph, DiscussionCategory, ReferenceLabelChips } from './ReferencePickerRow';
 import { PullStackRows } from './PullStackRows';
-import { useReferenceImagePreview } from './useReferenceImagePreview';
+import { ReferencePreviewFrame } from './ReferencePreviewFrame';
 import { useCopyReferenceLink } from './useCopyReferenceLink';
 import {
     repositoryStateLook,
@@ -62,40 +60,6 @@ import { RevisionPicker } from './ReferenceRevisionPicker';
 export type ReferencePreviewPurpose = 'attach' | 'worktree';
 
 const MARKDOWN_CLASS = '[&_img]:max-w-full [&_img]:h-auto';
-const ZOOMABLE_IMAGE_CLASS = '[&_[data-markdown-content]_img:not(a_img):not([aria-hidden=true])]:cursor-zoom-in';
-
-const PreviewFrame: React.FC<{ pinned: boolean; header: React.ReactNode; meta: React.ReactNode; footer: React.ReactNode; children: React.ReactNode }> = ({ pinned, header, meta, footer, children }) => {
-    const scrollRef = React.useRef<HTMLDivElement>(null);
-    useWorkspaceScroll(scrollRef, useWorkspaceChildKey('preview-scroll'), pinned);
-    const imagePreview = useReferenceImagePreview();
-    if (!pinned) {
-        return (
-            <article className={cn('flex flex-col gap-4', ZOOMABLE_IMAGE_CLASS)} onClick={imagePreview.onClick}>
-                <header className="flex flex-col gap-2">{header}</header>
-                <div className="border-b border-edge pb-4">{meta}</div>
-                {children}
-                <div className="rounded-lg border border-edge px-3 py-2.5">{footer}</div>
-                {imagePreview.viewer}
-            </article>
-        );
-    }
-    return (
-        <div className="flex h-full min-h-0 flex-col">
-            <div className="shrink-0 border-b border-edge px-6 pb-4 pt-5">
-                <header className="flex flex-col gap-2">{header}</header>
-            </div>
-            <ScrollableOverlay ref={scrollRef} outerClassName="min-h-0 flex-1" className="px-6 pb-5 pt-4" disableHorizontal>
-                <article className={cn('flex flex-col gap-4', ZOOMABLE_IMAGE_CLASS)} onClick={imagePreview.onClick}>
-                    <div className="border-b border-edge pb-4">{meta}</div>
-                    {children}
-                </article>
-            </ScrollableOverlay>
-            <div className="shrink-0 border-t border-edge px-6 py-3">{footer}</div>
-            {imagePreview.viewer}
-        </div>
-    );
-};
-
 const MetaRow: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
     <>
         <dt className={cn('typography-meta', REFERENCE_META_TEXT)}>{label}</dt>
@@ -552,8 +516,9 @@ const RepositoryPreview: React.FC<{
     );
 
     return (
-        <PreviewFrame
+        <ReferencePreviewFrame
             pinned={pinned}
+            approval={reference.kind === 'pull' && Boolean(footerOverride && reply)}
             footer={footer}
             header={
                 <>
@@ -797,7 +762,7 @@ const RepositoryPreview: React.FC<{
 
             <CommentsSection state={comments} total={detail.status === 'ready' ? detail.value.commentTotal : null} activity={reference.kind === 'pull'} now={now} attachments={commentAttachments} threadActions={threadActions} commentActions={commentActions} />
             {reply}
-        </PreviewFrame>
+        </ReferencePreviewFrame>
     );
 };
 
@@ -911,7 +876,7 @@ const TrackerPreview: React.FC<{
     );
 
     return (
-        <PreviewFrame
+        <ReferencePreviewFrame
             pinned={pinned}
             footer={footer}
             header={
@@ -974,7 +939,7 @@ const TrackerPreview: React.FC<{
 
             {full && capabilities.children ? <SubIssuesSection issue={full} onOpen={onOpenIssue} /> : null}
             {detail.status === 'ready' ? <CommentsSection state={comments} total={null} now={now} /> : null}
-        </PreviewFrame>
+        </ReferencePreviewFrame>
     );
 };
 

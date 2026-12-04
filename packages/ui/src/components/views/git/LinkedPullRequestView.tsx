@@ -28,9 +28,10 @@ import { PullRequestDetail } from './PullRequestDetail';
 /** The originating repository supplies authority even when another workspace hosts the pane. */
 export const LinkedPullRequestView: React.FC<{
   request: PullRequestOpenRequest;
+  workspaceDirectory: string;
   visible: boolean;
   onBack: () => void;
-}> = ({ request, visible, onBack }) => {
+}> = ({ request, workspaceDirectory, visible, onBack }) => {
   const { sourceControl } = useRuntimeAPIs();
   const discovery = useLinkRepository(request.sourceDirectory, request.url, { enabled: !request.scope, searchProjects: true });
   const { directory } = discovery;
@@ -42,7 +43,7 @@ export const LinkedPullRequestView: React.FC<{
     context && context !== 'missing' ? sourceControlReadContextParts(context) : context]);
   return (
     <React.Activity mode={visible ? 'visible' : 'hidden'}>
-      <LinkedPullRequestBody key={scopeKey} request={request} discovery={discovery} context={context} retryBinding={binding.retry}
+      <LinkedPullRequestBody key={scopeKey} request={request} workspaceDirectory={workspaceDirectory} discovery={discovery} context={context} retryBinding={binding.retry}
         onBack={onBack} />
     </React.Activity>
   );
@@ -50,11 +51,12 @@ export const LinkedPullRequestView: React.FC<{
 
 const LinkedPullRequestBody: React.FC<{
   request: PullRequestOpenRequest;
+  workspaceDirectory: string;
   discovery: LinkRepository;
   context: SourceControlReadContext | 'missing' | null;
   retryBinding: ReturnType<typeof useRepositoryBinding>['retry'];
   onBack: () => void;
-}> = ({ request, discovery, context, retryBinding, onBack }) => {
+}> = ({ request, workspaceDirectory, discovery, context, retryBinding, onBack }) => {
   const { t } = useI18n();
   const [now] = React.useState(() => Date.now());
   const { directory } = discovery;
@@ -98,15 +100,15 @@ const LinkedPullRequestBody: React.FC<{
     value ?? null,
   );
   const project = projectFor(directory);
-  const returnTo = { workspaceDirectory: request.workspaceDirectory, tab: 'linked' as const,
-    request: request.openReview ? { ...request, openReview: undefined } : request };
+  const returnTo = { workspaceDirectory, tab: 'linked' as const,
+    request: { ...request, workspaceDirectory, openReview: undefined } };
   const links: PullLinkProps | null = reference && context && context !== 'missing' && context.provider === 'github' ? {
     pull: reference,
     context,
     repository: directory,
     project: project ?? { id: '', path: directory },
     projectOwnsDirectory: value => Boolean(project && projectFor(value)?.id === project.id),
-    currentDirectory: request.workspaceDirectory,
+    currentDirectory: workspaceDirectory,
     returnTo,
   } : null;
   useOpenLinkedPullReview(request, links, onBack);

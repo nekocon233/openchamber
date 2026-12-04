@@ -185,7 +185,8 @@ test('a scheduled squash keeps the squash button available and dispatches direct
             key: trackedItemKey(item), record: { type: 'pull', item, state, fetchedAt: Date.now() },
         }]));
         await render();
-        expect([...host.querySelectorAll('span')].some(span => span.textContent === 'Auto-merge on')).toBe(true);
+        expect(host.textContent).not.toContain('Auto-merge on');
+        expect(button('Cancel auto-merge').disabled).toBe(false);
         const squash = button('Squash and merge');
         expect(squash.disabled).toBe(false);
         await click(squash);

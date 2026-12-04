@@ -43,7 +43,7 @@ type IssueLink = NonNullable<WorkspaceViewStates['issue']['link']>;
 
 type IssueViewProps = { directory: string; visible: boolean };
 
-export const ProjectIssueView: React.FC<IssueViewProps> = ({ directory, visible }) => {
+export const ProjectIssueView: React.FC<IssueViewProps & { workspaceDirectory?: string }> = ({ directory, workspaceDirectory = directory, visible }) => {
   const mobile = useMobileAppActions();
   const owner = useWorkspaceViewOwner(directory);
   const [link, setLink] = useWorkspaceViewState('issue', mobile ? null : owner.workspace, 'workspaceLink');
@@ -55,7 +55,7 @@ export const ProjectIssueView: React.FC<IssueViewProps> = ({ directory, visible 
           <ProjectReferenceBackButton onBack={() => setLink(previous => previous === link ? null : previous)} />
           <div className="min-h-0 flex-1">
             <TrackerItemView key={JSON.stringify([link.sourceDirectory, link.url])} url={link.url}
-              tabId="issues" directory={link.sourceDirectory} panelDirectory={directory} foreign={link.sourceDirectory !== directory} visible />
+              tabId="issues" directory={link.sourceDirectory} panelDirectory={workspaceDirectory} foreign={link.sourceDirectory !== workspaceDirectory} visible />
           </div>
         </div>
       ) : null}

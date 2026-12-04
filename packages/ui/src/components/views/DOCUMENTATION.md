@@ -352,8 +352,9 @@ authority remains current and hiding the last reader cannot clear the view's
 identity. The list and preview record scrolling before hiding or moving, and the
 list keeps a selected PR
 even if a refreshed first page no longer contains it. Switching projects changes
-visibility, while cached data follows normal revalidation. Removing a PR tab
-releases only that view. A runtime switch clears the visited set; changing an
+visibility in single-project mode. In all-project mode an open pane keeps its
+source and its mounted view, and navigation uses the current workspace.
+Removing the last tab for a view releases it. A runtime switch clears the visited set; changing an
 account or binding resets the affected view's authority.
 A reload restores the saved columns, query, selected PR, reading position and
 unfinished input from device-local workspace state. Selected PRs are looked up

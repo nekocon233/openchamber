@@ -26,12 +26,10 @@ import { ProjectContextPanel } from './RightSidebarTabs';
 import { WorkflowsPanel } from '@/components/chat/workflows/WorkflowsPanel';
 import { SubagentsPanel } from '@/components/chat/subagents/SubagentsPanel';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
-import { useRepositoryReferenceProvider } from '@/components/references/referenceSources';
 import { cn, getRevealLabelKey } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
 import { useBrowserFaviconStore } from '@/stores/useBrowserFaviconStore';
 import { clampContextEditorTreeWidth, isTrackerBranchTab, useUIStore, type ContextPanelMode } from '@/stores/useUIStore';
-import { useGitStatus } from '@/stores/useGitStore';
 import { useChildStoreManager } from '@/sync/sync-context';
 import { ContextPanelContent } from './ContextSidebarTab';
 import { Icon } from "@/components/icon/Icon";
@@ -39,8 +37,6 @@ import { beginLayoutAnimation, cancelWhenLayoutSettled, holdLayoutAnimation, LAY
 import { useLayoutAnimationMs } from '@/hooks/useLayoutAnimationMs';
 import { useChatCoverageStore } from './chatCoverage';
 import { sidebarPendingWidth } from './sidebarPendingWidth';
-import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
-import { useChangeRequestTerm } from '@/lib/source-control/providers/registry';
 import { ContextPanelHeaderSlotProvider } from './contextPanelHeaderSlot';
 import { getDefaultContextZone, CLOSED_ZONE_VIEW, CONTEXT_ZONE_DEFAULT_WIDTH, getZoneView, isZoneShown, resolveZoneActiveTab, type ContextZone } from '@/lib/workspace/zones';
 import { registerCloseTabTarget } from '@/lib/closeTabTarget';
@@ -52,7 +48,7 @@ import { setZoneBody, setZoneHeaderSlot } from './zoneHosts';
 import { useOpenUntilSettled, useOpenWhenSettled } from './useOpenUntilSettled';
 import { isZoneExposed } from './zoneInteractiveContext';
 import { DockedPanelSurfaceContext } from '@/hooks/usePageColors';
-import type { TranslateFn } from './contextPanelTabs';
+import { useContextPanelTracker } from './useContextPanelTracker';
 import { getModeLabel, getTabLabel, getTabIcon } from './contextPanelTabs';
 
 const CONTEXT_PANEL_MIN_WIDTH = 320;
@@ -199,11 +195,6 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
   const { files, runtime } = useRuntimeAPIs();
   const isRtl = direction === 'rtl';
   const effectiveDirectory = useEffectiveDirectory() ?? '';
-  const changeRequestTerm = useChangeRequestTerm(useRepositoryReferenceProvider(effectiveDirectory || null));
-  const tabT = React.useCallback<TranslateFn>(
-    (key, params) => t(changeRequestCopy(key, changeRequestTerm), params),
-    [changeRequestTerm, t],
-  );
   const directoryKey = React.useMemo(() => normalizeDirectoryKey(effectiveDirectory), [effectiveDirectory]);
 
   const panelState = useUIStore((state) => (directoryKey ? state.contextPanelByDirectory[directoryKey] : undefined));
@@ -253,6 +244,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
   const coveredByPage = zone === 'bottom' && chatCovered;
   const isOpen = Boolean(zoneView.isOpen && storedActiveTab) && !coveredByPage;
   const activeTab = useClosingZoneTab(storedActiveTab, isOpen);
+  const { tabT, trackerBranch } = useContextPanelTracker(effectiveDirectory, activeTab);
   const hasOpenEditorFile = React.useMemo(
     () => tabs.some((tab) => tab.mode === 'file' && tab.targetPath),
     [tabs],
@@ -564,7 +556,6 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
       ? [...modeTabs.filter(isTrackerBranchTab), ...modeTabs.filter((tab) => !isTrackerBranchTab(tab))]
       : modeTabs;
   }, [activeTab, tabs]);
-  const trackerBranch = useGitStatus(activeTab?.mode === 'pr' && directoryKey ? directoryKey : null)?.current ?? null;
 
   const activeTabId = activeTab?.id;
   const tabItems = React.useMemo(() => {

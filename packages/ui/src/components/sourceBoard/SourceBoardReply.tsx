@@ -5,9 +5,11 @@ import { beginPullRequestAction, usePullRequestActionPending } from './pullReque
 import { PendingReviewSection } from './PendingReviewSection';
 import { usePendingReview } from './usePendingReview';
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 
 import { Icon } from '@/components/icon/Icon';
 import { referenceNumberLabel } from '@/components/references/referencePickerItems';
+import { PreviewApprovalSlot } from '@/components/references/previewApprovalSlot';
 import { refreshProjectPullLists } from '@/components/references/referenceSources';
 import { toast } from '@/components/ui';
 import { ButtonTooltip, TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
@@ -39,6 +41,7 @@ export const SourceBoardReply: React.FC<{
 }> = ({ reference, context, onRefresh, onReviewDispatched, onReviewCompleted, active = true, voteLabels, onLatestRevision = true, latestRevision }) => {
     const { t } = useI18n();
     const { sourceControl } = useRuntimeAPIs();
+    const approvalHost = React.useContext(PreviewApprovalSlot)?.host;
     const replyInput = useWorkspaceDraft(workspaceReplyDraftKey(getRuntimeKey(), context, reference));
     const { value: text, setValue: setText } = replyInput;
 
@@ -181,6 +184,16 @@ export const SourceBoardReply: React.FC<{
     };
 
     const busyIcon = (kind: Busy) => (busy === kind ? <Icon name="loader-4" className="size-3.5 animate-spin" /> : null);
+    const canSendVerdict = openPull && !pendingReview.data?.review && review.model === 'verdict';
+    const verdictDisabled = busy !== null || actionPending || (context.provider === 'github' && (pendingReview.loading || Boolean(pendingReview.readError)));
+    const approve = canSendVerdict ? (
+        <ButtonTooltip label={t('contextTooltips.tracker.approve')}>
+            <Button size="sm" variant="outline" onClick={() => void sendVerdict('approve')} disabled={verdictDisabled}>
+                {busyIcon('approve') ?? <Icon name="check" className="size-3.5" />}
+                {t('sourceBoard.reply.approve')}
+            </Button>
+        </ButtonTooltip>
+    ) : null;
 
     return (
         <section className="flex flex-col gap-2 border-t border-edge pt-4" aria-label={t('sourceBoard.reply.label')}>
@@ -210,27 +223,20 @@ export const SourceBoardReply: React.FC<{
                         </Button>
                     </ButtonTooltip>
                 ) : null}
-                {openPull && !pendingReview.data?.review && review.model === 'verdict' ? (
-                    <>
-                        <ButtonTooltip label={t('sourceBoard.reply.requestChangesHint')}>
-                            <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() => void sendVerdict('request-changes')}
-                                disabled={busy !== null || actionPending || verdictNeedsBody || (context.provider === 'github' && (pendingReview.loading || Boolean(pendingReview.readError)))}
-                            >
-                                {busyIcon('request-changes') ?? <Icon name="file-edit" className="size-3.5" />}
-                                {t('sourceBoard.reply.requestChanges')}
-                            </Button>
-                        </ButtonTooltip>
-                        <ButtonTooltip label={t('contextTooltips.tracker.approve')}>
-                            <Button size="sm" variant="outline" onClick={() => void sendVerdict('approve')} disabled={busy !== null || actionPending || (context.provider === 'github' && (pendingReview.loading || Boolean(pendingReview.readError)))}>
-                                {busyIcon('approve') ?? <Icon name="check" className="size-3.5" />}
-                                {t('sourceBoard.reply.approve')}
-                            </Button>
-                        </ButtonTooltip>
-                    </>
+                {canSendVerdict ? (
+                    <ButtonTooltip label={t('sourceBoard.reply.requestChangesHint')}>
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void sendVerdict('request-changes')}
+                            disabled={verdictDisabled || verdictNeedsBody}
+                        >
+                            {busyIcon('request-changes') ?? <Icon name="file-edit" className="size-3.5" />}
+                            {t('sourceBoard.reply.requestChanges')}
+                        </Button>
+                    </ButtonTooltip>
                 ) : null}
+                {approve && (approvalHost ? createPortal(approve, approvalHost) : approve)}
                 {canStartThread ? (
                     <ButtonTooltip label={t('sourceBoard.reply.startThreadHint')}>
                         <Button

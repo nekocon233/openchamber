@@ -71,6 +71,7 @@ const setUp = async () => {
     ...base,
     sourceControl: {
       ...base.sourceControl,
+      githubPendingReview: async () => ({ headSha: 'f'.repeat(40), open: true, ownPull: false, review: null }),
       changeRequestReview: async (input) => {
         reviews.push(input);
         return {

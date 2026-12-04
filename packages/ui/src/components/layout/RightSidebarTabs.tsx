@@ -16,6 +16,8 @@ import { useUIStore } from '@/stores/useUIStore';
 import { useAgentMemoryStore } from '@/stores/useAgentMemoryStore';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useWorkspaceViewState } from '@/hooks/useWorkspaceViewState';
+import { useObserveAgentMemoryProject } from '@/hooks/useAgentMemorySync';
+import { useProjectsStore } from '@/stores/useProjectsStore';
 import { sharedKnowledgeViewKey } from '@/stores/useWorkspaceViewStateStore';
 import { WorkspaceProjectGroups } from './WorkspaceProjectGroups';
 import { WorkspacePanelToolbar } from './WorkspacePanelChrome';
@@ -58,33 +60,46 @@ export const ProjectContextPanel: React.FC<ProjectContextPanelProps> = ({ visibl
 
 function WorkspaceKnowledge({ current, visible = true, onActionComplete }: ProjectContextPanelProps & { current: ProjectRef | null }) {
   const { t } = useI18n();
-  const projects = usePanelProjects(current);
+  const runtime = getRuntimeKey();
+  const showAllProjects = useUIStore(state => state.showAllWorkspaceProjects);
+  const [scope, setScope] = React.useState({ runtime, project: current });
+  const projectStillRegistered = useProjectsStore(state => scope.project?.id === CHAT_DRAFT_PROJECT_ID
+    || state.projects.some(project => project.id === scope.project?.id && project.path === normalizePath(scope.project?.path)));
+  const listProject = showAllProjects && scope.runtime === runtime && projectStillRegistered ? scope.project : current;
+  if (scope.runtime !== runtime || scope.project?.id !== listProject?.id || scope.project?.path !== listProject?.path) {
+    setScope({ runtime, project: listProject });
+  }
+  const projects = usePanelProjects(listProject);
   const request = useUIStore(state => state.projectKnowledgePlanRequest);
-  const currentId = projects.find(project => project.path === normalizePath(current?.path))?.id ?? null;
+  const currentId = current?.id ?? null;
+  const listProjectId = listProject?.id ?? null;
+  const memoryProjectId = showAllProjects ? listProjectId : currentId;
   const requested = request ? projects.find(project => resolveProjectContextId(project) === request.projectContextId) : undefined;
-  const owner = sharedKnowledgeViewKey(getRuntimeKey());
+  const owner = sharedKnowledgeViewKey(runtime);
   const [savedTab, setTab] = useWorkspaceViewState('knowledge', owner, 'tab');
   const [detailProjectId, setDetailProjectId] = useWorkspaceViewState('knowledge', owner, 'workspaceDetailProjectId');
   const memoryEnabled = useUIStore(state => state.agentMemoryFeatureAvailable && state.agentMemoryToolEnabled);
   const memoryDisabled = useAgentMemoryStore(state => state.disabled);
-  const memoryAvailable = Boolean(currentId && memoryEnabled && !memoryDisabled);
+  const memoryAvailable = Boolean(memoryProjectId && memoryEnabled && !memoryDisabled);
   const tabs: GroupedProjectKnowledge['tab'][] = memoryAvailable
     ? ['notes', 'todos', 'plans', 'memory']
     : ['notes', 'todos', 'plans'];
   const tab = tabs.includes(savedTab) ? savedTab : 'notes';
+  const visibleMemoryProjectPath = visible && showAllProjects && tab === 'memory' ? listProject?.path : null;
+  useObserveAgentMemoryProject(visibleMemoryProjectPath);
   const listLabel = t('contextRail.surface.notes');
   // Keep scroll positions saved while the list had no search filter.
   const scrollOwner = owner ? JSON.stringify([owner, 'scroll', tab, '']) : null;
   if (projects.length === 0) return <ProjectNotesTodoPanel projectRef={null} visible={visible} />;
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
-      <WorkspaceProjectGroups projects={projects} currentId={currentId} projectHeadings={false}
+      <WorkspaceProjectGroups projects={projects} currentId={listProjectId} projectHeadings={false}
         reveal={request && requested ? { request, projectId: requested.id } : undefined} visible={visible}
         searching={false} listLabel={listLabel}
         scrollOwner={scrollOwner}
         detailProjectId={detailProjectId}
         onCloseDetail={id => setDetailProjectId(current => current === id ? null : current)}
-        includesProject={project => tab !== 'memory' || project.id === currentId}
+        includesProject={project => tab !== 'memory' || project.id === memoryProjectId}
         toolbar={<WorkspacePanelToolbar
           tabs={<SortableTabsStrip items={tabs.map(id => ({ id, label: t(`rightSidebar.contextNotesTodo.tabs.${id}`) }))}
             activeId={tab} onSelect={id => { const selected = tabs.find(item => item === id); if (selected) setTab(selected); }}
@@ -92,7 +107,7 @@ function WorkspaceKnowledge({ current, visible = true, onActionComplete }: Proje
         />}>
         {(project, groupVisible, detail) => (
           <WorkspaceProjectKnowledge project={project} current={project.id === currentId} visible={groupVisible}
-            group={{ tab, detail, canCreate: project.id === currentId, openDetail: () => setDetailProjectId(project.id) }}
+            group={{ tab, detail, canCreate: project.id === listProjectId, openDetail: () => setDetailProjectId(project.id) }}
             onActionComplete={onActionComplete} />
         )}
       </WorkspaceProjectGroups>

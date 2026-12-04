@@ -23,6 +23,9 @@ Neighbouring stores still own terminal state and the files view's open paths.
   Hydration adopts each valid field and keeps the current value for missing
   or malformed fields.
 - Context-tab actions retain their terminal and files-view side effects.
+- An all-project repository tab carried to another directory stores its reading
+  origin in `targetDirectory`. Tab actions still use the destination's zone,
+  and single-project views read their own directory.
 - Editor Stats has its own transient visibility. Chat page actions close only
   Classic Stats, which shares the chat area with other pages.
 - A mobile Remote Desktop URL queues an item after the workspace opener

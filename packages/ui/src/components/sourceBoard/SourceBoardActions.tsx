@@ -6,6 +6,7 @@ import { Icon } from '@/components/icon/Icon';
 import { DiffViewIcon } from '@/components/icons/DiffIcon';
 import { ButtonTooltip } from '@/components/ui/action-toolbar';
 import { forgetLabelWrite } from '@/components/references/labelWrites';
+import { PreviewApprovalSlot } from '@/components/references/previewApprovalSlot';
 import { REFERENCE_META_TEXT, referenceNumberLabel } from '@/components/references/referencePickerItems';
 import type { IconName } from '@/components/icon/icons';
 import { toast } from '@/components/ui';
@@ -68,6 +69,7 @@ export const SourceBoardActions: React.FC<SourceBoardActionsProps> = ({
 }) => {
     const { t } = useI18n();
     const { sourceControl, trackers } = useRuntimeAPIs();
+    const approvalSlot = React.useContext(PreviewApprovalSlot);
     const pull = item.source === 'repository' && item.reference.kind === 'pull' ? item.reference : null;
     const openPull = pull?.state === 'open' ? pull : null;
     const descriptor = useSourceControlProvider(pull?.provider);
@@ -116,6 +118,7 @@ export const SourceBoardActions: React.FC<SourceBoardActionsProps> = ({
                         placement={showSquashShortcut ? 'detail' : undefined} stack={stack} submitRequirements={submitRequirements}
                         submitRequirementsUnreadable={submitRequirementsUnreadable} mergeable={mergeable} />
                 ) : null}
+                {openPull && approvalSlot ? <span className="contents" ref={approvalSlot.register} /> : null}
                 {stackOnTop && !project ? (
                     <ButtonTooltip label={t('contextTooltips.tracker.startOnTop')}>
                         <Button size="sm" variant="outline" onClick={stackOnTop}>

@@ -3,7 +3,7 @@ export const stacksI18n = {
   en: {
     'sourceBoard.merge.inQueue': 'In merge queue',
     'sourceBoard.merge.queuePosition': 'In merge queue · {position}',
-    'sourceBoard.merge.autoMerge': 'Auto-merge on',
+    'sourceBoard.merge.cancelAutoMerge': 'Cancel auto-merge',
     'sourceBoard.merge.cancel': 'Cancel merge',
     'sourceBoard.toast.autoMerge': 'Auto-merge enabled for {reference}',
     'sourceBoard.toast.mergeCancelled': 'Merge cancelled for {reference}',
@@ -30,7 +30,7 @@ export const stacksI18n = {
   de: {
     'sourceBoard.merge.inQueue': 'In der Merge-Warteschlange',
     'sourceBoard.merge.queuePosition': 'In der Merge-Warteschlange · {position}',
-    'sourceBoard.merge.autoMerge': 'Automatisches Mergen an',
+    'sourceBoard.merge.cancelAutoMerge': 'Automatisches Mergen abbrechen',
     'sourceBoard.merge.cancel': 'Merge abbrechen',
     'sourceBoard.toast.autoMerge': 'Automatisches Mergen für {reference} aktiviert',
     'sourceBoard.toast.mergeCancelled': 'Merge für {reference} abgebrochen',
@@ -57,7 +57,7 @@ export const stacksI18n = {
   fr: {
     'sourceBoard.merge.inQueue': 'Dans la file de fusion',
     'sourceBoard.merge.queuePosition': 'Dans la file de fusion · {position}',
-    'sourceBoard.merge.autoMerge': 'Fusion automatique activée',
+    'sourceBoard.merge.cancelAutoMerge': 'Annuler la fusion automatique',
     'sourceBoard.merge.cancel': 'Annuler la fusion',
     'sourceBoard.toast.autoMerge': 'Fusion automatique activée pour {reference}',
     'sourceBoard.toast.mergeCancelled': 'Fusion annulée pour {reference}',
@@ -84,7 +84,7 @@ export const stacksI18n = {
   nl: {
     'sourceBoard.merge.inQueue': 'In de mergewachtrij',
     'sourceBoard.merge.queuePosition': 'In de mergewachtrij · {position}',
-    'sourceBoard.merge.autoMerge': 'Automatisch mergen aan',
+    'sourceBoard.merge.cancelAutoMerge': 'Automatisch mergen annuleren',
     'sourceBoard.merge.cancel': 'Merge annuleren',
     'sourceBoard.toast.autoMerge': 'Automatisch mergen ingeschakeld voor {reference}',
     'sourceBoard.toast.mergeCancelled': 'Merge geannuleerd voor {reference}',
@@ -111,7 +111,7 @@ export const stacksI18n = {
   es: {
     'sourceBoard.merge.inQueue': 'En la cola de fusión',
     'sourceBoard.merge.queuePosition': 'En la cola de fusión · {position}',
-    'sourceBoard.merge.autoMerge': 'Fusión automática activada',
+    'sourceBoard.merge.cancelAutoMerge': 'Cancelar fusión automática',
     'sourceBoard.merge.cancel': 'Cancelar fusión',
     'sourceBoard.toast.autoMerge': 'Fusión automática activada para {reference}',
     'sourceBoard.toast.mergeCancelled': 'Fusión cancelada para {reference}',
@@ -138,7 +138,7 @@ export const stacksI18n = {
   ja: {
     'sourceBoard.merge.inQueue': 'マージキュー内',
     'sourceBoard.merge.queuePosition': 'マージキュー内 · {position}',
-    'sourceBoard.merge.autoMerge': '自動マージ有効',
+    'sourceBoard.merge.cancelAutoMerge': '自動マージをキャンセル',
     'sourceBoard.merge.cancel': 'マージをキャンセル',
     'sourceBoard.toast.autoMerge': '{reference} の自動マージを有効にしました',
     'sourceBoard.toast.mergeCancelled': '{reference} のマージをキャンセルしました',
@@ -165,7 +165,7 @@ export const stacksI18n = {
   'pt-BR': {
     'sourceBoard.merge.inQueue': 'Na fila de merge',
     'sourceBoard.merge.queuePosition': 'Na fila de merge · {position}',
-    'sourceBoard.merge.autoMerge': 'Merge automático ativado',
+    'sourceBoard.merge.cancelAutoMerge': 'Cancelar merge automático',
     'sourceBoard.merge.cancel': 'Cancelar merge',
     'sourceBoard.toast.autoMerge': 'Merge automático ativado para {reference}',
     'sourceBoard.toast.mergeCancelled': 'Merge cancelado para {reference}',
@@ -192,7 +192,7 @@ export const stacksI18n = {
   uk: {
     'sourceBoard.merge.inQueue': 'У черзі на злиття',
     'sourceBoard.merge.queuePosition': 'У черзі на злиття · {position}',
-    'sourceBoard.merge.autoMerge': 'Автозлиття ввімкнено',
+    'sourceBoard.merge.cancelAutoMerge': 'Скасувати автозлиття',
     'sourceBoard.merge.cancel': 'Скасувати злиття',
     'sourceBoard.toast.autoMerge': 'Автозлиття для {reference} ввімкнено',
     'sourceBoard.toast.mergeCancelled': 'Злиття {reference} скасовано',
@@ -219,7 +219,7 @@ export const stacksI18n = {
   ko: {
     'sourceBoard.merge.inQueue': '병합 대기열에 있음',
     'sourceBoard.merge.queuePosition': '병합 대기열 · {position}',
-    'sourceBoard.merge.autoMerge': '자동 병합 켜짐',
+    'sourceBoard.merge.cancelAutoMerge': '자동 병합 취소',
     'sourceBoard.merge.cancel': '병합 취소',
     'sourceBoard.toast.autoMerge': '{reference} 자동 병합이 활성화되었습니다',
     'sourceBoard.toast.mergeCancelled': '{reference} 병합이 취소되었습니다',
@@ -246,7 +246,7 @@ export const stacksI18n = {
   pl: {
     'sourceBoard.merge.inQueue': 'W kolejce scalania',
     'sourceBoard.merge.queuePosition': 'W kolejce scalania · {position}',
-    'sourceBoard.merge.autoMerge': 'Automatyczne scalanie włączone',
+    'sourceBoard.merge.cancelAutoMerge': 'Anuluj automatyczne scalanie',
     'sourceBoard.merge.cancel': 'Anuluj scalanie',
     'sourceBoard.toast.autoMerge': 'Włączono automatyczne scalanie {reference}',
     'sourceBoard.toast.mergeCancelled': 'Anulowano scalanie {reference}',
@@ -273,7 +273,7 @@ export const stacksI18n = {
   'zh-CN': {
     'sourceBoard.merge.inQueue': '在合并队列中',
     'sourceBoard.merge.queuePosition': '合并队列位置 · {position}',
-    'sourceBoard.merge.autoMerge': '自动合并已开启',
+    'sourceBoard.merge.cancelAutoMerge': '取消自动合并',
     'sourceBoard.merge.cancel': '取消合并',
     'sourceBoard.toast.autoMerge': '已为 {reference} 开启自动合并',
     'sourceBoard.toast.mergeCancelled': '已取消 {reference} 的合并',
@@ -300,7 +300,7 @@ export const stacksI18n = {
   'zh-TW': {
     'sourceBoard.merge.inQueue': '在合併佇列中',
     'sourceBoard.merge.queuePosition': '合併佇列位置 · {position}',
-    'sourceBoard.merge.autoMerge': '自動合併已開啟',
+    'sourceBoard.merge.cancelAutoMerge': '取消自動合併',
     'sourceBoard.merge.cancel': '取消合併',
     'sourceBoard.toast.autoMerge': '已為 {reference} 開啟自動合併',
     'sourceBoard.toast.mergeCancelled': '已取消 {reference} 的合併',
@@ -327,7 +327,7 @@ export const stacksI18n = {
   tr: {
     'sourceBoard.merge.inQueue': 'Birleştirme kuyruğunda',
     'sourceBoard.merge.queuePosition': 'Birleştirme kuyruğunda · {position}',
-    'sourceBoard.merge.autoMerge': 'Otomatik birleştirme açık',
+    'sourceBoard.merge.cancelAutoMerge': 'Otomatik birleştirmeyi iptal et',
     'sourceBoard.merge.cancel': 'Birleştirmeyi iptal et',
     'sourceBoard.toast.autoMerge': '{reference} için otomatik birleştirme etkinleştirildi',
     'sourceBoard.toast.mergeCancelled': '{reference} birleştirmesi iptal edildi',
@@ -354,7 +354,7 @@ export const stacksI18n = {
   ar: {
     'sourceBoard.merge.inQueue': 'في قائمة انتظار الدمج',
     'sourceBoard.merge.queuePosition': 'في قائمة انتظار الدمج · {position}',
-    'sourceBoard.merge.autoMerge': 'الدمج التلقائي مفعّل',
+    'sourceBoard.merge.cancelAutoMerge': 'إلغاء الدمج التلقائي',
     'sourceBoard.merge.cancel': 'إلغاء الدمج',
     'sourceBoard.toast.autoMerge': 'تم تفعيل الدمج التلقائي لـ {reference}',
     'sourceBoard.toast.mergeCancelled': 'تم إلغاء دمج {reference}',
@@ -381,7 +381,7 @@ export const stacksI18n = {
   he: {
     'sourceBoard.merge.inQueue': 'בתור למיזוג',
     'sourceBoard.merge.queuePosition': 'בתור למיזוג · {position}',
-    'sourceBoard.merge.autoMerge': 'מיזוג אוטומטי פעיל',
+    'sourceBoard.merge.cancelAutoMerge': 'ביטול מיזוג אוטומטי',
     'sourceBoard.merge.cancel': 'ביטול מיזוג',
     'sourceBoard.toast.autoMerge': 'מיזוג אוטומטי הופעל עבור {reference}',
     'sourceBoard.toast.mergeCancelled': 'המיזוג של {reference} בוטל',

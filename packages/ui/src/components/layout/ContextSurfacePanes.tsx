@@ -12,6 +12,7 @@ import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
 import { BrowserPane } from '@/components/browser/BrowserPane';
 import { ChatView } from '@/components/views/ChatView';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
+import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useGuestFullscreen } from '@/hooks/useGuestFullscreen';
 import { useDraftSpaceTarget } from '@/lib/spaces/useDraftSpaceTarget';
 import { SpacePreparing } from '@/components/session/spaces/SpacePreparing';
@@ -25,7 +26,7 @@ import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-sw
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 import { useGuestsStore } from '@/lib/guests/store';
 import { guestHasSharedSurface, guestSurfaceDocking, type GuestSurfaceDocking } from '@/lib/guests/surfaces';
-import { isPluginContextPanelMode, pluginIdFromMode } from '@/lib/surfaces/modes';
+import { isPluginContextPanelMode, isRepositoryContextPanelMode, pluginIdFromMode } from '@/lib/surfaces/modes';
 import {
   getZoneView,
   resolveZoneActiveTab,
@@ -35,6 +36,7 @@ import {
 import { useFilesViewTabsStore } from '@/stores/useFilesViewTabsStore';
 import { DESKTOP_GUEST_ID, DESKTOP_PANEL_MODE, getEditorDesktopTabState, getEditorDiffTabState } from '@/lib/workspace/editorTabs';
 import { normalizeContextPanelDirectoryKey, useUIStore, type PendingDiffScope } from '@/stores/useUIStore';
+import type { ContextPanelTab } from '@/stores/ui/types';
 import { markSessionViewed } from '@/sync/notification-store';
 import { setExternallyViewedSession } from '@/sync/sync-context';
 import { ContextPanelHeaderSlotProvider, ContextPanelHeaderToolbar } from './contextPanelHeaderSlot';
@@ -175,6 +177,9 @@ export const ContextSurfacePanes: React.FC = () => {
   const placement = useUIStore((state) => state.contextSurfaceZones);
   const defaultZone = useDefaultContextZone();
   const contextPanelByDirectory = useUIStore((state) => state.contextPanelByDirectory);
+  const showAllProjects = useUIStore((state) => state.showAllWorkspaceProjects);
+  const { sourceControl } = useRuntimeAPIs();
+  const supportsAcrossReferences = Boolean(sourceControl.referencesAcross);
   const closeContextPanelTab = useUIStore((state) => state.closeContextPanelTab);
   const openContextPanelTab = useUIStore((state) => state.openContextPanelTab);
   const openAgentBrowserTab = useUIStore((state) => state.openAgentBrowserTab);
@@ -247,13 +252,24 @@ export const ContextSurfacePanes: React.FC = () => {
   const issueZone = zoneFor('issues');
   const ciRunsZone = zoneFor('ci');
   const runtimeKey = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
-  const repositoryTabs = React.useMemo(() => Object.entries(contextPanelByDirectory)
-    .flatMap(([directory, panel]) => panel.tabs
-      .filter(tab => tab.mode === 'pr' || tab.mode === 'issues' || tab.mode === 'ci')
-      .map(tab => ({ directory, mode: tab.mode, key: JSON.stringify([directory, tab.id]) })))
-    .sort((a, b) => a.key.localeCompare(b.key)), [contextPanelByDirectory]);
+  const repositoryTab = React.useCallback((directory: string, tab: ContextPanelTab) => {
+    const ownsScope = showAllProjects && (tab.mode === 'ci' || supportsAcrossReferences);
+    const source = ownsScope ? tab.targetDirectory ?? directory : directory;
+    return { directory: source, mode: tab.mode, key: JSON.stringify([source, tab.id]) };
+  }, [showAllProjects, supportsAcrossReferences]);
+  const repositoryTabs = React.useMemo(() => {
+    const unique = new Map<string, ReturnType<typeof repositoryTab>>();
+    for (const [directory, panel] of Object.entries(contextPanelByDirectory)) {
+      for (const tab of panel.tabs) {
+        if (!isRepositoryContextPanelMode(tab.mode)) continue;
+        const pane = repositoryTab(directory, tab);
+        unique.set(pane.key, pane);
+      }
+    }
+    return [...unique.values()].sort((a, b) => a.key.localeCompare(b.key));
+  }, [contextPanelByDirectory, repositoryTab]);
   const activeRepositoryKey = (zone: typeof pullRequestZone, mode: 'pr' | 'issues' | 'ci') =>
-    zone.isOpen && zone.activeTab?.mode === mode ? JSON.stringify([directoryKey, zone.activeTab.id]) : null;
+    zone.isOpen && zone.activeTab?.mode === mode ? repositoryTab(directoryKey, zone.activeTab).key : null;
   const activePullRequestKey = activeRepositoryKey(pullRequestZone, 'pr');
   const activeIssueKey = activeRepositoryKey(issueZone, 'issues');
   const activeCiRunsKey = activeRepositoryKey(ciRunsZone, 'ci');
@@ -618,9 +634,9 @@ export const ContextSurfacePanes: React.FC = () => {
         const View = tab.mode === 'pr' ? PullRequestView : tab.mode === 'issues' ? ProjectIssueView : CiRunsView;
         const shown = tab.key === activeKey;
         return (
-          <ZonePane key={`${runtimeKey}\u0000${tab.key}`} zone={zone} isOpen={shown} directoryKey={tab.directory}
+          <ZonePane key={`${runtimeKey}\u0000${tab.key}`} zone={zone} isOpen={shown} directoryKey={directoryKey}
             className={cn('absolute inset-0', !shown && 'hidden')}>
-            <View directory={tab.directory} visible={shown} />
+            <View directory={tab.directory} workspaceDirectory={shown ? directoryKey : tab.directory} visible={shown} />
           </ZonePane>
         );
       })}

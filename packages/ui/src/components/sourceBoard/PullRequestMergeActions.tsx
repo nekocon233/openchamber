@@ -99,11 +99,7 @@ function PullRequestMergeActionsView({
     const queued = activeMerge?.isInMergeQueue === true;
     const autoMerge = activeMerge?.autoMergeRequest;
     const cancelAutoMerge = !queued && context.provider === 'github' ? autoMerge ?? undefined : undefined;
-    const waitingLabel = queued
-        ? activeMerge.mergeQueueEntry?.position != null
-            ? t('sourceBoard.merge.queuePosition', { position: activeMerge.mergeQueueEntry.position })
-            : t('sourceBoard.merge.inQueue')
-        : t('sourceBoard.merge.autoMerge');
+    const queuePosition = activeMerge?.mergeQueueEntry?.position;
     const capabilities = useSourceControlCapabilities(openPull ? context : null);
 
     const [chosenMethod, setChosenMethod] = React.useState<RememberedMergeMethod>(readMergeMethod);
@@ -259,12 +255,15 @@ function PullRequestMergeActionsView({
         <>
             {queued || autoMerge ? (
                 <>
-                    <span className="text-muted-foreground typography-small">{waitingLabel}</span>
-                    {autoMerge ? squashButton : null}
+                    {queued ? (
+                        <span className="text-muted-foreground typography-small">
+                            {queuePosition != null ? t('sourceBoard.merge.queuePosition', { position: queuePosition }) : t('sourceBoard.merge.inQueue')}
+                        </span>
+                    ) : squashButton}
                     <ButtonTooltip label={t('contextTooltips.tracker.cancelMerge')}>
                         <Button size="sm" variant="outline" disabled={pending} onClick={() => void cancelMerge()}>
                             <Icon name={busy ? 'loader-4' : 'close'} className={cn('size-3.5', busy && 'animate-spin')} />
-                            {t('sourceBoard.merge.cancel')}
+                            {t(queued ? 'sourceBoard.merge.cancel' : 'sourceBoard.merge.cancelAutoMerge')}
                         </Button>
                     </ButtonTooltip>
                 </>

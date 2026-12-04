@@ -34,7 +34,11 @@ export function showWorkspaceIssue(url: string, workspaceDirectory: string, sour
     const issue = isExternalHttpUrl(url) ? parseIssueReference(url) : null;
     const ui = useUIStore.getState();
     if (ui.isMobile || issue?.identity?.provider !== 'github') return false;
-    const owner = workspaceViewKey(getRuntimeKey(), workspaceDirectory);
+    const directoryKey = normalizeContextPanelDirectoryKey(workspaceDirectory);
+    const sharedSource = ui.showAllWorkspaceProjects
+        ? ui.contextPanelByDirectory[directoryKey]?.tabs.find(tab => tab.mode === 'issues')?.targetDirectory
+        : null;
+    const owner = workspaceViewKey(getRuntimeKey(), sharedSource ?? workspaceDirectory);
     if (!owner) return false;
     useWorkspaceViewStateStore.getState().update('issue', owner, previous => ({ ...previous, workspaceLink: { url, sourceDirectory } }));
     if (ui.isSourceBoardOpen) ui.setSourceBoardOpen(false);

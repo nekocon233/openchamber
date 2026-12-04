@@ -46,6 +46,7 @@ export type GroupedCiList = CiListGroupReader & {
   filter: CiTabFilter;
   query: string;
   detail: WorkspaceProjectDetail;
+  workspaceDirectory?: string;
   selection: WorkspaceViewStates['ci']['workspaceDetail'];
   openRun: (context: SourceControlReadContext, runId: string) => void;
 };
@@ -480,7 +481,7 @@ export const ProjectCiList: React.FC<{
       {context && selectedRunId ? (
         <CiRunDetail key={`${context.repositoryId}:${selectedRunId}`}
           runId={selectedRunId} initialRun={selectedRunFromList} context={context}
-          workspaceDirectory={workspaceDirectory} active={active && showingDetail} />
+          workspaceDirectory={group?.workspaceDirectory ?? workspaceDirectory} active={active && showingDetail} />
       ) : context ? (
         <p className="px-4 py-6 text-center typography-meta text-muted-foreground">{t('workspaceRestore.itemMissing')}</p>
       ) : renderUnavailableContext()}

@@ -46,7 +46,7 @@ const AcrossProjectPullFileStats: React.FC<{ context: SourceControlReadContext; 
 };
 
 /** Retains the project PR list while the panel shows a detail or comparison. */
-export const ProjectPullRequestList: React.FC<{ directory: string; workspaceDirectory: string; active: boolean }> = ({ directory, workspaceDirectory, active }) => {
+export const ProjectPullRequestList: React.FC<{ directory: string; workspaceDirectory: string; scopeDirectory: string; active: boolean }> = ({ directory, workspaceDirectory, scopeDirectory, active }) => {
   const { t } = useI18n();
   const { runtime, sourceControl } = useRuntimeAPIs();
   const { isMobile } = useDeviceInfo();
@@ -55,12 +55,12 @@ export const ProjectPullRequestList: React.FC<{ directory: string; workspaceDire
   const diffServing = useChangeRequestDiffServing(context && context !== 'missing' ? context.provider : undefined);
   const openPull = useOpenSourceBoardPull();
   const diffContext = context && context !== 'missing' && diffServing !== 'not-served' ? context : null;
-  const owner = useWorkspaceViewOwner(workspaceDirectory);
+  const owner = useWorkspaceViewOwner(scopeDirectory);
   const showAllProjects = useUIStore(state => state.showAllWorkspaceProjects === true);
   const acrossProjects = showAllProjects && !runtime.isVSCode && Boolean(sourceControl.referencesAcross);
   const { directories, groupForItem } = useProjectReferenceScope(directory, acrossProjects, active);
   const stateOwner = acrossProjects
-    ? workspaceViewKey(owner.runtime, workspaceDirectory, 'all-projects')
+    ? workspaceViewKey(owner.runtime, scopeDirectory, 'all-projects')
     : context && context !== 'missing' ? workspaceViewKey(owner.runtime, workspaceDirectory, workspaceRepositoryIdentity(context)) : null;
   const browser = useReferenceBrowser({
     source: 'repository', directory, directories, groupForItem, isMobile, mode: 'project-pulls', active, onScreen: active,
@@ -190,7 +190,7 @@ export const ProjectPullRequestList: React.FC<{ directory: string; workspaceDire
         refreshing={refreshingFromHost}
         onRefresh={() => void refreshFromHost()}
         onOpenItem={openRow}
-        notice={browser.across ? <SourceBoardAcrossNote leftOut={browser.leftOut} root={workspaceDirectory} askedProvider={browser.acrossProvider} /> : null}
+        notice={browser.across ? <SourceBoardAcrossNote leftOut={browser.leftOut} root={scopeDirectory} askedProvider={browser.acrossProvider} /> : null}
         renderPullFileStats={(pull, itemDirectory) => {
           const source = itemDirectory ? contextsByDirectory.get(itemDirectory) : context;
           if (!source || source === 'missing') return null;
