@@ -86,7 +86,7 @@ export const CiRunDetail: React.FC<{
   const mobileActions = useMobileAppActions();
   const { sourceControl } = useRuntimeAPIs();
   const timeFormatPreference = useUIStore((state) => state.timeFormatPreference);
-  const expansion = useCheckRunExpansion({ defaultRunExpanded: true });
+  const expansion = useCheckRunExpansion();
   const [openLogs, setOpenLogs] = React.useState<Set<string>>(() => new Set());
   const [manualRefreshing, setManualRefreshing] = React.useState(false);
 

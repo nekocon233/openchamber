@@ -165,9 +165,10 @@ const verifyPullRequestDiff = async (servesDiff: boolean) => {
     for (let round = 0; round < 4; round += 1) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
     if (servesDiff) {
       expect(container.textContent).toContain('fixture.bin');
-      const marked = [...listHost.querySelectorAll('[data-tree-disclosure-path]:has(button[aria-description="Your review comments"])')]
+      const marked = [...listHost.querySelectorAll('[data-tree-disclosure-path]:has(span[title="Your review comments"] svg)')]
         .map((row) => row.getAttribute('data-tree-disclosure-path'));
-      expect(marked).toEqual(['src', 'src/fixture.bin']);
+      expect(marked).toEqual(['src/fixture.bin']);
+      expect(listHost.querySelector('[data-tree-disclosure-path="src"] button')?.getAttribute('aria-description')).toBeNull();
       const editorDiff = container.querySelector('[data-diff-virtual-content]');
       expect(editorDiff).not.toBeNull();
       expect(container.querySelectorAll('[data-tree-disclosure-path]').length).toBe(0);

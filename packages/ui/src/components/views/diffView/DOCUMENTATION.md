@@ -20,9 +20,8 @@ remain in their existing neighbouring modules.
   while the entry is hidden or collapsed.
 - Tree mode expands its selected file for fetching as well as rendering.
   Otherwise its default first file can wait forever for an unrequested patch.
-- The pull request file tree marks files with the viewer's review comments
-  or drafts. A rename matches either path, and compact or collapsed
-  directories inherit marks from the files they contain after filtering.
+- The pull request file tree marks only file rows with the viewer's review
+  comments or drafts. A renamed file matches either path.
 - Editor layout docks GitHub PR details above the changed-file tree. Each
   section folds independently. The resident diff keeps its file and scroll
   while either section is folded. Closing the tool zone returns file navigation
@@ -62,7 +61,7 @@ remain in their existing neighbouring modules.
 
 ## Decisions
 
-### Why file and directory rows reserve the comment mark's slot
+### Why file rows reserve the comment mark's slot
 
 A review update can arrive while a person is scanning the tree. Keeping the
 mark in the sticky end lane keeps it in view when paths scroll sideways and

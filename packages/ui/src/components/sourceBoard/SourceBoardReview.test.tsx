@@ -101,6 +101,36 @@ const click = async (element: HTMLElement | undefined) => {
 };
 
 describe('reviewing a change request', () => {
+  test('PR checks show successful and failed job steps on open and allow folding a job', async () => {
+    const { apis } = await setUp();
+    const { SourceBoardChecksDialog } = await import('./SourceBoardChecksDialog');
+    const base = apis();
+    const runs = [
+      { id: '301', name: 'lint', conclusion: 'success', step: 'Run lint' },
+      { id: '302', name: 'tests', conclusion: 'failure', step: 'Run tests' },
+    ].map(({ id, name, conclusion, step }) => ({
+      provider: context.provider, instance: context.instance, id, name, status: 'completed', conclusion,
+      job: { steps: [{ name: step, status: 'completed', conclusion }] },
+    }));
+    await render({ ...base, sourceControl: { ...base.sourceControl,
+      changeRequestContext: async (_context, _number, options) => ({
+        identity: context, project: null, changeRequest: null, issueComments: [], reviewComments: [], files: [],
+        ci: {
+          summary: { state: 'failure', total: 2, success: 1, failure: 1, pending: 0 },
+          runs: options?.includeCIDetails ? runs : [],
+        },
+      }),
+    } }, <SourceBoardChecksDialog pull={pullOn('github')} context={context} open onOpenChange={() => undefined} />);
+
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain('Run lint');
+    expect(dialog?.textContent).toContain('Run tests');
+    const lint = [...(dialog?.querySelectorAll('button') ?? [])].find((button) => button.textContent?.trim() === 'lint');
+    await click(lint);
+    expect(dialog?.textContent).not.toContain('Run lint');
+    expect(dialog?.textContent).toContain('Run tests');
+  });
+
   test('a verdict host keeps its two verdict buttons and sends a verdict', async () => {
     const { apis, reviews } = await setUp();
     const { SourceBoardReply } = await import('./SourceBoardReply');

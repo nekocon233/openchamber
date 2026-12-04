@@ -2,7 +2,7 @@ import { buildChangesTree, changedPathName as baseName, compactDirectory, type C
 
 type DiffTreeFile = { path: string; previousPath?: string | undefined };
 type DiffTreeRow<F extends DiffTreeFile> =
-  | { kind: 'directory'; key: string; depth: number; path: string; label: string; fileCount: number; expanded: boolean; viewerCommented: boolean }
+  | { kind: 'directory'; key: string; depth: number; path: string; label: string; fileCount: number; expanded: boolean }
   | { kind: 'file'; key: string; depth: number; name: string; file: F; viewerCommented: boolean };
 
 export const buildDiffTreeRows = <F extends DiffTreeFile>(
@@ -21,8 +21,7 @@ export const buildDiffTreeRows = <F extends DiffTreeFile>(
     for (const directory of directories) {
       const { node: target, label } = compactDirectory(directory);
       const expanded = !collapsed.has(target.path);
-      const viewerCommented = commentedPaths !== undefined && target.files.some(viewerCommentedOn);
-      rows.push({ kind: 'directory', key: `dir:${target.path}`, depth, path: target.path, label, fileCount: target.files.length, expanded, viewerCommented });
+      rows.push({ kind: 'directory', key: `dir:${target.path}`, depth, path: target.path, label, fileCount: target.files.length, expanded });
       if (expanded) {
         walk(target, depth + 1);
       }

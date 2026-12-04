@@ -46,15 +46,15 @@ describe('buildDiffTreeRows', () => {
     ]);
   });
 
-  test('shows a review mark on a renamed file and its collapsed ancestors', () => {
+  test('marks a visible renamed file from a comment on its previous path', () => {
     const changes = [
       ...files,
       { path: 'packages/ui/src/widget.ts', previousPath: 'packages/ui/src/old-widget.ts' },
     ];
     const commentedPaths = new Set(['packages/ui/src/old-widget.ts', 'packages/excluded.ts']);
     const markedRows = (collapsed: string[]) => buildDiffTreeRows(changes, new Set(collapsed), commentedPaths)
-      .filter((row) => row.viewerCommented).map((row) => row.key);
-    expect(markedRows(['packages/ui/src'])).toEqual(['dir:packages', 'dir:packages/ui/src']);
-    expect(markedRows([])).toEqual(['dir:packages', 'dir:packages/ui/src', 'file:packages/ui/src/widget.ts']);
+      .filter((row) => row.kind === 'file' && row.viewerCommented).map((row) => row.key);
+    expect(markedRows(['packages/ui/src'])).toEqual([]);
+    expect(markedRows([])).toEqual(['file:packages/ui/src/widget.ts']);
   });
 });
