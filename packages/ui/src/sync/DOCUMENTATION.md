@@ -1417,13 +1417,12 @@ gets no benefit: the open resolves the real directory and reads there.
 
 ## Native CLI sessions
 
-Completed native tool-wait measurements arrive as `message.patched` with a
-validated `telemetry` field. The reducer merges that field into
-`metadata.openchamber.telemetry`, preserving the current message's usage,
-model, timestamps and unrelated metadata. A history refresh can finish before
-this correction. Replaying a captured whole-message snapshot would undo its
-more complete data. Repeated equivalent corrections are no-ops; an absent
-owning message follows the existing materialization path.
+Completed Codex turn measurements arrive in one `message.patched` event.
+The reducer merges the tool wait into `metadata.openchamber.telemetry` and
+replaces usage when the event includes recorded counts. Model, timestamps and
+other metadata can already come from a newer history refresh. Replaying a
+captured whole-message snapshot would undo that data. Equivalent corrections
+are no-ops. An absent owning message follows the existing materialization path.
 
 Unified native conversations use `ncv_` IDs and the server's separate `unified`
 listing partition. They are the default for new native-model drafts when the

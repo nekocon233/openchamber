@@ -438,11 +438,11 @@ an attachment ends.
 A yielded command can keep running while Codex generates the rest of a turn.
 Subtracting its lifetime removed an hour of concurrent model work and reported
 261 tok/s for a conversation whose call/return ledger measures about 41.
-The rollout's matched tool returns measure blocking waits. Completed-turn
-notifications read that ledger once and publish only the finalized messages'
-timing metadata, through the same projector as history. Stream deltas and idle
-sessions do not read it. A failed read keeps timing unknown; rewinds and deleted
-live owners discard delayed completions.
+The rollout's matched tool returns measure blocking waits. At completion, the
+history projector supplies a single patch per finished message with the measured
+wait and any recorded usage. Sending only the wait can calculate speed from
+partial live token counts until the browser reloads history. A failed read
+keeps timing unknown. Rewinds and deleted live owners discard delayed patches.
 
 ## Live turns
 

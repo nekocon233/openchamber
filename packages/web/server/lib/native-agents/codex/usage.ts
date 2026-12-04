@@ -47,16 +47,23 @@ const persistedCounts = z.object({
 
 export type CodexTokenCounts = z.infer<typeof wireCounts>;
 
-export interface CodexNormalizedTokens {
-  total: number;
-  input: number;
-  output: number;
-  reasoning: number;
-  cache: {
-    read: number;
-    write: number;
-  };
-}
+const codexNormalizedTokensSchema = z.object({
+  total: count,
+  input: count,
+  output: count,
+  reasoning: count,
+  cache: z.object({ read: count, write: count }).strict(),
+}).strict();
+
+export type CodexNormalizedTokens = z.infer<typeof codexNormalizedTokensSchema>;
+
+export const codexTelemetryCorrectionSchema = z.object({
+  messageID: z.string().min(1),
+  patch: z.object({
+    telemetry: z.object({ toolWaitDurationMs: z.number().nonnegative() }).strict(),
+    tokens: codexNormalizedTokensSchema.optional(),
+  }).strict(),
+});
 
 export interface CodexUsageSegment {
   tokens: CodexNormalizedTokens;

@@ -8,6 +8,7 @@ import {
   nativeBackgroundTaskSchema,
   nativeMessageErrorSchema,
   nativeMessageSchema,
+  nativeMessageTokensSchema,
   nativePartSchema,
   nativeQuestionSchema,
   nativeSessionSchema,
@@ -36,7 +37,10 @@ const nativeEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('message.updated'), properties: z.object({ info: nativeMessageSchema }) }),
   z.object({ type: z.literal('message.patched'), properties: sessionIdentity.extend({
     messageID: z.string().min(1),
-    patch: z.object({ telemetry: z.object({ toolWaitDurationMs: z.number().nonnegative().nullable() }) }),
+    patch: z.object({
+      telemetry: z.object({ toolWaitDurationMs: z.number().nonnegative().nullable() }),
+      tokens: nativeMessageTokensSchema.optional(),
+    }),
   }) }),
   z.object({ type: z.literal('message.removed'), properties: sessionIdentity.extend({ messageID: z.string().min(1) }) }),
   z.object({ type: z.literal('message.part.updated'), properties: z.object({ part: nativePartSchema }) }),

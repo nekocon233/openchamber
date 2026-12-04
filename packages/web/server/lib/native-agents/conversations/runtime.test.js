@@ -804,7 +804,7 @@ describe('unified native backend contract', () => {
     expect((await h.api.getSession(session.id, h.directory)).metadata.openchamber.native.backend).toBe('codex');
   });
 
-  it('delivers late Codex timing after a backend switch only within retained history', async () => {
+  it('delivers late Codex usage and timing after a backend switch only within retained history', async () => {
     const h = await setup();
     const session = await h.conversation('codex');
     await h.send(session.id, 'codex');
@@ -817,19 +817,23 @@ describe('unified native backend contract', () => {
     // A failed unrelated source must not block a readable Codex correction.
     const unrelated = h.requests.at(-1).id;
     h.missing.add(unrelated);
-    const publishTiming = (messageID) => h.controller.publish({ directory: h.directory, payload: {
-      type: 'message.patched', properties: { sessionID: source, messageID, patch: { telemetry: { toolWaitDurationMs: 100 } } },
+    const patch = {
+      telemetry: { toolWaitDurationMs: 100 },
+      tokens: { total: 450, input: 300, output: 100, reasoning: 50, cache: { read: 0, write: 0 } },
+    };
+    const publishMeasurements = (messageID) => h.controller.publish({ directory: h.directory, payload: {
+      type: 'message.patched', properties: { sessionID: source, messageID, patch },
     } });
-    publishTiming(first.info.id);
-    await h.api.updateSession(session.id, h.directory, { title: 'Flush timing correction' });
+    publishMeasurements(first.info.id);
+    await h.api.updateSession(session.id, h.directory, { title: 'Flush completed measurements' });
     expect(h.events.filter(event => event.payload.type === 'message.patched').map(event => event.payload.properties))
-      .toEqual([{ sessionID: session.id, messageID: logicalFirst, patch: { telemetry: { toolWaitDurationMs: 100 } } }]);
+      .toEqual([{ sessionID: session.id, messageID: logicalFirst, patch }]);
 
     h.missing.delete(unrelated);
     await h.api.revert(session.id, secondUser, h.directory);
-    publishTiming(second.info.id);
+    publishMeasurements(second.info.id);
     h.sources.get(source).records.push({ ...second, info: { ...second.info, id: 'outside-retained-boundary' } });
-    publishTiming('outside-retained-boundary');
+    publishMeasurements('outside-retained-boundary');
     await h.api.updateSession(session.id, h.directory, { title: 'Flush rejected corrections' });
     expect(h.events.filter(event => event.payload.type === 'message.patched')).toHaveLength(1);
   });

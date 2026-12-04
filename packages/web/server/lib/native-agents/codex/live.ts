@@ -236,12 +236,14 @@ export const createCodexLiveThreads = ({
       const completedIds = new Set(completedRecords.map((record) => record.info.id));
       for (const record of project(live, completedTurn, detail)) {
         if (!isCodexAssistantRecord(record) || !completedIds.has(record.info.id)) continue;
-        const telemetry = record.info.metadata.openchamber.telemetry;
+        const { id: messageID, tokens, metadata: { openchamber: { telemetry } } } = record.info;
         if (telemetry.toolWaitDurationMs === null) continue;
+        const patch: JsonObject = { telemetry };
+        if (tokens !== undefined) patch.tokens = tokens;
         publisher.emit(live.directory, 'message.patched', {
           sessionID: live.sessionId,
-          messageID: record.info.id,
-          patch: { telemetry },
+          messageID,
+          patch,
         });
       }
     }).catch(() => undefined);

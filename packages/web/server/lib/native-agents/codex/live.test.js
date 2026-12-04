@@ -8,6 +8,7 @@ import { createCodexLiveThreads } from './live.js';
 import { projectCodexTurns } from './projector.js';
 import { JsonRpcError } from './rpc.js';
 import { createCodexTurnDetails } from './history-details.js';
+import { observeCodexUsage } from './usage.js';
 
 const fixture = (name) => JSON.parse(fs.readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8'));
 
@@ -77,22 +78,31 @@ describe('Codex completed tool-wait telemetry', () => {
     return detail;
   };
 
-  it('publishes measured metadata through the native event boundary without replaying parts', async () => {
+  it('publishes recorded usage with measured tool waits through the native event boundary', async () => {
+    const liveCounts = { inputTokens: 400, cachedInputTokens: 250, outputTokens: 100, reasoningOutputTokens: 30, totalTokens: 500 };
+    const savedCounts = { inputTokens: 700, cachedInputTokens: 450, outputTokens: 500, reasoningOutputTokens: 140, totalTokens: 1200 };
     const reads = [];
     const { live, events } = createHarness({ replay: false, now: () => 1000, readTurnDetails: async (...args) => {
       reads.push(args);
-      return completedDetails();
+      const details = completedDetails();
+      observeCodexUsage(details.usage, TURN_ID, { total: savedCounts, last: savedCounts });
+      return details;
     } });
     await sendPrompt(live);
+    live.handleNotification('thread/tokenUsage/updated', {
+      threadId: THREAD_ID, turnId: TURN_ID, tokenUsage: { total: liveCounts, last: liveCounts },
+    });
     finishWithReply(live);
     const before = events.length;
+    expect(payloads(events, 'message.updated').at(-1).properties.info.tokens.output).toBe(70);
     await Promise.resolve();
     expect(reads).toEqual([[SESSION_ID, TURN_ID]]);
     const updates = events.slice(before);
     expect(updates).toHaveLength(1);
     const event = translateNativeEvent(updates[0].payload);
     expect(event).toMatchObject({ type: 'message.patched', properties: { sessionID: SESSION_ID,
-      patch: { telemetry: { toolWaitDurationMs: 100 } } } });
+      patch: { telemetry: { toolWaitDurationMs: 100 },
+        tokens: { total: 1200, input: 250, output: 360, reasoning: 140, cache: { read: 450, write: 0 } } } } });
     expect(live.busySessionIds(DIRECTORY)).toEqual([]);
   });
 

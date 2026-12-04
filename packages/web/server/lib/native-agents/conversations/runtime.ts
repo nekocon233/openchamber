@@ -25,6 +25,7 @@ import {
 } from '../ids.js';
 import type { NativeBackend, NativeProviderId } from '../ids.js';
 import { JsonRpcError } from '../codex/rpc.js';
+import { codexTelemetryCorrectionSchema } from '../codex/usage.js';
 import { buildRollback, createConversationStore, conversationSelectionSchema, restoreRollback } from './store.js';
 import type {
   ConversationCreateInput,
@@ -59,10 +60,6 @@ import type { NativeRegistry } from '../registry.js';
 import type { NativeReverts, RevertResult } from '../revert.js';
 
 const namespaceSchema = z.record(z.string(), z.json()).catch({});
-const telemetryCorrection = z.object({
-  messageID: z.string().min(1),
-  patch: z.object({ telemetry: z.object({ toolWaitDurationMs: z.number().nonnegative() }).strict() }).strict(),
-});
 const lifecycleSchema = z.record(nativeBackendSchema, z.object({
   stop: z.function(),
   retire: z.function(),
@@ -623,7 +620,7 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
   const publishRetainedTelemetry = (
     owner: { id: string; segmentId: string },
     source: string,
-    correction: z.infer<typeof telemetryCorrection>,
+    correction: z.infer<typeof codexTelemetryCorrectionSchema>,
   ): Promise<void> => locked(owner.id, async () => {
     const manifest = get(owner.id);
     const segment = manifest.segments.find((entry) => entry.id === owner.segmentId && entry.sessionId === source);
@@ -1608,7 +1605,7 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
       if (!manifest || !segment) return;
       if (manifest.active !== segment.id && questionOwner?.id !== manifest.id) {
         const correction = payload.type === 'message.patched' && segment.backend === 'codex'
-          ? telemetryCorrection.safeParse(properties) : null;
+          ? codexTelemetryCorrectionSchema.safeParse(properties) : null;
         if (correction?.success) void publishRetainedTelemetry(owner, source, correction.data).catch(() => undefined);
         return;
       }

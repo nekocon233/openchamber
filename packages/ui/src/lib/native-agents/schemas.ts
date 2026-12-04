@@ -15,6 +15,7 @@ const tokenUsageSchema = z.object({
   input: z.number(), output: z.number(), reasoning: z.number(),
   cache: z.object({ read: z.number(), write: z.number() }),
 });
+export const nativeMessageTokensSchema = tokenUsageSchema.extend({ total: z.number().optional() });
 
 export const nativeSessionSchema = z.object({
   id: nativeSessionIdSchema,
@@ -65,13 +66,7 @@ const assistantMessageSchema = z.object({
   path: z.object({ cwd: z.string(), root: z.string() }),
   summary: z.boolean().optional(),
   cost: z.number().optional(),
-  tokens: z.object({
-    total: z.number().optional(),
-    input: z.number(),
-    output: z.number(),
-    reasoning: z.number(),
-    cache: z.object({ read: z.number(), write: z.number() }),
-  }).optional(),
+  tokens: nativeMessageTokensSchema.optional(),
   contextWindow: z.number().int().positive().optional(),
   contextCompaction: z.object({ used: z.number().int().nonnegative(), threshold: z.number().int().positive() }).optional(),
   variant: z.string().optional(),
