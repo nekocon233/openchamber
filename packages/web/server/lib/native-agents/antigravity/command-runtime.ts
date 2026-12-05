@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cliMissingError, NativeAgentError } from '../errors.js';
 import { spawnCliProcess, signalCliProcess } from '../process.js';
@@ -5,7 +6,9 @@ import { parseAntigravityModels, type AgyCatalogModel } from './catalog.js';
 import type { AgyCommand } from './command.js';
 import { createAntigravityCommands } from './commands.js';
 import { prepareAgyChecklist } from './mcp-setup.js';
-import { agyDiagnostic } from './process.js';
+import { agyDiagnostic, agyProcessArgs, startAgyProcess } from './process.js';
+import type { AgyProcessArgsOptions, StartAgyProcessOptions } from './process.js';
+import type { AgyAcpOptions } from './acp.js';
 import { createAntigravityQuota } from './quota.js';
 import type { CreateAntigravityBackendOptions } from './backend-contract.js';
 
@@ -27,16 +30,24 @@ const versionSupported = (version: string): boolean => {
   return true;
 };
 
-interface AntigravityCommandOptions extends Pick<CreateAntigravityBackendOptions, 'buildEnv' | 'resolveExecutable'> {
+interface AntigravityCommandOptions extends Pick<CreateAntigravityBackendOptions, 'acpExecutable' | 'buildEnv' | 'resolveExecutable'> {
   resolveCommand: NonNullable<CreateAntigravityBackendOptions['resolveCommand']>;
   resolveNodeExecutable: NonNullable<CreateAntigravityBackendOptions['resolveNodeExecutable']>;
+  trace: AgyAcpOptions['trace'];
   now: () => number;
   setModelAliases: (aliases: Map<string, string>) => void;
 }
 
 export function createAntigravityCommandRuntime({
-  buildEnv, resolveExecutable, resolveCommand, resolveNodeExecutable, now, setModelAliases,
+  acpExecutable, buildEnv: baseEnv, resolveExecutable: defaultExecutable, resolveCommand, resolveNodeExecutable,
+  trace, now, setModelAliases,
 }: AntigravityCommandOptions) {
+  const resolveAcp = acpExecutable ? async (): Promise<string> => {
+    if (!path.isAbsolute(acpExecutable)) throw backendError('OPENCHAMBER_AGY_ACP_EXECUTABLE requires an absolute path');
+    return acpExecutable;
+  } : null;
+  const resolveExecutable = resolveAcp ?? defaultExecutable;
+  const buildEnv = resolveAcp ? () => ({ ...baseEnv(), AGY_CLI_DISABLE_AUTO_UPDATE: 'true' }) : baseEnv;
   const checklistLaunch = async (directory: string): Promise<{ env: Record<string, string>; instructions: string }> => {
     const env = buildEnv();
     const command = await resolveNodeExecutable();
@@ -51,11 +62,26 @@ export function createAntigravityCommandRuntime({
 
   let commandPromise: Promise<AgyCommand> | null = null;
   const requireCommand = (): Promise<AgyCommand> => {
-    commandPromise ??= resolveCommand({ resolveExecutable, env: buildEnv() }).catch((error) => {
+    const resolve = resolveAcp ? async () => ({ executable: await resolveAcp(), argsPrefix: [] })
+      : () => resolveCommand({ resolveExecutable, env: buildEnv() });
+    commandPromise ??= resolve().catch((error) => {
       commandPromise = null;
       throw error;
     });
     return commandPromise;
+  };
+
+  const launch = async (options: Omit<StartAgyProcessOptions, 'executable' | 'args' | 'acp'>, selection: AgyProcessArgsOptions) => {
+    const command = await requireCommand();
+    const args = resolveAcp
+      ? ['acp', ...(selection.agent ? ['--dangerously-skip-permissions'] : [])]
+      : agyProcessArgs(selection);
+    return startAgyProcess({
+      ...options,
+      executable: command.executable,
+      args: [...command.argsPrefix, ...args],
+      acp: resolveAcp ? { ...selection, trace } : undefined,
+    });
   };
 
   const probe = async (
@@ -138,5 +164,5 @@ export function createAntigravityCommandRuntime({
     return models;
   };
 
-  return { checklistLaunch, requireCommand, commands, quota, readCatalog };
+  return { checklistLaunch, launch, commands, quota, readCatalog };
 }

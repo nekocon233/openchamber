@@ -1,0 +1,201 @@
+import { z } from 'zod';
+
+import { decodeAgyToolArguments } from './protocol.js';
+import type { AgyResult, AgyStepUpdate, AgyStreamFrame, AgyTranscriptStep, AgyTranscriptToolCall } from './protocol.js';
+
+export interface AgyAcpTrace {
+  lastIndex: () => number;
+  firstIndex: (type: 'user' | 'planner' | 'error', after: number) => number | null;
+  savedAfter: (after: number) => AgyTranscriptStep[];
+  close: () => void;
+}
+
+const argumentsSchema = z.record(z.string(), z.json());
+export const sessionUpdateSchema = z.discriminatedUnion('sessionUpdate', [
+  z.object({ sessionUpdate: z.literal('agent_message_chunk'), content: z.object({ type: z.literal('text'), text: z.string().min(1) }) }),
+  z.object({ sessionUpdate: z.enum(['tool_call', 'tool_call_update']), toolCallId: z.string().min(1), name: z.string().optional() }),
+  z.object({ sessionUpdate: z.literal('usage_update') }),
+]);
+
+type PendingUpdate =
+  | { kind: 'text'; text: string }
+  | { kind: 'tool'; id: string; name?: string | undefined }
+  | { kind: 'usage' };
+
+const executorFailure = /^\s*⚠\uFE0F?\s+agent executor error:\s*([\s\S]+?)\s*$/;
+
+const settled = (entry: AgyTranscriptStep): boolean => (
+  entry.status === 'DONE' || entry.status === 'ERROR' || entry.status === 'INVALID'
+);
+
+export const createAgyAcpTurn = ({ sessionId, trace, emit }: {
+  sessionId: string;
+  trace: AgyAcpTrace;
+  emit: (frame: AgyStreamFrame) => void;
+}) => {
+  const previousIndex = trace.lastIndex();
+  let savedThrough = previousIndex;
+  let lastPlanner = previousIndex;
+  let userIndex: number | null = null;
+  let streaming: { index: number; text: string } | null = null;
+  let response = '';
+  let nativeError: { index: number; message: string } | null = null;
+  const tools = new Map<number, AgyTranscriptToolCall>();
+  const toolIndices = new Map<string, number>();
+  const pending: PendingUpdate[] = [];
+
+  const step = (index: number, type: string, state: string, patch?: Partial<AgyStepUpdate>): void => {
+    emit({ event: 'step_update', step_update: {
+      conversation_id: sessionId, step_index: index, step_type: type, state,
+      text_delta: '', tool_name: '', tool_info: null, subagent_info: null, usage: null,
+      ...patch,
+    } });
+  };
+
+  const bindUser = (): boolean => {
+    if (userIndex !== null) return true;
+    userIndex = trace.firstIndex('user', previousIndex);
+    if (userIndex === null) return false;
+    savedThrough = userIndex;
+    lastPlanner = userIndex;
+    step(userIndex, 'user_input', 'DONE');
+    return true;
+  };
+
+  const streamText = (text: string): boolean => {
+    if (!bindUser()) return false;
+    const failure = executorFailure.exec(text)?.[1];
+    if (failure) {
+      const index = trace.firstIndex('error', lastPlanner);
+      if (index !== null) {
+        nativeError = { index, message: failure };
+        return true;
+      }
+    }
+    if (!streaming) {
+      const index = trace.firstIndex('planner', lastPlanner);
+      if (index === null) return false;
+      streaming = { index, text: '' };
+    }
+    streaming.text += text;
+    step(streaming.index, 'agent_response', 'RUNNING', { text_delta: text });
+    return true;
+  };
+
+  const toolStep = (index: number, call: AgyTranscriptToolCall, entry?: AgyTranscriptStep): void => {
+    const { parameters, title } = decodeAgyToolArguments(call.args, call.argumentsEncoded);
+    if (title) parameters.toolSummary = title;
+    const output = entry?.content ?? '';
+    step(index, 'tool', entry?.status ?? 'ACTIVE', {
+      tool_name: call.name,
+      tool_info: { name: call.name, parameters: argumentsSchema.parse(parameters), output, error: entry?.error ? { type: 'tool', message: entry.error } : null },
+      subagent_info: entry?.subagent_info ?? null,
+    });
+  };
+
+  const reconcile = (through: number): void => {
+    if (!bindUser()) return;
+    for (const entry of trace.savedAfter(savedThrough)) {
+      if (entry.step_index > through || entry.type === 'USER_INPUT' || !settled(entry)) break;
+      if (entry.type === 'PLANNER_RESPONSE') {
+        const emitted = streaming?.index === entry.step_index ? streaming.text : '';
+        if (streaming?.index === entry.step_index) streaming = null;
+        const text = entry.content ?? '';
+        const delta = text.startsWith(emitted) ? text.slice(emitted.length) : '';
+        response = entry.truncated_fields.includes('content') && emitted ? emitted : text;
+        step(entry.step_index, 'agent_response', entry.status ?? 'DONE', { text_delta: delta, usage: entry.usage ?? null });
+        lastPlanner = entry.step_index;
+        if (entry.status === 'DONE' && nativeError && entry.step_index > nativeError.index) nativeError = null;
+        entry.tool_calls.forEach((call, offset) => {
+          const index = entry.step_index + offset + 1;
+          tools.set(index, call);
+          toolStep(index, call);
+        });
+      } else if (entry.type === 'GENERIC') {
+        const call = tools.get(entry.step_index);
+        if (call) {
+          toolStep(entry.step_index, call, entry);
+          tools.delete(entry.step_index);
+        }
+      } else if (entry.type === 'CHECKPOINT') {
+        step(entry.step_index, 'checkpoint', entry.status ?? 'DONE');
+      } else if (entry.type === 'ERROR_MESSAGE') {
+        const message = entry.error || entry.content;
+        if (message && (!nativeError || entry.step_index >= nativeError.index)) nativeError = { index: entry.step_index, message };
+      }
+      savedThrough = entry.step_index;
+    }
+  };
+
+  const toolIndex = (id: string, name: string | undefined): number | undefined => {
+    const bound = toolIndices.get(id);
+    if (bound !== undefined || name === undefined || !bindUser() || userIndex === null) return bound;
+    const claimed = new Set(toolIndices.values());
+    for (const entry of trace.savedAfter(userIndex)) {
+      if (entry.type === 'USER_INPUT') return undefined;
+      if (entry.type !== 'PLANNER_RESPONSE' || !settled(entry)) continue;
+      const offset = entry.tool_calls.findIndex((call, index) => (
+        call.name === name && !claimed.has(entry.step_index + index + 1)
+      ));
+      if (offset === -1) continue;
+      const index = entry.step_index + offset + 1;
+      toolIndices.set(id, index);
+      return index;
+    }
+    return undefined;
+  };
+
+  const drain = (): void => {
+    let consumed = 0;
+    for (const update of pending) {
+      if (update.kind === 'text') {
+        if (!streamText(update.text)) break;
+      } else if (update.kind === 'tool') {
+        const index = toolIndex(update.id, update.name);
+        if (index === undefined) break;
+        reconcile(index);
+      } else if (streaming) {
+        const current = streaming;
+        const generation = trace.savedAfter(savedThrough).find((entry) => entry.step_index === current.index);
+        if (generation && settled(generation) && generation.content === current.text) reconcile(current.index);
+      }
+      consumed += 1;
+    }
+    pending.splice(0, consumed);
+  };
+
+  return {
+    update(update: z.infer<typeof sessionUpdateSchema>): void {
+      if (update.sessionUpdate === 'agent_message_chunk') {
+        const previous = pending.at(-1);
+        if (previous?.kind === 'text') previous.text += update.content.text;
+        else pending.push({ kind: 'text', text: update.content.text });
+      } else if (update.sessionUpdate === 'usage_update') {
+        if (!streaming && pending.length === 0) return;
+        if (pending.at(-1)?.kind !== 'usage') pending.push({ kind: 'usage' });
+      } else if (update.sessionUpdate === 'tool_call' || toolIndices.has(update.toolCallId) || update.name !== undefined) {
+        pending.push({ kind: 'tool', id: update.toolCallId, name: update.name });
+      }
+      drain();
+    },
+    waitingForTextIndex(): boolean {
+      drain();
+      return pending.some((update) => update.kind === 'text');
+    },
+    finish(reason: string, error?: string): void {
+      drain();
+      reconcile(Number.POSITIVE_INFINITY);
+      const unsynchronized = pending.some((update) => update.kind === 'text');
+      const success = !nativeError && !unsynchronized && (reason === 'end_turn' || reason === 'stop' || reason === 'max_tokens');
+      const status = reason === 'cancelled' ? 'CANCELED' : success ? 'SUCCESS' : 'ERROR';
+      const failure = nativeError?.message || error || (unsynchronized
+        ? 'Antigravity has not saved the reply yet. Reload this conversation to check for the reply.'
+        : `Antigravity stopped with ACP reason ${reason}`);
+      const result: AgyResult = {
+        conversation_id: sessionId, status, response: unsynchronized ? '' : streaming?.text || response, denied_actions: [],
+      };
+      if (status === 'ERROR') result.error = failure;
+      emit({ event: 'result', result });
+    },
+  };
+};

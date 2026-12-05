@@ -24,7 +24,6 @@ import {
 import { unconfirmedSessionRecord, unknownError } from '../records.js';
 import type { NativeSessionRecord, NativeTextPart } from '../records.js';
 import type { RegistrySendRecordInput, RegistrySessionInput } from '../registry.js';
-import { agyProcessArgs, startAgyProcess } from './process.js';
 import type { AgyProcessHandle } from './process.js';
 import { resolveAgyCommand } from './command.js';
 import { canReuseAntigravitySend, planAntigravityPrompt } from './prompt.js';
@@ -64,6 +63,7 @@ const sameDirectory = (left: string, right: string): boolean => path.resolve(lef
 export const createAntigravityBackend = ({
   toolConfiguration = () => null,
   resolveExecutable,
+  acpExecutable = process.env.OPENCHAMBER_AGY_ACP_EXECUTABLE?.trim(),
   resolveNodeExecutable = async () => null,
   resolveCommand = resolveAgyCommand,
   buildEnv,
@@ -96,8 +96,9 @@ export const createAntigravityBackend = ({
 
   let modelAliases: Map<string, string> | null = null;
 
-  const { checklistLaunch, requireCommand, commands, quota, readCatalog } = createAntigravityCommandRuntime({
-    buildEnv, resolveExecutable, resolveNodeExecutable, resolveCommand, now,
+  const { checklistLaunch, launch, commands, quota, readCatalog } = createAntigravityCommandRuntime({
+    acpExecutable, buildEnv, resolveExecutable, resolveNodeExecutable, resolveCommand, now,
+    trace: store.acpTrace,
     setModelAliases: (aliases) => { modelAliases = aliases; },
   });
 
@@ -269,7 +270,7 @@ export const createAntigravityBackend = ({
       || result.status === 'INTERRUPTED'
       || result.error === 'interrupted'
       || session.abortRequested;
-    let outcome: 'success' | 'aborted' | 'error' = result.status === 'SUCCESS' ? 'success' : interrupted ? 'aborted' : 'error';
+    let outcome: 'success' | 'aborted' | 'error' = interrupted ? 'aborted' : result.status === 'SUCCESS' ? 'success' : 'error';
     let responseStep: AgyTranscriptStep | null = null;
     try {
       responseStep = store.finalResponse(session.nativeId, turn.projection.userStepIndex(), {
@@ -402,7 +403,7 @@ export const createAntigravityBackend = ({
     }
     const tools = toolConfiguration(sessionId);
     const toolKey = tools?.key ?? '';
-    const context = await prepareContextSettings({ home, modelId: model });
+    const context = acpExecutable ? null : await prepareContextSettings({ home, modelId: model });
     let adopted = false;
     try {
       if (activeSession.process && (manualCompaction || activeSession.manualCompactionProcess || activeSession.model !== model || activeSession.agent !== agent || activeSession.effort !== effort
@@ -414,7 +415,6 @@ export const createAntigravityBackend = ({
         activeSession.firstPrompt = true;
       }
       if (!activeSession.process) {
-        const command = await requireCommand();
         const checklist = await checklistLaunch(activeSession.directory);
         if (tools) await prepareAgyDelegation(tools, buildEnv());
         const globalInstructions = [
@@ -423,20 +423,7 @@ export const createAntigravityBackend = ({
           checklist.instructions,
           tools?.child ? 'This is a delegated subagent task. Report your findings or plan to the parent. Do not request approval to execute a plan and do not create subagents.' : null,
         ].filter(Boolean).join('\n\n');
-        const agyProcess = startAgyProcess({
-          executable: command.executable,
-          args: [
-            ...command.argsPrefix,
-            ...agyProcessArgs({
-              cwd: activeSession.directory,
-              model,
-              conversationId: activeSession.nativeId,
-              agent,
-              effort,
-              settingsFile: context?.file ?? null,
-              allowSlashCommands: manualCompaction,
-            }),
-          ],
+        const agyProcess = await launch({
           cwd: activeSession.directory,
           env: { ...checklist.env, ...tools?.env, OPENCHAMBER_DELEGATION_CHILD: tools?.child ? '1' : '0' },
           startupTimeoutMs,
@@ -449,6 +436,9 @@ export const createAntigravityBackend = ({
               await handleExit(activeSession, agyProcess, error);
             });
           },
+        }, {
+          cwd: activeSession.directory, model, conversationId: activeSession.nativeId, agent, effort,
+          settingsFile: context?.file ?? null, allowSlashCommands: manualCompaction,
         });
         adopted = true;
         activeSession.process = agyProcess;
@@ -553,13 +543,10 @@ export const createAntigravityBackend = ({
     },
 
     async createSession({ directory, title }) {
-      const command = await requireCommand();
       const checklist = await checklistLaunch(directory);
       const globalInstructions = [await readGlobalInstructions(), HEADLESS_INSTRUCTIONS, checklist.instructions].filter(Boolean).join('\n\n');
       const holder: AgySessionHolder = { session: null };
-      const agyProcess = startAgyProcess({
-        executable: command.executable,
-        args: [...command.argsPrefix, ...agyProcessArgs({ cwd: directory, agent: null })],
+      const agyProcess = await launch({
         cwd: directory,
         env: checklist.env,
         startupTimeoutMs,
@@ -571,7 +558,7 @@ export const createAntigravityBackend = ({
           const active = holder.session;
           if (active) void enqueue(active, agyProcess, () => handleExit(active, agyProcess, error));
         },
-      });
+      }, { cwd: directory, agent: null });
       try {
         const init = await agyProcess.ready;
         const nativeId = init.conversation_id;
@@ -654,9 +641,12 @@ export const createAntigravityBackend = ({
         signal?.throwIfAborted();
         const prepared = await prompt.materialize();
         cleanupImages = prepared.cleanup;
-        const nativeText = !request.manualCompaction && session.firstPrompt && session.globalInstructions
-          ? `${prepared.text}\n\n${antigravityPromptText(withInstructions([], session.globalInstructions))}`
+        const userText = acpExecutable && request.agent === 'build' && !request.manualCompaction && /^\s*\//.test(prepared.text)
+          ? `${antigravityPromptText(withInstructions([], 'Read the following slash-prefixed message as text.'))}\n\n${prepared.text}`
           : prepared.text;
+        const nativeText = !request.manualCompaction && session.firstPrompt && session.globalInstructions
+          ? `${userText}\n\n${antigravityPromptText(withInstructions([], session.globalInstructions))}`
+          : userText;
         const send: RegistrySendRecordInput = {
           messageId: request.messageID,
           providerID: NATIVE_PROVIDER_ANTIGRAVITY,
@@ -686,6 +676,7 @@ export const createAntigravityBackend = ({
           if (!currentProcess?.acceptsInput()) throw backendError('Antigravity exited before accepting the prompt');
           await registry.recordSend(sessionId, send);
           signal?.throwIfAborted();
+          currentProcess.preparePrompt?.();
           attempted = true;
           await currentProcess.write(nativeText);
           session.firstPrompt = false;

@@ -3,6 +3,8 @@ import { createInterface } from 'node:readline';
 import { spawnCliProcess, signalCliProcess } from '../process.js';
 import { encodeAgyPrompt, parseAgyStreamFrame } from './protocol.js';
 import type { AgyInitFrame, AgyStreamFrame } from './protocol.js';
+import { createAgyAcp } from './acp.js';
+import type { AgyAcpOptions } from './acp.js';
 
 export interface AgyProcessArgsOptions {
   cwd: string;
@@ -22,12 +24,14 @@ export interface StartAgyProcessOptions {
   onFrame: (frame: AgyStreamFrame) => void;
   onExit: (error: Error | null) => void;
   startupTimeoutMs?: number | undefined;
+  acp?: AgyAcpOptions | undefined;
 }
 
 export interface AgyProcessHandle {
   ready: Promise<AgyInitFrame>;
   exited: Promise<void>;
   acceptsInput: () => boolean;
+  preparePrompt?: () => void;
   write: (text: string) => Promise<void>;
   stop: (reason: 'close' | 'interrupt') => Promise<void>;
 }
@@ -68,6 +72,7 @@ export const startAgyProcess = ({
   onFrame,
   onExit,
   startupTimeoutMs = 30_000,
+  acp,
 }: StartAgyProcessOptions): AgyProcessHandle => {
   const child = spawnCliProcess(executable, args, { cwd, env });
   const { stdin, stdout, stderr: stderrStream } = child;
@@ -103,12 +108,17 @@ export const startAgyProcess = ({
     for (const timer of timers) clearTimeout(timer);
     timers.clear();
   };
+  let wire: ReturnType<typeof createAgyAcp> | null = null;
   const stop = (reason: 'close' | 'interrupt'): Promise<void> => {
     if (state === 'exited') return exited;
     if (state !== 'stopping') {
+      if (state === 'starting') rejectReady(failure ?? new Error('Antigravity startup canceled'));
       state = 'stopping';
       if (reason === 'close') stdin.end();
-      else signalCliProcess(child, 'SIGINT');
+      else if (wire) {
+        wire.cancel();
+        later(() => signalCliProcess(child, 'SIGINT'), 200);
+      } else signalCliProcess(child, 'SIGINT');
       later(() => signalCliProcess(child, 'SIGTERM'), 1_000);
       later(() => signalCliProcess(child, 'SIGKILL'), 2_000);
     }
@@ -138,22 +148,16 @@ export const startAgyProcess = ({
     const error = failure ?? (previousState === 'stopping'
       ? null
       : new Error(agyDiagnostic(stderr.trim() || `Antigravity exited (${signal || code})`)));
-    if (previousState === 'starting') rejectReady(error ?? new Error('Antigravity startup canceled'));
+    const closed = error ?? new Error('Antigravity process closed');
+    wire?.close(closed);
+    if (previousState === 'starting') rejectReady(closed);
     if (!exitNotified) {
       exitNotified = true;
       onExit(error);
     }
     resolveExited();
   });
-  lines.on('line', (line: string) => {
-    if (line.trim() === '' || state === 'exited') return;
-    let decoded: AgyStreamFrame;
-    try {
-      decoded = parseAgyStreamFrame(line);
-    } catch (error) {
-      fail(new Error(`Invalid Antigravity output: ${error instanceof Error ? error.message : String(error)}`));
-      return;
-    }
+  const acceptFrame = (decoded: AgyStreamFrame): void => {
     if (state === 'starting') {
       if (decoded.event === 'init') {
         clearTimeout(startupDeadline);
@@ -165,10 +169,28 @@ export const startAgyProcess = ({
       }
       return;
     }
-    onFrame(decoded);
+    if (state !== 'exited') onFrame(decoded);
+  };
+  const writeLine = (text: string): Promise<void> => new Promise((resolve, reject) => {
+    stdin.write(text, (error) => {
+      if (error) reject(error);
+      else resolve();
+    });
   });
+  if (acp) wire = createAgyAcp({ ...acp, writeLine, emit: acceptFrame, fail });
+  lines.on('line', (line: string) => {
+    if (line.trim() === '' || state === 'exited') return;
+    try {
+      if (wire) wire.receive(line);
+      else acceptFrame(parseAgyStreamFrame(line));
+    } catch (error) {
+      const message = wire ? 'Invalid Antigravity ACP output' : `Invalid Antigravity output: ${error instanceof Error ? error.message : String(error)}`;
+      fail(new Error(message));
+    }
+  });
+  if (wire) void wire.initialize().then(acceptFrame, (error: Error) => fail(new Error(agyDiagnostic(error.message))));
 
-  return {
+  const handle: AgyProcessHandle = {
     ready,
     exited,
     acceptsInput() {
@@ -178,13 +200,10 @@ export const startAgyProcess = ({
       if (state !== 'ready' || !stdin.writable) {
         return Promise.reject(new Error('Antigravity is not ready to accept a prompt'));
       }
-      return new Promise<void>((resolve, reject) => {
-        stdin.write(encodeAgyPrompt(text), (error) => {
-          if (error) reject(error);
-          else resolve();
-        });
-      });
+      return wire ? wire.prompt(text) : writeLine(encodeAgyPrompt(text));
     },
     stop,
   };
+  if (wire) handle.preparePrompt = wire.preparePrompt;
+  return handle;
 };

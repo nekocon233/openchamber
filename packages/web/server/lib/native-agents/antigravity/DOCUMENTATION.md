@@ -2,11 +2,11 @@
 
 ## Ownership and compatibility
 
-This adapter drives the user's official Antigravity CLI (`agy`) through its
-persistent headless `stream-json` protocol. The initial baseline is agy 1.1.15
-or later. The CLI owns authentication, credentials, conversation state and
-native mutations. OpenChamber starts the binary but never reads OAuth tokens or
-calls Antigravity backend services directly.
+This adapter drives the local Antigravity CLI (`agy`). The default transport
+is persistent headless `stream-json` with agy 1.1.15 or later. Setting
+`OPENCHAMBER_AGY_ACP_EXECUTABLE` to an absolute executable path selects ACP
+for that server. The CLI owns authentication, credentials, conversation state
+and native mutations. OpenChamber communicates with the child over stdio.
 
 The process and turn lifecycle follows Paseo's MIT-licensed
 `plugins/antigravity-provider`. Native index and transcript reading follows the
@@ -77,6 +77,24 @@ as described in Quota below. Detection failure, a non-function command, fish and
 Windows keep the direct executable. The function is detected once per backend
 lifetime; a changed shell profile is picked up after the server restarts.
 OpenChamber never reads or logs the wrapper's environment.
+
+### Why ACP uses the native trajectory index
+
+ACP v1 sends text chunks without AGY step indices. The adapter reads the
+assigned user and planner indices from the same read-only trajectory that owns
+history. Tool and usage notifications reconcile only the corresponding saved
+steps, so a faster file write cannot consume a later generation's text. Normal
+prompt completion restores the rest of the saved history.
+
+The configured executable uses `agy acp` and the existing AGY data directory.
+Model and effort selection use session configuration. `session/resume` keeps
+the native UUID across reconnects, including conversations first opened through
+headless AGY. ACP cancellation precedes process-group termination. Managed
+permission policy remains in the CLI and unsolicited ACP permission requests
+are declined. The existing OpenChamber question and approval flow consumes the
+saved tool steps. Build sends leading slash text literally, and manual
+compaction sends the native `/compact` command. The configured executable runs
+with auto-update disabled.
 
 Headless agy rejects `control_request` and `control_response` messages. There
 is no interactive permission or question reply channel. Skipped native questions

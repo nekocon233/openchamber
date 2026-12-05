@@ -15,6 +15,7 @@ import { parseAgyTranscript } from './protocol.js';
 import type { AgyParsedTranscript, AgyTranscriptStep } from './protocol.js';
 import { projectAntigravityHistory, resolveAntigravityBindings } from './projector.js';
 import type { AgyCompletedGeneration } from './projector.js';
+import type { AgyAcpTrace } from './acp-turn.js';
 import { agySavedTasks } from './tasks.js';
 import type { AgySavedTask, AgySavedTaskRecord } from './tasks.js';
 import { agyInteractionHistory } from './interaction-proposals.js';
@@ -92,6 +93,7 @@ export interface AgyStore {
   taskOutput: (sessionId: string, nativeId: string, directory: string, taskId: string, generation: string) => Promise<AgyTaskOutputResult>;
   loadHistory: (sessionId: string, nativeId: string, directory: string) => Promise<AgyHistoryResult | null>;
   completedGenerations: (nativeId: string) => AgyCompletedGeneration[];
+  acpTrace: (nativeId: string) => AgyAcpTrace;
   watchTurnResponses: (nativeId: string, userStepIndex: number, onResponses: (entries: AgyTranscriptStep[]) => void) => () => void;
   finalResponse: (
     nativeId: string,
@@ -630,6 +632,44 @@ export const createAntigravityStore = ({
         }
       }
       return entries;
+    },
+    acpTrace(nativeId) {
+      const nativeIndex = z.number().int().nonnegative().nullish();
+      const file = path.join(root, 'conversations', `${nativeId}.db`);
+      let db: DatabaseSync | null = null;
+      const database = (): DatabaseSync | null => {
+        if (!db && fs.existsSync(file)) db = new DatabaseSync(file, { readOnly: true });
+        return db;
+      };
+      return {
+        lastIndex() {
+          const idx = database()?.prepare('SELECT MAX(idx) AS idx FROM steps').get()?.idx;
+          return nativeIndex.parse(idx) ?? -1;
+        },
+        firstIndex(type, after) {
+          const stepType = { user: 14, planner: 15, error: 17 }[type];
+          const idx = database()?.prepare('SELECT idx FROM steps WHERE idx > ? AND step_type = ? ORDER BY idx LIMIT 1')
+            .get(after, stepType)?.idx;
+          return nativeIndex.parse(idx) ?? null;
+        },
+        savedAfter(after) {
+          if (!hasTranscript(nativeId)) return [];
+          const entries = readTranscript(nativeId).entries;
+          let start = 0;
+          let end = entries.length;
+          while (start < end) {
+            const index = Math.floor((start + end) / 2);
+            const step = entries[index];
+            if (!step || step.step_index > after) end = index;
+            else start = index + 1;
+          }
+          return entries.slice(start);
+        },
+        close() {
+          db?.close();
+          db = null;
+        },
+      };
     },
     watchTurnResponses(nativeId, userStepIndex, onResponses) {
       const files = [transcriptPath(nativeId, 'transcript_full.jsonl'), transcriptPath(nativeId)];

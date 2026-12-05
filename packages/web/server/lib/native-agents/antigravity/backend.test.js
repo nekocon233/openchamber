@@ -15,7 +15,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-const setup = async ({ decorateSession = async (session) => session, onInteraction = async () => undefined, commandPrefix = [], quotaFailure = '', prepareContextSettings } = {}) => {
+const setup = async ({ decorateSession = async (session) => session, onInteraction = async () => undefined, commandPrefix = [], quotaFailure = '', prepareContextSettings, acpExecutable } = {}) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-agy-test-'));
   let conversationId = null;
   let unauthenticated = false;
@@ -32,6 +32,7 @@ const setup = async ({ decorateSession = async (session) => session, onInteracti
   const resolveCommand = vi.fn(async () => ({ executable, argsPrefix: commandPrefix }));
   const backend = createAntigravityBackend({
     resolveExecutable: async () => executable,
+    acpExecutable,
     resolveCommand,
     buildEnv: () => ({ ...process.env, AGY_FIXTURE_HOME: home, AGY_FIXTURE_QUOTA_FAILURE: quotaFailure, AGY_FIXTURE_UNAUTHENTICATED: unauthenticated ? '1' : '0', ...(conversationId ? { AGY_FIXTURE_CONVERSATION_ID: conversationId } : {}) }),
     registry,
@@ -61,6 +62,12 @@ const setup = async ({ decorateSession = async (session) => session, onInteracti
 };
 
 describe('Antigravity CLI adapter', () => {
+  it('requires an absolute configured ACP executable for both sessions and direct quota discovery', async () => {
+    const { backend, directory } = await setup({ acpExecutable: './agy' });
+    await expect(backend.createSession({ directory })).rejects.toThrow('OPENCHAMBER_AGY_ACP_EXECUTABLE requires an absolute path');
+    await expect(backend.quota()).rejects.toThrow('OPENCHAMBER_AGY_ACP_EXECUTABLE requires an absolute path');
+  });
+
   it('acknowledges a reclaimed accepted message without starting another turn', async () => {
     const { backend, directory, events, prompt } = await setup();
     const session = await backend.createSession({ directory });

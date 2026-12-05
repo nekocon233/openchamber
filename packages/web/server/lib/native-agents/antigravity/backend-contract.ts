@@ -49,6 +49,7 @@ export interface AgyBackendPromptRequest {
 export interface CreateAntigravityBackendOptions {
   toolConfiguration?: ((sessionId: string) => AgyToolConfiguration | null | undefined) | undefined;
   resolveExecutable: () => Promise<string | null>;
+  acpExecutable?: string | undefined;
   resolveNodeExecutable?: (() => Promise<string | null>) | undefined;
   resolveCommand?: ((options: ResolveAgyCommandOptions) => Promise<AgyCommand>) | undefined;
   buildEnv: () => Record<string, string>;
