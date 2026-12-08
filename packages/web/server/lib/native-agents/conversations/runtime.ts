@@ -48,6 +48,7 @@ import { prepareConversationContext } from './context.js';
 import type { ContextCatalogModel, ContextSmallModelService } from './context.js';
 import { agentConfigurationWriteSchema } from '../agent-configuration.js';
 import type { AgentConfiguration, AgentConfigurationWrite, AgentModel } from '../agent-configuration.js';
+import { createConversationMetadataWriter } from './session-metadata.js';
 import { conversationTitlePreview, createConversationAutoTitles } from './auto-title.js';
 import type { AutoTitleSmallModelService } from './auto-title.js';
 import { antigravityChecklistSnapshot } from '../antigravity/checklist.js';
@@ -160,6 +161,8 @@ export interface ConversationSessionPatch {
   metadata?: JsonObject | undefined;
 }
 
+export type ConversationMetadataUpdate = (metadata: JsonObject) => JsonObject | null;
+
 export interface ConversationCompactRequest {
   directory: string;
   model: { providerID: string; modelID: string };
@@ -249,6 +252,7 @@ export interface ConversationNativeRuntime {
   listSessions: (directory: string) => Promise<{ backends: Record<string, ConversationSessionListBackend> }>;
   managedChatDirectories: () => Promise<string[]>;
   getSession: (sessionId: string, directory: string) => Promise<NativeSessionRecord>;
+  updateSessionMetadata: (id: string, directory: string, update: ConversationMetadataUpdate) => Promise<NativeSessionRecord>;
   sessionExists: (sessionId: string, directory?: string) => Promise<boolean>;
   prompt: (sessionId: string, request: ConversationPromptRequest, signal?: AbortSignal) => Promise<void>;
   loadMessages: (
@@ -301,6 +305,7 @@ export interface NativeConversationsOptions<Native extends ConversationNativeRun
   publishNativeEvent: (event: NativePublishedEvent) => void;
   sourceLifecycle: Record<NativeBackend, ConversationSourceLifecycle>;
   smallModels: () => Promise<ContextSmallModelService & AutoTitleSmallModelService>;
+  readAgyTitle?: ((sessionId: string) => string | null) | undefined;
   managedChatsRoots: ReadonlyArray<string>;
   now?: (() => number) | undefined;
 }
@@ -360,6 +365,7 @@ export interface NativeConversationsController<Native extends ConversationNative
     approval?: ConversationApprovalHook | null,
   ) => Promise<void>;
   publishInteraction: (source: string, part: NativePart) => boolean;
+  captureAgyTitle: (source: string, title: string) => Promise<boolean>;
   publish: (event: NativePublishedEvent) => void;
 }
 
@@ -371,6 +377,7 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
   publishNativeEvent,
   sourceLifecycle,
   smallModels,
+  readAgyTitle,
   managedChatsRoots,
   now = Date.now,
 }: NativeConversationsOptions<Native>) => {
@@ -410,7 +417,7 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
     }
   };
 
-  const update = async (id: string, change: (current: ConversationManifest) => ConversationManifest): Promise<ConversationManifest> => {
+  const update = async (id: string, change: (current: ConversationManifest) => ConversationManifest | null): Promise<ConversationManifest> => {
     const manifest = await store.update(id, change);
     index(manifest);
     return manifest;
@@ -555,7 +562,7 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
     return info;
   };
 
-  const titles = createConversationAutoTitles({ store, native, smallModels, publish });
+  const titles = createConversationAutoTitles({ store, native, smallModels, publish, readAgyTitle });
 
   const locked = <Result>(id: string, work: () => Promise<Result>): Promise<Result> => {
     const previous = operations.get(id) ?? Promise.resolve();
@@ -989,6 +996,7 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
   const { capabilities: readCapabilities, listSessions: listNativeSessions, ...nativeMethods } = native;
   const api = {
     ...nativeMethods,
+    ...createConversationMetadataWriter({ native, load, assertStandalone, get, update: store.update, publish, recordOf }),
     async capabilities() {
       await load();
       const capabilities = await readCapabilities.call(native);
@@ -996,7 +1004,7 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
         if (!Object.hasOwn(lifecycles, backend)) throw new Error(`Native backend ${backend} needs unified conversation lifecycle support`);
       }
       const enabled = !isEnterpriseMode();
-      return { ...capabilities, unifiedSessions: enabled, unifiedBackends: enabled ? NATIVE_BACKENDS : [] };
+      return { ...capabilities, sessionMetadataPatch: true, unifiedSessions: enabled, unifiedBackends: enabled ? NATIVE_BACKENDS : [] };
     },
     async createSession(input: ConversationCreateSessionInput): Promise<NativeSessionRecord> {
       requireHostDirectory(input.directory);
@@ -1087,6 +1095,7 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
         try { await recoverAdmission(manifest); manifest = get(id, directory); }
         catch (error) { if (!(error instanceof NativeAgentError) || error.code !== 'NATIVE_PROMPT_OUTCOME_UNKNOWN') throw error; }
       }
+      manifest = await titles.recoverAgyTitle(manifest);
       await refreshActivity(manifest);
       return recordOf(manifest);
     },
@@ -1373,24 +1382,6 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
       const source = isConversationId(id) ? activeOf(get(id))?.sessionId : id;
       return source ? native.hasPendingPlanDecision(source) : false;
     },
-    async setSessionAssist(id: string, directory: string, assist: ConversationSessionAssist): Promise<NativeSessionRecord> {
-      if (!isConversationId(id)) return native.setSessionAssist(id, directory, assist);
-      await load();
-      get(id, directory);
-      return publish(await update(id, (current) => ({
-        ...current,
-        metadata: { ...current.metadata, openchamber: { ...namespaceSchema.parse(current.metadata.openchamber), assist } },
-      })));
-    },
-    async setSessionWork(id: string, directory: string, work: ConversationSessionWork): Promise<NativeSessionRecord> {
-      if (!isConversationId(id)) return native.setSessionWork(id, directory, work);
-      await load();
-      get(id, directory);
-      return publish(await update(id, (current) => ({
-        ...current,
-        metadata: { ...current.metadata, openchamber: { ...namespaceSchema.parse(current.metadata.openchamber), work: namespaceSchema.parse(work) } },
-      })));
-    },
     async checklist(id: string, directory: string): Promise<NativeChecklistSnapshot> {
       if (!isConversationId(id)) return native.checklist(id, directory);
       const { manifest, segment: active } = await sourceFor(id, directory);
@@ -1539,6 +1530,12 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
       });
       return true;
     },
+    async captureAgyTitle(source: string, title: string): Promise<boolean> {
+      const owner = owners.get(source);
+      const manifest = owner ? store.peek(owner.id) : undefined;
+      if (manifest) await titles.captureAgyTitle(manifest, source, title);
+      return owned.has(source);
+    },
     publish(event: NativePublishedEvent): void {
       const { payload } = event;
       const properties = payload.properties;
@@ -1628,16 +1625,7 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
       }
       const projection = { ...segment, timeOffset: segment.timeOffset ?? clocks.get(segment.sessionId) ?? 0 };
       if (payload.type === 'session.created' || payload.type === 'session.updated' || payload.type === 'session.deleted') {
-        const infoTitle = infoRecord && isString(infoRecord.title) ? infoRecord.title : null;
-        if (payload.type === 'session.updated' && manifest.segments[0]?.id === segment.id && !manifest.manualTitle && !manifest.generatedTitle
-          && infoTitle && infoTitle !== manifest.title
-          && infoTitle !== 'New Codex session' && infoTitle !== 'New Claude Code session'
-          && infoTitle !== 'New Antigravity session') {
-          void update(manifest.id, (current) => {
-            if (!current.manualTitle && !current.generatedTitle) current.title = conversationTitlePreview([{ type: 'text', text: infoTitle }]) || current.title;
-            return current;
-          }).then(publish).catch(() => undefined);
-        }
+        if (payload.type === 'session.updated' && isString(infoRecord?.title)) titles.previewSourceTitle(manifest, segment, infoRecord.title);
         publish(manifest);
         return;
       }

@@ -1,7 +1,6 @@
 import {
   type FilePart,
   type FormRequest,
-  type JsonValue,
   type Message,
   type Metadata,
   type ModelSelection,
@@ -78,6 +77,7 @@ import { isPinnedMetadata, withSessionPinned } from "@/lib/sessionPins"
 import { getImperativeSessionMessageLoader } from "./session-message-loader"
 import { cleanupPersistedSessionState } from "./session-deletion-cleanup"
 import {
+  buildMetadataMergePatch,
   requestSessionArchiveBatch,
   requestSessionLinksUpdate,
   requestSessionMetadataUpdate,
@@ -1373,25 +1373,14 @@ function isStaleRuntime(expectedRuntimeKey: string | undefined): boolean {
   return expectedRuntimeKey !== undefined && getRuntimeKey() !== expectedRuntimeKey
 }
 
-const isMetadataRecord = (value: JsonValue | undefined): value is Metadata =>
-  value !== null && value !== undefined && typeof value === "object" && !Array.isArray(value)
-
-// external: https://www.rfc-editor.org/rfc/rfc7386 Metadata merge patches delete keys with null and preserve untouched nested siblings.
-function buildMetadataMergePatch(current: Metadata, next: Metadata): Metadata {
-  const patch: Metadata = {}
-  for (const key of Object.keys(current)) {
-    if (!(key in next)) patch[key] = null
-  }
-  for (const [key, value] of Object.entries(next)) {
-    const previous = current[key]
-    if (isMetadataRecord(value) && isMetadataRecord(previous)) {
-      const nested = buildMetadataMergePatch(previous, value)
-      if (Object.keys(nested).length > 0) patch[key] = nested
-      continue
-    }
-    if (JSON.stringify(previous) !== JSON.stringify(value)) patch[key] = value
-  }
-  return patch
+function publishSessionMetadataUpdate(updated: Session, directory?: string | null): Session {
+  const held = findLiveSession(updated.id) ?? getGlobalSessionSnapshot(updated.id)
+  if (held && isNativeSessionId(updated.id) && shouldSkipStaleSessionEvent(held, updated)) return held
+  useGlobalSessionsStore.getState().upsertSession(updated)
+  const sessionDirectory = updated.directory || directory
+  if (sessionDirectory) registerSessionDirectory(updated.id, sessionDirectory)
+  mirrorSessionIntoLiveStores(updated, sessionDirectory ?? undefined)
+  return updated
 }
 
 export async function patchSessionMetadata(
@@ -1405,27 +1394,25 @@ export async function patchSessionMetadata(
     : { ...captureSessionActionRuntime(), runtimeKey: typeof expectedRuntime === "string" ? expectedRuntime : expectedRuntime.runtimeKey }
   assertSessionActionRuntimeCurrent(runtimeContext)
   const targetDirectory = directory ?? getSessionDirectory(sessionId)
-  const native = isNativeSessionId(sessionId)
+  const native = isNativeSessionId(sessionId) ? requireNativeAgents() : null
   const current = native
-    ? await requireNativeAgents().getSession(sessionId, requireNativeDirectory(targetDirectory))
+    ? await native.getSession(sessionId, requireNativeDirectory(targetDirectory))
     : await opencodeClient.getSession(sessionId, targetDirectory)
   assertSessionActionRuntimeCurrent(runtimeContext)
   const currentMetadata = getSessionMetadata(current)
   const nextMetadata = updater(currentMetadata)
+  const supportsMerge = !native || (await native.capabilities()).sessionMetadataPatch === true
+  assertSessionActionRuntimeCurrent(runtimeContext)
   let updated: Session
-  if (native) {
-    updated = await requireNativeAgents().updateSession(sessionId, requireNativeDirectory(targetDirectory), { metadata: nextMetadata })
+  if (native && !supportsMerge) {
+    updated = await native.updateSession(sessionId, requireNativeDirectory(targetDirectory), { metadata: nextMetadata })
   } else {
     const result = await requestSessionMetadataUpdate(sessionId, buildMetadataMergePatch(currentMetadata, nextMetadata), targetDirectory)
     if (result.outcome !== "updated") throw new Error(`session metadata update failed: ${result.reason}`)
-    updated = withSessionMetadata(current, result.metadata)
+    updated = result.session ?? withSessionMetadata(current, result.metadata)
   }
   assertSessionActionRuntimeCurrent(runtimeContext)
-  useGlobalSessionsStore.getState().upsertSession(updated)
-  const sessionDirectory = updated.directory || targetDirectory
-  if (sessionDirectory) registerSessionDirectory(updated.id, sessionDirectory)
-  mirrorSessionIntoLiveStores(updated, sessionDirectory ?? undefined)
-  return updated
+  return publishSessionMetadataUpdate(updated, targetDirectory)
 }
 
 export async function setLinkedIssue(
@@ -1451,23 +1438,20 @@ async function updateLinkedIssues(
   issues: readonly LinkedIssue[],
   linked: boolean,
 ): Promise<Session> {
+  const runtimeContext = captureSessionActionRuntime()
   const targetDirectory = directory ?? getSessionDirectory(sessionId)
-  const heldBeforeRequest = getGlobalSessionSnapshot(sessionId) !== null
-    || findLiveSession(sessionId) !== null
-  const fallbackRecord = heldBeforeRequest
-    ? null
-    : await opencodeClient.getSession(sessionId, targetDirectory)
+  const readRecord = () => isNativeSessionId(sessionId)
+    ? requireNativeAgents().getSession(sessionId, requireNativeDirectory(targetDirectory))
+    : opencodeClient.getSession(sessionId, targetDirectory)
+  const heldBeforeRequest = getGlobalSessionSnapshot(sessionId) ?? findLiveSession(sessionId)
+  const fallbackRecord = heldBeforeRequest ? null : await readRecord()
+  assertSessionActionRuntimeCurrent(runtimeContext)
   const result = await requestSessionLinksUpdate(sessionId, issues, linked, targetDirectory)
+  assertSessionActionRuntimeCurrent(runtimeContext)
   if (result.outcome !== "updated") throw new Error(`session link update failed: ${result.reason}`)
-  const record = fallbackRecord
-    ?? (getGlobalSessionSnapshot(sessionId) ?? findLiveSession(sessionId))
-    ?? await opencodeClient.getSession(sessionId, targetDirectory)
-  const updated: Session = { ...record, metadata: result.metadata }
-  useGlobalSessionsStore.getState().upsertSession(updated)
-  const sessionDirectory = updated.directory || targetDirectory
-  if (sessionDirectory) registerSessionDirectory(updated.id, sessionDirectory)
-  mirrorSessionIntoLiveStores(updated, sessionDirectory ?? undefined)
-  return updated
+  const record = result.session ?? getGlobalSessionSnapshot(sessionId) ?? findLiveSession(sessionId) ?? fallbackRecord ?? await readRecord()
+  assertSessionActionRuntimeCurrent(runtimeContext)
+  return publishSessionMetadataUpdate(result.session ?? withSessionMetadata(record, result.metadata), targetDirectory)
 }
 
 export async function setSessionWorkState(

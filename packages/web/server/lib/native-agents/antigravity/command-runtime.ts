@@ -71,7 +71,12 @@ export function createAntigravityCommandRuntime({
     return commandPromise;
   };
 
-  const launch = async (options: Omit<StartAgyProcessOptions, 'executable' | 'args' | 'acp'>, selection: AgyProcessArgsOptions) => {
+  const launch = async (
+    { acp, ...options }: Omit<StartAgyProcessOptions, 'executable' | 'args' | 'acp'> & {
+      acp?: Pick<AgyAcpOptions, 'askQuestion' | 'onTitle'>;
+    },
+    selection: AgyProcessArgsOptions,
+  ) => {
     const command = await requireCommand();
     const args = resolveAcp
       ? ['acp', ...(selection.agent ? ['--dangerously-skip-permissions'] : [])]
@@ -80,7 +85,7 @@ export function createAntigravityCommandRuntime({
       ...options,
       executable: command.executable,
       args: [...command.argsPrefix, ...args],
-      acp: resolveAcp ? { ...selection, trace } : undefined,
+      acp: resolveAcp ? { ...selection, ...acp, trace } : undefined,
     });
   };
 

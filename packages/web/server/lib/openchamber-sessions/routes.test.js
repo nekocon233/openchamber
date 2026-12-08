@@ -552,6 +552,31 @@ describe('openchamber session routes', () => {
       ]);
     });
 
+    it('merges PR links in the native session and keeps the directory from the client header', async () => {
+      const id = 'ncv_cbe8a247-6fef-4c15-8ab1-319bcab714d0';
+      const directory = '/repo/项目';
+      let metadata = { openchamber: { linked_issues: [uiEntry], work: { state: 'open' } } };
+      const updateSessionMetadata = vi.fn(async (_id, _directory, update) => {
+        metadata = update(metadata) ?? metadata;
+        return { metadata };
+      });
+      const { app } = createApp({ nativeSessionMetadata: { updateSessionMetadata, getSession: async () => ({ metadata }) } });
+      await request(app).post('/api/openchamber/sessions/' + id + '/links')
+        .set('x-opencode-directory', encodeURIComponent(directory))
+        .set('x-opencode-directory-encoding', 'uri')
+        .send({ entries: [agentEntry], linked: true })
+        .expect(200);
+      await request(app).post('/api/openchamber/sessions/' + id + '/metadata')
+        .send({ directory, patch: { openchamber: { work: { state: 'done' } } } })
+        .expect(200);
+      const response = await request(app).get('/api/openchamber/sessions/' + id + '/metadata')
+        .query({ directory })
+        .expect(200);
+      expect(response.body.metadata.openchamber).toEqual({ linked_issues: [uiEntry, agentEntry], work: { state: 'done' } });
+      expect(updateSessionMetadata.mock.calls.map((call) => call.slice(0, 2))).toEqual([[id, directory], [id, directory]]);
+      expect(sessionGetMock.mock.calls.some(([input]) => input.sessionID === id)).toBe(false);
+    });
+
     it('unlinks by id and by the legacy number-and-address identity', async () => {
       const legacy = {
         id: 'team/repo#12', number: 12, title: 'Old', url: ' https://gitlab.com/team/repo/-/issues/12/ ', kind: 'issue', linkedAt: 1,

@@ -1596,8 +1596,10 @@ what the stores hold for native sessions and never blocks OpenCode's:
 - Forms. `lib/native-agents/forms.ts` projects native questions into the shared
   form contract. Bootstrap and reconnect preserve held native forms when their
   source fails; replies and cancellation still use the native question API.
-  AGY completed-turn questions and `antigravity-plan-exit` decisions use these
-  same forms, including custom and multi-select answers. Plan controls retain
+  AGY ACP clarifications use the same form update and reply routes during a
+  live turn. Headless AGY completed-turn questions and
+  `antigravity-plan-exit` decisions use these forms, including custom and
+  multi-select answers. Plan controls retain
   the exact `build`/`plan` wire values and localize their labels. History keeps
   native skipped results separate from application answers. The selected agent
   changes to Build only when the server publishes the new approved Build user
@@ -1605,6 +1607,10 @@ what the stores hold for native sessions and never blocks OpenCode's:
   through the authoritative question event and is never replayed automatically.
 - Session records. `syncSession` and reconnect repair read a native
   session through `readNativeSession`, never OpenCode's `session.get`.
+  Native link operations go through the session links route with the captured
+  runtime and directory. Hosts that advertise `sessionMetadataPatch` also
+  merge ordinary metadata changes at the owning record so link updates can
+  coexist with work-state changes.
 
 The task consumers use `useSessionNativeChecklist` and
 `useSessionNativeTaskDetails`, with explicit session and directory arguments.

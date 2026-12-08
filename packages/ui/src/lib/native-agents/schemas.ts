@@ -234,6 +234,7 @@ export const nativeCapabilitiesSchema = z.object({
   agentCombinations: z.boolean().optional(),
   delegationBackends: z.array(nativeBackendSchema).optional(),
   supported: z.literal(true),
+  sessionMetadataPatch: z.boolean().optional(),
   unifiedSessions: z.boolean().optional(),
   unifiedBackends: z.array(nativeBackendSchema).optional(),
   backends: z.object({

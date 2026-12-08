@@ -51,6 +51,7 @@ const sendSchema = z.object({
   agent: z.enum(['build', 'plan']),
   sentAt: z.number().nonnegative(),
   antigravity: z.object({
+    acp: z.literal(true).optional(),
     stepIndex: z.number().int().nonnegative().optional(),
     completion: z.object({
       outcome: z.enum(['success', 'error', 'aborted']),
@@ -136,7 +137,7 @@ const segmentProposal = ({
       if (call.name === 'ask_question') {
         if (!completion || !skippedQuestions(result, signal.questions.length)) continue;
         if (signal.kind === 'plan') markedPlan = { signal, toolStep };
-        else {
+        else if (!send.antigravity?.acp) {
           questions.push(...signal.questions);
           questionSteps.push(toolStep);
         }

@@ -30,7 +30,8 @@ import { createArchiveStore } from './archive-store.js';
 import { createOpenCodeSessionArchive, createSessionArchive } from './session-archive.js';
 import { applyForkInheritance } from './fork-inheritance.js';
 import { createOpenCodeClient as defaultCreateOpenCodeClient } from './opencode-client.js';
-import { createSessionMetadataStore, createOpenCodeSessionMetadata } from './session-metadata-store.js';
+import { createSessionMetadataStore, createOpenCodeSessionMetadata, type NativeSessionMetadata } from './session-metadata-store.js';
+import { registerSessionMetadataRoutes } from './session-metadata-routes.js';
 import { createSession } from './create-session.js';
 import { fetchSelectionInputs, fetchWarmSelectionInputs } from './selection-inputs.js';
 import { buildLinkedIssuesPatch, parseLinkOperation } from './session-linked-issues.js';
@@ -1598,8 +1599,11 @@ const sendServiceError = (res: Response, cause: unknown, fallback: string) => {
   return res.status(controlError.statusCode).json(body);
 };
 
-export const registerOpenChamberSessionRoutes = (app: Application, dependencies: SessionServiceDependencies & { sessionService?: ReturnType<typeof createOpenChamberSessionService> }) => {
-  const service = dependencies.sessionService || createOpenChamberSessionService(dependencies);
+export const registerOpenChamberSessionRoutes = (app: Application, dependencies: (
+  SessionServiceDependencies | { sessionService: ReturnType<typeof createOpenChamberSessionService> }
+) & { nativeSessionMetadata?: NativeSessionMetadata | undefined }) => {
+  const service = 'sessionService' in dependencies ? dependencies.sessionService : createOpenChamberSessionService(dependencies);
+  registerSessionMetadataRoutes(app, service, dependencies.nativeSessionMetadata, sendServiceError);
 
   app.post('/api/openchamber/sessions', express.json({ limit: '1mb' }), async (req, res) => {
     try {
@@ -1622,45 +1626,12 @@ export const registerOpenChamberSessionRoutes = (app: Application, dependencies:
     }
   });
 
-  app.get('/api/openchamber/sessions/:sessionId/metadata', async (req, res) => {
-    try {
-      return res.json(await service.getMetadata(
-        req.params.sessionId,
-        asNonEmptyString(req.query?.directory) || '',
-      ));
-    } catch (error) {
-      console.error('[OpenChamberSessions] failed to read session metadata:', error);
-      return sendServiceError(res, error, 'Failed to read session metadata');
-    }
-  });
-
-  app.post('/api/openchamber/sessions/:sessionId/metadata', express.json({ limit: '1mb' }), async (req, res) => {
-    try {
-      return res.json(await service.setMetadata(
-        req.params.sessionId,
-        isPayload(req.body) ? req.body : {},
-      ));
-    } catch (error) {
-      console.error('[OpenChamberSessions] failed to store session metadata:', error);
-      return sendServiceError(res, error, 'Failed to store session metadata');
-    }
-  });
-
   app.post('/api/openchamber/sessions/unarchive', express.json({ limit: '1mb' }), async (req, res) => {
     try {
       return res.json(await service.unarchive(isPayload(req.body) ? req.body : {}));
     } catch (error) {
       console.error('[OpenChamberSessions] failed to unarchive sessions:', error);
       return sendServiceError(res, error, 'Failed to unarchive sessions');
-    }
-  });
-
-  app.post('/api/openchamber/sessions/:sessionId/links', express.json({ limit: '1mb' }), async (req, res) => {
-    try {
-      return res.json(await service.setSessionLinks(req.params.sessionId, payloadFields(req)));
-    } catch (error) {
-      console.error('[OpenChamberSessions] failed to update session links:', error);
-      return sendServiceError(res, error, 'Failed to update session links');
     }
   });
 

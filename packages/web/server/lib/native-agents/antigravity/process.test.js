@@ -1,6 +1,106 @@
 import { describe, expect, it } from 'vitest';
 import { agyProcessArgs } from './process.js';
 import { createAgyAcpTurn } from './acp-turn.js';
+import { createAgyAcp } from './acp.js';
+import { createQuestionRegistry } from '../questions.js';
+
+describe('Antigravity ACP questions', () => {
+  const directory = '/fixture';
+  const sessionId = '2bf3cf66-a910-4fc3-ad3c-5d42ec0932ba';
+  const toolCallId = 'tool-fixture';
+  const formId = 'request-fixture';
+  const options = (labels) => labels.map((title, index) => ({ const: String(index + 1), title }));
+  const singleChoice = (title, labels) => ({ type: 'string', title, oneOf: options(labels) });
+  const other = { type: 'string', title: 'Other' };
+
+  const start = async () => {
+    const outbound = [];
+    const frames = [];
+    const events = [];
+    const registry = createQuestionRegistry({ publish: (_, event) => events.push(event.type) });
+    const wire = createAgyAcp({
+      cwd: directory,
+      trace: () => ({ lastIndex: () => -1, firstIndex: () => null, savedAfter: () => [], close: () => {} }),
+      askQuestion: (input) => registry.ask({ ...input, directory, sessionID: sessionId }),
+      emit: (frame) => frames.push(frame),
+      fail: (error) => { throw error; },
+      writeLine: async (line) => {
+        const frame = JSON.parse(line);
+        outbound.push(frame);
+        if (frame.method === 'initialize') receive({ id: frame.id, result: { protocolVersion: 1 } });
+        if (frame.method === 'session/new') receive({ id: frame.id, result: { sessionId } });
+      },
+    });
+    const receive = (frame) => wire.receive(JSON.stringify({ jsonrpc: '2.0', ...frame }));
+    const ask = (properties, session = sessionId) => {
+      receive({
+        method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call', name: 'ask_question', toolCallId } },
+      });
+      receive({
+        id: formId, method: 'elicitation/create',
+        params: { sessionId: session, toolCallId, mode: 'form', requestedSchema: { type: 'object', properties } },
+      });
+    };
+    await wire.initialize();
+    wire.preparePrompt();
+    await wire.prompt('Review the plan');
+    expect(outbound[0].params.clientCapabilities.elicitation).toEqual({ form: {} });
+    return {
+      wire, registry, events, ask, frames,
+      response: () => outbound.find(({ id }) => id === formId),
+      end: () => receive({ id: outbound.find(({ method }) => method === 'session/prompt').id, result: { stopReason: 'end_turn' } }),
+    };
+  };
+
+  it('sends selected values and free-form answers through the pending ACP request', async () => {
+    const h = await start();
+    h.ask({
+      q1: singleChoice('Which scope?', ['File', 'Module']), q1_other: other,
+      q2: { type: 'array', title: 'Which checks?', items: { anyOf: options(['Lint', 'Tests']) } }, q2_other: other,
+    });
+    const [request] = h.registry.list(directory);
+    expect(request.questions).toMatchObject([{ question: 'Which scope?' }, { question: 'Which checks?', multiple: true }]);
+    await expect(h.registry.reply(request.id, [['Module']])).rejects.toMatchObject({ status: 400 });
+    expect(h.response()).toBeUndefined();
+    expect(h.registry.list(directory)).toEqual([request]);
+
+    await h.registry.reply(request.id, [['Module'], ['Lint', 'Tests', 'Browser check']]);
+    expect(h.response().result).toEqual({ action: 'accept', content: { q1: '2', q2: ['1', '2'], q2_other: 'Browser check' } });
+    expect(h.registry.list(directory)).toEqual([]);
+    expect(h.events).toEqual(['question.asked', 'question.replied']);
+    h.wire.close(new Error('Test complete'));
+  });
+
+  it('defers a marked plan to post-turn approval and refuses forms from another session', async () => {
+    const h = await start();
+    h.ask({ q1: singleChoice('<openchamber-plan-v1>\nReview the implementation plan.', ['build', 'plan']), q1_other: other });
+    expect(h.response().result).toEqual({ action: 'decline' });
+    expect(h.registry.list(directory)).toEqual([]);
+    h.wire.close(new Error('Test complete'));
+
+    const foreign = await start();
+    foreign.ask({ q1: singleChoice('Choose a file', ['A', 'B']), q1_other: other }, 'wrong-session');
+    expect(foreign.response().error).toMatchObject({ code: -32602 });
+    expect(foreign.registry.list(directory)).toEqual([]);
+    foreign.wire.close(new Error('Test complete'));
+  });
+
+  it.each(['turn ended', 'session stopped', 'pipe closed'])('withdraws a question when the %s', async (ending) => {
+    const h = await start();
+    h.ask({ q1: singleChoice('Choose a file', ['A', 'B']), q1_other: other });
+    expect(h.registry.list(directory)).toHaveLength(1);
+    if (ending === 'turn ended') {
+      h.end();
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(h.frames.at(-1).result).toMatchObject({ status: 'ERROR', error: expect.stringContaining('waiting for a question answer') });
+    } else if (ending === 'session stopped') h.wire.cancel();
+    else h.wire.close(new Error('ACP pipe closed'));
+    expect(h.registry.list(directory)).toEqual([]);
+    expect(h.events).toEqual(['question.asked', 'question.rejected']);
+    expect(h.response()).toBeUndefined();
+    h.wire.close(new Error('Test complete'));
+  });
+});
 
 describe('Antigravity native execution modes', () => {
   it('does not request full access while discovering a new session before its first selected mode', () => {

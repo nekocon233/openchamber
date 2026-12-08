@@ -290,10 +290,8 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       scheduledTaskService,
       openChamberSessionService,
       openChamberControlService,
-      waitForOpenCodeReady,
       getOpenChamberEventClients,
       writeSseEvent,
-      emitSessionCreatedEvent,
       permissionAutoAcceptRuntime,
       sidebarStateRuntime,
       followUpQueueRuntime,
@@ -390,16 +388,8 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
     });
 
     registerOpenChamberSessionRoutes(app, {
-      readSettingsFromDiskMigrated,
-      sanitizeProjects,
-      validateDirectoryPath,
-      buildOpenCodeUrl,
-      getOpenCodeAuthHeaders,
-      waitForOpenCodeReady,
-      emitSessionCreatedEvent,
-      worktreeBootstrapStore,
-      hydrateWorktreeCheckout: hydrateBoundCheckout,
       sessionService: openChamberSessionService,
+      nativeSessionMetadata: nativeAgentsRuntime ?? undefined,
     });
 
     registerOpenChamberControlRoutes(app, { controlService: openChamberControlService, laterPages: laterPagesRuntime });

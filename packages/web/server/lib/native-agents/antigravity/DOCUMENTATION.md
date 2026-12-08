@@ -19,9 +19,9 @@ Antigravity uses backend `antigravity`, provider `antigravity-native` and
 dynamic models, Build and Plan, streamed text and tools, native history, model and effort changes,
 interruption and archive. It participates in unified `ncv_` conversations through
 the parent conversation controller. It supports manual compaction. Standalone
-revert, fork and native deletion remain unsupported. Native mid-turn question
-replies, mid-turn steering, Small Model and terminal memory hooks are
-also unsupported. Server routes return `NATIVE_ANTIGRAVITY_UNSUPPORTED` or
+revert, fork and native deletion remain unsupported. ACP supports live
+`ask_question` replies. Mid-turn steering, Small Model and terminal memory hooks
+are unsupported. Server routes return `NATIVE_ANTIGRAVITY_UNSUPPORTED` or
 the corresponding unified unsupported-operation error; UI capabilities keep
 those actions closed. Unified rewind and fork retain logical history prefixes
 and open a new source on the next prompt. Retained Antigravity history prevents
@@ -91,10 +91,29 @@ Model and effort selection use session configuration. `session/resume` keeps
 the native UUID across reconnects, including conversations first opened through
 headless AGY. ACP cancellation precedes process-group termination. Managed
 permission policy remains in the CLI and unsolicited ACP permission requests
-are declined. The existing OpenChamber question and approval flow consumes the
-saved tool steps. Build sends leading slash text literally, and manual
+are declined. Build sends leading slash text literally, and manual
 compaction sends the native `/compact` command. The configured executable runs
 with auto-update disabled.
+
+### ACP question and title ownership
+
+Interactive root prompts advertise ACP form elicitation. The adapter accepts
+AGY's `ask_question` form from the current session and tool call. The existing
+question registry displays its choices and free-form fields. One reply resolves
+the original RPC request with AGY's option IDs and `qN_other` fields. The same
+turn continues. Reject returns the native skip result. A canceled prompt, closed
+pipe, or prematurely finished turn withdraws the live question.
+
+A marked plan still enters the completed-turn approval flow. The adapter
+declines the marked form so AGY can finish the planning turn. The saved plan
+and skipped result then supply the existing approval with execution model
+selection. Ordinary ACP skips stay settled after a reload, while headless
+skips can produce completed-turn questions.
+
+AGY sends `session_info_update` titles independently of text chunks. Unified
+titles come from the first source. Explicit user titles have precedence. On
+reopening a conversation, the native summaries index can supply a title that an
+older adapter missed.
 
 Headless agy rejects `control_request` and `control_response` messages. There
 is no interactive permission or question reply channel. Skipped native questions

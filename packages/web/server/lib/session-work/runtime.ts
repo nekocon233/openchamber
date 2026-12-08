@@ -16,11 +16,9 @@ import type { ClassifierEndpoint } from '../routing/classifier.js';
 import type { createJevClient } from '../routing/jev.js';
 import type { AssistTargets } from '../session-assist/contracts.js';
 import type { Work, WorkMetadataPatch } from './state.js';
-import { mergeMetadataPatch, type SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
+import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 import type { NativeAssistSession, NativeSessionsAssistRuntime } from '../session-assist/runtime.js';
 import type { NativeAgentsRuntime } from '../native-agents/runtime.js';
-
-const nativeMetadataSchema = z.record(z.string(), z.json());
 
 type Client = ReturnType<typeof OpenCode.make>;
 type Session = Awaited<ReturnType<Client['session']['get']>> & { directory?: string };
@@ -31,7 +29,6 @@ interface NativeWorkSession extends NativeAssistSession {
 
 interface NativeWorkRuntime extends Pick<NativeSessionsAssistRuntime, 'isNativeSessionId' | 'loadMessages'> {
   getSession: (sessionId: string, directory: string) => Promise<NativeWorkSession | null>;
-  updateSession: (sessionId: string, directory: string, patch: { metadata: import('../shared/json-values.js').JsonObject }) => ReturnType<NativeAgentsRuntime['updateSession']>;
   setSessionWork: (sessionId: string, directory: string, work: Work) => ReturnType<NativeAgentsRuntime['setSessionWork']>;
 }
 
@@ -215,17 +212,6 @@ export function createSessionWorkRuntime({
     return !session.parentID && !session.time?.archived && canBeInWork(session) ? session : null;
   };
 
-  const writeWorkMetadata: SessionWorkOptions['updateMetadata'] = async (sessionId, decide, options) => {
-    if (!nativeSessions?.isNativeSessionId(sessionId)) return updateMetadata(sessionId, decide, options);
-    const directory = options.directory ?? '';
-    const current = (await nativeSessions.getSession(sessionId, directory))?.metadata;
-    const patch = decide(current);
-    if (!patch) return { changed: false };
-    const metadata = nativeMetadataSchema.parse(mergeMetadataPatch(current, patch));
-    await nativeSessions.updateSession(sessionId, directory, { metadata });
-    return { changed: true };
-  };
-
   const markSuggested = (sessionId: string, directory: string) => {
     suggested.delete(sessionId);
     suggested.set(sessionId, directory);
@@ -329,7 +315,7 @@ export function createSessionWorkRuntime({
     if (!suggested.has(sessionId)) return;
     const directory = suggested.get(sessionId);
     suggested.delete(sessionId);
-    Promise.resolve(writeWorkMetadata(sessionId, clearSuggestionPatch, { directory }))
+    Promise.resolve(updateMetadata(sessionId, clearSuggestionPatch, { directory }))
       .catch((error) => console.warn('[session-work] could not retire a hint:', error instanceof Error ? error.message : String(error)));
   };
 
@@ -370,7 +356,7 @@ export function createSessionWorkRuntime({
   };
 
   const writeHint = async ({ sessionId, directory, generation, patch }: HintRequest & { patch: typeof suggestDonePatch }) => {
-    const { changed } = await writeWorkMetadata(
+    const { changed } = await updateMetadata(
       sessionId,
       (metadata) => (turnGeneration(sessionId) === generation ? patch(metadata, { now: now() }) : null),
       { directory },

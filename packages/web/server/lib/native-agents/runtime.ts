@@ -61,6 +61,7 @@ import { claudePromptBlocks, withInstructions } from './prompt-parts.js';
 import type { PromptPart } from './prompt-parts.js';
 import { createNativeEventPublisher } from './publisher.js';
 import type { NativeChecklistSnapshot, NativePublishedEvent } from './publisher.js';
+import { createNativeSessionMetadataWriter, decorateNativeSessionMetadata, withoutServerMetadata } from './session-metadata.js';
 import { createQuestionRegistry } from './questions.js';
 import { createNativeInteractions } from './interactions.js';
 import { createNativePlanExecution, planExecutionChoiceSchema, readNativePlanHistory } from './plan-execution.js';
@@ -82,9 +83,7 @@ import type {
   ConversationCompactRequest,
   ConversationDeepseekCommandInput,
   ConversationPromptRequest,
-  ConversationSessionAssist,
   ConversationSessionPatch,
-  ConversationSessionWork,
   ConversationSourceLifecycle,
   NativeConversationsController,
 } from './conversations/runtime.js';
@@ -158,7 +157,6 @@ const threadResponseSchema = z.object({
   serviceTier: z.string().nullish(),
 }).passthrough();
 
-const openChamberNamespace = z.record(z.string(), z.json()).catch({});
 
 const hasErrorCode = (value: unknown): value is { code?: unknown } => isRecord(value);
 const errorMessage = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
@@ -185,14 +183,6 @@ const untilRewound = (records: NativeMessageRecord[], pending: PendingRevert | n
   if (pending?.phase !== 'committed') return records;
   const index = records.findIndex((record) => record.info.id === pending.messageId);
   return index === -1 ? records : records.slice(0, index);
-};
-
-const storedOpenChamber = (metadata: JsonObject): JsonObject => openChamberNamespace.parse(metadata.openchamber ?? {});
-
-const withoutServerMetadata = (metadata: JsonObject): JsonObject => {
-  const namespace = storedOpenChamber(metadata);
-  delete namespace.native;
-  return { ...metadata, openchamber: namespace };
 };
 
 export const createNativeAgentsRuntime = ({
@@ -285,24 +275,9 @@ export const createNativeAgentsRuntime = ({
     return pending?.phase === 'pending' ? { ...record, revert: { messageID: pending.messageId } } : record;
   };
 
-  const withMetadata = async (record: NativeSessionRecord): Promise<NativeSessionRecord> => {
-    const entry = await registry.getSession(record.id);
-    const stored: JsonObject = entry?.metadata ?? {};
-    const nativeMetadata = { ...record.metadata.openchamber.native };
-    if (entry?.agentConfiguration) nativeMetadata.agents = entry.agentConfiguration;
-    const baseRecord: NativeSessionRecord = entry?.delegation ? { ...record, parentID: entry.delegation.parentID } : record;
-    const storedNamespace = storedOpenChamber(stored);
-    return {
-      ...baseRecord,
-      metadata: {
-        ...baseRecord.metadata,
-        ...stored,
-        openchamber: { ...storedOpenChamber(baseRecord.metadata), ...storedNamespace, native: nativeMetadata },
-      },
-    };
-  };
-
-  const decorate = async (record: NativeSessionRecord): Promise<NativeSessionRecord> => withMetadata(await withRevert(record));
+  const decorate = async (record: NativeSessionRecord): Promise<NativeSessionRecord> => (
+    decorateNativeSessionMetadata(await withRevert(record), await registry.getSession(record.id))
+  );
 
   const adoptSession = async (sessionId: string, directory: string): Promise<void> => {
     const decoded = decodeOwnSession(sessionId);
@@ -499,6 +474,8 @@ export const createNativeAgentsRuntime = ({
     publisher,
     readGlobalInstructions,
     decorateSession: decorate,
+    questions,
+    onAcpTitle: async (sessionId, title): Promise<boolean> => await conversations?.captureAgyTitle(sessionId, title) ?? false,
     now,
     onTurnFinished: checkpointTurn,
     onInteraction: async (proposal) => {
@@ -544,6 +521,10 @@ export const createNativeAgentsRuntime = ({
   };
 
   const storeFor = (sessionId: string) => ({ claude, codex, deepseek, antigravity })[decode(sessionId).backend];
+  const readSession = async (id: string, directory: string): Promise<NativeSessionRecord | null> => {
+    const resolved = directory || (await registry.getSession(id))?.directory;
+    return resolved ? storeFor(id).getSession(id, resolved) : antigravity.getSession(id);
+  };
   const liveFor = (sessionId: string) => ({ claude: claudeLive, codex: codexLiveInstance, deepseek, antigravity })[decode(sessionId).backend];
 
   const assertDelegationRoot = async (sessionId: string): Promise<void> => {
@@ -829,6 +810,10 @@ export const createNativeAgentsRuntime = ({
   } satisfies Record<NativeBackend, ConversationSourceLifecycle>;
 
   const native = {
+    ...createNativeSessionMetadataWriter({
+      registry, assertDelegationRoot, adoptSession, publishSession,
+      readSession,
+    }),
     canDeleteDelegations: (id: string): boolean => delegation?.canDelete(id) ?? false,
     canDeleteSource: (backend: NativeBackend): boolean => delegation?.canDeleteBackend(backend) ?? backend !== 'antigravity',
     hasActiveDelegations: (id: string): boolean => delegation?.hasActive(id) ?? false,
@@ -986,7 +971,7 @@ export const createNativeAgentsRuntime = ({
     },
 
     async getSession(sessionId: string, directory: string): Promise<NativeSessionRecord> {
-      const session = liveFor(sessionId).childSession(sessionId) ?? await storeFor(sessionId).getSession(sessionId, directory);
+      const session = liveFor(sessionId).childSession(sessionId) ?? await readSession(sessionId, directory);
       if (!session) throw sessionNotFoundError(sessionId);
       return decorate(session);
     },
@@ -1141,28 +1126,6 @@ export const createNativeAgentsRuntime = ({
         await adoptSession(sessionId, directory);
         await registry.updateSession(sessionId, { metadata: withoutServerMetadata(patch.metadata) });
       }
-      const session = await publishSession(sessionId, directory);
-      if (!session) throw sessionNotFoundError(sessionId);
-      return session;
-    },
-
-    async setSessionAssist(sessionId: string, directory: string, assist: ConversationSessionAssist): Promise<NativeSessionRecord> {
-      await adoptSession(sessionId, directory);
-      const stored: JsonObject = (await registry.getSession(sessionId))?.metadata ?? {};
-      await registry.updateSession(sessionId, {
-        metadata: { ...stored, openchamber: { ...storedOpenChamber(stored), assist } },
-      });
-      const session = await publishSession(sessionId, directory);
-      if (!session) throw sessionNotFoundError(sessionId);
-      return session;
-    },
-
-    async setSessionWork(sessionId: string, directory: string, work: ConversationSessionWork): Promise<NativeSessionRecord> {
-      await adoptSession(sessionId, directory);
-      const stored: JsonObject = (await registry.getSession(sessionId))?.metadata ?? {};
-      await registry.updateSession(sessionId, {
-        metadata: { ...stored, openchamber: { ...storedOpenChamber(stored), work } },
-      });
       const session = await publishSession(sessionId, directory);
       if (!session) throw sessionNotFoundError(sessionId);
       return session;
@@ -1573,6 +1536,7 @@ export const createNativeAgentsRuntime = ({
     publishNativeEvent,
     sourceLifecycle,
     smallModels: getSmallModelService,
+    readAgyTitle: antigravity.readAcpTitle,
     managedChatsRoots,
     now,
   });

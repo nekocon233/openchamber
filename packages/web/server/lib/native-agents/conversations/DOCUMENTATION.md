@@ -124,7 +124,9 @@ logical send and admission are absent, and no orphan source remains owned by
 the conversation. It never dispatches the recovered approval automatically.
 Antigravity completed-turn question and plan continuations enter through
 `automaticPrompt`, keeping source identity and logical send admission with this
-conversation. Execution metadata also carries `unifiedBackends`, allowing the
+conversation. ACP clarifications resolve the original live request under its
+physical source. The conversation projects the request to its logical identity
+alongside the other native questions. Execution metadata also carries `unifiedBackends`, allowing the
 model picker to negotiate older servers without another capability read.
 
 Mutations serialize per conversation. Send identities have a payload
@@ -243,11 +245,15 @@ A same-backend retry can retain native checkpoints, reasoning and tool state
 without generating another summary. Shared sources require a native fork so
 rewinding one conversation cannot change another conversation's retained history.
 
-Titles and archive state
-belong to the conversation; only the first source may supply an automatic title.
+Titles and archive state belong to the conversation. Only the first source may
+supply an automatic title.
 Initial previews omit hidden instructions and the `/plan` command prefix.
+An ACP title update from the first Antigravity source takes precedence over an
+automatic OpenChamber title. Reopening can read a missed title from AGY's
+summaries index. An explicit conversation rename keeps its authority.
 For an Antigravity or DeepSeek first source, `auto-title.js` summarizes the
-first completed turn through the explicitly selected Small Model. With no
+first completed turn through the explicitly selected Small Model when a title
+still needs to be generated. With no
 usable selection it keeps the preview. DeepSeek's adapter still names the
 native session from visible user text, so hidden instructions stay out of the
 fallback; the conversation title replaces that preview once the summary

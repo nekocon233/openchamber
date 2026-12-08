@@ -53,6 +53,7 @@ const manifestSchema = z.object({
   title: z.string().min(1),
   manualTitle: z.boolean().default(false),
   generatedTitle: z.literal(true).optional(),
+  agyTitle: z.literal(true).optional(),
   parentID: conversationId.optional(),
   createdAt: z.number(),
   updatedAt: z.number(),
@@ -124,7 +125,7 @@ export interface ConversationStore {
   unavailable: () => string[];
   retryUnavailable: () => Promise<ConversationManifest[]>;
   create: (input: ConversationCreateInput) => Promise<ConversationManifest>;
-  update: (id: string, change: (current: ConversationManifest) => ConversationManifestInput) => Promise<ConversationManifest>;
+  update: (id: string, change: (current: ConversationManifest) => ConversationManifestInput | null) => Promise<ConversationManifest>;
   remove: (id: string) => Promise<void>;
   drain: () => Promise<void>;
 }
@@ -231,7 +232,9 @@ export const createConversationStore = ({ directory, now = Date.now }: Conversat
     update(id, change) {
       return serialized(async () => {
         const current = get(id);
-        const next = manifestSchema.parse(change(structuredClone(current)));
+        const changed = change(structuredClone(current));
+        if (!changed) return current;
+        const next = manifestSchema.parse(changed);
         next.revision = current.revision + 1;
         next.updatedAt = now();
         await persist(next);

@@ -26,7 +26,7 @@ import type { NativeSessionRecord, NativeTextPart } from '../records.js';
 import type { RegistrySendRecordInput, RegistrySessionInput } from '../registry.js';
 import type { AgyProcessHandle } from './process.js';
 import { resolveAgyCommand } from './command.js';
-import { canReuseAntigravitySend, planAntigravityPrompt } from './prompt.js';
+import { agyInstructions, canReuseAntigravitySend, planAntigravityPrompt } from './prompt.js';
 import { literalChangeRequestHeaders } from './change-request-context.js';
 import { createAntigravityLiveProjection } from './projector.js';
 import type { AgyLiveProjection } from './projector.js';
@@ -36,7 +36,6 @@ import { createAntigravitySubagents } from './subagents.js';
 import { agyPermissionError } from './protocol.js';
 import type { AgyResult, AgyStreamFrame, AgyTranscriptStep } from './protocol.js';
 import { agyMissingFileDetails } from './tools.js';
-import { AGY_PLAN_QUESTION_PREFIX } from './interaction-signals.js';
 import { captureAntigravityMeasurements } from './measurements.js';
 import { antigravityChecklistSnapshot } from './checklist.js';
 import type { AgyChecklistSnapshot } from './checklist.js';
@@ -52,12 +51,6 @@ type AgySessionHolder = { session: AgySessionState | null };
 
 const IDLE_CLOSE_MS = 5 * 60_000;
 const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
-const HEADLESS_INSTRUCTIONS = [
-  'OpenChamber collects decisions after this headless turn ends. Use ask_question for user questions, then end your response even if the native tool reports User Skipped. The user answer arrives as a later message in this conversation. A skipped question is unanswered and never approval.',
-  `When a Plan is ready for approval, call ask_question with exactly one single-select question: question is ${JSON.stringify(AGY_PLAN_QUESTION_PREFIX)} followed by the complete final plan, options are exactly ["build", "plan"], and is_multi_select is false. Then end the response. OpenChamber displays the plan for approval. Do not implement it until a later user message approves it in Build mode. Do not write an implementation_plan.md artifact to request approval.`,
-  'Background command completions arrive from the CLI; do not wait by repeatedly calling manage_task or running echo commands.',
-].join('\n');
-
 const sameDirectory = (left: string, right: string): boolean => path.resolve(left) === path.resolve(right);
 
 export const createAntigravityBackend = ({
@@ -71,6 +64,8 @@ export const createAntigravityBackend = ({
   publisher,
   readGlobalInstructions,
   decorateSession,
+  questions,
+  onAcpTitle = () => false,
   onInteraction = async () => undefined,
   onTurnFinished = () => undefined,
   now = Date.now,
@@ -417,16 +412,25 @@ export const createAntigravityBackend = ({
       if (!activeSession.process) {
         const checklist = await checklistLaunch(activeSession.directory);
         if (tools) await prepareAgyDelegation(tools, buildEnv());
-        const globalInstructions = [
-          await readGlobalInstructions(),
-          HEADLESS_INSTRUCTIONS,
-          checklist.instructions,
-          tools?.child ? 'This is a delegated subagent task. Report your findings or plan to the parent. Do not request approval to execute a plan and do not create subagents.' : null,
-        ].filter(Boolean).join('\n\n');
+        const globalInstructions = agyInstructions(await readGlobalInstructions(), Boolean(questions && acpExecutable && !tools?.child && !manualCompaction), checklist.instructions, tools?.child);
         const agyProcess = await launch({
           cwd: activeSession.directory,
           env: { ...checklist.env, ...tools?.env, OPENCHAMBER_DELEGATION_CHILD: tools?.child ? '1' : '0' },
           startupTimeoutMs,
+          acp: {
+            askQuestion: questions && !tools?.child && !manualCompaction
+              ? (input) => questions.ask({ ...input, directory: activeSession.directory, sessionID: activeSession.id })
+              : undefined,
+            onTitle: (title) => {
+              const storeTitle = async () => {
+                if (activeSession.process !== agyProcess || await onAcpTitle(activeSession.id, title)) return;
+                if ((await registry.getSession(activeSession.id))?.title || activeSession.record.title === title) return;
+                activeSession.record = { ...activeSession.record, title };
+                publisher.session(activeSession.directory, await decorateSession(activeSession.record), { created: false });
+              };
+              void enqueue(activeSession, agyProcess, () => storeTitle().catch(eventFailure));
+            },
+          },
           onFrame: (frame) => {
             void enqueue(activeSession, agyProcess, () => handleFrame(activeSession, agyProcess, frame));
           },
@@ -484,6 +488,8 @@ export const createAntigravityBackend = ({
       if (!decoded || decoded.backend !== 'antigravity') return null;
       return store.getSession(sessionId, decoded.conversationId, directory);
     },
+
+    readAcpTitle: (sessionId) => acpExecutable ? store.readTitle(sessionId) : null,
 
     sessionExists(sessionId, directory) {
       const decoded = decodeNativeSessionId(sessionId);
@@ -544,7 +550,7 @@ export const createAntigravityBackend = ({
 
     async createSession({ directory, title }) {
       const checklist = await checklistLaunch(directory);
-      const globalInstructions = [await readGlobalInstructions(), HEADLESS_INSTRUCTIONS, checklist.instructions].filter(Boolean).join('\n\n');
+      const globalInstructions = agyInstructions(await readGlobalInstructions(), false, checklist.instructions);
       const holder: AgySessionHolder = { session: null };
       const agyProcess = await launch({
         cwd: directory,
@@ -655,6 +661,7 @@ export const createAntigravityBackend = ({
           sentAt: now(),
           antigravity: { fingerprint: antigravityPromptFingerprint(nativeText), requestFingerprint, inputDelivery: 'reserved' },
         };
+        if (acpExecutable && send.antigravity) send.antigravity.acp = true;
         if (request.manualCompaction && send.antigravity) send.antigravity.manualCompaction = true;
         const literalHeaders = literalChangeRequestHeaders(request.parts);
         if (literalHeaders !== undefined && send.antigravity) send.antigravity.literalChangeRequestHeaders = literalHeaders;

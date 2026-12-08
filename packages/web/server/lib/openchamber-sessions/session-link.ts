@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import { isNativeSessionId } from '../native-agents/ids.js';
+import { OpenChamberControlError } from '../openchamber-control/error.js';
+import type { ControlInput } from '../openchamber-control/contracts.js';
+import { asNonEmptyString } from '../shared/guards.js';
 import { sourceControlProviderDescriptors } from '../source-control/provider-descriptors.js';
 import { buildLinkedIssuesPatch } from './session-linked-issues.js';
 import type { TrackerRegistry, TrackerImplementation } from '../trackers/tracker-contract.js';
@@ -246,4 +250,27 @@ export const createSessionLinker = ({ updateMetadata, createError, trackers = nu
   };
 
   return { link, unlink };
+};
+
+export const runSessionLinkAction = async (
+  linker: ReturnType<typeof createSessionLinker> | null,
+  action: 'session.link' | 'session.unlink',
+  input: ControlInput,
+  contextDirectory: string | null,
+  contextSessionId: string | null,
+  resolveDirectory: (id: string) => Promise<string | null>,
+) => {
+  if (!linker) throw new OpenChamberControlError('Linking is not available on this server', 503);
+  const explicit = asNonEmptyString(input.sessionId);
+  const sessionId = explicit || contextSessionId;
+  let directory = asNonEmptyString(input.directory);
+  if (!directory && !(explicit && isNativeSessionId(explicit))) {
+    directory = (explicit ? await resolveDirectory(explicit) : null) || contextDirectory;
+  }
+  const link = input.link ?? { url: input.url, title: input.title, kind: input.kind, identifier: input.identifier };
+  if (action === 'session.unlink') {
+    const target: Parameters<typeof linker.unlink>[0]['target'] = Object(link);
+    return linker.unlink({ sessionId, directory, target });
+  }
+  return linker.link({ sessionId, directory, link });
 };

@@ -7,6 +7,23 @@ import { invalidRequestError, NativeAgentError } from '../errors.js';
 import { antigravityImageReference, antigravityPromptText, type PromptFilePart, type PromptPart } from '../prompt-parts.js';
 import type { RegistrySendRecordInput } from '../registry.js';
 
+import { AGY_PLAN_QUESTION_PREFIX } from './interaction-signals.js';
+
+const HEADLESS_QUESTIONS = 'OpenChamber collects decisions after this headless turn ends. Use ask_question for user questions, then end your response even if the native tool reports User Skipped. The user answer arrives as a later message in this conversation. A skipped question is unanswered and never approval.';
+const ACP_QUESTIONS = 'Use ask_question for clarification and continue the current turn after the user replies. A skipped question is unanswered and never approval.';
+const TURN_INSTRUCTIONS = [
+  `When a Plan is ready for approval, call ask_question with exactly one single-select question: question is ${JSON.stringify(AGY_PLAN_QUESTION_PREFIX)} followed by the complete final plan, options are exactly ["build", "plan"], and is_multi_select is false. Then end the response. OpenChamber displays the plan for approval. Do not implement it until a later user message approves it in Build mode. Do not write an implementation_plan.md artifact to request approval.`,
+  'Background command completions arrive from the CLI; do not wait by repeatedly calling manage_task or running echo commands.',
+].join('\n');
+
+export const agyInstructions = (global: string | null | undefined, interactive: boolean, checklist: string, delegated = false): string => [
+  global,
+  interactive ? ACP_QUESTIONS : HEADLESS_QUESTIONS,
+  TURN_INSTRUCTIONS,
+  checklist,
+  delegated ? 'This is a delegated subagent task. Report your findings or plan to the parent. Do not request approval to execute a plan and do not create subagents.' : null,
+].filter(Boolean).join('\n\n');
+
 const IMAGE_EXTENSIONS = new Map([
   ['image/png', 'png'],
   ['image/jpeg', 'jpg'],

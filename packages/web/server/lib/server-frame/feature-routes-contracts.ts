@@ -20,7 +20,7 @@ import { registerSettingsUtilityRoutes } from './core-routes.js';
 import { registerProjectIconRoutes } from '../appearance/project-icon-routes.js';
 import { registerScheduledTaskRoutes } from '../scheduled-tasks/routes.js';
 import { fillScheduledWorktreeBridge } from '../scheduled-tasks/worktree-bridge.js';
-import { registerOpenChamberSessionRoutes } from '../openchamber-sessions/routes.js';
+import type { createOpenChamberSessionService, SessionServiceDependencies } from '../openchamber-sessions/routes.js';
 import { registerOpenChamberControlRoutes } from '../openchamber-control/routes.js';
 import { registerSkillRoutes } from '../opencode/skill-routes.js';
 import { registerOpenCodeRoutes } from '../opencode/routes.js';
@@ -42,7 +42,6 @@ type FsOptions = Parameters<typeof registerFsRoutes>[1];
 
 type IconOptions = Parameters<typeof registerProjectIconRoutes>[1];
 
-type SessionOptions = Parameters<typeof registerOpenChamberSessionRoutes>[1];
 
 type GuestOptions = Parameters<typeof registerGuestRoutes>[1];
 
@@ -65,7 +64,7 @@ export type RouteDependencies =
   & Pick<FsOptions, 'os' | 'path' | 'fsPromises' | 'spawn' | 'normalizeDirectoryPath' | 'buildAugmentedPath' | 'resolveGitBinaryForSpawn' | 'openchamberUserConfigRoot'>
   & Required<Pick<FsOptions, 'managedChatsRoot'>>
   & Pick<IconOptions, 'createFsSearchRuntime' | 'openchamberDataDir'>
-  & Required<Pick<SessionOptions, 'validateDirectoryPath' | 'waitForOpenCodeReady' | 'emitSessionCreatedEvent'>>
+  & Required<Pick<SessionServiceDependencies, 'validateDirectoryPath' | 'waitForOpenCodeReady' | 'emitSessionCreatedEvent'>>
   & Required<Pick<GuestOptions, 'onGuestDeactivated' | 'surfaceViewerHeaders' | 'openchamberVersion'>>
   & Pick<SettingsRuntime, 'readSettingsFromDisk' | 'readSettingsFromDiskMigrated' | 'persistSettings' | 'persistResolvedSettings'>
   & Pick<ReturnType<typeof createProjectDirectoryRuntime>, 'resolveProjectDirectory' | 'resolveOptionalProjectDirectory'>
@@ -99,7 +98,7 @@ export type RouteDependencies =
     agentMemoryRuntime: Parameters<typeof registerAgentMemoryRoutes>[1]['agentMemoryRuntime'];
     isAgentMemoryEnabled: NonNullable<Parameters<typeof registerAgentMemoryRoutes>[1]['isAgentMemoryEnabled']>;
     sessionKnowledgeRuntime: Parameters<typeof registerSessionKnowledgeRoutes>[1]['sessionKnowledgeRuntime'];
-    openChamberSessionService: NonNullable<SessionOptions['sessionService']>;
+    openChamberSessionService: ReturnType<typeof createOpenChamberSessionService>;
     openChamberControlService: Parameters<typeof registerOpenChamberControlRoutes>[1]['controlService'];
     getOpenChamberEventClients: () => Set<EventClient>;
     writeSseEvent: ReturnType<typeof createNotificationEmitterRuntime>['writeSseEvent'];

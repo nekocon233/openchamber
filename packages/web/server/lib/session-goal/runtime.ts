@@ -89,7 +89,7 @@ export interface NativeGoalSessions {
   statuses: (directory: string) => Promise<Record<string, { type?: string }>>;
   hasPendingPlanDecision: (sessionId: string) => boolean;
   loadMessages: (sessionId: string, directory: string, options: { limit: number }) => Promise<{ records?: NativeMessageRecord[]; childSessions?: { id: string }[] } | null>;
-  updateSession: (sessionId: string, directory: string, patch: { metadata: JsonObject }) => ReturnType<NativeAgentsRuntime['updateSession']>;
+  updateSessionMetadata: NativeAgentsRuntime['updateSessionMetadata'];
   prompt: (sessionId: string, input: NativeGoalPromptRequest) => ReturnType<NativeAgentsRuntime['prompt']>;
 }
 
@@ -298,7 +298,7 @@ export const createSessionGoalRuntime = ({
       readMessages: () => native.loadMessages(sessionId, directory, { limit: MESSAGE_FETCH_LIMIT })
         .then((page) => (Array.isArray(page?.records) ? nativeLoopMessages(page.records) : null))
         .catch(() => null),
-      writeMetadata: (metadata: JsonObject) => native.updateSession(sessionId, directory, { metadata }),
+      updateMetadata: (change: Parameters<NativeGoalSessions['updateSessionMetadata']>[2]) => native.updateSessionMetadata(sessionId, directory, change),
       sendContinuation: async ({ goal, messages, lastAssistantInfo }: GoalContinuationInput) => {
         if (native.hasPendingPlanDecision(sessionId)) return;
         let lastPrompt: UserInfo | null = null;
@@ -345,20 +345,16 @@ export const createSessionGoalRuntime = ({
     mutate: (current: SessionGoal) => Partial<SessionGoal> | null, isCurrent: (() => boolean) | null = null) => {
     const source = sourceFor(sessionId, directory);
     if (source.native) {
-      const session = await source.readSession();
-      const currentGoal = parseGoalMetadata(session ?? undefined);
-      if (!currentGoal || currentGoal.id !== expectedGoalId) return null;
-      const patch = mutate(currentGoal);
-      if (!patch) return null;
-      if (isCurrent && !isCurrent()) return null;
-      const nextGoal = { ...currentGoal, ...patch, updatedAt: Date.now() };
-      const currentMetadata = session?.metadata ?? {};
-      const currentNamespace = jsonFields(currentMetadata.openchamber) ?? {};
-      await source.writeMetadata({
-        ...currentMetadata,
-        openchamber: { ...currentNamespace, goal: nextGoal },
+      let written: SessionGoal | null = null;
+      await source.updateMetadata((metadata) => {
+        const currentGoal = parseGoalMetadata({ metadata });
+        if (!currentGoal || currentGoal.id !== expectedGoalId || (isCurrent && !isCurrent())) return null;
+        const patch = mutate(currentGoal);
+        if (!patch) return null;
+        written = { ...currentGoal, ...patch, updatedAt: Date.now() };
+        return { ...metadata, openchamber: { ...(jsonFields(metadata.openchamber) ?? {}), goal: { ...written } } };
       });
-      return nextGoal;
+      return written;
     }
     const currentGoal = await readGoal(sessionId, directory);
     if (!currentGoal || currentGoal.id !== expectedGoalId) return null;

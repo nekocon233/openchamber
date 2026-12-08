@@ -33,7 +33,7 @@ import type { ImageGenerationDependencies } from './generate-image.js';
 import type { TerminalReadDependencies } from './terminal-read.js';
 import type { createUsageReadAction as usageAction } from './usage-read.js';
 import type { createFileOpenRequester } from './file-open.js';
-import type { createSessionLinker } from '../openchamber-sessions/session-link.js';
+import { runSessionLinkAction, type createSessionLinker } from '../openchamber-sessions/session-link.js';
 import type { createLaterPages } from './later-pages.js';
 import type { WaitActionRequest } from './waits.js';
 import type { createDispatchResultsRuntime } from '../dispatch-results/runtime.js';
@@ -1423,19 +1423,8 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
         return executeSessionAction(action, input, contextDirectory, options.signal, options.contextSessionId, options.startedByExtension);
       }
       if (action === 'session.link' || action === 'session.unlink') {
-        if (!sessionLinks) throw new OpenChamberControlError('Linking is not available on this server', 503);
         assertSingleScope(input);
-        const explicitSessionID = asNonEmptyString(input.sessionId);
-        const sessionID = explicitSessionID || asNonEmptyString(options.contextSessionId);
-        const directory = asNonEmptyString(input.directory)
-          || (explicitSessionID ? await resolveSessionDirectory(explicitSessionID) : null)
-          || asNonEmptyString(contextDirectory);
-        const link = input.link ?? { url: input.url, title: input.title, kind: input.kind, identifier: input.identifier };
-        if (action === 'session.unlink') {
-          const target: Parameters<typeof sessionLinks.unlink>[0]['target'] = Object(link);
-          return sessionLinks.unlink({ sessionId: sessionID, directory, target });
-        }
-        return sessionLinks.link({ sessionId: sessionID, directory, link });
+        return runSessionLinkAction(sessionLinks, action, input, asNonEmptyString(contextDirectory), asNonEmptyString(options.contextSessionId), resolveSessionDirectory);
       }
       if (action === 'pr.watch' || action === 'pr.unwatch') {
         if (!prWatch) throw new OpenChamberControlError('Waiting on a pull request is not available on this server', 503);

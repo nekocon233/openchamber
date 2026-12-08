@@ -17,7 +17,8 @@ the UI owns arming goals and presenting their state.
 
 - Goal writes re-read OpenChamber's metadata and check the logical goal id so a
   replacement or clear during a tick drops the stale write. Metadata updates
-  preserve neighbouring feature payloads.
+  preserve neighbouring feature payloads. Native goal changes check the goal id
+  inside the same metadata operation that stores the result.
 - Objective storage validates session ids before filesystem access. Metadata
   contains a flag, never a caller-supplied path, so it cannot select arbitrary files.
 - A file-backed objective is read on every tick to support live edits. An

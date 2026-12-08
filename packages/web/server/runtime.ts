@@ -237,7 +237,7 @@ import { openCodePluginDelivery } from './lib/guests/opencode-plugin.js';
 import { createLimitFailoverRuntime } from './lib/limit-failover/runtime.js';
 import { prepareInstanceDir } from './lib/opencode/instance-dir.js';
 import { createOpenChamberSessionService } from './lib/openchamber-sessions/routes.js';
-import { createSessionMetadataStore, createOpenCodeSessionMetadata } from './lib/openchamber-sessions/session-metadata-store.js';
+import { createSessionMetadataStore, createOpenCodeSessionMetadata, createSessionMetadataUpdater } from './lib/openchamber-sessions/session-metadata-store.js';
 import { createUnreadBaseline } from './lib/openchamber-sessions/unread-baseline.js';
 import { createTurnDurationRecorder } from './lib/openchamber-sessions/turn-duration.js';
 import { createOpenCodeClient } from './lib/openchamber-sessions/opencode-client.js';
@@ -265,7 +265,7 @@ import type { TunnelWiringDependencies } from './lib/tunnels/tunnel-wiring-runti
 import type { Request, Response } from './lib/shared/http-contracts.js';
 import type { StreamSocket } from './lib/event-stream/contracts.js';
 import type { ScheduledTaskEventClient } from './lib/scheduled-tasks/routes.js';
-import type { MetadataDecider, MetadataReadOptions, SessionMetadata } from './lib/openchamber-sessions/session-metadata-store.js';
+import type { MetadataReadOptions, SessionMetadata } from './lib/openchamber-sessions/session-metadata-store.js';
 import { isBoolean, isObject, isRecord, isString } from './lib/shared/object-guards.js';
 import type { JsonValue } from './lib/shared/json-values.js';
 import type { ForwardEventPayload } from './lib/event-stream/contracts.js';
@@ -696,16 +696,11 @@ const persistSessionMetadataPatch = async (sessionID: string, patch: SessionMeta
   return metadata;
 };
 
-const updateSessionMetadataWith = async (sessionID: string, decide: MetadataDecider, { directory = '' }: { directory?: string | undefined } = {}) => {
-  const result = await sessionMetadataStore.updateSessionMetadata(sessionID, decide, { directory });
-  if (result.changed) {
-    broadcastOpenChamberUiEvent({
-      type: 'openchamber:session-metadata',
-      properties: { sessionID, metadata: result.metadata },
-    });
-  }
-  return result;
-};
+const updateSessionMetadataWith = createSessionMetadataUpdater({
+  native: () => nativeAgentsRuntime,
+  openCode: sessionMetadataStore.updateSessionMetadata,
+  publish: (sessionID, metadata) => broadcastOpenChamberUiEvent({ type: 'openchamber:session-metadata', properties: { sessionID, metadata } }),
+});
 
 const sessionRuntime = createSessionRuntime({
   writeSseEvent,
@@ -1103,7 +1098,7 @@ const sessionGoalRuntime = createSessionGoalRuntime({
     getSession: (sessionId, directory) => nativeAgentsRuntime.getSession(sessionId, directory),
     statuses: (directory) => nativeAgentsRuntime.statuses(directory),
     loadMessages: (sessionId, directory, page) => nativeAgentsRuntime.loadMessages(sessionId, directory, page),
-    updateSession: (sessionId, directory, patch) => nativeAgentsRuntime.updateSession(sessionId, directory, patch),
+    updateSessionMetadata: (sessionId, directory, change) => nativeAgentsRuntime.updateSessionMetadata(sessionId, directory, change),
     hasPendingPlanDecision: (sessionId) => nativeAgentsRuntime.hasPendingPlanDecision(sessionId),
     prompt: (sessionId, request) => nativeAgentsRuntime.prompt(sessionId, { ...request, messageID: newNativeClientUserMessageId(sessionId) }),
   },
@@ -1279,7 +1274,6 @@ const sessionWorkRuntime = createSessionWorkRuntime({
     isNativeSessionId,
     getSession: (sessionId, directory) => nativeAgentsRuntime.getSession(sessionId, directory),
     loadMessages: (sessionId, directory, page) => nativeAgentsRuntime.loadMessages(sessionId, directory, page),
-    updateSession: (sessionId, directory, patch) => nativeAgentsRuntime.updateSession(sessionId, directory, patch),
     setSessionWork: (sessionId, directory, work) => nativeAgentsRuntime.setSessionWork(sessionId, directory, work),
   },
   lineage: sessionLineage,

@@ -77,6 +77,7 @@ export interface AgyStore {
   readChildActivity: (ids: readonly string[]) => Map<string, AgyChildActivity>;
   transcriptPath: (nativeId: string, name?: string) => string;
   hasTranscript: (nativeId: string) => boolean;
+  readTitle: (sessionId: string) => string | null;
   listRootSessions: {
     (directory: string | undefined, options: { statistics: true; signal?: AbortSignal | undefined }): Promise<AgyStatisticsSessionsResult>;
     (directory?: string, options?: { statistics?: false | undefined; signal?: AbortSignal | undefined }): Promise<NativeSessionRecord[]>;
@@ -87,7 +88,7 @@ export interface AgyStore {
     directory: string,
     options?: { signal?: AbortSignal | undefined; tools?: 'none' | 'detail' | undefined },
   ) => Promise<AgyStatisticsLoadResult | null>;
-  getSession: (sessionId: string, nativeId: string, directory: string) => Promise<NativeSessionRecord | null>;
+  getSession: (sessionId: string, nativeId: string, directory?: string) => Promise<NativeSessionRecord | null>;
   sessionExists: (sessionId: string, nativeId: string, directory?: string) => Promise<boolean>;
   taskSnapshot: (sessionId: string, nativeId: string, directory: string) => Promise<AgyTaskSnapshot | null>;
   taskOutput: (sessionId: string, nativeId: string, directory: string, taskId: string, generation: string) => Promise<AgyTaskOutputResult>;
@@ -190,6 +191,7 @@ const summaryRow = z.object({
   last_modified_time: z.string(),
   workspace_uris: z.string(),
 });
+const titleRow = summaryRow.pick({ title: true });
 
 type SummaryRow = z.infer<typeof summaryRow>;
 const childActivityRow = summaryRow.pick({ conversation_id: true, last_modified_time: true }).extend({
@@ -515,6 +517,17 @@ export const createAntigravityStore = ({
       };
     },
     getSession: one,
+    readTitle(sessionId) {
+      const decoded = decodeNativeSessionId(sessionId);
+      if (decoded?.backend !== 'antigravity' || !hasSummaries()) return null;
+      const db = open(false);
+      try {
+        const row = db.prepare('SELECT title FROM conversation_summaries WHERE conversation_id = ?').get(decoded.conversationId);
+        return row ? titleRow.parse(row).title?.trim() || null : null;
+      } finally {
+        db.close();
+      }
+    },
     async sessionExists(sessionId, nativeId, directory) {
       return (await one(sessionId, nativeId, directory)) !== null;
     },

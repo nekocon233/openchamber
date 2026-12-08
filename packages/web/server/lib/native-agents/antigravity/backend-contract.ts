@@ -3,6 +3,7 @@ import type { PromptPart } from '../prompt-parts.js';
 import type { NativeMessageRecord, NativeSessionRecord } from '../records.js';
 import type { NativeEventPublisher } from '../publisher.js';
 import type { NativeRegistry, RegistrySendRecordInput } from '../registry.js';
+import type { QuestionRegistry } from '../questions.js';
 import type { AgyProcessHandle } from './process.js';
 import type { AgyCommand, ResolveAgyCommandOptions } from './command.js';
 import type { AgyLiveProjection } from './projector.js';
@@ -57,6 +58,8 @@ export interface CreateAntigravityBackendOptions {
   publisher: AgyBackendPublisher;
   readGlobalInstructions: () => Promise<string | null | undefined> | string | null | undefined;
   decorateSession: (record: NativeSessionRecord) => Promise<NativeSessionRecord> | NativeSessionRecord;
+  questions?: Pick<QuestionRegistry, 'ask'> | undefined;
+  onAcpTitle?: ((sessionId: string, title: string) => Promise<boolean> | boolean) | undefined;
   onInteraction?: ((proposal: AntigravityProposal) => Promise<void> | void) | undefined;
   onTurnFinished?: ((sessionId: string, directory: string, summary: AgyTurnFinishedSummary) => Promise<void> | void) | undefined;
   now?: (() => number) | undefined;
@@ -72,7 +75,8 @@ export interface AntigravityBackend {
   quota: () => Promise<QuotaResult<'antigravity-cli', 'Antigravity CLI'>>;
   catalog: () => Promise<AgyCatalogModel[]>;
   listRootSessions: (directory: string) => Promise<NativeSessionRecord[]>;
-  getSession: (sessionId: string, directory: string) => Promise<NativeSessionRecord | null> | null;
+  getSession: (sessionId: string, directory?: string) => Promise<NativeSessionRecord | null> | null;
+  readAcpTitle: (sessionId: string) => string | null;
   sessionExists: (sessionId: string, directory?: string) => Promise<boolean> | boolean;
   sessionTasks: (sessionId: string, directory: string) => Promise<AgyTaskSnapshot>;
   checklist: (sessionId: string, directory: string) => Promise<AgyChecklistSnapshot>;

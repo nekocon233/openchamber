@@ -7,6 +7,8 @@ import { createOpenCodeClient as createOpenCodeClientDefault } from './opencode-
 import { hasCode, hasMessage, hasTag } from './contracts.js';
 import type { FileStoreOptions } from './contracts.js';
 import type { JsonValue } from '@opencode/client';
+import { isNativeSessionId } from '../native-agents/ids.js';
+import type { NativeAgentsRuntime } from '../native-agents/runtime.js';
 
 const LEGACY_FILE_NAME = 'sessions-metadata.json';
 
@@ -37,7 +39,7 @@ const isSessionNotFound = (error: unknown): error is { _tag: 'SessionNotFoundErr
   hasTag(error) && error._tag === 'SessionNotFoundError';
 
 export interface MetadataReadOptions {
-  directory?: string;
+  directory?: string | undefined;
   signal?: AbortSignal | undefined;
 }
 
@@ -83,6 +85,35 @@ interface SessionMetadataStoreOptions extends FileStoreOptions {
 }
 
 export type MetadataDecider = (current: SessionMetadata | undefined) => SessionMetadata | null;
+export type NativeSessionMetadata = Pick<NativeAgentsRuntime, 'getSession' | 'updateSessionMetadata'>;
+
+const nativeMetadataSchema = z.record(z.string(), z.json());
+
+export const updateNativeSessionMetadata = async (
+  native: NativeSessionMetadata, id: string, directory: string, decide: MetadataDecider,
+) => {
+  let changed = false;
+  const session = await native.updateSessionMetadata(id, directory, (current) => {
+    const patch = decide(current);
+    if (!patch) return null;
+    changed = true;
+    return nativeMetadataSchema.parse(mergeMetadataPatch(current, nativeMetadataSchema.parse(patch)));
+  });
+  return { session, metadata: session.metadata, changed };
+};
+
+export const createSessionMetadataUpdater = ({
+  native, openCode, publish,
+}: {
+  native: () => NativeSessionMetadata;
+  openCode: ReturnType<typeof createSessionMetadataStore>['updateSessionMetadata'];
+  publish: (id: string, metadata: SessionMetadata | undefined) => void;
+}) => async (id: string, decide: MetadataDecider, { directory = '' }: MetadataReadOptions = {}) => {
+  if (isNativeSessionId(id)) return updateNativeSessionMetadata(native(), id, directory, decide);
+  const result = await openCode(id, decide, { directory });
+  if (result.changed) publish(id, result.metadata);
+  return result;
+};
 
 export const createSessionMetadataStore = ({
   dataDir,

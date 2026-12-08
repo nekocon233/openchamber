@@ -656,7 +656,8 @@ constructor retains its existing `Object.assign` behavior.
   `../openchamber-sessions/session-linked-issues.js`), decided inside the
   session's metadata write turn. No match is a 404 that lists the session's
   links; an identifier that names more than one is a 409 that removes nothing
-  and asks for the url.
+  and asks for the url. An explicit native ID resolves through the native
+  session owner. The control action and the web route write the same record.
 - `file.open` shows a file in the user's viewer. `file-open.js` resolves a
   relative path against the session directory (an explicit `directory` wins),
   refuses a relative path with no directory at all, checks the target is an

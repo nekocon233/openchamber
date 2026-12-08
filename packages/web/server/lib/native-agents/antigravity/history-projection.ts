@@ -201,7 +201,7 @@ const toolPart = ({
   const name = call.name;
   const exit = name === 'run_command' && output !== undefined ? commandExitCode(output) : null;
   const missing = output === undefined || status === 'RUNNING';
-  const failed = status === 'ERROR' || status === 'INVALID' || (exit !== null && exit !== 0);
+  const failed = status === 'ERROR' || status === 'INVALID' || status === 'CANCELED' || (exit !== null && exit !== 0);
   const result = missing
     ? { status: 'error' as const, error: MISSING_TOOL_RESULT, end }
     : failed

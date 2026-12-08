@@ -7,7 +7,7 @@ import type { NativeMessageRecord, NativePart, NativeTextPart } from '../records
 import type { PromptPart } from '../prompt-parts.js';
 import { readConversationSegment } from './history.js';
 import type { ConversationNativeHistoryReader } from './history.js';
-import type { ConversationManifest, ConversationStore } from './store.js';
+import type { ConversationManifest, ConversationSegment, ConversationStore } from './store.js';
 
 const generatedText = z.object({ text: z.string() });
 const instructions = [
@@ -47,10 +47,14 @@ export interface ConversationAutoTitlesOptions {
   native: ConversationNativeHistoryReader;
   smallModels: () => Promise<AutoTitleSmallModelService>;
   publish: (manifest: ConversationManifest) => void;
+  readAgyTitle?: ((sessionId: string) => string | null) | undefined;
 }
 
 export interface ConversationAutoTitles {
   generate: (id: string) => Promise<boolean>;
+  previewSourceTitle: (manifest: ConversationManifest, source: ConversationSegment, title: string) => void;
+  captureAgyTitle: (manifest: ConversationManifest, source: string, title: string) => Promise<ConversationManifest>;
+  recoverAgyTitle: (manifest: ConversationManifest) => Promise<ConversationManifest>;
   cancel: (id: string) => void;
   stop: () => Promise<void>;
 }
@@ -74,10 +78,16 @@ export const createConversationAutoTitles = ({
   native,
   smallModels,
   publish,
+  readAgyTitle,
 }: ConversationAutoTitlesOptions): ConversationAutoTitles => {
   const pending = new Map<string, PendingAutoTitle>();
   const attempted = new Set<string>();
   let stopped = false;
+
+  const canUseAgyTitle = (manifest: ConversationManifest, source: string): boolean => (
+    !manifest.manualTitle && !manifest.parentID && !manifest.archivedAt
+    && manifest.segments[0]?.backend === 'antigravity' && manifest.segments[0].sessionId === source
+  );
 
   const eligible = (manifest: ConversationManifest | undefined): manifest is ConversationManifest => {
     const first = manifest?.segments[0];
@@ -157,8 +167,50 @@ export const createConversationAutoTitles = ({
     return operation.done;
   };
 
+  const captureAgyTitle = async (manifest: ConversationManifest, source: string, title: string, fromIndex = false): Promise<ConversationManifest> => {
+    const preview = conversationTitlePreview([{ type: 'text', text: title }]);
+    if (!preview || !canUseAgyTitle(manifest, source) || (manifest.agyTitle && preview === manifest.title)) return manifest;
+    pending.get(manifest.id)?.controller.abort();
+    let applied = false;
+    const saved = await store.update(manifest.id, (current) => {
+      if (!canUseAgyTitle(current, source) || (current.agyTitle && (fromIndex || current.title === preview))) return null;
+      current.title = preview;
+      current.generatedTitle = true;
+      current.agyTitle = true;
+      applied = true;
+      return current;
+    });
+    if (applied) publish(saved);
+    return saved;
+  };
+
   return {
     generate,
+    captureAgyTitle,
+    async recoverAgyTitle(manifest) {
+      const first = manifest.segments[0];
+      if (!readAgyTitle || !first || manifest.agyTitle || !canUseAgyTitle(manifest, first.sessionId)) return manifest;
+      try {
+        const title = readAgyTitle(first.sessionId);
+        return title ? await captureAgyTitle(manifest, first.sessionId, title, true) : manifest;
+      } catch {
+        return manifest;
+      }
+    },
+    previewSourceTitle(manifest, source, title) {
+      if (manifest.segments[0]?.id !== source.id || manifest.manualTitle || manifest.generatedTitle
+        || !title || title === manifest.title
+        || ['New Codex session', 'New Claude Code session', 'New Antigravity session'].includes(title)) return;
+      const preview = conversationTitlePreview([{ type: 'text', text: title }]);
+      if (!preview) return;
+      let applied = false;
+      void store.update(manifest.id, (current) => {
+        if (current.manualTitle || current.generatedTitle || current.segments[0]?.id !== source.id) return null;
+        current.title = preview;
+        applied = true;
+        return current;
+      }).then((saved) => { if (applied) publish(saved); }).catch(() => undefined);
+    },
     cancel(id) { pending.get(id)?.controller.abort(); },
     async stop() {
       stopped = true;

@@ -1,9 +1,10 @@
 
-import type { JsonValue, Metadata } from "@/lib/opencode/model"
+import type { JsonValue, Metadata, Session } from "@/lib/opencode/model"
 import { z } from 'zod';
 
 import { toStoredLinkedIssue, type LinkedIssue } from '@/lib/linkedIssues';
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import { nativeSessionSchema } from '@/lib/native-agents/schemas';
 
 const archiveResponseSchema = z.object({
   archived: z.array(z.object({ id: z.string().min(1), archivedAt: z.number() })),
@@ -105,12 +106,34 @@ const jsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
   z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(jsonValueSchema), z.record(z.string(), jsonValueSchema)]),
 );
 
+const isMetadataRecord = (value: JsonValue | undefined): value is Metadata =>
+  value !== null && value !== undefined && typeof value === "object" && !Array.isArray(value)
+
+// external: https://www.rfc-editor.org/rfc/rfc7386 Metadata merge patches delete keys with null and preserve untouched nested siblings.
+export function buildMetadataMergePatch(current: Metadata, next: Metadata): Metadata {
+  const patch: Metadata = {}
+  for (const key of Object.keys(current)) {
+    if (!(key in next)) patch[key] = null
+  }
+  for (const [key, value] of Object.entries(next)) {
+    const previous = current[key]
+    if (isMetadataRecord(value) && isMetadataRecord(previous)) {
+      const nested = buildMetadataMergePatch(previous, value)
+      if (Object.keys(nested).length > 0) patch[key] = nested
+      continue
+    }
+    if (JSON.stringify(previous) !== JSON.stringify(value)) patch[key] = value
+  }
+  return patch
+}
+
 const metadataResponseSchema = z.object({
   metadata: z.record(z.string(), jsonValueSchema),
+  session: nativeSessionSchema.optional(),
 });
 
 export type SessionMetadataUpdateResult =
-  | { outcome: 'updated'; metadata: Metadata }
+  | { outcome: 'updated'; metadata: Metadata; session?: Session | undefined }
   | { outcome: 'unavailable'; reason: string };
 
 // external: https://www.rfc-editor.org/rfc/rfc7386 The host merges metadata objects recursively and deletes keys assigned null.
@@ -147,11 +170,12 @@ export async function requestSessionMetadataUpdate(
     return { outcome: 'unavailable', reason: `malformed metadata response: ${parsed.error.issues[0]?.message ?? 'unknown shape'}` };
   }
 
-  return { outcome: 'updated', metadata: parsed.data.metadata };
+  if (parsed.data.session && parsed.data.session.id !== sessionID) return { outcome: 'unavailable', reason: 'the response belongs to another session' };
+  return { outcome: 'updated', ...parsed.data };
 }
 
 export type SessionLinksUpdateResult =
-  | { outcome: 'updated'; metadata: Metadata }
+  | { outcome: 'updated'; metadata: Metadata; session?: Session | undefined }
   | { outcome: 'unavailable'; reason: string };
 
 export async function requestSessionLinksUpdate(
@@ -188,5 +212,6 @@ export async function requestSessionLinksUpdate(
     return { outcome: 'unavailable', reason: `malformed links response: ${parsed.error.issues[0]?.message ?? 'unknown shape'}` };
   }
 
-  return { outcome: 'updated', metadata: parsed.data.metadata };
+  if (parsed.data.session && parsed.data.session.id !== sessionID) return { outcome: 'unavailable', reason: 'the response belongs to another session' };
+  return { outcome: 'updated', ...parsed.data };
 }

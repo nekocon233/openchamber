@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mergeMetadataPatch } from '../openchamber-sessions/session-metadata-store.js';
+import { mergeMetadataPatch, updateNativeSessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 import { decideAssist, decideWrapUp } from './questions.js';
 import { createSessionWorkRuntime } from './runtime.js';
 import { createSessionLineage } from '../session-lineage.js';
@@ -47,7 +47,8 @@ const makeRuntime = ({
   const records = new Map([['ses_1', metadata]]);
   const written = Promise.withResolvers();
   const readMetadata = vi.fn(async (id) => records.get(id) ?? {});
-  const updateMetadata = vi.fn(async (id, decide) => {
+  const updateMetadata = vi.fn(async (id, decide, { directory = '/repo' } = {}) => {
+    if (nativeSessions?.isNativeSessionId(id)) return updateNativeSessionMetadata(nativeSessions, id, directory, decide);
     const current = records.get(id) ?? {};
     const patch = decide(current);
     if (!patch) {
@@ -272,20 +273,21 @@ describe('session work runtime: a native CLI session', () => {
     const setSessionWork = vi.fn(async () => undefined);
     const getSession = vi.fn(async () => state);
     const loadMessages = vi.fn(async () => ({ records: nativeTurn, cursor: null }));
-    const updateSession = vi.fn(async (_sessionId, _directory, patch) => {
-      state.metadata = patch.metadata;
+    const updateSessionMetadata = vi.fn(async (_sessionId, _directory, change) => {
+      state.metadata = change(state.metadata) ?? state.metadata;
       return state;
     });
     return {
       setSessionWork,
       getSession,
       loadMessages,
-      updateSession,
+      updateSessionMetadata,
+      state,
       handle: {
         isNativeSessionId: (id) => String(id).startsWith('ncl_'),
         getSession,
         loadMessages,
-        updateSession,
+        updateSessionMetadata,
         setSessionWork,
       },
     };
@@ -356,16 +358,17 @@ describe('session work runtime: a native CLI session', () => {
 
     expect(gate).toBeNull();
     expect(jev.ask).toHaveBeenCalledTimes(1);
-    expect(updateMetadata).not.toHaveBeenCalled();
-    expect(stub.updateSession).toHaveBeenCalledTimes(1);
-    expect(stub.updateSession.mock.calls[0][2].metadata).toMatchObject({
+    expect(updateMetadata).toHaveBeenCalledTimes(1);
+    expect(stub.updateSessionMetadata).toHaveBeenCalledTimes(1);
+    expect(stub.state.metadata).toMatchObject({
       openchamber: { work: { state: 'open', openedAt: 1, suggestDoneAt: expect.any(Number) } },
     });
 
+    stub.state.metadata.openchamber.linked_issues = [{ id: 'repo#7' }];
     runtime.processPayload({ type: 'session.status', properties: { sessionID: 'ncl_1', status: { type: 'busy' } } });
-    await settle(() => stub.updateSession.mock.calls.length > 1);
-    expect(stub.updateSession.mock.calls.at(-1)[2].metadata.openchamber.work).not.toHaveProperty('suggestDoneAt');
-    expect(updateMetadata).not.toHaveBeenCalled();
+    await settle(() => stub.updateSessionMetadata.mock.calls.length > 1);
+    expect(stub.state.metadata.openchamber.work).not.toHaveProperty('suggestDoneAt');
+    expect(stub.state.metadata.openchamber.linked_issues).toEqual([{ id: 'repo#7' }]);
   });
 });
 

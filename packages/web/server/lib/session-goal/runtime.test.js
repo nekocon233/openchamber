@@ -1152,7 +1152,7 @@ describe('session goal on native CLI sessions', () => {
   });
 
   // The native runtime as the goal loop sees it; OpenCode must never be asked.
-  const createNativeHarness = ({ messages, goalOverrides = {}, pendingPlan = false, childSessions = [], statuses = {} }) => {
+  const createNativeHarness = ({ messages, goalOverrides = {}, pendingPlan = false, childSessions = [], statuses = {}, beforeMetadataUpdate }) => {
     const stored = { id: NATIVE_ID, directory: DIRECTORY, metadata: { openchamber: { goal: { ...goal, ...goalOverrides } } } };
     const prompts = [];
     const updates = [];
@@ -1162,9 +1162,13 @@ describe('session goal on native CLI sessions', () => {
       statuses: vi.fn(async () => statuses),
       hasPendingPlanDecision: () => pendingPlan,
       loadMessages: vi.fn(async () => ({ records: messages, cursor: null, childSessions })),
-      updateSession: vi.fn(async (_sessionId, _directory, patch) => {
-        updates.push(patch);
-        stored.metadata = patch.metadata;
+      updateSessionMetadata: vi.fn(async (_sessionId, _directory, change) => {
+        beforeMetadataUpdate?.(stored.metadata);
+        const metadata = change(stored.metadata);
+        if (metadata) {
+          updates.push({ metadata });
+          stored.metadata = metadata;
+        }
         return stored;
       }),
       prompt: vi.fn(async (_sessionId, request) => {
@@ -1229,6 +1233,7 @@ describe('session goal on native CLI sessions', () => {
 
   it('continues through the CLI on the model, effort and agent of the last prompt', async () => {
     const { runtime, stored, prompts, openCodeFetch } = createNativeHarness({
+      beforeMetadataUpdate: (metadata) => { metadata.openchamber.linked_issues = [{ id: 'repo#7' }]; },
       messages: [
         nativePrompt('ncl_u_1', { providerID: 'claude-native', modelID: 'haiku', variant: 'high' }, 'plan'),
         nativeReply('ncl_a_k_msg_1', 2, { input: 10, output: 5, cache: { read: 0 } }),
@@ -1246,6 +1251,7 @@ describe('session goal on native CLI sessions', () => {
     });
     expect(prompts[0].parts[0].text).toContain('The session goal is still open. Take it through to the end in this run.');
     expect(stored.metadata.openchamber.goal).toMatchObject({ turnsUsed: 2, lastAccountedMessageID: 'ncl_a_k_msg_1' });
+    expect(stored.metadata.openchamber.linked_issues).toEqual([{ id: 'repo#7' }]);
     expect(openCodeFetch).not.toHaveBeenCalled();
     runtime.stop();
   });

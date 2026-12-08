@@ -85,6 +85,7 @@ const sendRecordSchema = z.object({
     requestFingerprint: z.string().regex(/^[0-9a-f]{64}$/).optional(),
     literalChangeRequestHeaders: z.number().int().nonnegative().optional().catch(undefined),
     inputDelivery: z.enum(['reserved', 'written', 'not-written']).optional(),
+    acp: z.literal(true).optional(),
     manualCompaction: z.literal(true).optional(),
     interactionReply: z.literal(true).optional(),
     denial: z.object({
@@ -151,6 +152,7 @@ export interface RegistrySessionPatch {
   agentConfiguration?: RegistryAgentConfiguration | undefined;
   delegation?: RegistryDelegationBinding | undefined;
   metadata?: JsonObject | null | undefined;
+  updateMetadata?: ((current: JsonObject | undefined) => JsonObject | undefined) | undefined;
 }
 
 export interface NativeRegistryState {
@@ -404,8 +406,9 @@ export const createNativeRegistry = ({ filePath, now = Date.now }: NativeRegistr
         else if (patch.planExecution !== undefined) updated.planExecution = patch.planExecution;
         if (patch.agentConfiguration !== undefined) updated.agentConfiguration = patch.agentConfiguration;
         if (patch.delegation !== undefined) updated.delegation = patch.delegation;
-        if (patch.metadata === null) delete updated.metadata;
-        else if (patch.metadata !== undefined) updated.metadata = metadataSchema.parse(patch.metadata);
+        const metadata = patch.updateMetadata ? patch.updateMetadata(existing.metadata) : patch.metadata;
+        if (metadata === null) delete updated.metadata;
+        else if (metadata !== undefined) updated.metadata = metadataSchema.parse(metadata);
         const saved = sessionEntrySchema.parse(updated);
         next.sessions.set(sessionId, saved);
         return saved;

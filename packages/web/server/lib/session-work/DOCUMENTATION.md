@@ -196,7 +196,8 @@ subscriber once and does not retry a subscriber that failed.
   500, and three earlier turns cut as routing cuts them.
 - Native sessions read their message page and metadata from the native runtime.
   The turn generation scopes each hint. A newer turn retires the old hint in
-  the same native session's metadata.
+  the same native session's metadata. Hint writes merge with the current record
+  so a PR link saved during the turn remains attached.
 
 ## Measurement
 

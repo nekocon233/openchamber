@@ -71,6 +71,19 @@ describe('Antigravity application interaction proposals', () => {
     expect(updated.proposal.callID).not.toBe(first.proposal.callID);
   });
 
+  it('keeps a declined ACP question settled while preserving a later plan approval', () => {
+    const saved = send();
+    saved.antigravity.acp = true;
+    expect(agyInteractionProposal(input(round(), [saved]))).toBeNull();
+    const entries = [
+      ...round().slice(0, 3),
+      entry(3, 'PLANNER_RESPONSE', { tool_calls: [markedPlan()] }),
+      entry(4, 'GENERIC', { content: 'A1: User Skipped' }),
+      entry(5, 'PLANNER_RESPONSE', { content: 'Please review the plan.' }),
+    ];
+    expect(agyInteractionProposal(input(entries, [saved]))?.proposal).toMatchObject({ kind: 'antigravity-plan-exit', plan: PLAN });
+  });
+
   it.each(['A1:', 'A1: ', 'Created At: 2026-11-09T14:10:39+08:00\r\nCompleted At: 2026-11-09T14:10:48+08:00\r\nA1: \t'])('restores a plan with a numbered blank native answer: %j', (output) => {
     const source = input(round(0, markedPlan(), output));
     const before = structuredClone(source.entries);

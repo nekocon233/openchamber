@@ -21,6 +21,7 @@ import {
   createNativeSession,
   deleteSession,
   patchSessionMetadata,
+  setLinkedIssue,
   configureNativeAgents,
   selectNativeConversationModel,
   setActionRefs,
@@ -308,6 +309,49 @@ describe("native session management actions", () => {
     expect(updated.id).toBe(SESSION)
     expect(openCodeRequests).toEqual([])
   })
+
+  for (const endpoint of ["metadata", "links"]) {
+    test("a late native " + endpoint + " response preserves the newer session event", async () => {
+      const id = "ncv_f1033b7a-88c5-4b77-bbec-6d63ec3a1188"
+      const record = (revision: number, title: string, archived?: number) => nativeSession(id, {
+        title, time: { created: 1, updated: revision, archived },
+        metadata: { openchamber: { native: {
+          kind: "unified", backend: "antigravity", recordRevision: revision, revision: 1,
+          historyRevision: 0, sourceSessionID: null, switchReady: true, preparing: false,
+        } } },
+      })
+      const initial = record(2, "Previous title")
+      const updated = record(3, "Previous title")
+      const latest = record(4, "New title", 4)
+      registerRuntimeAPIs(createTestRuntimeAPIs(createTestNativeAgentsAPI({
+        getSession: async () => initial,
+        capabilities: async () => ({
+          supported: true, sessionMetadataPatch: true,
+          backends: { claude: { cli: false }, codex: { cli: false } }, registry: { reset: false },
+        }),
+      })))
+      let started = () => {}
+      const ready = new Promise<void>((resolve) => { started = resolve })
+      let finish: (response: Response) => void = () => {}
+      const response = new Promise<Response>((resolve) => { finish = resolve })
+      globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
+        expect(String(input)).toContain("/" + endpoint)
+        started()
+        return response
+      }, { preconnect: () => undefined })
+      const mutation = endpoint === "metadata"
+        ? patchSessionMetadata(id, DIRECTORY, (metadata) => ({ ...metadata, pinned: true }))
+        : setLinkedIssue(id, DIRECTORY, { id: "repo#7", number: 7, url: "https://github.com/example/repo/pull/7", title: "Review", kind: "pull", linkedAt: 1 }, true)
+      await ready
+      useGlobalSessionsStore.getState().applySnapshot([], [latest])
+      store().setState({ session: [latest] })
+      finish(Response.json({ session: updated, metadata: updated.metadata }))
+      expect(await mutation).toEqual(latest)
+      expect(useGlobalSessionsStore.getState().entityById.get(id)?.title).toBe("New title")
+      expect(store().getState().session.find((item) => item.id === id)?.time.archived).toBe(4)
+      expect(openCodeRequests).toEqual([])
+    })
+  }
 
   test("compact through the server on the selected model, with the agent the CLI knows", async () => {
     await compactNativeSession(SESSION, { providerID: "claude-native", modelID: "opus", variant: "high", agent: "review", instructions: "keep the plan" })

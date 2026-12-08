@@ -27,7 +27,7 @@ const selection = (backend) => ({ model: { providerID: nativeProviderIdOf(backen
 const pairs = NATIVE_BACKENDS.flatMap((from) => NATIVE_BACKENDS.filter((to) => to !== from).map((to) => [from, to]));
 
 /** Scripted native operations exercise the controller through its production boundary. */
-const setup = async ({ smallModels = async () => { throw new Error('This fixture must not use a third model'); } } = {}) => {
+const setup = async ({ readAgyTitle, smallModels = async () => { throw new Error('This fixture must not use a third model'); } } = {}) => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-conversations-'));
   const directory = dataDir;
   const registry = createNativeRegistry({ filePath: path.join(dataDir, 'registry.json') });
@@ -159,7 +159,7 @@ const setup = async ({ smallModels = async () => { throw new Error('This fixture
   };
   const create = () => createNativeConversations({ dataDir, native, registry, reverts, sourceLifecycle,
     publishNativeEvent: (event) => events.push(event), managedChatsRoots: [], now: () => clock++,
-    smallModels,
+    smallModels, readAgyTitle,
   });
   controller = create();
   cleanups.push(() => fs.rm(dataDir, { recursive: true, force: true }));
@@ -487,6 +487,40 @@ describe('unified native backend contract', () => {
     h.complete(h.requests[0].id);
     await new Promise((resolve) => setImmediate(resolve));
     expect(generate).not.toHaveBeenCalled();
+  });
+
+  it('recovers the first AGY source title and keeps a manual rename when a native update arrives', async () => {
+    let title = null;
+    const generate = vi.fn(async () => ({ text: 'Former generated title' }));
+    const h = await setup({ readAgyTitle: () => title, smallModels: async () => ({ generateSmallModelText: generate }) });
+    const session = await h.api.createSession({ kind: 'unified', backend: 'antigravity', directory: h.directory, selection: selection('antigravity') });
+    await h.send(session.id, 'antigravity', 'Review the CI run');
+    await vi.waitFor(async () => expect((await h.api.getSession(session.id, h.directory)).title).toBe('Former generated title'));
+    title = 'Native CI title';
+    expect((await h.api.getSession(session.id, h.directory)).title).toBe(title);
+    await h.controller.captureAgyTitle(h.requests[0].id, 'New native CI title');
+    expect((await h.api.getSession(session.id, h.directory)).title).toBe('New native CI title');
+    await h.api.updateSession(session.id, h.directory, { title: 'My CI title' });
+    await h.controller.captureAgyTitle(h.requests[0].id, 'Late native title');
+    await h.restart();
+    expect((await h.api.getSession(session.id, h.directory)).title).toBe('My CI title');
+  });
+
+  it('applies metadata operations to the current manifest and skips a repeated no-op', async () => {
+    const h = await setup();
+    const session = await h.conversation('antigravity');
+    const [first, second] = ['main link', 'backup link'];
+    const attach = (link) => h.api.updateSessionMetadata(session.id, h.directory, (current) => ({
+      ...current,
+      linked: [...(current.linked ?? []), link],
+    }));
+    await Promise.all([attach(first), attach(second)]);
+    const before = await h.api.getSession(session.id, h.directory);
+    const after = await h.api.updateSessionMetadata(session.id, h.directory, () => null);
+    expect(after.metadata.linked).toEqual([first, second]);
+    expect(after.metadata.openchamber.native.recordRevision).toBe(before.metadata.openchamber.native.recordRevision);
+    await h.restart();
+    expect((await h.api.getSession(session.id, h.directory)).metadata.linked).toEqual([first, second]);
   });
 
   it('does not generate DeepSeek titles in enterprise mode', async () => {
