@@ -12,6 +12,7 @@ import type { AgyInitFrame, AgyStreamFrame } from './protocol.js';
 import { parseAgyAcpQuestions } from './acp-questions.js';
 import { acpElicitationRequest, parseAgyAcpElicitation } from './acp-elicitation.js';
 import { configuredAgyAcpMcpServers } from './acp-mcp.js';
+import { startAgyMcpFormBridge, type AgyMcpFormProxy, type AgyMcpFormResult } from './mcp-form-bridge.js';
 import { createAgyAcpTurn, sessionUpdateSchema } from './acp-turn.js';
 import type { AgyAcpTrace } from './acp-turn.js';
 
@@ -54,6 +55,7 @@ export interface AgyAcpOptions {
   fork?: boolean | undefined;
   trace: (nativeId: string) => AgyAcpTrace;
   askQuestion?: ((input: Pick<QuestionAskInput, 'questions' | 'form' | 'onReply' | 'signal'>) => Promise<QuestionOutcome>) | undefined;
+  resolveMcpFormProxy?: (() => Promise<AgyMcpFormProxy | null>) | undefined;
   onTitle?: ((title: string) => void) | undefined;
   onCommands?: ((nativeId: string, commands: readonly AgySkillCommand[]) => void) | undefined;
 }
@@ -67,7 +69,7 @@ interface AgyAcpTransport extends AgyAcpOptions {
 interface ActiveTurn {
   projection: ReturnType<typeof createAgyAcpTurn>;
   questionCalls: Set<string>;
-  forms: Map<string | number, AbortController>;
+  forms: Map<string | number | symbol, AbortController>;
   stopping?: true;
 }
 
@@ -90,7 +92,7 @@ const withdrawForms = (active: ActiveTurn): void => {
 };
 
 export const createAgyAcp = ({
-  cwd, conversationId, model, agent, effort, fork, trace, askQuestion, onTitle, onCommands, writeLine, emit, fail,
+  cwd, conversationId, model, agent, effort, fork, trace, askQuestion, resolveMcpFormProxy, onTitle, onCommands, writeLine, emit, fail,
 }: AgyAcpTransport) => {
   const pending = new Map<number, PendingReply>();
   let nextId = 0;
@@ -104,6 +106,7 @@ export const createAgyAcp = ({
   let timeline: AgyAcpTrace | null = null;
   let turn: ActiveTurn | null = null;
   let configuredMcp = false;
+  let formBridge: Awaited<ReturnType<typeof startAgyMcpFormBridge>> = null;
   const queued: QueuedPrompt[] = [];
   const canSteer = (): boolean => !closed && sessionId !== null && timeline !== null
     && (!turn || !turn.stopping && turn.forms.size === 0)
@@ -140,6 +143,43 @@ export const createAgyAcp = ({
     return result;
   };
 
+  const presentForm = async ({ active, key, form, builtIn, server, signal, respond }: {
+    active: ActiveTurn;
+    key: string | number | symbol;
+    form: NonNullable<ReturnType<typeof parseAgyAcpQuestions> | ReturnType<typeof parseAgyAcpElicitation>>;
+    builtIn: boolean;
+    server?: string;
+    signal?: AbortSignal;
+    respond: (result: AgyMcpFormResult) => Promise<void> | void;
+  }): Promise<void> => {
+    if (!askQuestion || signal?.aborted) return;
+    const controller = new AbortController();
+    const formSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+    active.forms.set(key, controller);
+    const fields = 'form' in form ? form.form : undefined;
+    try {
+      await askQuestion({
+        questions: 'questions' in form ? form.questions : [],
+        form: fields && server ? { ...fields, title: [server, fields.title].filter(Boolean).join('\n\n') } : fields,
+        signal: formSignal,
+        onReply: async (outcome) => {
+          if (!builtIn && outcome.status === 'replied' && isEnterpriseMode()) {
+            throw new NativeAgentError('Enterprise mode has disabled Antigravity MCP forms', { status: 403, code: 'enterprise_mode' });
+          }
+          const content = outcome.status === 'replied' ? form.answer(outcome.answers) : null;
+          if (outcome.status !== 'rejected' && !content) throw invalidRequestError('The Antigravity form answer does not match the requested fields');
+          if (closed || turn !== active || active.forms.get(key) !== controller || formSignal.aborted) {
+            throw new NativeAgentError('Antigravity is no longer waiting for this answer', { status: 409, code: 'NATIVE_QUESTION_NOT_FOUND' });
+          }
+          await respond(content ? { action: 'accept', content } : { action: 'decline' });
+          active.forms.delete(key);
+        },
+      });
+    } finally {
+      if (active.forms.get(key) === controller) active.forms.delete(key);
+    }
+  };
+
   const showForm = (id: string | number, params: JsonObject | undefined): void => {
     const active = turn;
     if (active?.forms.has(id)) return;
@@ -149,41 +189,29 @@ export const createAgyAcp = ({
       return;
     }
     const { toolCallId, requestedSchema } = request.data;
-    const builtIn = toolCallId && active.questionCalls.has(toolCallId);
-    if (!builtIn && isEnterpriseMode()) {
-      void send({ id, result: { action: 'decline' } }).catch(fail);
-      return;
-    }
+    const builtIn = Boolean(toolCallId && active.questionCalls.has(toolCallId));
     const form = builtIn ? parseAgyAcpQuestions(requestedSchema.properties) : parseAgyAcpElicitation(request.data);
-    if (!form || 'markedPlan' in form && form.markedPlan) {
+    if (!form || 'markedPlan' in form && form.markedPlan || (!builtIn && isEnterpriseMode())) {
       void send({ id, result: { action: 'decline' } }).catch(fail);
       return;
     }
-    const controller = new AbortController();
-    active.forms.set(id, controller);
-    void askQuestion({
-      questions: 'questions' in form ? form.questions : [],
-      form: 'form' in form ? form.form : undefined,
-      signal: controller.signal,
-      onReply: async (outcome) => {
-        if (!builtIn && outcome.status === 'replied' && isEnterpriseMode()) {
-          throw new NativeAgentError('Enterprise mode has disabled Antigravity MCP forms', { status: 403, code: 'enterprise_mode' });
-        }
-        const content = outcome.status === 'replied' ? form.answer(outcome.answers) : null;
-        if (outcome.status !== 'rejected' && !content) throw invalidRequestError('The Antigravity form answer does not match the requested fields');
-        if (closed || turn !== active || active.forms.get(id) !== controller) {
-          throw new NativeAgentError('Antigravity is no longer waiting for this answer', { status: 409, code: 'NATIVE_QUESTION_NOT_FOUND' });
-        }
-        active.forms.delete(id);
-        try {
-          await send({ id, result: content ? { action: 'accept', content } : { action: 'decline' } });
-        } catch (error) {
-          controller.abort();
-          fail(new Error('Antigravity could not receive the question answer'));
-          throw error;
-        }
-      },
-    }).catch(fail);
+    void presentForm({ active, key: id, form, builtIn, respond: (result) => send({ id, result }).catch(() => {
+      const error = new Error('Antigravity could not receive the question answer');
+      fail(error);
+      throw error;
+    }) }).catch(fail);
+  };
+
+  const receiveMcpForm = async (params: JsonObject, server: string, signal: AbortSignal): Promise<AgyMcpFormResult> => {
+    const active = turn;
+    if (closed || !sessionId || !active || active.stopping || isEnterpriseMode()) return { action: 'cancel' };
+    const request = acpElicitationRequest.safeParse({ ...params, sessionId, mode: params.mode ?? 'form' });
+    if (!request.success) return { action: 'decline' };
+    const form = parseAgyAcpElicitation(request.data);
+    if (!form) return { action: 'decline' };
+    let result: AgyMcpFormResult = { action: 'cancel' };
+    await presentForm({ active, key: Symbol(), form, builtIn: false, server, signal, respond: (answer) => { result = answer; } });
+    return result;
   };
 
   const acknowledge = (id: string | number, method: string, params: JsonObject | undefined): void => {
@@ -233,8 +261,19 @@ export const createAgyAcp = ({
       }));
       const mcpServers = await configuredAgyAcpMcpServers({ cwd, conversationId: fork ? null : conversationId, setup });
       configuredMcp = mcpServers.length > 0;
+      if (askQuestion && resolveMcpFormProxy && mcpServers.some((server) => 'command' in server)) {
+        const proxy = await resolveMcpFormProxy();
+        if (proxy) {
+          const bridge = await startAgyMcpFormBridge({ servers: mcpServers, proxy, onForm: receiveMcpForm });
+          if (closed) {
+            bridge?.close();
+            throw new Error('Antigravity closed while preparing MCP forms');
+          }
+          formBridge = bridge;
+        }
+      }
       assertMcpPolicy();
-      const params: JsonObject = { cwd, mcpServers };
+      const params: JsonObject = { cwd, mcpServers: formBridge?.servers ?? mcpServers };
       if (conversationId) params.sessionId = conversationId;
       if (fork && (!conversationId || !setup.agentCapabilities?.sessionCapabilities?.fork)) throw new Error('Antigravity ACP fork is unsupported');
       let opened: JsonValue | undefined;
@@ -350,6 +389,8 @@ export const createAgyAcp = ({
     },
     close(error: Error): void {
       closed = true;
+      formBridge?.close();
+      formBridge = null;
       queued.length = 0;
       commandsReady();
       if (turn) withdrawForms(turn);

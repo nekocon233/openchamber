@@ -519,6 +519,11 @@ startup supplies `OPENCHAMBER_AGY_CHECKLIST_MCP_PATH`. The system Node executabl
 runs the helper outside ASAR. It opens no listener and stores no checklist;
 the CLI transcript owns successful updates.
 
+The Antigravity stdio MCP form helper uses the `native-agy-mcp-form-proxy.mjs`
+extra resource. `build-web-assets.mjs` stages it for the system Node executable,
+and packaged startup supplies `OPENCHAMBER_AGY_MCP_FORM_PROXY_PATH` to the
+embedded server. Form handling and its local IPC live in the web runtime.
+
 | Variable | Use |
 |----------|-----|
 | `OPENCHAMBER_ELECTRON_DEV=1` | Marks the runtime as desktop development mode |

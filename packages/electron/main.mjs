@@ -1555,6 +1555,7 @@ const spawnLocalServer = async () => {
   if (!desktopUiPassword) {
     delete process.env.OPENCHAMBER_UI_PASSWORD;
   }
+  const packagedResource = (name) => app.isPackaged ? path.join(process.resourcesPath, name) : undefined;
   assignInjectedEnv(process.env, {
     OPENCHAMBER_HOST: bindHost,
     OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE: effectiveLanAccessEnabled ? 'true' : 'false',
@@ -1563,24 +1564,13 @@ const spawnLocalServer = async () => {
       : lanAccessBlockedByMissingPassword ? 'missing-password' : undefined,
     OPENCHAMBER_DIST_DIR: resolveWebDistDir(),
     OPENCHAMBER_RUNTIME: 'desktop',
-    OPENCHAMBER_NATIVE_MEMORY_HOOK_PATH: app.isPackaged
-      ? path.join(process.resourcesPath, 'native-memory-hook.mjs')
-      : undefined,
-    OPENCHAMBER_NATIVE_MEMORY_CLI_PATH: app.isPackaged
-      ? path.join(process.resourcesPath, 'native-memory-cli.mjs')
-      : undefined,
-    OPENCHAMBER_DSH_WORKER_PATH: app.isPackaged
-      ? path.join(process.resourcesPath, 'deepseek-maintenance-worker.mjs')
-      : undefined,
-    OPENCHAMBER_DSH_PLUGIN_PATH: app.isPackaged
-      ? path.join(process.resourcesPath, 'deepseek-maintenance-plugin.mjs')
-      : undefined,
-    OPENCHAMBER_DELEGATION_MCP_PATH: app.isPackaged
-      ? path.join(process.resourcesPath, 'native-delegation-mcp.mjs')
-      : undefined,
-    OPENCHAMBER_AGY_CHECKLIST_MCP_PATH: app.isPackaged
-      ? path.join(process.resourcesPath, 'native-agy-checklist-mcp.mjs')
-      : undefined,
+    OPENCHAMBER_NATIVE_MEMORY_HOOK_PATH: packagedResource('native-memory-hook.mjs'),
+    OPENCHAMBER_NATIVE_MEMORY_CLI_PATH: packagedResource('native-memory-cli.mjs'),
+    OPENCHAMBER_DSH_WORKER_PATH: packagedResource('deepseek-maintenance-worker.mjs'),
+    OPENCHAMBER_DSH_PLUGIN_PATH: packagedResource('deepseek-maintenance-plugin.mjs'),
+    OPENCHAMBER_DELEGATION_MCP_PATH: packagedResource('native-delegation-mcp.mjs'),
+    OPENCHAMBER_AGY_CHECKLIST_MCP_PATH: packagedResource('native-agy-checklist-mcp.mjs'),
+    OPENCHAMBER_AGY_MCP_FORM_PROXY_PATH: packagedResource('native-agy-mcp-form-proxy.mjs'),
     OPENCHAMBER_OPENCODE_CWD: resolveManagedOpenCodeCwd({
       env: process.env,
       homedir: () => os.homedir(),

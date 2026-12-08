@@ -101,6 +101,10 @@
         "to": "native-agy-checklist-mcp.mjs"
       },
       {
+        "from": "resources/native-agy-mcp-form-proxy.mjs",
+        "to": "native-agy-mcp-form-proxy.mjs"
+      },
+      {
         "from": "resources/native-delegation-mcp.mjs",
         "to": "native-delegation-mcp.mjs"
       },

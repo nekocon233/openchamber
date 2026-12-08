@@ -98,6 +98,11 @@ export function createAntigravityCommandRuntime({
       args: [...command.argsPrefix, ...args],
       acp: resolveAcp ? {
         ...selection, ...acp, trace,
+        async resolveMcpFormProxy() {
+          const command = await resolveNodeExecutable();
+          const helper = process.env.OPENCHAMBER_AGY_MCP_FORM_PROXY_PATH ?? fileURLToPath(new URL('./mcp-form-proxy.mjs', import.meta.url));
+          return command ? { command, helper } : null;
+        },
         onCommands: (nativeId, commands) => rememberCommands(nativeId, selection.cwd, commands),
       } : undefined,
     });

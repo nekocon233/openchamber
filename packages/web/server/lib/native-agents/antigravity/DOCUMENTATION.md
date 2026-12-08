@@ -171,6 +171,18 @@ capability. Entries in `env` and `headers` accept `valueFromEnv` or a literal
 over stdio. The CLI still loads its own MCP settings. Enterprise mode disables
 OpenChamber's MCP configuration and generic MCP forms for Antigravity.
 
+For stdio servers in this configuration, OpenChamber can relay form requests
+from an active tool call to the conversation's existing question panel. AGY
+1.5.26 cancels these requests in ACP mode before forwarding them to the
+client. The stdio helper runs with the system Node executable and intercepts
+form elicitation only. Other tool messages continue over the original stdio
+stream. The helper uses local authenticated IPC scoped to the session and the
+configured server. Answers return to the tool that opened the form. Forms with
+multiple possible tool owners are canceled, including late requests from a
+tool call that has not confirmed cancellation. Tool disconnects and stopping the
+turn withdraw pending forms. HTTP and SSE servers
+continue to use Antigravity's native transport.
+
 ### Headless questions and process lifecycle
 
 Headless agy rejects `control_request` and `control_response` messages. There
