@@ -73,6 +73,7 @@ interface ActiveTurn {
 
 type PromptResult = { reason: string; error?: string };
 interface QueuedPrompt {
+  afterIndex: number;
   turn?: ActiveTurn;
   result?: PromptResult;
 }
@@ -214,7 +215,7 @@ export const createAgyAcp = ({
     else active.projection.finish(reason, error);
     const next = queued.shift();
     if (!next || !sessionId || !timeline) return;
-    turn = openTurn(sessionId, timeline, active.projection.nextTurnBoundary());
+    turn = openTurn(sessionId, timeline, Math.max(next.afterIndex, active.projection.nextTurnBoundary()));
     next.turn = turn;
     if (next.result) await settle(turn, next.result);
   };
@@ -334,7 +335,7 @@ export const createAgyAcp = ({
         turn = active;
         return sendPrompt(sessionId, text, images, (result) => settle(active, result));
       }
-      const next: QueuedPrompt = {};
+      const next: QueuedPrompt = { afterIndex: timeline.lastIndex() };
       queued.push(next);
       return sendPrompt(sessionId, text, images, async (result) => {
         next.result = result;

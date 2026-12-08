@@ -668,29 +668,41 @@ export const createAntigravityStore = ({
         if (!db && fs.existsSync(file)) db = new DatabaseSync(file, { readOnly: true });
         return db;
       };
+      const savedEntries = () => readOwnedTranscript(nativeId)?.entries ?? [];
+      const offsetAfter = (entries: readonly AgyTranscriptStep[], after: number): number => {
+        let start = 0;
+        let end = entries.length;
+        while (start < end) {
+          const index = Math.floor((start + end) / 2);
+          const step = entries[index];
+          if (!step || step.step_index > after) end = index;
+          else start = index + 1;
+        }
+        return start;
+      };
       return {
         lastIndex() {
           const idx = database()?.prepare('SELECT MAX(idx) AS idx FROM steps').get()?.idx;
-          return nativeIndex.parse(idx) ?? -1;
+          const lastSaved = savedEntries().at(-1)?.step_index;
+          return Math.max(nativeIndex.parse(idx) ?? -1, lastSaved ?? -1);
         },
         firstIndex(type, after) {
           const stepType = { user: 14, planner: 15, error: 17 }[type];
           const idx = database()?.prepare('SELECT idx FROM steps WHERE idx > ? AND step_type = ? ORDER BY idx LIMIT 1')
             .get(after, stepType)?.idx;
-          return nativeIndex.parse(idx) ?? null;
+          const indexed = nativeIndex.parse(idx) ?? null;
+          const savedType = { user: 'USER_INPUT', planner: 'PLANNER_RESPONSE', error: 'ERROR_MESSAGE' }[type];
+          const entries = savedEntries();
+          for (let offset = offsetAfter(entries, after); offset < entries.length; offset += 1) {
+            const entry = entries[offset];
+            if (!entry || indexed !== null && entry.step_index >= indexed) break;
+            if (entry.type === savedType) return entry.step_index;
+          }
+          return indexed;
         },
         savedAfter(after) {
-          if (!hasTranscript(nativeId)) return [];
-          const entries = readTranscript(nativeId).entries;
-          let start = 0;
-          let end = entries.length;
-          while (start < end) {
-            const index = Math.floor((start + end) / 2);
-            const step = entries[index];
-            if (!step || step.step_index > after) end = index;
-            else start = index + 1;
-          }
-          return entries.slice(start);
+          const entries = savedEntries();
+          return entries.slice(offsetAfter(entries, after));
         },
         close() {
           db?.close();

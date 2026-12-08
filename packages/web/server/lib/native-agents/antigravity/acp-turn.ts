@@ -65,18 +65,25 @@ export const createAgyAcpTurn = ({ sessionId, trace, emit, afterIndex = trace.la
     return true;
   };
 
+  const firstReplyIndex = (type: 'planner' | 'error'): number | null => {
+    const index = trace.firstIndex(type, lastPlanner);
+    if (index === null || userIndex === null) return null;
+    const nextUser = trace.firstIndex('user', userIndex);
+    return nextUser !== null && nextUser > userIndex && index >= nextUser ? null : index;
+  };
+
   const streamText = (text: string, thought: boolean): boolean => {
     if (!bindUser()) return false;
     const failure = thought ? undefined : executorFailure.exec(text)?.[1];
     if (failure) {
-      const index = trace.firstIndex('error', lastPlanner);
+      const index = firstReplyIndex('error');
       if (index !== null) {
         nativeError = { index, message: failure };
         return true;
       }
     }
     if (!streaming) {
-      const index = trace.firstIndex('planner', lastPlanner);
+      const index = firstReplyIndex('planner');
       if (index === null) return false;
       streaming = { index, text: '' };
     }
@@ -103,9 +110,10 @@ export const createAgyAcpTurn = ({ sessionId, trace, emit, afterIndex = trace.la
   const reconcile = (through: number): void => {
     if (!bindUser()) return;
     for (const entry of trace.savedAfter(savedThrough)) {
-      const scheduled = entry.type === 'GENERIC' && tools.get(entry.step_index)?.name === 'schedule'
+      const call = entry.type === 'GENERIC' ? tools.get(entry.step_index) : undefined;
+      const backgroundDispatched = entry.status === 'RUNNING' && (call?.name === 'run_command' || call?.name === 'schedule')
         && agyTaskReceipt(sessionId, entry.step_index, entry.content ?? '');
-      if (entry.step_index > through || entry.type === 'USER_INPUT' || !settled(entry) && !scheduled) break;
+      if (entry.step_index > through || entry.type === 'USER_INPUT' || !settled(entry) && !backgroundDispatched) break;
       if (entry.type === 'PLANNER_RESPONSE') {
         const emitted = streaming?.index === entry.step_index ? streaming.text : '';
         if (streaming?.index === entry.step_index) streaming = null;
@@ -120,12 +128,9 @@ export const createAgyAcpTurn = ({ sessionId, trace, emit, afterIndex = trace.la
           tools.set(index, call);
           toolStep(index, call);
         });
-      } else if (entry.type === 'GENERIC') {
-        const call = tools.get(entry.step_index);
-        if (call) {
-          toolStep(entry.step_index, call, entry);
-          tools.delete(entry.step_index);
-        }
+      } else if (call) {
+        toolStep(entry.step_index, call, entry);
+        tools.delete(entry.step_index);
       } else if (entry.type === 'CHECKPOINT') {
         step(entry.step_index, 'checkpoint', entry.status ?? 'DONE');
       } else if (entry.type === 'ERROR_MESSAGE') {

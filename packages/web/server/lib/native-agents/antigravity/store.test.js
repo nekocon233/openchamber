@@ -56,6 +56,31 @@ const setup = ({ confirmed = true } = {}) => {
 const step = (value) => JSON.stringify({ created_at: '2026-10-01T12:00:00Z', status: 'DONE', ...value });
 
 describe('Antigravity native store', () => {
+  it('excludes an already exported user step when SQLite catches up during a resumed prompt', () => {
+    const { home, registry, writeTranscript } = setup();
+    const conversations = path.join(home, 'conversations');
+    fs.mkdirSync(conversations, { recursive: true });
+    const db = new DatabaseSync(path.join(conversations, `${NATIVE_ID}.db`));
+    db.exec('CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL); INSERT INTO steps VALUES (799, 101)');
+    const previous = step({ step_index: 800, type: 'USER_INPUT', content: 'Repeated text' });
+    writeTranscript([previous]);
+    const trace = createAntigravityStore({ registry, home }).acpTrace(NATIVE_ID);
+    try {
+      const beforePrompt = trace.lastIndex();
+      writeTranscript([previous, step({ step_index: 803, type: 'USER_INPUT', content: 'Repeated text' }),
+        step({ step_index: 806, type: 'PLANNER_RESPONSE', content: 'Current answer' })]);
+      db.exec('INSERT INTO steps VALUES (800, 14)');
+      expect(trace.firstIndex('user', beforePrompt)).toBe(803);
+      expect(trace.firstIndex('planner', 803)).toBe(806);
+      db.exec('INSERT INTO steps VALUES (803, 14), (805, 23), (807, 15)');
+      expect(trace.firstIndex('planner', 803)).toBe(806);
+      expect(trace.lastIndex()).toBe(807);
+    } finally {
+      trace.close();
+      db.close();
+    }
+  });
+
   it('retains only the inherited prefix even after AGY writes new steps to the fork', async () => {
     const { home, directory, registry, entry, filePath, writeSummary, writeTranscript } = setup();
     await registry.registerSession(SESSION_ID, entry);

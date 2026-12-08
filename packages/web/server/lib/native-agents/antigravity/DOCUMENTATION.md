@@ -88,6 +88,14 @@ steps, so a faster file write cannot consume a later generation's text. Thought
 chunks use the native planner step ID that saved history uses. Normal prompt
 completion restores the rest of the saved history.
 
+Each prompt captures the highest step already visible in SQLite or the native
+export before writing to ACP. A queued follow-up also respects the preceding
+prompt's bound user step. A resumed SQLite reader can lag the export. The
+adapter looks in both sources for the first matching step after the boundary.
+Assistant updates stay within their user step and the next user step. Saved
+receipts for dispatched background commands allow reconciliation
+to continue through later replies. A running command retains its task state.
+
 The configured executable uses `agy acp` and the existing AGY data directory.
 Model and effort selection use session configuration. `session/resume` keeps
 the native UUID across reconnects, including conversations first opened through

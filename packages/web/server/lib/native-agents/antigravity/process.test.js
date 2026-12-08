@@ -161,6 +161,83 @@ describe('Antigravity ACP live history', () => {
     step_index: index, type, status: 'DONE', truncated_fields: [], tool_calls: [], ...fields,
   });
 
+  it('reconciles a complete reply past a dispatched background command without reading the next turn', () => {
+    const frames = [];
+    const sessionId = 'f1033b7a-88c5-4b77-bbec-6d63ec3a1188';
+    const saved = [
+      entry(11, 'USER_INPUT'),
+      entry(12, 'PLANNER_RESPONSE', { tool_calls: [{ name: 'run_command', args: {} }] }),
+      entry(13, 'GENERIC', { status: 'RUNNING', content: `Tool is running as a background task with task id: ${sessionId}/task-13` }),
+      entry(14, 'PLANNER_RESPONSE', { content: 'Saved first reply.' }),
+      entry(15, 'SYSTEM_MESSAGE'),
+      entry(16, 'USER_INPUT'),
+      entry(17, 'PLANNER_RESPONSE', { content: 'Saved follow-up reply.' }),
+    ];
+    const turn = createAgyAcpTurn({ sessionId, emit: (frame) => frames.push(frame), trace: {
+      lastIndex: () => 10,
+      firstIndex: (type, after) => saved.find((step) => step.step_index > after
+        && step.type === (type === 'user' ? 'USER_INPUT' : 'PLANNER_RESPONSE'))?.step_index ?? null,
+      savedAfter: (after) => saved.filter((step) => step.step_index > after),
+    } });
+    turn.update({ sessionUpdate: 'tool_call', toolCallId: 'background', name: 'run_command' });
+    turn.finish('end_turn');
+    expect(frames).toContainEqual(expect.objectContaining({ step_update: expect.objectContaining({ step_index: 13, state: 'RUNNING' }) }));
+    expect(frames.at(-1)?.result).toMatchObject({ status: 'SUCCESS', response: 'Saved first reply.' });
+  });
+
+  it('leaves a reply unbound when the first known planner step belongs to the next input', () => {
+    const frames = [];
+    const saved = [entry(11, 'USER_INPUT'), entry(12, 'USER_INPUT'), entry(13, 'PLANNER_RESPONSE', { content: 'Later reply' })];
+    const turn = createAgyAcpTurn({ sessionId: 'native-id', emit: (frame) => frames.push(frame), trace: {
+      lastIndex: () => 10,
+      firstIndex: (type, after) => saved.find((step) => step.step_index > after
+        && step.type === (type === 'user' ? 'USER_INPUT' : 'PLANNER_RESPONSE'))?.step_index ?? null,
+      savedAfter: (after) => saved.filter((step) => step.step_index > after),
+    } });
+    turn.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Unconfirmed reply' } });
+    turn.finish('end_turn');
+    expect(frames.filter(({ event }) => event === 'step_update').map(({ step_update }) => step_update.step_index)).toEqual([11]);
+    expect(frames.at(-1)?.result).toMatchObject({ status: 'ERROR', response: '' });
+  });
+
+  it('keeps the history boundary captured before sending a follow-up', async () => {
+    const sessionId = 'f1033b7a-88c5-4b77-bbec-6d63ec3a1188';
+    const saved = [];
+    const frames = [];
+    const prompts = [];
+    const receive = (message) => wire.receive(JSON.stringify({ jsonrpc: '2.0', ...message }));
+    const wire = createAgyAcp({ cwd: '/fixture', emit: (frame) => frames.push(frame), fail: (error) => { throw error; }, trace: () => ({
+      lastIndex: () => saved.at(-1)?.step_index ?? 10,
+      firstIndex: (type, after) => saved.find((step) => step.step_index > after
+        && step.type === (type === 'user' ? 'USER_INPUT' : 'PLANNER_RESPONSE'))?.step_index ?? null,
+      savedAfter: (after) => saved.filter((step) => step.step_index > after), close: () => {},
+    }), writeLine: async (line) => {
+      const request = JSON.parse(line);
+      if (request.method === 'initialize') receive({ id: request.id, result: { protocolVersion: 1, agentInfo: { version: '1.5.26' } } });
+      if (request.method === 'session/new') receive({ id: request.id, result: { sessionId } });
+      if (request.method === 'session/prompt') prompts.push(request.id);
+    } });
+    const text = (value) => receive({ method: 'session/update', params: { sessionId,
+      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: value } } } });
+
+    await wire.initialize();
+    wire.preparePrompt();
+    await wire.prompt('First prompt');
+    saved.push(entry(11, 'USER_INPUT'), entry(12, 'PLANNER_RESPONSE', { content: 'First reply' }));
+    text('First reply');
+    saved.push(entry(13, 'USER_INPUT', { content: 'Previously written outside this send' }));
+    await wire.steer('Follow-up');
+    saved.push(entry(14, 'USER_INPUT'), entry(15, 'PLANNER_RESPONSE', { content: 'Follow-up reply' }));
+    await receive({ id: prompts[0], result: { stopReason: 'end_turn' } });
+    text('Follow-up reply');
+    await receive({ id: prompts[1], result: { stopReason: 'end_turn' } });
+
+    expect(frames.filter(({ step_update: step }) => step?.step_type === 'user_input').map(({ step_update: step }) => step.step_index))
+      .toEqual([11, 14]);
+    expect(frames.filter(({ event }) => event === 'result').map(({ result }) => result.response)).toEqual(['First reply', 'Follow-up reply']);
+    wire.close(new Error('Test complete'));
+  });
+
   it.each(['ahead', 'late', 'index-delayed'])('streams each reply under its native step identity when history is %s', (historyTiming) => {
     const frames = [];
     const saved = [
