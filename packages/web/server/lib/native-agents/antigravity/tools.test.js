@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mapAgyTool } from './tools.js';
+import { agyEditMetadata, mapAgyTool } from './tools.js';
 
 describe('Antigravity tool presentation', () => {
   it('retains read coordinates and describes native searches', () => {
@@ -18,6 +18,26 @@ describe('Antigravity tool presentation', () => {
     } })).toMatchObject({ tool: 'edit', input: { filePath: '/repo/a.txt', edits: [
       { oldString: 'first', newString: '' }, { oldString: 'second', newString: 'changed' },
     ] } });
+  });
+  it('decodes batched edit_file arguments from the transcript preview without changing their literal text', () => {
+    const call = {
+      name: 'edit_file',
+      args: { Path: '"/repo/a.txt"', Edits: JSON.stringify([
+        { Target: 'true', Replacement: '' },
+        { Target: '"quoted"', Replacement: '{"value":1}' },
+      ]) },
+    };
+    expect(mapAgyTool(call)).toEqual({
+      tool: 'edit', title: '/repo/a.txt',
+      input: { filePath: '/repo/a.txt', edits: [
+        { oldString: 'true', newString: '' }, { oldString: '"quoted"', newString: '{"value":1}' },
+      ] },
+    });
+    expect(agyEditMetadata(call, { completed: true }).files).toMatchObject([
+      { filePath: '/repo/a.txt', additions: 0, deletions: 1, diff: expect.stringContaining('-true\n') },
+      { filePath: '/repo/a.txt', additions: 1, deletions: 1, diff: expect.stringContaining('+{"value":1}\n') },
+    ]);
+    expect(agyEditMetadata({ ...call, truncated_fields: ['args.Edits[1].Replacement'] }, { completed: true })).toEqual({});
   });
   it('keeps prototype-like tool names and keys as data', () => {
     expect(mapAgyTool({ name: 'constructor', argumentsEncoded: false, args: {} }).tool).toBe('constructor');

@@ -359,9 +359,13 @@ const run = (text) => {
     return;
   }
   if (visible === 'live-edits') {
-    const calls = [1, 2].map((number) => ({ name: 'edit_file', args: {
-      Path: path.join(cwd, `sample-${number}.txt`), Target: `before-${number}`, Replacement: `after-${number}`,
-    } }));
+    const calls = [
+      { name: 'edit_file', args: { Path: path.join(cwd, 'sample-1.txt'), Target: 'before-1', Replacement: 'after-1' } },
+      { name: 'edit_file', args: { Path: path.join(cwd, 'sample-2.txt'), Edits: [
+        { Target: 'before-2', Replacement: 'after-2' },
+        { Target: 'before-3', Replacement: 'after-3' },
+      ] } },
+    ];
     planner('Editing', calls);
     for (const call of calls) {
       const index = stepIndex++;

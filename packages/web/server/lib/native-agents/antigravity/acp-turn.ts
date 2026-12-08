@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { decodeAgyToolArguments } from './protocol.js';
+import { agyInteractionTruncated } from './interaction-signals.js';
 import type { AgyResult, AgyStepUpdate, AgyStreamFrame, AgyTranscriptStep, AgyTranscriptToolCall } from './protocol.js';
 
 export interface AgyAcpTrace {
@@ -88,7 +89,11 @@ export const createAgyAcpTurn = ({ sessionId, trace, emit }: {
     const output = entry?.content ?? '';
     step(index, 'tool', entry?.status ?? 'ACTIVE', {
       tool_name: call.name,
-      tool_info: { name: call.name, parameters: argumentsSchema.parse(parameters), output, error: entry?.error ? { type: 'tool', message: entry.error } : null },
+      tool_info: {
+        name: call.name, parameters: argumentsSchema.parse(parameters), output,
+        input_truncated: agyInteractionTruncated(call) || undefined,
+        error: entry?.error ? { type: 'tool', message: entry.error } : null,
+      },
       subagent_info: entry?.subagent_info ?? null,
     });
   };

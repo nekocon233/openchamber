@@ -56,6 +56,13 @@ const write = z.union([
   z.object({ TargetFile: z.string(), CodeContent: z.string() }).transform((input) => ({ filePath: input.TargetFile, content: input.CodeContent })),
 ]);
 const edit = z.union([
+  z.object({
+    Path: z.string(),
+    Edits: z.array(z.object({ Target: z.string(), Replacement: z.string() })).min(1),
+  }).transform((input) => ({
+    filePath: input.Path,
+    edits: input.Edits.map(({ Target, Replacement }) => ({ oldString: Target, newString: Replacement })),
+  })),
   z.object({ Path: z.string(), Target: z.string(), Replacement: z.string() })
     .transform((input) => ({ filePath: input.Path, oldString: input.Target, newString: input.Replacement })),
   z.object({ TargetFile: z.string(), TargetContent: z.string(), ReplacementContent: z.string() })

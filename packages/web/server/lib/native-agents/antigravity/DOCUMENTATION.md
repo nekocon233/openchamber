@@ -447,8 +447,11 @@ to the shared tool cards, including file paths and replacement text.
 Completed edits carry replacement excerpts as `files`/`diff`, marked
 `nativeDiffScope: 'replacement'`. Their line numbers are relative to the
 excerpt, so the UI suppresses file-line navigation and full-file change counts.
-Failed or truncated inputs supply no successful edit preview. Multiple
-replacement chunks retain separate excerpts. Read ranges become the shared
+Failed or truncated inputs supply no successful edit preview. The transcript
+parser applies indexed truncation markers to their owning tool calls before
+history and ACP streaming use the arguments. Batched
+`edit_file` arguments and legacy multiple-replacement chunks each keep one
+excerpt per recorded edit. Read ranges become the shared
 one-based offset and inclusive limit; web searches retain their query. Native
 MCP `call_mcp_tool` wrappers preserve server/tool identity, arguments and MCP
 provenance. Tool metadata carries `nativeBackend: 'antigravity'`, including

@@ -15,6 +15,7 @@ const usage = z.object({
 const toolInfo = z.object({
   name: z.string(),
   parameters: z.record(z.string(), z.json()).default({}),
+  input_truncated: z.boolean().optional(),
   output: z.string().default(''),
   error: z.object({ type: z.string(), message: z.string() }).nullable().default(null),
 }).passthrough();
@@ -203,6 +204,13 @@ const KNOWN_TRANSCRIPT_TYPES = new Set([
   'CHECKPOINT',
 ]);
 
+const toolArgumentsTruncated = (fields: readonly string[], index: number): boolean => fields.some((reference) => {
+  const field = reference.replace(/^\$\.|^\//, '');
+  if (field === '*' || field === 'tool_calls') return true;
+  const call = /^tool_calls(?:\[(\d+)\]|[./](\d+))(?=$|[./]|\[)/.exec(field);
+  return call !== null && Number(call[1] ?? call[2]) === index;
+});
+
 export const parseAgyTranscript = (
   text: string,
   { encodedArguments = true }: { encodedArguments?: boolean | undefined } = {},
@@ -219,7 +227,11 @@ export const parseAgyTranscript = (
       const rawUsage = isRecord(raw) && isRecord(raw.usage) ? raw.usage : isRecord(raw) ? raw : null;
       decoded = {
         ...parsed,
-        tool_calls: parsed.tool_calls.map((call) => ({ ...call, argumentsEncoded: encodedArguments })),
+        tool_calls: parsed.tool_calls.map((call, index): AgyTranscriptToolCall => {
+          const decodedCall = { ...call, argumentsEncoded: encodedArguments };
+          if (toolArgumentsTruncated(parsed.truncated_fields, index)) return { ...decodedCall, args_truncated: true };
+          return decodedCall;
+        }),
       };
       if (!rawUsage || !Object.hasOwn(rawUsage, 'thinking_tokens')) decoded.reasoningKnown = false;
     } catch {

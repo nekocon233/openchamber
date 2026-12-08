@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createAntigravityLiveProjection, projectAntigravityHistory, resolveAntigravityBindings } from './projector.js';
 import { agyTokenUsage, parseAgyTranscript } from './protocol.js';
+import { createAgyAcpTurn } from './acp-turn.js';
 import { createNativeEventPublisher } from '../publisher.js';
 import { antigravityPromptFingerprint, antigravityPromptText, withInstructions } from '../prompt-parts.js';
 
@@ -455,6 +456,53 @@ describe('Antigravity saved tool outcomes', () => {
     ])[1].parts[0];
     expect(failed.state.metadata.files).toBeUndefined();
   });
+
+  it.each(['tool_calls[0].args.Edits[0].Replacement', '/tool_calls/0/args/Edits/0/Replacement'])(
+    'keeps the intact edit preview when %s is truncated in history and ACP',
+    async (reference) => {
+      const sessionId = `nag_${NATIVE_ID}`;
+      const directory = '/repo';
+      const paths = ['/repo/partial.txt', '/repo/intact.txt'];
+      const steps = [
+        { step_index: 0, type: 'USER_INPUT', content: 'Edit two files' },
+        { step_index: 1, type: 'PLANNER_RESPONSE', truncated_fields: [reference],
+          tool_calls: paths.map((Path, index) => ({ name: 'edit_file', args: {
+            Path, Edits: [{ Target: 'before', Replacement: index === 0 ? 'incomplete' : 'intact' }],
+          } })) },
+        { step_index: 2, type: 'GENERIC', content: 'Applied' },
+        { step_index: 3, type: 'GENERIC', content: 'Applied' },
+      ];
+      const { entries } = parseAgyTranscript(steps.map((step) => JSON.stringify({ status: 'DONE', ...step })).join('\n') + '\n', { encodedArguments: false });
+      const emitted = [];
+      const turn = createAgyAcpTurn({
+        sessionId: NATIVE_ID, emit: (frame) => emitted.push(frame), trace: {
+          lastIndex: () => -1,
+          firstIndex: (kind, after) => entries.find((entry) => entry.step_index > after
+            && entry.type === (kind === 'user' ? 'USER_INPUT' : 'PLANNER_RESPONSE'))?.step_index ?? null,
+          savedAfter: (after) => entries.filter((entry) => entry.step_index > after),
+          close: () => {},
+        },
+      });
+      turn.update({ sessionUpdate: 'tool_call', toolCallId: 'one', name: 'edit_file' });
+      turn.update({ sessionUpdate: 'tool_call', toolCallId: 'two', name: 'edit_file' });
+      const live = createAntigravityLiveProjection({
+        sessionId, nativeId: NATIVE_ID, directory, publisher: createNativeEventPublisher({ publishNativeEvent: () => {} }),
+        request: { messageID: 'user', sentAt: 1, model: { providerID: 'antigravity-native', modelID: 'gemini-test' }, agent: 'build', parts: [] },
+      });
+      for (const frame of emitted) {
+        if (frame.event === 'step_update') await live.applyStep(frame.step_update, 2, async () => {});
+      }
+      const saved = projectAntigravityHistory({ sessionId, nativeId: NATIVE_ID, directory, entries, bindings: new Map() });
+      for (const records of [saved, live.records()]) {
+        const edits = records.flatMap((record) => record.parts).filter((part) => part.tool === 'edit');
+        expect(edits).toHaveLength(2);
+        expect(edits[0].state.metadata).toMatchObject({ nativeInputTruncated: true });
+        expect(edits[0].state.metadata).not.toHaveProperty('diff');
+        expect(edits[1].state.metadata).not.toHaveProperty('nativeInputTruncated');
+        expect(edits[1].state.metadata.diff).toContain('+intact');
+      }
+    },
+  );
   it('scopes a saved permission denial to its turn and accepts a later native final response', () => {
     const send = { messageId: 'client-message', providerID: 'antigravity-native', modelID: 'gemini-test', agent: 'plan',
       antigravity: { stepIndex: 0, denial: { actions: ['read_file'], time: 1000 } } };

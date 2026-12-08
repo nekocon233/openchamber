@@ -577,7 +577,7 @@ export const createAntigravityLiveProjection = ({
         : failed
           ? { status: 'error' as const, error: info.error?.message ?? (info.output || 'Antigravity tool failed'), end: created(time) }
           : { status: 'completed' as const, output: info.output, end: created(time) };
-      const callInputTruncated = agyToolInputTruncated(call);
+      const callInputTruncated = agyToolInputTruncated(call, info.input_truncated === true);
       const metadata: JsonObject = {
         nativeBackend: 'antigravity',
         ...mapped.metadata,

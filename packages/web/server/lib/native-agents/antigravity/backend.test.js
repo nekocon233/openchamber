@@ -205,7 +205,15 @@ describe('Antigravity CLI adapter', () => {
     expect(reads).toHaveBeenCalledTimes(3);
     const edits = backend.liveRecords(session.id).flatMap((record) => record.parts).filter((part) => part.tool === 'edit');
     expect(edits[0].state.input).toMatchObject({ oldString: 'before-1', newString: 'after-1' });
-    expect(edits[1].state.metadata).toMatchObject({ nativeDiffScope: 'replacement', diff: expect.stringContaining('+after-2') });
+    expect(edits[1].state.metadata).toMatchObject({
+      nativeDiffScope: 'replacement',
+      files: [
+        { diff: expect.stringContaining('-before-2') },
+        { diff: expect.stringContaining('-before-3') },
+      ],
+    });
+    expect(edits[1].state.metadata.diff).toContain('+after-2');
+    expect(edits[1].state.metadata.diff).toContain('+after-3');
     const history = await backend.loadHistory(session.id, directory);
     const saved = history.records.flatMap((record) => record.parts).filter((part) => part.tool === 'edit');
     expect(edits.map((part) => part.id)).toEqual(saved.map((part) => part.id));
