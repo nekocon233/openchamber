@@ -25,6 +25,12 @@ const fieldForQuestion = (question: QuestionInfo, index: number): FormField => {
 
 /** Native questions use the shared form state, dock and reply lifecycle. */
 export const projectNativeQuestion = (question: QuestionRequest): FormRequest | null => {
+  if (question.form) {
+    const [first, ...rest] = question.form.fields;
+    return { id: question.id, sessionID: question.sessionID, title: 'Antigravity',
+      fields: first ? [first, ...rest] : [{ key: 'acp-confirmation', type: 'string', hidden: true }],
+      metadata: { openchamberNativeElicitation: question.form.title } };
+  }
   const [first, ...rest] = question.questions.map((info, index) => {
     const field = fieldForQuestion(info, index);
     const approval = question.kind && (info.planApproval ?? question.questions.length === 1);
@@ -53,8 +59,27 @@ const nativePlanExecutionMetadata = z.object({
 export const readNativePlanExecution = (form: FormRequest) => isNativeSessionId(form.sessionID)
   ? nativePlanExecutionMetadata.safeParse(form.metadata).data ?? null : null;
 
+const elicitationMessage = z.string();
+export const nativeElicitationMessage = (form: FormRequest): string | null => isNativeSessionId(form.sessionID)
+  ? elicitationMessage.safeParse(form.metadata?.openchamberNativeElicitation).data ?? null : null;
+
+const emptyFields: readonly FormField[] = [];
+export const nativeFormFields = (form: FormRequest): readonly FormField[] => (
+  form.fields[0]?.key === 'acp-confirmation' && nativeElicitationMessage(form) !== null ? emptyFields : form.fields
+);
+
 /** Localize native field labels and plan choices while retaining the CLI's answer values. */
 export const localizeNativeForm = (form: FormRequest, t: Translate): FormRequest => {
+  if (nativeElicitationMessage(form) !== null && form.fields.some((field) => field.type === 'boolean')) {
+    const [first, ...rest] = form.fields.map((field): FormField => field.type !== 'boolean' ? field : {
+      ...field, type: 'string', default: field.default === undefined ? undefined : String(field.default),
+      options: [
+        { value: 'true', label: t('chat.formCard.yes') },
+        { value: 'false', label: t('chat.formCard.no') },
+      ],
+    });
+    return { ...form, fields: [first, ...rest] };
+  }
   const kind = form.metadata?.openchamberNativeQuestionKind;
   if (kind === 'question' && form.fields.some((field) => !field.title?.trim())) {
     const [first, ...rest] = form.fields.map((field, index): FormField => field.title?.trim() ? field : {
@@ -80,8 +105,18 @@ export const localizeNativeForm = (form: FormRequest, t: Translate): FormRequest
 };
 
 const answerSchema = z.record(z.string().regex(/^question-\d+$/), z.union([z.string(), z.array(z.string())]));
+const elicitationAnswer = z.record(z.string().regex(/^acp-field-(0|[1-9]\d?)$/), z.union([z.string(), z.number(), z.boolean(), z.array(z.string())]));
 
 export const nativeQuestionAnswers = (answer: Record<string, string | number | boolean | string[]>): string[][] => {
+  if (Object.keys(answer).some((key) => key.startsWith('acp-field-'))) {
+    const fields: string[][] = [];
+    for (const [key, value] of Object.entries(elicitationAnswer.parse(answer))) {
+      const index = Number(key.slice('acp-field-'.length));
+      if (index >= 64) throw new Error('Antigravity form has too many fields');
+      fields[index] = Array.isArray(value) ? value : [String(value)];
+    }
+    return Array.from(fields, (values) => values ?? []);
+  }
   const entries = Object.entries(answerSchema.parse(answer))
     .sort(([left], [right]) => Number(left.slice(9)) - Number(right.slice(9)));
   return entries.map(([key, value], index) => {

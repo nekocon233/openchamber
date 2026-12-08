@@ -88,11 +88,12 @@ export interface FormFieldControlProps {
     missing: string[];
     showErrors: boolean;
     isResponding: boolean;
+    elicitation?: boolean;
     updateValue: (key: string, patch: Partial<FormValues[string]>) => void;
     onTextKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void;
 }
 
-export function FormFieldControl({ field, values, missing, showErrors, isResponding, updateValue, onTextKeyDown }: FormFieldControlProps) {
+export function FormFieldControl({ field, values, missing, showErrors, isResponding, elicitation, updateValue, onTextKeyDown }: FormFieldControlProps) {
 const { t } = useI18n();
 const value = valueOf(values, field.key);
 const isMissing = showErrors && missing.includes(field.key);
@@ -113,7 +114,9 @@ return (
                     <span className="typography-micro text-muted-foreground">{t('chat.formCard.required')}</span>
                 ) : null}
             </div>
-            {field.description ? (
+            {field.description && elicitation ? (
+                <div className="typography-micro mb-1 whitespace-pre-wrap break-words text-muted-foreground">{field.description}</div>
+            ) : field.description ? (
                 <FormMarkdown content={field.description} size="micro" className="text-muted-foreground mb-1" />
             ) : null}
 
@@ -178,7 +181,7 @@ return (
                                 updateValue(field.key, { selected: next });
                                 return;
                             }
-                            updateValue(field.key, { selected: [option.value], custom: false });
+                            updateValue(field.key, { selected: elicitation && !field.required && selected ? [] : [option.value], custom: false });
                         };
                         return (
                             <button
@@ -269,7 +272,7 @@ return (
                     value={value.text}
                     placeholder={field.placeholder ?? t('chat.formCard.yourAnswer')}
                     disabled={isResponding}
-                    onValueChange={(next) => updateValue(field.key, { text: next })}
+                    onValueChange={(next) => updateValue(field.key, elicitation ? { text: next, editedText: true } : { text: next })}
                     onKeyDown={onTextKeyDown}
                 />
             ) : null}

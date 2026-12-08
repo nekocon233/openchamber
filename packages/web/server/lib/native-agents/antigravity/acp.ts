@@ -1,12 +1,17 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { acpSetup, initializationRequest, isAgyAcp126OrLater, type AgyAcpImage, type AgyAcpSetup } from './acp-capabilities.js';
+import type { AgySkillCommand } from './commands.js';
 import { z } from 'zod';
 
 import type { JsonObject, JsonValue } from '../../shared/json-values.js';
 import { isRecord } from '../../shared/guards.js';
+import { isEnterpriseMode } from '../../enterprise-mode.js';
 import { invalidRequestError, NativeAgentError } from '../errors.js';
 import type { QuestionAskInput, QuestionOutcome } from '../questions.js';
 import type { AgyInitFrame, AgyStreamFrame } from './protocol.js';
-import { acpQuestionRequest, parseAgyAcpQuestions } from './acp-questions.js';
+import { parseAgyAcpQuestions } from './acp-questions.js';
+import { acpElicitationRequest, parseAgyAcpElicitation } from './acp-elicitation.js';
+import { configuredAgyAcpMcpServers } from './acp-mcp.js';
 import { createAgyAcpTurn, sessionUpdateSchema } from './acp-turn.js';
 import type { AgyAcpTrace } from './acp-turn.js';
 
@@ -22,13 +27,20 @@ const rpcMessage = z.object({
   error: z.object({ code: z.number(), message: z.string() }).optional(),
 });
 const opening = z.object({ sessionId: z.string().uuid().optional() });
-const setup = z.object({ protocolVersion: z.literal(1) });
 const capabilities = z.object({
   sessionId: z.string(),
   update: z.unknown(),
 });
 const turnResult = z.object({ stopReason: z.string() });
 const titleUpdate = z.object({ sessionUpdate: z.literal('session_info_update'), title: z.string().trim().min(1) });
+const commandsUpdate = z.object({
+  sessionUpdate: z.literal('available_commands_update'),
+  availableCommands: z.array(z.object({
+    name: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_:-]*$/),
+    description: z.string(),
+    input: z.object({ hint: z.string() }).nullish(),
+  })).max(512),
+});
 const selection = z.object({
   models: z.object({ availableModels: z.array(z.object({ modelId: z.string() })) }).optional(),
 });
@@ -39,9 +51,11 @@ export interface AgyAcpOptions {
   model?: string | null | undefined;
   agent?: 'build' | 'plan' | null | undefined;
   effort?: string | null | undefined;
+  fork?: boolean | undefined;
   trace: (nativeId: string) => AgyAcpTrace;
-  askQuestion?: ((input: Pick<QuestionAskInput, 'questions' | 'onReply' | 'signal'>) => Promise<QuestionOutcome>) | undefined;
+  askQuestion?: ((input: Pick<QuestionAskInput, 'questions' | 'form' | 'onReply' | 'signal'>) => Promise<QuestionOutcome>) | undefined;
   onTitle?: ((title: string) => void) | undefined;
+  onCommands?: ((nativeId: string, commands: readonly AgySkillCommand[]) => void) | undefined;
 }
 
 interface AgyAcpTransport extends AgyAcpOptions {
@@ -57,6 +71,17 @@ interface ActiveTurn {
   stopping?: true;
 }
 
+type PromptResult = { reason: string; error?: string };
+interface QueuedPrompt {
+  turn?: ActiveTurn;
+  result?: PromptResult;
+}
+interface PendingReply {
+  resolve: (value: JsonValue | undefined) => void;
+  reject: (error: Error) => void;
+  onPromptResult?: ((result: PromptResult) => Promise<void>) | undefined;
+}
+
 const withdrawForms = (active: ActiveTurn): void => {
   const forms = [...active.forms.values()];
   active.forms.clear();
@@ -64,19 +89,41 @@ const withdrawForms = (active: ActiveTurn): void => {
 };
 
 export const createAgyAcp = ({
-  cwd, conversationId, model, agent, effort, trace, askQuestion, onTitle, writeLine, emit, fail,
+  cwd, conversationId, model, agent, effort, fork, trace, askQuestion, onTitle, onCommands, writeLine, emit, fail,
 }: AgyAcpTransport) => {
-  const pending = new Map<number, { resolve: (value: JsonValue | undefined) => void; reject: (error: Error) => void }>();
+  const pending = new Map<number, PendingReply>();
   let nextId = 0;
   let closed = false;
   let sessionId: string | null = null;
+  let setup: AgyAcpSetup | null = null;
+  let commands: readonly AgySkillCommand[] | null = null;
+  let earlyCommands: { owner: string; commands: readonly AgySkillCommand[] } | null = null;
+  let commandsReady: () => void = () => {};
+  const firstCommands = new Promise<void>((resolve) => { commandsReady = resolve; });
   let timeline: AgyAcpTrace | null = null;
   let turn: ActiveTurn | null = null;
+  let configuredMcp = false;
+  const queued: QueuedPrompt[] = [];
+  const canSteer = (): boolean => !closed && sessionId !== null && timeline !== null
+    && (!turn || !turn.stopping && turn.forms.size === 0)
+    && isAgyAcp126OrLater(setup?.agentInfo?.version);
+  const assertMcpPolicy = (): void => {
+    if (!configuredMcp || !isEnterpriseMode()) return;
+    const error = new NativeAgentError('Enterprise mode has disabled OpenChamber-managed Antigravity MCP servers', { status: 403, code: 'enterprise_mode' });
+    fail(error);
+    throw error;
+  };
+
+  const saveCommands = (nativeId: string, next: readonly AgySkillCommand[]): void => {
+    commands = next;
+    onCommands?.(nativeId, next);
+    commandsReady();
+  };
 
   const send = (message: JsonObject): Promise<void> => writeLine(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
-  const request = (method: string, params: JsonObject) => {
+  const request = (method: string, params: JsonObject, onPromptResult?: PendingReply['onPromptResult']) => {
     const id = ++nextId;
-    const result = new Promise<JsonValue | undefined>((resolve, reject) => pending.set(id, { resolve, reject }));
+    const result = new Promise<JsonValue | undefined>((resolve, reject) => pending.set(id, { resolve, reject, onPromptResult }));
     void result.catch(() => undefined);
     const written = send({ id, method, params }).catch((error: Error) => {
       const entry = pending.get(id);
@@ -95,25 +142,34 @@ export const createAgyAcp = ({
   const showForm = (id: string | number, params: JsonObject | undefined): void => {
     const active = turn;
     if (active?.forms.has(id)) return;
-    const request = acpQuestionRequest.safeParse(params);
-    if (!askQuestion || !active || active.stopping || !request.success || request.data.sessionId !== sessionId
-      || !active.questionCalls.delete(request.data.toolCallId)) {
+    const request = acpElicitationRequest.safeParse(params);
+    if (!askQuestion || !active || active.stopping || !request.success || request.data.sessionId !== sessionId) {
       void send({ id, error: { code: -32602, message: 'Unsupported Antigravity form' } }).catch(fail);
       return;
     }
-    const form = parseAgyAcpQuestions(request.data.requestedSchema.properties);
-    if (!form || form.markedPlan) {
+    const { toolCallId, requestedSchema } = request.data;
+    const builtIn = toolCallId && active.questionCalls.has(toolCallId);
+    if (!builtIn && isEnterpriseMode()) {
+      void send({ id, result: { action: 'decline' } }).catch(fail);
+      return;
+    }
+    const form = builtIn ? parseAgyAcpQuestions(requestedSchema.properties) : parseAgyAcpElicitation(request.data);
+    if (!form || 'markedPlan' in form && form.markedPlan) {
       void send({ id, result: { action: 'decline' } }).catch(fail);
       return;
     }
     const controller = new AbortController();
     active.forms.set(id, controller);
     void askQuestion({
-      questions: form.questions,
+      questions: 'questions' in form ? form.questions : [],
+      form: 'form' in form ? form.form : undefined,
       signal: controller.signal,
       onReply: async (outcome) => {
+        if (!builtIn && outcome.status === 'replied' && isEnterpriseMode()) {
+          throw new NativeAgentError('Enterprise mode has disabled Antigravity MCP forms', { status: 403, code: 'enterprise_mode' });
+        }
         const content = outcome.status === 'replied' ? form.answer(outcome.answers) : null;
-        if (outcome.status !== 'rejected' && !content) throw invalidRequestError('Answer each Antigravity question with a valid selection');
+        if (outcome.status !== 'rejected' && !content) throw invalidRequestError('The Antigravity form answer does not match the requested fields');
         if (closed || turn !== active || active.forms.get(id) !== controller) {
           throw new NativeAgentError('Antigravity is no longer waiting for this answer', { status: 409, code: 'NATIVE_QUESTION_NOT_FOUND' });
         }
@@ -139,19 +195,59 @@ export const createAgyAcp = ({
     }
   };
 
+  const openTurn = (id: string, cursor: AgyAcpTrace, afterIndex?: number): ActiveTurn => ({
+    projection: afterIndex === undefined
+      ? createAgyAcpTurn({ sessionId: id, trace: cursor, emit })
+      : createAgyAcpTurn({ sessionId: id, trace: cursor, emit, afterIndex }),
+    questionCalls: new Set(), forms: new Map(),
+  });
+
+  const settle = async (active: ActiveTurn, { reason, error }: PromptResult): Promise<void> => {
+    for (let attempt = 0; attempt < 5 && !closed && turn === active && active.projection.waitingForTextIndex(); attempt += 1) {
+      await delay(40, undefined, { ref: false });
+    }
+    if (closed || turn !== active) return;
+    const unanswered = active.forms.size > 0;
+    turn = null;
+    withdrawForms(active);
+    if (unanswered && reason !== 'cancelled') active.projection.finish('error', error ?? 'Antigravity ended the turn while waiting for a question answer');
+    else active.projection.finish(reason, error);
+    const next = queued.shift();
+    if (!next || !sessionId || !timeline) return;
+    turn = openTurn(sessionId, timeline, active.projection.nextTurnBoundary());
+    next.turn = turn;
+    if (next.result) await settle(turn, next.result);
+  };
+
+  const sendPrompt = (id: string, text: string, images: readonly AgyAcpImage[], onPromptResult: NonNullable<PendingReply['onPromptResult']>) => {
+    const prompt = images.length === 0 || text ? [{ type: 'text', text }, ...images] : [...images];
+    return request('session/prompt', { sessionId: id, prompt }, onPromptResult).written;
+  };
+
   return {
     async initialize(): Promise<AgyInitFrame> {
-      setup.parse(await call('initialize', {
-        protocolVersion: 1,
+      setup = acpSetup.parse(await call('initialize', {
+        ...initializationRequest,
         clientCapabilities: askQuestion ? { elicitation: { form: {} } } : {},
-        clientInfo: { name: 'OpenChamber', version: '1' },
       }));
-      const params: JsonObject = { cwd, mcpServers: [] };
+      const mcpServers = await configuredAgyAcpMcpServers({ cwd, conversationId: fork ? null : conversationId, setup });
+      configuredMcp = mcpServers.length > 0;
+      assertMcpPolicy();
+      const params: JsonObject = { cwd, mcpServers };
       if (conversationId) params.sessionId = conversationId;
-      const opened = await call(conversationId ? 'session/resume' : 'session/new', params);
-      const id = opening.parse(opened).sessionId ?? conversationId;
-      if (!id || (conversationId && id !== conversationId)) throw new Error('Antigravity restored a different conversation');
+      if (fork && (!conversationId || !setup.agentCapabilities?.sessionCapabilities?.fork)) throw new Error('Antigravity ACP fork is unsupported');
+      let opened: JsonValue | undefined;
+      try {
+        opened = await call(fork ? 'session/fork' : conversationId ? 'session/resume' : 'session/new', params);
+      } catch (failure) {
+        if (!configuredMcp) throw failure;
+        throw new Error('Antigravity could not open the session with its configured MCP servers');
+      }
+      const id = opening.parse(opened).sessionId ?? (fork ? null : conversationId);
+      if (!id || (fork ? id === conversationId : conversationId && id !== conversationId)) throw new Error('Antigravity returned an unexpected conversation');
       sessionId = id;
+      if (earlyCommands?.owner === id) saveCommands(id, earlyCommands.commands);
+      earlyCommands = null;
       timeline = trace(id);
       if (model) {
         const config = selection.parse(opened);
@@ -166,7 +262,7 @@ export const createAgyAcp = ({
       if (agent) await call('session/set_mode', { sessionId: id, modeId: agent === 'plan' ? 'plan' : 'accept-edits' });
       return { event: 'init', conversation_id: id, init: { cwd, model: model ?? null } };
     },
-    receive(line: string): void {
+    receive(line: string): void | Promise<void> {
       if (closed) return;
       const message = rpcMessage.parse(JSON.parse(line));
       if (message.method !== undefined) {
@@ -176,6 +272,14 @@ export const createAgyAcp = ({
         }
         if (message.method !== 'session/update') return;
         const { sessionId: owner, update } = capabilities.parse(message.params);
+        if (isRecord(update) && update.sessionUpdate === 'available_commands_update') {
+          const parsed = commandsUpdate.safeParse(update);
+          if (!parsed.success) return;
+          const next = parsed.data.availableCommands.map(({ name, description, input }) => ({ name, description, argumentHint: input?.hint ?? '' }));
+          if (owner === sessionId) saveCommands(owner, next);
+          else if (sessionId === null) earlyCommands = { owner, commands: next };
+          return;
+        }
         if (owner !== sessionId) return;
         if (onTitle && isRecord(update) && update.sessionUpdate === 'session_info_update') {
           const title = titleUpdate.safeParse(update);
@@ -200,33 +304,42 @@ export const createAgyAcp = ({
       pending.delete(id.data);
       if (message.error) entry.reject(new Error(message.error.message));
       else entry.resolve(message.result);
+      if (entry.onPromptResult) {
+        return entry.onPromptResult(message.error
+          ? { reason: 'error', error: message.error.message }
+          : { reason: turnResult.parse(message.result).stopReason });
+      }
     },
     preparePrompt(): void {
+      assertMcpPolicy();
       if (closed || !sessionId || !timeline || turn) throw new Error('Antigravity is not ready to accept a prompt');
-      turn = { projection: createAgyAcpTurn({ sessionId, trace: timeline, emit }), questionCalls: new Set(), forms: new Map() };
+      turn = openTurn(sessionId, timeline);
     },
-    prompt(text: string): Promise<void> {
+    supportsImages: () => setup?.agentCapabilities?.promptCapabilities?.image === true,
+    supportsSteering: canSteer,
+    async commands(): Promise<readonly AgySkillCommand[]> {
+      if (commands === null) await Promise.race([firstCommands, delay(500, undefined, { ref: false })]);
+      return commands ?? [];
+    },
+    prompt(text: string, images: readonly AgyAcpImage[] = []): Promise<void> {
       if (closed || !sessionId || !turn) return Promise.reject(new Error('Antigravity is not ready to accept a prompt'));
       const active = turn;
-      const { written, result } = request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] });
-      const settle = async (reason: string, message?: string): Promise<void> => {
-        for (let attempt = 0; attempt < 5 && !closed && turn === active && active.projection.waitingForTextIndex(); attempt += 1) {
-          await delay(40, undefined, { ref: false });
-        }
-        if (closed || turn !== active) return;
-        const unanswered = active.forms.size > 0;
-        turn = null;
-        withdrawForms(active);
-        if (unanswered && reason !== 'cancelled') {
-          active.projection.finish('error', message ?? 'Antigravity ended the turn while waiting for a question answer');
-        } else {
-          active.projection.finish(reason, message);
-        }
-      };
-      void result.then((value) => settle(turnResult.parse(value).stopReason), (error: Error) => (
-        settle('error', error.message)
-      )).catch(fail);
-      return written;
+      return sendPrompt(sessionId, text, images, (result) => settle(active, result));
+    },
+    steer(text: string, images: readonly AgyAcpImage[] = []): Promise<void> {
+      assertMcpPolicy();
+      if (!sessionId || !timeline || !canSteer()) return Promise.reject(new Error('Antigravity is not ready to accept steering'));
+      if (!turn) {
+        const active = openTurn(sessionId, timeline);
+        turn = active;
+        return sendPrompt(sessionId, text, images, (result) => settle(active, result));
+      }
+      const next: QueuedPrompt = {};
+      queued.push(next);
+      return sendPrompt(sessionId, text, images, async (result) => {
+        next.result = result;
+        if (next.turn) await settle(next.turn, result);
+      });
     },
     cancel(): void {
       if (closed || !sessionId || !turn) return;
@@ -236,6 +349,8 @@ export const createAgyAcp = ({
     },
     close(error: Error): void {
       closed = true;
+      queued.length = 0;
+      commandsReady();
       if (turn) withdrawForms(turn);
       turn = null;
       for (const entry of pending.values()) entry.reject(error);

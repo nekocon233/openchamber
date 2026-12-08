@@ -53,7 +53,7 @@ import { conversationTitlePreview, createConversationAutoTitles } from './auto-t
 import type { AutoTitleSmallModelService } from './auto-title.js';
 import { antigravityChecklistSnapshot } from '../antigravity/checklist.js';
 import type { NativeChecklistSnapshot, NativePublishedEvent } from '../publisher.js';
-import type { PromptPart } from '../prompt-parts.js';
+import type { NativePromptInput } from '../prompt-parts.js';
 import type { PlanExecutionActiveState, PlanExecutionChoice, PlanExecutionResult, PlanExecutionRoute, PlanExecutionShellTasks } from '../plan-execution.js';
 import { formatNativeQuestionSnapshot, type NativeQuestionRecovery, type NativeQuestionSnapshot } from '../questions.js';
 import type { NativeMessageInfo, NativePart, NativeSessionRecord } from '../records.js';
@@ -123,17 +123,7 @@ export interface ConversationSourceLifecycle {
   rewind: boolean;
 }
 
-export interface ConversationPromptRequest {
-  directory: string;
-  messageID: string;
-  parts: PromptPart[];
-  model: { providerID: string; modelID: string };
-  variant?: string | undefined;
-  agent: 'build' | 'plan';
-  preserveSelection?: boolean | undefined;
-  instructions?: string | undefined;
-  subagentModel?: AgentModel | null | undefined;
-}
+export type ConversationPromptRequest = NativePromptInput;
 
 export interface ConversationApprovalHook {
   requestId?: string | undefined;
@@ -727,11 +717,15 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
     const target = selectionOf(request);
     const backend = PROVIDER_BACKENDS[target.model.providerID];
     const old = activeOf(manifest);
+    if (request.expectedSourceSessionId && request.expectedSourceSessionId !== old?.sessionId) {
+      throw new NativeAgentError('The executing source changed before the follow-up could be sent.', { status: 409, code: 'NATIVE_CONVERSATION_SOURCE_CHANGED' });
+    }
     if (automaticSource && (!old || old.sessionId !== automaticSource)) throw invalidRequestError('The original planning session is no longer active');
     if (approval?.expectedRevision !== undefined && manifest.selectionRevision !== approval.expectedRevision) throw new NativeAgentError('The conversation selection changed. Reload and retry.', {
       status: 409, code: 'NATIVE_CONVERSATION_SELECTION_CONFLICT',
     });
     const switching = !old || old.backend !== backend || manifest.cut !== undefined || old.ownerId !== id || old.through !== undefined;
+    if (switching && request.steer) throw invalidRequestError('A follow-up requires the active Antigravity source');
     if (switching && approval?.retainSource) throw invalidRequestError('The original planning session is no longer active');
     if (switching || approval) await assertQuiet(manifest, approval);
     if (!request.preserveSelection && !automaticSource && JSON.stringify(manifest.selection) !== JSON.stringify(target)) {
@@ -916,6 +910,7 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
         ...request,
         directory: manifest.directory,
         messageID: finalNativeMessageId,
+        expectedSourceSessionId: undefined,
         instructions: [request.instructions, instructions].filter(Boolean).join('\n\n') || undefined,
       }, controller.signal);
       accepted = true;

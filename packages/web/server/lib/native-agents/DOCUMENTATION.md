@@ -742,15 +742,14 @@ prompt with a conversation's first request, so an existing Claude session
 picks up an edit only after it compacts. A missing, empty or unreadable file
 adds nothing. No other OpenChamber context reaches the CLIs.
 
-Antigravity (`antigravity/backend.js`) keeps one persistent headless process per
-active session. It accepts one turn at a time, queues follow-ups in the existing
-client queue, resumes the native conversation after idle or model changes, and
-uses native steps for live/history identity. Native SQLite and transcript reads
+Antigravity (`antigravity/backend.js`) keeps one persistent AGY process per
+active session. ACP accepts explicitly steered follow-ups while a turn is
+running. The adapter resumes the native conversation after idle or model
+changes and uses native steps for live/history identity. Native SQLite and transcript reads
 remain authoritative. Its process, sticky-error and client-message binding
 contracts are detailed in `antigravity/DOCUMENTATION.md`. It supports Build
-and Plan, with application question/plan decisions after completed turns.
-Native mid-turn replies, Small Model and terminal memory integration remain
-unsupported. AGY decisions retain a durable delivery marker and are restored
+and Plan, with ACP mid-turn form replies and application plan decisions after
+completed turns. Small Model and terminal memory integration remain unsupported. AGY decisions retain a durable delivery marker and are restored
 through the same native questions endpoint; exact plan approval alone starts a
 later Build prompt in that conversation. Native skipped/error tool outcomes
 remain intact. See `antigravity/DOCUMENTATION.md` for source validation and
@@ -802,9 +801,10 @@ including DeepSeek plans whose native question was cancelled for the handoff.
 
 ## Reverts and forks
 
-Standalone Antigravity does not support revert, fork, manual compaction or
-native deletion. Those routes return explicit errors. Unified `ncv_` conversations
-support Antigravity, including logical rewind and fork. Retained Antigravity
+Standalone Antigravity supports manual compaction and, with ACP `session/fork`,
+whole-session forks. Standalone revert, message-level forks and native deletion
+return explicit errors. Unified `ncv_` conversations support Antigravity,
+including logical rewind and fork. Retained Antigravity
 history prevents permanent deletion; archive remains available. Archive and
 title overrides use the registry.
 
@@ -1527,7 +1527,7 @@ Normal authenticated OpenChamber routes. Every read takes the session's
 
 | Route | Answer |
 |---|---|
-| `GET /capabilities` | `{ supported: true, backends: { claude: { cli, tasks: { checklist, background, output, stop } }, codex: { cli, tasks: { plan, todos } }, antigravity: { cli, actions: { revert: false, delete: false, fork: false, compact: true } } }, registry }`; task flags describe host implementation, query snapshots describe current observations |
+| `GET /capabilities` | `{ supported: true, backends: { claude: { cli, tasks: { checklist, background, output, stop } }, codex: { cli, tasks: { plan, todos } }, antigravity: { cli, actions: { revert: false, delete: false, fork, compact: true } } }, registry }`; task flags describe host implementation, query snapshots describe current observations |
 | `GET /catalog` | Models per backend; Codex from `model/list`, reported per backend like listing |
 | `GET /sessions?directory=` | Root sessions per backend (see Listing) |
 | `GET /sessions/status?directory=` | Sessions with a running turn, as busy; every other session is idle |
@@ -1542,7 +1542,7 @@ Normal authenticated OpenChamber routes. Every read takes the session's
 | `POST /sessions/:id/tasks/:taskId/stop` | `{ directory, generation }`: stops only the owned current task; `{ accepted: true }` |
 | `POST /sessions` | `{ backend, directory, title? }`: a new session, announced with `session.created` |
 | `PATCH /sessions/:id/selection` | Unified-only `{ directory, selection, expectedRevision }`: saves the next model, effort and agent without interrupting work |
-| `POST /sessions/:id/prompt` | `{ directory, messageID, parts, model, variant?, agent, instructions? }`; answers once the CLI took it. A model of the other CLI is `409 NATIVE_BACKEND_MISMATCH` |
+| `POST /sessions/:id/prompt` | `{ directory, messageID, parts, model, variant?, agent, instructions?, steer?, expectedSourceSessionId? }`; answers once the CLI took it. A model of the other CLI is `409 NATIVE_BACKEND_MISMATCH` |
 | `GET /commands?backend=&directory=` | `{ commands: [{ name, description, argumentHint }] }` (see Compaction, commands and todos) |
 | `POST /codex/command` | A Codex inspection or review command; output entries or an accepted review |
 | `PATCH /sessions/:id` | `{ directory, title?, archived?, metadata? }`: the updated session, announced with `session.updated`; `metadata` replaces OpenChamber's session metadata |
@@ -1553,7 +1553,7 @@ Normal authenticated OpenChamber routes. Every read takes the session's
 | `POST /sessions/:id/revert` | `{ directory, messageID }`: `{ session, filesRestored, conversationOnly }`, announced with `session.updated` |
 | `POST /sessions/:id/unrevert` | `{ directory }`: the session record; a revert the next prompt committed stays |
 | `POST /sessions/:id/fork` | `{ directory, messageID? }`: the new session, announced with `session.created`; without `messageID` it holds the whole conversation |
-| `POST /questions/:requestId/reply` | `{ answers: string[][] }`, one list of labels per question |
+| `POST /questions/:requestId/reply` | `{ answers: string[][] }`, one list per question or ACP form field. Form fields use schema order and an empty list for an omitted field. |
 | `POST /questions/:requestId/reject` | Rejects the question; `404 NATIVE_QUESTION_NOT_FOUND` when it is gone |
 
 Errors are `{ error, code }`: a `NativeAgentError` keeps its status and code,

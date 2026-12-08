@@ -46,7 +46,7 @@ describe('Antigravity ACP questions', () => {
     await wire.prompt('Review the plan');
     expect(outbound[0].params.clientCapabilities.elicitation).toEqual({ form: {} });
     return {
-      wire, registry, events, ask, frames,
+      wire, registry, events, ask, frames, receive,
       response: () => outbound.find(({ id }) => id === formId),
       end: () => receive({ id: outbound.find(({ method }) => method === 'session/prompt').id, result: { stopReason: 'end_turn' } }),
     };
@@ -68,6 +68,36 @@ describe('Antigravity ACP questions', () => {
     expect(h.response().result).toEqual({ action: 'accept', content: { q1: '2', q2: ['1', '2'], q2_other: 'Browser check' } });
     expect(h.registry.list(directory)).toEqual([]);
     expect(h.events).toEqual(['question.asked', 'question.replied']);
+    h.wire.close(new Error('Test complete'));
+  });
+
+  it('sends primitive MCP form values back under their original keys after a valid answer', async () => {
+    const h = await start();
+    h.receive({ id: formId, method: 'elicitation/create', params: {
+      sessionId, mode: 'form', message: 'Choose report details', requestedSchema: { type: 'object',
+        required: ['format', 'attempts', 'checks'], properties: {
+          format: { type: 'string', oneOf: [{ title: 'Short report', const: 'short' }], default: 'short' },
+          note: { type: 'string' },
+          published: { type: 'boolean', default: false },
+          attempts: { type: 'integer', minimum: 1, maximum: 4 },
+          threshold: { type: 'number' },
+          checks: { type: 'array', items: { type: 'string', enum: ['lint', 'test'] }, minItems: 1 },
+        },
+      },
+    } });
+    const [request] = h.registry.list(directory);
+    expect(request.form).toMatchObject({ title: 'Choose report details', fields: [
+      { required: true, default: 'short' }, { required: false }, { default: false },
+      { minimum: 1, maximum: 4 }, { type: 'number' }, { type: 'multiselect', minItems: 1 },
+    ] });
+    await expect(h.registry.reply(request.id, [['short'], [], ['false'], ['7'], ['1.25'], ['test']])).rejects.toMatchObject({ status: 400 });
+    expect(h.registry.list(directory)).toEqual([request]);
+    expect(h.response()).toBeUndefined();
+    await h.registry.reply(request.id, [['short'], [], ['false'], ['3'], ['1.25'], ['lint', 'test']]);
+    expect(h.response().result).toEqual({ action: 'accept', content: {
+      format: 'short', published: false, attempts: 3, threshold: 1.25, checks: ['lint', 'test'],
+    } });
+    expect(h.registry.list(directory)).toEqual([]);
     h.wire.close(new Error('Test complete'));
   });
 

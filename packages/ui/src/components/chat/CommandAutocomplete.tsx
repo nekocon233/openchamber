@@ -5,6 +5,7 @@ import { useChatSessionSelection } from './chatColumnSession';
 import { isCommandOfferedInComposer, selectCommandsForComposer, useCommandsStore } from '@/stores/useCommandsStore';
 import { useComposerConfigDirectory } from '@/hooks/useComposerConfigDirectory';
 import { useConfigStore } from '@/stores/useConfigStore';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Icon } from "@/components/icon/Icon";
@@ -20,6 +21,7 @@ import { useAutocompleteSelectionScroll } from './composer/ui/useAutocompleteSel
 import { useHeightMorph } from '@/lib/motion/useSizeMorph';
 import { isUnifiedNativeSessionId, NATIVE_PROVIDER_CODEX, type NativeBackend } from '@/lib/native-agents/ids';
 import { useNativeCommands } from '@/lib/native-agents/useNativeCommands';
+import { sessionActionSupport } from '@/lib/native-agents/capabilities';
 import { CODEX_COMMAND_USAGE, CODEX_COMPOSER_COMMANDS } from '@/lib/native-agents/codex-commands';
 
 // Skills are not here: they have their own `$` picker.
@@ -76,6 +78,8 @@ export const CommandAutocomplete = React.forwardRef<CommandAutocompleteHandle, C
   const currentSessionId = useChatSessionSelection().sessionId;
   const hasSession = Boolean(currentSessionId);
   const unified = Boolean(currentSessionId && isUnifiedNativeSessionId(currentSessionId));
+  const forkAntigravity = useGlobalSessionsStore((state) => Boolean(currentSessionId && nativeBackend === 'antigravity' && !unified
+    && sessionActionSupport(currentSessionId, state.entityById.get(currentSessionId)?.metadata).fork));
   const hasNewSessionDraft = useSessionUIStore((state) => Boolean(state.newSessionDraft?.open));
   const canStartSessionCommand = hasSession || hasNewSessionDraft;
   const isMobile = useUIStore((state) => state.isMobile);
@@ -89,7 +93,7 @@ export const CommandAutocomplete = React.forwardRef<CommandAutocompleteHandle, C
     if (commandsTarget.status === 'pending') return;
     return loadCommandsForDirectory(commandsTarget.directory);
   }, [commandsTarget, loadCommandsForDirectory]);
-  const nativeCommands = useNativeCommands(nativeBackend, nativeBackend ? effectiveDirectory ?? null : null, nativeBackend === 'deepseek' ? currentSessionId : null);
+  const nativeCommands = useNativeCommands(nativeBackend, nativeBackend ? effectiveDirectory ?? null : null, currentSessionId);
   const [selectedIndex, setSelectedIndex] = React.useState(0);
   const selectedIndexRef = React.useRef(0);
   const itemRefs = React.useRef<(HTMLDivElement | null)[]>([]);
@@ -252,10 +256,11 @@ export const CommandAutocomplete = React.forwardRef<CommandAutocompleteHandle, C
       description: command.description || undefined,
       cliName,
     }));
-    const availableLocal = nativeBackend === 'antigravity' && !unified ? []
+    const availableLocal: CommandInfo[] = nativeBackend === 'antigravity' && !unified
+      ? forkAntigravity ? [{ id: 'openchamber:fork', name: 'fork', source: 'openchamber', description: t('chat.commandAutocomplete.command.forkDescription'), isOpenChamber: true }] : []
       : nativeBackend === 'deepseek' && !unified ? localCommands.filter((command) => !['undo', 'redo', 'timeline'].includes(command.name)) : localCommands;
     return { localCommands: availableLocal, cliCommands };
-  }, [nativeBackend, codexVariants, nativeCommands, hasSession, unified, canUseReviewHandoffFlow, t]);
+  }, [nativeBackend, codexVariants, nativeCommands, hasSession, unified, forkAntigravity, canUseReviewHandoffFlow, t]);
 
   const commands = React.useMemo(
     () => nativeCommandLists
@@ -321,7 +326,9 @@ export const CommandAutocomplete = React.forwardRef<CommandAutocompleteHandle, C
           <p className="px-2 py-1.5 typography-ui-label text-muted-foreground">{t('chat.commandAutocomplete.loadFailed')}</p>
         )}
         {nativeCommands.status === 'ready' && nativeCommands.warnings?.map((warning, index) => (
-          <p key={index} className="px-2 py-1.5 break-words text-sm text-[var(--status-warning-text)]">{warning}</p>
+          <p key={index} className="px-2 py-1.5 break-words text-sm text-[var(--status-warning-text)]">
+            {warning === 'NATIVE_ANTIGRAVITY_SKILL_LIST_UNAVAILABLE' ? t('chat.commandAutocomplete.loadFailed') : warning}
+          </p>
         ))}
         {loading ? (
           <div className="flex items-center justify-center py-4">

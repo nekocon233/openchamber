@@ -319,12 +319,28 @@ export const nativePlanExecutionChoiceSchema = z.object({
   expectedRevision: z.number().int().nonnegative().optional(),
 });
 
+const elicitationFieldBase = { key: z.string().min(1), title: z.string().optional(), description: z.string().optional(), required: z.boolean().optional() };
+const elicitationOptions = z.array(z.object({ value: z.string(), label: z.string(), description: z.string().optional() }));
+const elicitationNumeric = { minimum: z.number().optional(), maximum: z.number().optional(), default: z.number().optional() };
+const elicitationField = z.discriminatedUnion('type', [
+  z.object({ ...elicitationFieldBase, type: z.literal('boolean'), default: z.boolean().optional() }),
+  z.object({ ...elicitationFieldBase, type: z.enum(['integer', 'number']), ...elicitationNumeric }),
+  z.object({ ...elicitationFieldBase, type: z.literal('string'), options: elicitationOptions.optional(), custom: z.literal(false).optional(),
+    minLength: z.number().int().nonnegative().optional(), maxLength: z.number().int().nonnegative().optional(),
+    format: z.enum(['email', 'uri', 'date', 'date-time']).optional(), default: z.string().optional() }),
+  z.object({ ...elicitationFieldBase, type: z.literal('multiselect'), options: elicitationOptions,
+    minItems: z.number().int().nonnegative().optional(), maxItems: z.number().int().nonnegative().optional(), default: z.array(z.string()).optional() }),
+]);
+const elicitationForm = z.object({ title: z.string(), fields: z.array(elicitationField).max(64) });
+export type NativeElicitationForm = z.infer<typeof elicitationForm>;
+
 export const nativeQuestionSchema = z.object({
   id: z.string().min(1),
   sessionID: nativeSessionIdSchema,
   kind: z.enum(['claude-plan-exit', 'codex-plan-exit', 'deepseek-plan-exit', 'antigravity-plan-exit']).optional(),
   canSelectExecutionModel: z.boolean().optional(),
   executionPending: nativePlanExecutionChoiceSchema.optional(),
+  form: elicitationForm.optional(),
   questions: z.array(z.object({
     question: z.string(),
     header: z.string(),

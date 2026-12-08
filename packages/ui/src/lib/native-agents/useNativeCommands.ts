@@ -37,7 +37,7 @@ export const useNativeCommands = (backend: NativeBackend | null, directory: stri
     const setState = (result: NativeCommandsState) => setLoaded({ backend, directory, sessionId, runtimeKey, api: nativeAgents, result });
     setState(LOADING);
     const options: NativeReadOptions & { sessionId?: string } = { signal: controller.signal };
-    if (backend === 'deepseek' && sessionId) options.sessionId = sessionId;
+    if ((backend === 'deepseek' || backend === 'antigravity') && sessionId) options.sessionId = sessionId;
     nativeAgents.commands(backend, directory, options).then(
       (list) => {
         if (!controller.signal.aborted) setState({ status: 'ready', commands: list.commands, warnings: list.warnings });

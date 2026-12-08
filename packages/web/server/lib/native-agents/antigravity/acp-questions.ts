@@ -14,14 +14,6 @@ const field = z.discriminatedUnion('type', [
   z.object({ type: z.literal('string'), title: text, oneOf: choices }),
   z.object({ type: z.literal('array'), title: text, items: z.object({ anyOf: choices }) }),
 ]);
-export const acpQuestionRequest = z.object({
-  mode: z.literal('form'),
-  sessionId: z.string(),
-  toolCallId: z.string().min(1),
-  requestedSchema: z.object({ type: z.literal('object'), properties: z.record(z.string(), z.unknown()) }),
-});
-
-type AcpQuestionRequest = z.infer<typeof acpQuestionRequest>;
 
 interface QuestionField {
   name: string;
@@ -33,7 +25,7 @@ interface QuestionField {
 
 const otherField = z.object({ type: z.literal('string') });
 
-export const parseAgyAcpQuestions = (properties: AcpQuestionRequest['requestedSchema']['properties']) => {
+export const parseAgyAcpQuestions = (properties: JsonObject) => {
   const fields: QuestionField[] = [];
   const keys = Object.keys(properties);
   if (!keys.length || keys.length % 2 !== 0) return null;

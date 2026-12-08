@@ -24,6 +24,7 @@ import { restoreAntigravityMeasurements } from './measurements.js';
 import { antigravityStatisticsRecords } from './statistics.js';
 import type { AgyStatisticsRecord } from './statistics.js';
 import { AGY_CUSTOM_API_MODEL, readAgyGenerationContext } from './context-metadata.js';
+import { createAgyForkHistory, type AgyForkSource } from './fork-history.js';
 
 export type AgyStoreRegistry = Pick<
   NativeRegistry,
@@ -90,6 +91,7 @@ export interface AgyStore {
   ) => Promise<AgyStatisticsLoadResult | null>;
   getSession: (sessionId: string, nativeId: string, directory?: string) => Promise<NativeSessionRecord | null>;
   sessionExists: (sessionId: string, nativeId: string, directory?: string) => Promise<boolean>;
+  forkSource: (sessionId: string, nativeId: string, directory: string) => Promise<AgyForkSource>;
   taskSnapshot: (sessionId: string, nativeId: string, directory: string) => Promise<AgyTaskSnapshot | null>;
   taskOutput: (sessionId: string, nativeId: string, directory: string, taskId: string, generation: string) => Promise<AgyTaskOutputResult>;
   loadHistory: (sessionId: string, nativeId: string, directory: string) => Promise<AgyHistoryResult | null>;
@@ -290,12 +292,10 @@ export const createAntigravityStore = ({
     const entry = (await registry.getSession(sessionId))
       ?? (await registry.listSessions({ backend: 'antigravity', directory }))
         .find((candidate) => candidate.nativeId === nativeId) ?? null;
-    if (!hasSummaries()) {
-      if (entry?.origin === 'openchamber' && entry.confirmedAt === undefined) {
-        return unconfirmedSessionRecord({ sessionId, ...entry });
-      }
-      return null;
-    }
+    const unconfirmed = () => entry?.origin === 'openchamber' && entry.confirmedAt === undefined
+      && (directory === undefined || normalizedDirectory(entry.directory) === normalizedDirectory(directory))
+      ? unconfirmedSessionRecord({ sessionId, ...entry }) : null;
+    if (!hasSummaries()) return unconfirmed();
     let db: DatabaseSync | null = null;
     try {
       db = open();
@@ -303,10 +303,7 @@ export const createAntigravityStore = ({
       if (!raw) {
         db.close();
         db = null;
-        if (entry?.origin === 'openchamber' && entry.confirmedAt === undefined) {
-          return unconfirmedSessionRecord({ sessionId, ...entry });
-        }
-        return null;
+        return unconfirmed();
       }
       const row = summaryRow.parse(raw);
       let rootRow = row;
@@ -368,6 +365,9 @@ export const createAntigravityStore = ({
       throw unavailable(`Could not read Antigravity transcript ${nativeId}: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
+
+  const readOwnedTranscript = (nativeId: string): AgyParsedTranscript | null => hasTranscript(nativeId) ? readTranscript(nativeId) : null;
+  const readForkHistory = createAgyForkHistory({ getSession: registry.getSession, readOwnedTranscript });
 
   const childrenOf = (nativeId: string, parent: NativeSessionRecord): AgyChildrenResult => {
     if (!hasSummaries()) return { childSessions: [], complete: true };
@@ -531,6 +531,16 @@ export const createAntigravityStore = ({
     async sessionExists(sessionId, nativeId, directory) {
       return (await one(sessionId, nativeId, directory)) !== null;
     },
+    async forkSource(sessionId, nativeId, directory) {
+      const entry = await registry.getSession(sessionId);
+      const own = readOwnedTranscript(nativeId);
+      if (!own && (entry?.origin !== 'openchamber' || entry.confirmedAt !== undefined)) {
+        throw unavailable(`Antigravity transcript is missing: ${nativeId}`);
+      }
+      const history = await readForkHistory(entry, directory, own);
+      if (!history.complete || own && (own.malformed > 0 || own.unknownTypes.length > 0)) throw unavailable('Antigravity fork source history is incomplete');
+      return { nativeId, throughStep: history.entries.at(-1)?.step_index ?? -1 };
+    },
     async taskSnapshot(sessionId, nativeId, directory) {
       const saved = await savedTasks(sessionId, nativeId, directory);
       if (!saved) return null;
@@ -573,16 +583,18 @@ export const createAntigravityStore = ({
       const session = await one(sessionId, nativeId, directory);
       if (!session) return null;
       const entry = await registry.getSession(sessionId);
-      if (!hasTranscript(nativeId)) {
+      const transcript = readOwnedTranscript(nativeId);
+      if (!transcript && !entry?.antigravityFork) {
         if (entry?.origin === 'openchamber' && entry.confirmedAt === undefined) {
           return { records: [], childSessions: [] };
         }
         throw unavailable(`Antigravity transcript is missing: ${nativeId}`);
       }
-      const transcript = readTranscript(nativeId);
+      const { entries, complete: forkHistoryComplete, taskOwners } = await readForkHistory(entry, session.directory, transcript);
+      const ownEntries = transcript?.entries ?? [];
       const { bindings, sends } = await resolveAntigravityBindings({
         sessionId,
-        entries: transcript.entries,
+        entries: ownEntries,
         registry,
       });
       let children: AgyChildrenResult;
@@ -591,15 +603,16 @@ export const createAntigravityStore = ({
       } catch {
         children = { childSessions: [], complete: false };
       }
-      const generation = transcript.entries.findLast((item) => item.type === 'PLANNER_RESPONSE' && item.status === 'DONE');
+      const generation = ownEntries.findLast((item) => item.type === 'PLANNER_RESPONSE' && item.status === 'DONE');
       const context = readAgyGenerationContext(root, nativeId, generation);
       const contextReading = context && generation ? { stepIndex: generation.step_index, context } : null;
       const records = projectAntigravityHistory({
         sessionId,
         nativeId,
         directory: session.directory,
-        entries: transcript.entries,
+        entries,
         bindings,
+        inheritedTaskOwners: taskOwners,
         parentSessionId: session.parentID,
         childSessionIds: children.childSessions.map((child) => child.id),
         now,
@@ -612,13 +625,14 @@ export const createAntigravityStore = ({
             nativeId,
             directory: session.directory,
             readRoot: root,
-            entries: transcript.entries,
+            entries: ownEntries,
             bindings,
             sends,
             now,
           })
         : { proposals: [], latest: null };
-      const interactionSourceComplete = transcript.malformed === 0 && transcript.unknownTypes.length === 0;
+      const interactionSourceComplete = transcript ? transcript.malformed === 0 && transcript.unknownTypes.length === 0
+        : entry?.confirmedAt === undefined;
       const owners = new Map(records.map((record) => [record.info.id, record]));
       for (const interaction of interactionHistory.proposals) {
         owners.get(interaction.messageID)?.parts.push(interaction.part);
@@ -629,7 +643,7 @@ export const createAntigravityStore = ({
         interactionSourceComplete,
         childSessions: children.childSessions,
       };
-      if (transcript.malformed > 0 || transcript.unknownTypes.length > 0 || !children.complete) {
+      if (!interactionSourceComplete || !forkHistoryComplete || !children.complete) {
         result.metadataComplete = false;
       }
       return result;

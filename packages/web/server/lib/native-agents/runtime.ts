@@ -8,6 +8,7 @@ import { codexVariantSettings, nativeModelSupportsVariant } from './catalog.js';
 import type { VariantCapableModel } from './catalog.js';
 import { createAntigravityBackend } from './antigravity/backend.js';
 import { createAntigravityDecisions } from './antigravity/decisions.js';
+import { createAgyPromptAdmission } from './antigravity/prompt-admission.js';
 import { resolveAgyCommand } from './antigravity/command.js';
 import { overlay } from './overlay.js';
 import { compactLaunchOverride, createClaudeConnections } from './claude/connections.js';
@@ -95,17 +96,7 @@ import type { DelegationToolConfig, NativeDelegation } from './delegation.js';
 
 export type { PromptPart };
 
-export interface PromptRequest {
-  directory: string;
-  messageID: string;
-  parts: PromptPart[];
-  model: { providerID: string; modelID: string };
-  variant?: string | undefined;
-  agent: 'build' | 'plan';
-  preserveSelection?: boolean | undefined;
-  instructions?: string | undefined;
-  subagentModel?: AgentModel | null | undefined;
-}
+export type PromptRequest = ConversationPromptRequest;
 
 export type NativeMemorySharing = Pick<import('../agent-memory/native-sharing.js').NativeMemorySharing,
   'enabled' | 'context' | 'checkpoint' | 'release' | 'status' | 'connect' | 'disconnect' | 'importSource' | 'forget' | 'setProgressVisible'>;
@@ -208,7 +199,6 @@ export const createNativeAgentsRuntime = ({
   let planExecution: NativePlanExecution | undefined = undefined;
   let delegation: NativeDelegation | undefined = undefined;
   const sourceTools = new Map<string, DelegationToolConfig | null>();
-  const antigravityPreparations = new Map<string, AbortController>();
   const publisher = createNativeEventPublisher({
     publishNativeEvent: (event) => {
       delegation?.observe(event);
@@ -275,9 +265,14 @@ export const createNativeAgentsRuntime = ({
     return pending?.phase === 'pending' ? { ...record, revert: { messageID: pending.messageId } } : record;
   };
 
-  const decorate = async (record: NativeSessionRecord): Promise<NativeSessionRecord> => (
-    decorateNativeSessionMetadata(await withRevert(record), await registry.getSession(record.id))
-  );
+  const decorate = async (record: NativeSessionRecord): Promise<NativeSessionRecord> => {
+    const result = decorateNativeSessionMetadata(await withRevert(record), await registry.getSession(record.id));
+    const native = result.metadata.openchamber.native;
+    if (native.backend === 'antigravity' && !result.parentID) {
+      native.actions = { revert: false, delete: false, fork: await antigravity.supportsFork().catch(() => false) };
+    }
+    return result;
+  };
 
   const adoptSession = async (sessionId: string, directory: string): Promise<void> => {
     const decoded = decodeOwnSession(sessionId);
@@ -505,6 +500,7 @@ export const createNativeAgentsRuntime = ({
       : prompt(sessionId, request, signal),
     failed: (proposal, error) => publisher.error(proposal.directory, proposal.sessionId, unknownError(error.message)),
   });
+  const agyPrompt = createAgyPromptAdmission({ backend: antigravity, memory, beforePrompt: antigravityDecisions.beforePrompt });
 
   const decode = (sessionId: string): NativeSessionRef => {
     const decoded = decodeNativeSessionId(sessionId);
@@ -620,7 +616,7 @@ export const createNativeAgentsRuntime = ({
   };
 
   const stopTurn = async (sessionId: string): Promise<void> => {
-    antigravityPreparations.get(sessionId)?.abort();
+    agyPrompt.abort(sessionId);
     let delegationError: unknown;
     try { await delegation?.cancel((await registry.getSession(sessionId))?.conversationId ?? sessionId); }
     catch (error) { delegationError = error; }
@@ -649,8 +645,14 @@ export const createNativeAgentsRuntime = ({
   const prompt = async (sessionId: string, request: PromptRequest, signal?: AbortSignal): Promise<void> => {
     const { backend } = decode(sessionId);
     assertSessionBackend(backend, request.model.providerID);
-    await planExecution?.beforePrompt(sessionId, request.messageID);
-    sourceTools.set(sessionId, await delegation?.prepare(sessionId, request) ?? null);
+    if (request.expectedSourceSessionId && request.expectedSourceSessionId !== sessionId) {
+      throw new NativeAgentError('The executing source changed before the follow-up could be sent.', { status: 409, code: 'NATIVE_CONVERSATION_SOURCE_CHANGED' });
+    }
+    const steering = request.steer === true && backend === NATIVE_BACKEND_ANTIGRAVITY && antigravity.isBusy(sessionId);
+    if (!steering) {
+      await planExecution?.beforePrompt(sessionId, request.messageID);
+      sourceTools.set(sessionId, await delegation?.prepare(sessionId, request) ?? null);
+    }
     if (backend === NATIVE_BACKEND_DEEPSEEK) {
       signal?.throwIfAborted();
       const knowledge = memory ? await memory.context({ backend, sessionId, directory: request.directory, delivery: 'managed' }).catch(() => null) : null;
@@ -663,27 +665,7 @@ export const createNativeAgentsRuntime = ({
       await registry.recordSend(sessionId, { ...sendRecordOf(request), messageId: request.messageID, providerID: request.model.providerID, sentAt: now() });
       return;
     }
-    if (backend === NATIVE_BACKEND_ANTIGRAVITY) {
-      signal?.throwIfAborted();
-      await antigravityDecisions.beforePrompt(sessionId, request.messageID);
-      if (antigravityPreparations.has(sessionId)) throw sessionBusyError();
-      const preparation = new AbortController();
-      antigravityPreparations.set(sessionId, preparation);
-      const admissionSignal = signal ? AbortSignal.any([signal, preparation.signal]) : preparation.signal;
-      try {
-        const commandParts = await antigravity.commandParts(request.parts, request.directory);
-        admissionSignal.throwIfAborted();
-        const knowledge = memory && !isEnterpriseMode() ? await memory.context({ backend, sessionId, directory: request.directory, delivery: 'managed' }).catch(() => null) : null;
-        const parts = withInstructions(commandParts, [request.instructions, knowledge?.text].filter(Boolean).join('\n\n') || undefined);
-        await antigravity.prompt(sessionId, { ...request, parts }, admissionSignal);
-      } catch (error) {
-        if (!hasErrorCode(error) || error.code !== 'NATIVE_PROMPT_OUTCOME_UNKNOWN') memory?.release(sessionId);
-        throw error;
-      } finally {
-        if (antigravityPreparations.get(sessionId) === preparation) antigravityPreparations.delete(sessionId);
-      }
-      return;
-    }
+    if (backend === NATIVE_BACKEND_ANTIGRAVITY) return agyPrompt.send(sessionId, request, steering, signal);
     if (signal) signal.throwIfAborted();
     else planDecisions.cancel(sessionId);
     const send = sendRecordOf(request);
@@ -905,7 +887,7 @@ export const createNativeAgentsRuntime = ({
             cli: agyCli !== null,
             blockedByEnterprise: false,
             tasks: { checklist: nodeCli !== null, background: true, output: true, stop: false },
-            actions: { revert: false, delete: false, fork: false, compact: true },
+            actions: { revert: false, delete: false, fork: await antigravity.supportsFork().catch(() => false), compact: true },
           },
         },
         registry: registry.status(),
@@ -1005,7 +987,7 @@ export const createNativeAgentsRuntime = ({
     },
 
     async commands(backend: NativeBackend, directory: string, sessionId?: string) {
-      if (backend === NATIVE_BACKEND_ANTIGRAVITY) return antigravity.commands(directory);
+      if (backend === NATIVE_BACKEND_ANTIGRAVITY) return antigravity.commands(directory, { sessionId });
       if (backend === NATIVE_BACKEND_DEEPSEEK) return deepseek.commands(sessionId, directory);
       if (backend === NATIVE_BACKEND_CODEX) return codexCommands.list(directory);
       const cached = claudeCommands.get(directory);
@@ -1052,8 +1034,7 @@ export const createNativeAgentsRuntime = ({
     },
 
     async abort(sessionId: string): Promise<boolean> {
-      const preparation = antigravityPreparations.get(sessionId);
-      preparation?.abort();
+      const preparation = agyPrompt.abort(sessionId);
       let delegationError: unknown;
       let cancelledDelegation = false;
       try { cancelledDelegation = await delegation?.cancel((await registry.getSession(sessionId))?.conversationId ?? sessionId) ?? false; }
@@ -1064,7 +1045,7 @@ export const createNativeAgentsRuntime = ({
       const aborted = await liveFor(sessionId).abort(sessionId);
       const stoppedBackground = !aborted && decode(sessionId).backend === NATIVE_BACKEND_CLAUDE && await claudeLive.stopBackgroundTasks(sessionId);
       if (delegationError) throw delegationError;
-      return Boolean(preparation) || aborted || cancelledDelegation || cancelledExecution || cancelledPlan || cancelledAntigravity || stoppedBackground;
+      return preparation || aborted || cancelledDelegation || cancelledExecution || cancelledPlan || cancelledAntigravity || stoppedBackground;
     },
 
     async updateSession(sessionId: string, directory: string, patch: ConversationSessionPatch): Promise<NativeSessionRecord | null> {
@@ -1214,7 +1195,14 @@ export const createNativeAgentsRuntime = ({
     ): Promise<NativeSessionRecord> {
       await assertDelegationRoot(sessionId);
       const { backend } = decode(sessionId);
-      if (backend === NATIVE_BACKEND_ANTIGRAVITY) throw antigravityUnsupported('fork');
+      if (backend === NATIVE_BACKEND_ANTIGRAVITY) {
+        if (messageId !== null) throw antigravityUnsupported('fork from a specific message');
+        const session = await antigravity.fork(sessionId, directory);
+        await beforePublish?.(session);
+        const marked = await decorate(session);
+        publisher.session(session.directory, marked, { created: true });
+        return marked;
+      }
       if (backend === NATIVE_BACKEND_DEEPSEEK) {
         const session = await deepseek.fork(sessionId, messageId, directory, { beforePublish });
         publisher.session(session.directory, session, { created: true });
@@ -1418,7 +1406,7 @@ export const createNativeAgentsRuntime = ({
     },
 
     async shutdown(): Promise<void> {
-      for (const preparation of antigravityPreparations.values()) preparation.abort();
+      agyPrompt.abortAll();
       await delegation?.shutdown();
       await planExecution?.shutdown();
       await antigravityDecisions.shutdown();

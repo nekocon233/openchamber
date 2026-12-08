@@ -820,6 +820,10 @@ describe('unified native backend contract', () => {
       status: 409, code: 'NATIVE_CONVERSATION_SOURCE_CHANGED',
     });
     expect(abort).not.toHaveBeenCalled();
+    await expect(h.send(session.id, 'antigravity', 'A stale follow-up', { expectedSourceSessionId: source })).rejects.toMatchObject({
+      status: 409, code: 'NATIVE_CONVERSATION_SOURCE_CHANGED',
+    });
+    expect(h.requests).toHaveLength(2);
     expect(await h.api.statuses(h.directory)).toMatchObject({ [session.id]: { type: 'busy' } });
   });
 

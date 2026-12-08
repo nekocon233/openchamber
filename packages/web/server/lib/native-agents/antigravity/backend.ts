@@ -6,7 +6,6 @@ import { prepareAgyDelegation } from './mcp-setup.js';
 
 import {
   decodeNativeSessionId,
-  encodeAntigravitySessionId,
   newNativeClientUserMessageId,
   NATIVE_PROVIDER_ANTIGRAVITY,
 } from '../ids.js';
@@ -21,9 +20,11 @@ import {
   antigravityPromptText,
   withInstructions,
 } from '../prompt-parts.js';
-import { unconfirmedSessionRecord, unknownError } from '../records.js';
+import { unknownError } from '../records.js';
 import type { NativeSessionRecord, NativeTextPart } from '../records.js';
-import type { RegistrySendRecordInput, RegistrySessionInput } from '../registry.js';
+import type { RegistrySendRecordInput } from '../registry.js';
+import { agyCommandOf } from './commands.js';
+import { createAgySessionOpener } from './session-opening.js';
 import type { AgyProcessHandle } from './process.js';
 import { resolveAgyCommand } from './command.js';
 import { agyInstructions, canReuseAntigravitySend, planAntigravityPrompt } from './prompt.js';
@@ -45,9 +46,9 @@ import type {
   CreateAntigravityBackendOptions,
   AntigravityBackend,
   AgySessionState,
+  AgyTurnState,
 } from './backend-contract.js';
 
-type AgySessionHolder = { session: AgySessionState | null };
 
 const IDLE_CLOSE_MS = 5 * 60_000;
 const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
@@ -76,6 +77,13 @@ export const createAntigravityBackend = ({
   const store = createAntigravityStore({ registry, home, now });
   const sessions = new Map<string, AgySessionState>();
   const admissions = new Map<string, Promise<void>>();
+  const admit = <T>(id: string, work: () => Promise<T>): Promise<T> => {
+    const run = (admissions.get(id) ?? Promise.resolve()).then(work);
+    const gate = run.then(() => undefined, () => undefined);
+    admissions.set(id, gate);
+    void gate.then(() => { if (admissions.get(id) === gate) admissions.delete(id); });
+    return run;
+  };
   const subagents = createAntigravitySubagents({
     publisher,
     now,
@@ -91,7 +99,7 @@ export const createAntigravityBackend = ({
 
   let modelAliases: Map<string, string> | null = null;
 
-  const { checklistLaunch, launch, commands, quota, readCatalog } = createAntigravityCommandRuntime({
+  const { checklistLaunch, launch, commands, quota, readCatalog, acpFeatures } = createAntigravityCommandRuntime({
     acpExecutable, buildEnv, resolveExecutable, resolveNodeExecutable, resolveCommand, now,
     trace: store.acpTrace,
     setModelAliases: (aliases) => { modelAliases = aliases; },
@@ -161,6 +169,12 @@ export const createAntigravityBackend = ({
     };
     session.record = record;
     publisher.session(session.directory, await decorateSession(record), { created: false });
+  };
+
+  const activateTurn = (session: AgySessionState, turn: AgyTurnState): void => {
+    session.turn = turn;
+    subagents.beginTurn(session.id, turn.process, turn.send.sentAt);
+    publisher.records(session.directory, session.id, turn.projection.records());
   };
 
   const finishTurn = async (
@@ -235,12 +249,16 @@ export const createAntigravityBackend = ({
       } catch (failure) {
         eventFailure(failure);
       }
-      session.turn = null;
-      session.abortRequested = false;
       if (turn.process) subagents.release(session.id, turn.process);
       session.lastProjection = turn.projection;
+      const next = session.queuedTurns?.shift();
+      if (next) activateTurn(session, next);
+      else {
+        session.turn = null;
+        session.abortRequested = false;
+      }
       try {
-        if (outcome === 'success' && completionSaved && history?.interactionProposal) {
+        if (!next && outcome === 'success' && completionSaved && history?.interactionProposal) {
           try {
             await onInteraction(history.interactionProposal);
           } catch (failure) {
@@ -312,7 +330,7 @@ export const createAntigravityBackend = ({
       session.process = null;
       session.firstPrompt = true;
     }
-    if (session.turn?.process === process) {
+    while (session.turn?.process === process) {
       await finishTurn(session, {
         outcome: session.abortRequested ? 'aborted' : 'error',
         error: session.abortRequested ? 'aborted' : error?.message ?? 'Antigravity process exited',
@@ -472,10 +490,22 @@ export const createAntigravityBackend = ({
     }
   };
 
+  const openSession = createAgySessionOpener({
+    registry, launch, checklistLaunch, readGlobalInstructions, startupTimeoutMs, now,
+    observe: (session) => { sessions.set(session.id, session); scheduleIdleClose(session); },
+    frame: (session, process, value) => { void enqueue(session, process, () => handleFrame(session, process, value)); },
+    exit: (session, process, error) => { void enqueue(session, process, () => handleExit(session, process, error)); },
+  });
+  const supportsFork = async (): Promise<boolean> => Boolean((await acpFeatures())?.agentCapabilities?.sessionCapabilities?.fork);
+  const getSession = (sessionId: string, directory?: string): Promise<NativeSessionRecord | null> | null => {
+    const decoded = decodeNativeSessionId(sessionId);
+    return decoded?.backend === 'antigravity' ? store.getSession(sessionId, decoded.conversationId, directory) : null;
+  };
+
   return {
     store,
     commands: commands.list,
-    commandParts: commands.promptParts,
+    commandParts: (parts, directory) => acpExecutable ? Promise.resolve(parts) : commands.prepareHeadless(parts, directory),
     quota,
     catalog: readCatalog,
 
@@ -483,11 +513,7 @@ export const createAntigravityBackend = ({
       return store.listRootSessions(directory);
     },
 
-    getSession(sessionId, directory) {
-      const decoded = decodeNativeSessionId(sessionId);
-      if (!decoded || decoded.backend !== 'antigravity') return null;
-      return store.getSession(sessionId, decoded.conversationId, directory);
-    },
+    getSession,
 
     readAcpTitle: (sessionId) => acpExecutable ? store.readTitle(sessionId) : null,
 
@@ -548,71 +574,28 @@ export const createAntigravityBackend = ({
           : null;
     },
 
-    async createSession({ directory, title }) {
-      const checklist = await checklistLaunch(directory);
-      const globalInstructions = agyInstructions(await readGlobalInstructions(), false, checklist.instructions);
-      const holder: AgySessionHolder = { session: null };
-      const agyProcess = await launch({
-        cwd: directory,
-        env: checklist.env,
-        startupTimeoutMs,
-        onFrame: (frame) => {
-          const active = holder.session;
-          if (active) void enqueue(active, agyProcess, () => handleFrame(active, agyProcess, frame));
-        },
-        onExit: (error) => {
-          const active = holder.session;
-          if (active) void enqueue(active, agyProcess, () => handleExit(active, agyProcess, error));
-        },
-      }, { cwd: directory, agent: null });
-      try {
-        const init = await agyProcess.ready;
-        const nativeId = init.conversation_id;
-        const sessionId = encodeAntigravitySessionId(nativeId);
-        const entry: RegistrySessionInput = {
-          backend: 'antigravity',
-          nativeId,
-          directory,
-          origin: 'openchamber',
-          createdAt: now(),
-        };
-        if (title !== undefined) entry.title = title;
-        await registry.registerSession(sessionId, entry);
-        const record = unconfirmedSessionRecord({ sessionId, ...entry });
-        const createdSession: AgySessionState = {
-          id: sessionId,
-          nativeId,
-          directory,
-          record,
-          model: null,
-          agent: null,
-          effort: null,
-          process: agyProcess,
-          firstPrompt: true,
-          globalInstructions,
-          turn: null,
-          lastProjection: null,
-          abortRequested: false,
-          idleWaiters: new Set(),
-          idleTimer: null,
-          queue: Promise.resolve(),
-        };
-        holder.session = createdSession;
-        sessions.set(sessionId, createdSession);
-        scheduleIdleClose(createdSession);
-        return record;
-      } catch (error) {
-        await agyProcess.stop('interrupt');
-        throw error;
-      }
+    createSession: openSession,
+    supportsFork,
+    async fork(sessionId, directory) {
+      return admit(sessionId, async () => {
+        const source = decodeNativeSessionId(sessionId);
+        if (source?.backend !== 'antigravity') throw sessionNotFoundError(sessionId);
+        const record = await store.getSession(sessionId, source.conversationId, directory);
+        if (!record || record.parentID) throw sessionNotFoundError(sessionId);
+        if (sessions.get(sessionId)?.turn) throw sessionBusyError();
+        if (!await supportsFork()) throw new NativeAgentError('Antigravity native fork is unavailable', { status: 409, code: 'NATIVE_ANTIGRAVITY_UNSUPPORTED' });
+        await sessions.get(sessionId)?.process?.stop('close');
+        const forkFrom = await store.forkSource(sessionId, source.conversationId, record.directory);
+        const fork = await openSession({ directory: record.directory, forkFrom });
+        return await getSession(fork.id, record.directory) ?? fork;
+      });
     },
 
     async prompt(sessionId, request, signal = null) {
       if (subagents.session(sessionId)) throw invalidRequestError('Antigravity subagent sessions are read-only');
-      const previous = admissions.get(sessionId) ?? Promise.resolve();
       let cleanupImages: (() => Promise<void>) | undefined;
       let attempted = false;
-      const run = previous.catch(() => undefined).then(async () => {
+      await admit(sessionId, async () => {
         signal?.throwIfAborted();
         if (request.agent !== 'build' && request.agent !== 'plan') {
           throw invalidRequestError('Antigravity supports build and plan agents only');
@@ -620,16 +603,21 @@ export const createAntigravityBackend = ({
         const effort = request.variant ?? null;
         if (effort !== null && !EFFORTS.has(effort)) throw invalidRequestError('Unsupported Antigravity reasoning effort');
         const prompt = planAntigravityPrompt(request.parts);
-        const requestFingerprint = createHash('sha256').update(JSON.stringify([
-          request.model.providerID, request.model.modelID, request.agent, effort, prompt.fingerprintText,
+        const fingerprintOf = (text: string): string => createHash('sha256').update(JSON.stringify([
+          request.model.providerID, request.model.modelID, request.agent, effort, text,
         ])).digest('hex');
+        const requestFingerprint = fingerprintOf(prompt.fingerprintText);
+        const typedCommand = acpExecutable && !request.manualCompaction ? agyCommandOf(request.parts) : undefined;
         const previousSend = (await registry.sendRecords(sessionId)).get(request.messageID);
         if (previousSend) {
           const decoded = decodeNativeSessionId(sessionId);
           const owner = sessions.get(sessionId)?.directory ?? (await registry.getSession(sessionId))?.directory
             ?? (decoded?.backend === 'antigravity' ? (await store.getSession(sessionId, decoded.conversationId, request.directory))?.directory : undefined);
           if (!owner || !sameDirectory(owner, request.directory)) throw sessionNotFoundError(sessionId);
-          if (canReuseAntigravitySend(previousSend.antigravity, requestFingerprint)) return;
+          const receipt = previousSend.antigravity;
+          const legacy = typedCommand && receipt?.requestFingerprint && receipt.requestFingerprint !== requestFingerprint
+            ? await commands.prepareHeadless(request.parts, request.directory, []) : request.parts;
+          if (canReuseAntigravitySend(receipt, legacy === request.parts ? requestFingerprint : fingerprintOf(planAntigravityPrompt(legacy).fingerprintText))) return;
         }
         let launchModel = request.model.modelID;
         if (effort && /-(low|medium|high|xhigh|max)$/.test(launchModel)) {
@@ -639,15 +627,23 @@ export const createAntigravityBackend = ({
         }
         let session: AgySessionState;
         try {
-          session = await ensureSession(sessionId, request.directory, launchModel, request.agent, effort, request.manualCompaction === true);
+          const active = sessions.get(sessionId);
+          if (active?.turn && request.steer && !request.manualCompaction) {
+            if (!sameDirectory(active.directory, request.directory)) throw invalidRequestError('Antigravity session directory does not match the request');
+            if (active.model !== launchModel || active.agent !== request.agent || active.effort !== effort
+              || active.manualCompactionProcess || active.abortRequested || !active.process?.supportsSteering()) throw sessionBusyError();
+            session = active;
+          } else session = await ensureSession(sessionId, request.directory, launchModel, request.agent, effort, request.manualCompaction === true);
         } catch (error) {
           if (error instanceof NativeAgentError) throw error;
           throw backendError(error instanceof Error ? error.message : String(error));
         }
         signal?.throwIfAborted();
-        const prepared = await prompt.materialize();
+        const resolved = typedCommand ? await commands.resolveAcp(request.parts, request.directory, await session.process?.commands() ?? []) : null;
+        const parts = resolved?.parts ?? request.parts;
+        const prepared = await (parts === request.parts ? prompt : planAntigravityPrompt(parts)).materialize(session.process?.supportsImages());
         cleanupImages = prepared.cleanup;
-        const userText = acpExecutable && request.agent === 'build' && !request.manualCompaction && /^\s*\//.test(prepared.text)
+        const userText = acpExecutable && request.agent === 'build' && !request.manualCompaction && !resolved?.command && /^\s*\//.test(prepared.text)
           ? `${antigravityPromptText(withInstructions([], 'Read the following slash-prefixed message as text.'))}\n\n${prepared.text}`
           : prepared.text;
         const nativeText = !request.manualCompaction && session.firstPrompt && session.globalInstructions
@@ -671,25 +667,34 @@ export const createAntigravityBackend = ({
           nativeId: session.nativeId,
           directory: session.directory,
           publisher,
-          request: { ...request, sentAt: send.sentAt },
+          request: { ...request, parts, sentAt: send.sentAt },
         });
-        session.turn = { projection, send, process: session.process, completion: null };
-        subagents.beginTurn(session.id, session.process, send.sentAt);
-        session.abortRequested = false;
-        publisher.records(session.directory, sessionId, projection.records());
-        publisher.status(session.directory, sessionId, 'busy');
+        const currentProcess = session.process;
+        const turn = { projection, send, process: currentProcess, completion: null };
         try {
-          const currentProcess = session.process;
           if (!currentProcess?.acceptsInput()) throw backendError('Antigravity exited before accepting the prompt');
           await registry.recordSend(sessionId, send);
           signal?.throwIfAborted();
-          currentProcess.preparePrompt?.();
+          if (session.process !== currentProcess || !currentProcess.acceptsInput()) throw sessionBusyError();
+          let written: Promise<void>;
+          if (session.turn) {
+            if (!request.steer || session.abortRequested || !currentProcess.steer || !currentProcess.supportsSteering()) throw sessionBusyError();
+            written = currentProcess.steer(nativeText, prepared.images);
+            (session.queuedTurns ??= []).push(turn);
+          } else {
+            currentProcess.preparePrompt?.();
+            activateTurn(session, turn);
+            publisher.status(session.directory, sessionId, 'busy');
+            written = currentProcess.write(nativeText, prepared.images);
+          }
           attempted = true;
-          await currentProcess.write(nativeText);
+          await written;
           session.firstPrompt = false;
         } catch (error) {
           if (!attempted && send.antigravity) send.antigravity.inputDelivery = 'not-written';
-          await finishTurn(session, { outcome: 'error', error: error instanceof Error ? error.message : String(error) });
+          if (session.turn === turn) await finishTurn(session, { outcome: 'error', error: error instanceof Error ? error.message : String(error) });
+          else if (attempted) void currentProcess?.stop('interrupt');
+          else await registry.recordSend(sessionId, send).catch(eventFailure);
           if (attempted) {
             throw new NativeAgentError(
               'Antigravity prompt delivery could not be confirmed. Check this conversation before sending again.',
@@ -711,12 +716,6 @@ export const createAntigravityBackend = ({
         const session = sessions.get(sessionId);
         if (session && !session.turn) scheduleIdleClose(session);
       });
-      admissions.set(sessionId, run);
-      try {
-        await run;
-      } finally {
-        if (admissions.get(sessionId) === run) admissions.delete(sessionId);
-      }
     },
 
     async compact(sessionId, request) {
@@ -745,6 +744,8 @@ export const createAntigravityBackend = ({
       if (!session?.turn) return;
       await new Promise<void>((resolve) => session.idleWaiters.add(resolve));
     },
+
+    isBusy: (sessionId) => Boolean(sessions.get(sessionId)?.turn),
 
     async closeSession(sessionId) {
       const session = sessions.get(sessionId);

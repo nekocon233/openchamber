@@ -19,9 +19,10 @@ Antigravity uses backend `antigravity`, provider `antigravity-native` and
 dynamic models, Build and Plan, streamed text and tools, native history, model and effort changes,
 interruption and archive. It participates in unified `ncv_` conversations through
 the parent conversation controller. It supports manual compaction. Standalone
-revert, fork and native deletion remain unsupported. ACP supports live
-`ask_question` replies. Mid-turn steering, Small Model and terminal memory hooks
-are unsupported. Server routes return `NATIVE_ANTIGRAVITY_UNSUPPORTED` or
+whole-session forks require ACP `session/fork` support. ACP also supports live
+`ask_question` replies, form elicitation and same-source follow-ups. Standalone
+revert, message-level native forks, native deletion, Small Model and terminal
+memory hooks are unsupported. Server routes return `NATIVE_ANTIGRAVITY_UNSUPPORTED` or
 the corresponding unified unsupported-operation error; UI capabilities keep
 those actions closed. Unified rewind and fork retain logical history prefixes
 and open a new source on the next prompt. Retained Antigravity history prevents
@@ -80,20 +81,29 @@ OpenChamber never reads or logs the wrapper's environment.
 
 ### Why ACP uses the native trajectory index
 
-ACP v1 sends text chunks without AGY step indices. The adapter reads the
+ACP v1 sends reply and thought chunks without AGY step indices. The adapter reads the
 assigned user and planner indices from the same read-only trajectory that owns
 history. Tool and usage notifications reconcile only the corresponding saved
-steps, so a faster file write cannot consume a later generation's text. Normal
-prompt completion restores the rest of the saved history.
+steps, so a faster file write cannot consume a later generation's text. Thought
+chunks use the native planner step ID that saved history uses. Normal prompt
+completion restores the rest of the saved history.
 
 The configured executable uses `agy acp` and the existing AGY data directory.
 Model and effort selection use session configuration. `session/resume` keeps
 the native UUID across reconnects, including conversations first opened through
 headless AGY. ACP cancellation precedes process-group termination. Managed
 permission policy remains in the CLI and unsolicited ACP permission requests
-are declined. Build sends leading slash text literally, and manual
-compaction sends the native `/compact` command. The configured executable runs
-with auto-update disabled.
+are declined. The command list includes the native commands reported for its
+workspace and the CLI's discovered skills. Advertised commands run as slash
+commands, including `/grill-me`. Manual compaction sends the native `/compact`
+command on its own restored connection. The configured executable runs with
+auto-update disabled.
+
+The CLI's `session/fork` copies the conversation and emits transcript exports
+only for later steps. OpenChamber records the source UUID and the last inherited
+step index so a fork can show its prefix immediately and after a restart. It
+reads that prefix through the source workspace's native transcript. New fork
+steps, send receipts, live questions and task activity belong to the new UUID.
 
 ### ACP question and title ownership
 
@@ -101,8 +111,12 @@ Interactive root prompts advertise ACP form elicitation. The adapter accepts
 AGY's `ask_question` form from the current session and tool call. The existing
 question registry displays its choices and free-form fields. One reply resolves
 the original RPC request with AGY's option IDs and `qN_other` fields. The same
-turn continues. Reject returns the native skip result. A canceled prompt, closed
-pipe, or prematurely finished turn withdraws the live question.
+turn continues. Session-scoped `elicitation/create` can also expose standard
+MCP form fields through the question registry. The reply validates those values
+and returns them under their original property names. The form shows messages
+and descriptions as plain text. ACP URL elicitation is unavailable. Reject
+returns the native skip result. A canceled prompt, closed pipe, or prematurely
+finished turn withdraws the live question.
 
 A marked plan still enters the completed-turn approval flow. The adapter
 declines the marked form so AGY can finish the planning turn. The saved plan
@@ -114,6 +128,42 @@ AGY sends `session_info_update` titles independently of text chunks. Unified
 titles come from the first source. Explicit user titles have precedence. On
 reopening a conversation, the native summaries index can supply a title that an
 older adapter missed.
+
+### Session MCP servers
+
+Set `OPENCHAMBER_AGY_ACP_MCP_SERVERS_FILE` on the server to an absolute path
+to an operator-managed JSON file. `defaults` applies across workspaces.
+`directories` keys are absolute workspace paths. `sessions` keys are native
+AGY UUIDs without the `nag_` prefix. A resumed session uses its explicit list,
+then the workspace list, then `defaults`. A new or forked session starts with
+its workspace list or `defaults`. An explicit empty list overrides a broader
+list. The next ACP connection reads current configuration.
+
+```json
+{
+  "defaults": [],
+  "directories": {
+    "/work/project": [
+      { "name": "local-tools", "command": "/opt/tools/mcp", "args": ["--stdio"] },
+      {
+        "type": "http",
+        "name": "project-tools",
+        "url": "https://mcp.example.com/mcp",
+        "headers": [{ "name": "X-API-Key", "valueFromEnv": "PROJECT_MCP_KEY" }]
+      }
+    ]
+  }
+}
+```
+
+Configure servers with official AGY 1.5.26 or later. Stdio commands use
+absolute paths and optional `env` entries. HTTP and SSE require their ACP
+capability. Entries in `env` and `headers` accept `valueFromEnv` or a literal
+`value`. Use environment references for credentials. The server passes these
+over stdio. The CLI still loads its own MCP settings. Enterprise mode disables
+OpenChamber's MCP configuration and generic MCP forms for Antigravity.
+
+### Headless questions and process lifecycle
 
 Headless agy rejects `control_request` and `control_response` messages. There
 is no interactive permission or question reply channel. Skipped native questions
@@ -142,8 +192,11 @@ user actions in the official CLI on the server machine.
 Startup waits for `init` with a 30-second deadline and validates a resumed
 conversation ID. Each turn binds its process. Late frames from an older process
 cannot settle or modify a newer turn. Prompt admission is serialized per
-session; a second turn while one runs returns `NATIVE_SESSION_BUSY`. Prompts
-are serialized even on the first restore after a server restart. Completion,
+session, including whole-session forks. AGY ACP accepts explicitly steered
+prompts on the same connection with the same model, effort and mode. Pending
+ACP replies stay bound to their own native user steps, and the source stays
+busy until they settle. Regular concurrent prompts return `NATIVE_SESSION_BUSY`.
+Admission is serialized even on the first restore after a server restart. Completion,
 abort and event failures retain their turn/process owner; a delayed publication
 cannot stop a newer turn, clear its cancellation flag or resolve its idle wait.
 Concurrent completion paths share the same settlement promise. Invalid prompt
@@ -245,8 +298,9 @@ two CLI calls. A cold direct prompt using an old slug with an explicit effort
 reads the catalog once before admission if discovery has not happened yet.
 Canonical ids and prompts without an explicit effort need no extra discovery.
 
-The catalog describes the CLI's text input. Inline PNG, JPEG, GIF and WebP
-attachments are saved in a private temporary folder on the CLI host. Existing
+The catalog reports image input when ACP advertises it. PNG, JPEG, GIF and WebP
+data attachments use ACP image blocks in that case. With headless AGY or ACP
+without image support, data attachments go to a private temporary folder on the CLI host. Existing
 image references use their paths. The prompt tells the agent how to open those
 paths with `read_file`. A failed write rejects the prompt and removes partial
 copies. Once delivery has been attempted, the host's temporary-file policy
@@ -473,8 +527,9 @@ The tool replaces a complete `todos` list of stable IDs, content and
 It validates input and returns a versioned digest receipt. The CLI's completed
 tool record owns the list, including an explicit empty write. No checklist text
 is copied into the registry or another task database. Only a matching server,
-tool, complete input and receipt can commit a snapshot. Failed calls retain the
-previous list. Incomplete history remains partial or throws when no valid list
+tool, complete input and receipt can commit a managed snapshot. Completed
+native `update_steps` calls also update the list, ordered by saved step index.
+Native `done` maps to `completed`. Failed calls retain the previous list. Incomplete history remains partial or throws when no valid list
 can be recovered; absence of a call is `source_unknown`, never an inferred
 empty list. `manage_task` continues to describe background commands.
 
@@ -521,7 +576,9 @@ The CLI records target and replacement text without the original file position
 or complete previous file. Comparing those fragments preserves the recorded
 edit; reading today's file would invent a historical diff and coordinates.
 
-`tasks.js` also projects saved commands through the existing task-view API.
+`tasks.js` also projects saved background commands and `schedule` receipts
+through the existing task-view API. A native receipt completes the scheduling
+tool card. The scheduled task keeps its own status and output.
 API task ids use `<conversation>_task-<step>` so they remain a single route
 segment; native notification matching still uses `<conversation>/task-<step>`.
 A `history` snapshot has no active or stoppable tasks: recorded exit codes own

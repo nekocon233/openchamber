@@ -45,6 +45,7 @@ export interface AgyBackendPromptRequest {
   agent: string;
   parts: PromptPart[];
   manualCompaction?: true;
+  steer?: boolean | undefined;
 }
 
 export interface CreateAntigravityBackendOptions {
@@ -70,7 +71,7 @@ export interface CreateAntigravityBackendOptions {
 
 export interface AntigravityBackend {
   store: AgyStore;
-  commands: (directory: string, options?: { fresh?: boolean | undefined }) => Promise<AgyCommandListResult>;
+  commands: (directory: string, options?: { fresh?: boolean | undefined; sessionId?: string | undefined }) => Promise<AgyCommandListResult>;
   commandParts: (parts: PromptPart[], directory: string) => Promise<PromptPart[]>;
   quota: () => Promise<QuotaResult<'antigravity-cli', 'Antigravity CLI'>>;
   catalog: () => Promise<AgyCatalogModel[]>;
@@ -83,9 +84,12 @@ export interface AntigravityBackend {
   taskOutput: (sessionId: string, directory: string, taskId: string, generation: string) => Promise<AgyTaskOutputResult>;
   loadHistory: (sessionId: string, directory: string) => Promise<AgyHistoryResult | null>;
   createSession: (input: { directory: string; title?: string | undefined }) => Promise<NativeSessionRecord>;
+  supportsFork: () => Promise<boolean>;
+  fork: (sessionId: string, directory: string) => Promise<NativeSessionRecord>;
   prompt: (sessionId: string, request: AgyBackendPromptRequest, signal?: AbortSignal | null) => Promise<void>;
   compact: (sessionId: string, request: Omit<AgyBackendPromptRequest, 'parts' | 'messageID' | 'manualCompaction'> & { instructions?: string | undefined }) => Promise<void>;
   abort: (sessionId: string) => Promise<boolean>;
+  isBusy: (sessionId: string) => boolean;
   whenIdle: (sessionId: string) => Promise<void>;
   closeSession: (sessionId: string) => Promise<void>;
   liveRecords: (sessionId: string) => NativeMessageRecord[];
@@ -94,7 +98,7 @@ export interface AntigravityBackend {
   shutdown: () => Promise<void>;
 }
 
-interface AgyTurnState {
+export interface AgyTurnState {
   projection: AgyLiveProjection;
   send: RegistrySendRecordInput;
   process: AgyProcessHandle | null;
@@ -118,6 +122,7 @@ export interface AgySessionState {
   toolKey?: string;
   contextSettings?: AgyContextSettingsData | null;
   turn: AgyTurnState | null;
+  queuedTurns?: AgyTurnState[];
   lastProjection: AgyLiveProjection | null;
   abortRequested: boolean;
   idleWaiters: Set<() => void>;

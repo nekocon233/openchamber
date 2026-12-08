@@ -8,6 +8,7 @@ import { antigravityImageReference, antigravityPromptText, type PromptFilePart, 
 import type { RegistrySendRecordInput } from '../registry.js';
 
 import { AGY_PLAN_QUESTION_PREFIX } from './interaction-signals.js';
+import type { AgyAcpImage } from './acp-capabilities.js';
 
 const HEADLESS_QUESTIONS = 'OpenChamber collects decisions after this headless turn ends. Use ask_question for user questions, then end your response even if the native tool reports User Skipped. The user answer arrives as a later message in this conversation. A skipped question is unanswered and never approval.';
 const ACP_QUESTIONS = 'Use ask_question for clarification and continue the current turn after the user replies. A skipped question is unanswered and never approval.';
@@ -32,7 +33,7 @@ const IMAGE_EXTENSIONS = new Map([
 ]);
 
 export function planAntigravityPrompt(parts: readonly PromptPart[]) {
-  const images = new Map<PromptFilePart, { filename: string; bytes: Buffer }>();
+  const images = new Map<PromptFilePart, { filename: string; bytes: Buffer; mime: string }>();
   const fingerprintText = antigravityPromptText(parts, (part, data) => {
     const extension = IMAGE_EXTENSIONS.get(data.mime);
     if (!extension) throw invalidRequestError(`Unsupported Antigravity image type: ${data.mime}`);
@@ -43,14 +44,21 @@ export function planAntigravityPrompt(parts: readonly PromptPart[]) {
     const basename = part.filename?.split(/[\\/]/).at(-1) ?? 'image';
     const stem = path.parse(basename).name.replace(/[^\p{L}\p{N}_. -]/gu, '_').slice(0, 60).trim() || 'image';
     const filename = `${images.size}-${stem}.${extension}`;
-    images.set(part, { filename, bytes });
+    images.set(part, { filename, bytes, mime: data.mime });
     return `Attached image: ${filename} ${createHash('sha256').update(bytes).digest('hex')}`;
   });
 
   return {
     fingerprintText,
-    async materialize() {
+    async materialize(inline = false): Promise<{ text: string; images?: AgyAcpImage[]; cleanup?: () => Promise<void> }> {
       if (!images.size) return { text: fingerprintText };
+      if (inline) {
+        const text = parts.filter((part) => part.type === 'text' ? part.text !== '' : !images.has(part));
+        return {
+          text: text.length ? antigravityPromptText(text) : '',
+          images: [...images.values()].map(({ bytes, mime }) => ({ type: 'image', mimeType: mime, data: bytes.toString('base64') })),
+        };
+      }
       const directory = await mkdtemp(path.join(tmpdir(), 'openchamber-agy-images-'));
       const cleanup = () => rm(directory, { recursive: true, force: true });
       try {

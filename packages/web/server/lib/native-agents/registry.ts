@@ -64,6 +64,7 @@ const sessionEntrySchema = z.object({
   metadata: metadataSchema.optional().catch(undefined),
   claudeChecklistSource: checklistSourceSchema.optional().catch(undefined),
   antigravityInteraction: antigravityInteractionSchema.optional().catch(undefined),
+  antigravityFork: z.object({ nativeId: z.uuid(), throughStep: z.number().int().min(-1) }).optional(),
   planExecution: planExecutionStateSchema.optional().catch({ phase: 'unavailable' }),
   agentConfiguration: agentConfigurationSchema
     .transform((value): RegistryAgentConfiguration => value)

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { translateNativeEvent } from './events';
-import { localizeNativeForm, nativeQuestionAnswers, projectNativeQuestion } from './forms';
+import { localizeNativeForm, nativeElicitationMessage, nativeQuestionAnswers, projectNativeQuestion } from './forms';
 import { nativeMessagePageSchema, nativeQuestionListSchema } from './schemas';
 import { buildFormAnswer, initialFormValues, missingRequiredKeys } from '@/components/chat/formCardState';
 
@@ -128,6 +128,28 @@ describe('native records in the shared v2 domain', () => {
     expect(nativeQuestionAnswers({ 'question-0': 'build' })).toEqual([['build']]);
     expect(nativeQuestionAnswers({ 'question-1': ['B', 'C'], 'question-0': 'A' })).toEqual([['A'], ['B', 'C']]);
     expect(() => nativeQuestionAnswers({ 'question-1': 'build' })).toThrow('incomplete');
+  });
+
+  test('projects native MCP forms from events and history with optional fields left blank', () => {
+    const asked = { id: 'ncq_form', sessionID: 'nag_f1033b7a-88c5-4b77-bbec-6d63ec3a1188', questions: [], form: {
+      title: 'Choose report details', fields: [
+        { key: 'acp-field-0', title: 'Note', type: 'string' },
+        { key: 'acp-field-1', title: 'Include results', type: 'boolean', default: false },
+        { key: 'acp-field-2', title: 'Attempts', type: 'integer', minimum: 1, default: 3, required: true },
+        { key: 'acp-field-3', type: 'multiselect', maxItems: 0, options: [{ value: 'lint', label: 'Lint' }], required: true },
+      ],
+    } };
+    const [restored] = nativeQuestionListSchema.parse([asked]);
+    const form = projectNativeQuestion(restored);
+    if (!form) throw new Error('Missing ACP elicitation');
+    expect(translateNativeEvent({ type: 'question.asked', properties: asked })).toEqual({ type: 'form.created', properties: { form } });
+    expect(nativeElicitationMessage(form)).toBe('Choose report details');
+    const { fields } = localizeNativeForm(form, (key) => key);
+    const values = initialFormValues(fields);
+    expect(missingRequiredKeys(fields, values, true)).toEqual([]);
+    expect(nativeQuestionAnswers(buildFormAnswer(fields, values, true))).toEqual([[], ['false'], ['3'], []]);
+    values['acp-field-0'].text = '  indented  ';
+    expect(nativeQuestionAnswers(buildFormAnswer(fields, values, true))[0]).toEqual(['  indented  ']);
   });
 
   test('ordinary Antigravity questions with empty headers use localized field labels', () => {

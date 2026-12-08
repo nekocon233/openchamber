@@ -11,6 +11,7 @@ export interface AgySkillCommand {
 
 export interface AgyCommandListResult {
   commands: AgySkillCommand[];
+  warnings?: string[];
 }
 
 export interface AgyCommandsDependencies {
@@ -20,7 +21,7 @@ export interface AgyCommandsDependencies {
 
 export interface AgyCommandsController {
   list: (directory: string, options?: { fresh?: boolean | undefined }) => Promise<AgyCommandListResult>;
-  promptParts: (parts: PromptPart[], directory: string) => Promise<PromptPart[]>;
+  promptParts: (parts: PromptPart[], directory: string, native?: readonly AgySkillCommand[]) => Promise<PromptPart[]>;
 }
 
 const CACHE_MS = 10 * 60_000;
@@ -32,6 +33,15 @@ const commandOf = (text: string): { name: string; arguments: string } | null => 
   const name = match?.[1];
   return name ? { name, arguments: match[2]?.trim() ?? '' } : null;
 };
+
+export const agyCommandOf = (parts: readonly PromptPart[]): string | undefined => (
+  parts[0]?.type === 'text' ? commandOf(parts[0].text)?.name : undefined
+);
+
+export const unsupportedAgyCommand = (name: string): NativeAgentError => new NativeAgentError(
+  `/${name} is not an available Antigravity command in this session.`,
+  { code: 'NATIVE_ANTIGRAVITY_COMMAND_UNSUPPORTED', status: 400 },
+);
 
 const parseSkills = (output: string): AgyCommandListResult => {
   const commands = new Map<string, AgySkillCommand>();
@@ -75,13 +85,21 @@ export const createAntigravityCommands = ({
   };
   return {
     list,
-    async promptParts(parts, directory) {
+    async promptParts(parts, directory, native) {
       const first = parts[0];
       const command = first?.type === 'text' ? commandOf(first.text) : null;
       if (!command || !first || first.type !== 'text') return parts;
-      const { commands } = await list(directory, { fresh: true });
+      if (native?.some(({ name }) => name === command.name)) return parts;
+      let commands: AgySkillCommand[];
+      try {
+        ({ commands } = await list(directory, { fresh: true }));
+      } catch (error) {
+        if (native !== undefined) return parts;
+        throw error;
+      }
       const skill = commands.find((item) => item.name === command.name);
       if (!skill) {
+        if (native) return parts;
         throw new NativeAgentError(`/${command.name} is not an available Antigravity skill. Choose a skill from the command menu.`, {
           code: 'NATIVE_ANTIGRAVITY_COMMAND_UNSUPPORTED',
           status: 400,

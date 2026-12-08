@@ -1,6 +1,7 @@
 /** Where an agent's question shows (the composer's dock or a card in the chat) and the dock's line that points to the card — merged into each locale's main dictionary. */
 export const questionsInChatI18n = {
   en: {
+    'chat.formCard.no': 'No',
     'settings.openchamber.visual.field.questionsPlacement': 'Questions',
     'settings.openchamber.visual.field.questionsPlacementInfo': 'Where an agent\'s question appears: in a pop-up above the message box, or as a card in the chat after the agent\'s message. Applies to this device.',
     'settings.openchamber.visual.option.questionsPlacement.popup.label': 'Pop-up',
@@ -8,6 +9,7 @@ export const questionsInChatI18n = {
     'chat.formDock.showInChatAria': 'Show the question in the chat',
   },
   nl: {
+    'chat.formCard.no': 'Nee',
     'settings.openchamber.visual.field.questionsPlacement': 'Vragen',
     'settings.openchamber.visual.field.questionsPlacementInfo': 'Waar de vraag van een agent verschijnt: in een pop-up boven het berichtvak, of als kaart in de chat na het bericht van de agent. Geldt voor dit apparaat.',
     'settings.openchamber.visual.option.questionsPlacement.popup.label': 'Pop-up',
@@ -15,6 +17,7 @@ export const questionsInChatI18n = {
     'chat.formDock.showInChatAria': 'De vraag in de chat tonen',
   },
   de: {
+    'chat.formCard.no': 'Nein',
     'settings.openchamber.visual.field.questionsPlacement': 'Fragen',
     'settings.openchamber.visual.field.questionsPlacementInfo': 'Wo die Frage eines Agenten erscheint: in einem Pop-up über dem Nachrichtenfeld oder als Karte im Chat nach der Nachricht des Agenten. Gilt für dieses Gerät.',
     'settings.openchamber.visual.option.questionsPlacement.popup.label': 'Pop-up',
@@ -22,6 +25,7 @@ export const questionsInChatI18n = {
     'chat.formDock.showInChatAria': 'Frage im Chat anzeigen',
   },
   es: {
+    'chat.formCard.no': 'No',
     'settings.openchamber.visual.field.questionsPlacement': 'Preguntas',
     'settings.openchamber.visual.field.questionsPlacementInfo': 'Dónde aparece la pregunta de un agente: en una ventana emergente sobre el cuadro de mensaje o como tarjeta en el chat después del mensaje del agente. Se aplica a este dispositivo.',
     'settings.openchamber.visual.option.questionsPlacement.popup.label': 'Ventana emergente',
@@ -29,6 +33,7 @@ export const questionsInChatI18n = {
     'chat.formDock.showInChatAria': 'Mostrar la pregunta en el chat',
   },
   fr: {
+    'chat.formCard.no': 'Non',
     'settings.openchamber.visual.field.questionsPlacement': 'Questions',
     'settings.openchamber.visual.field.questionsPlacementInfo': 'Où s’affiche la question d’un agent : dans une fenêtre flottante au-dessus de la zone de message, ou sous forme de carte dans le chat après le message de l’agent. S’applique à cet appareil.',
     'settings.openchamber.visual.option.questionsPlacement.popup.label': 'Fenêtre flottante',
@@ -36,6 +41,7 @@ export const questionsInChatI18n = {
     'chat.formDock.showInChatAria': 'Afficher la question dans le chat',
   },
   he: {
+    'chat.formCard.no': 'לא',
     'settings.openchamber.visual.field.questionsPlacement': 'שאלות',
     'settings.openchamber.visual.field.questionsPlacementInfo': 'היכן מופיעה שאלה של סוכן: בחלון קופץ מעל תיבת ההודעה, או ככרטיס בצ׳אט אחרי ההודעה של הסוכן. חל על מכשיר זה.',
     'settings.openchamber.visual.option.questionsPlacement.popup.label': 'חלון קופץ',
@@ -43,6 +49,7 @@ export const questionsInChatI18n = {
     'chat.formDock.showInChatAria': 'הצג את השאלה בצ׳אט',
   },
   ja: {
+    'chat.formCard.no': 'いいえ',
     'settings.openchamber.visual.field.questionsPlacement': '質問',
     'settings.openchamber.visual.field.questionsPlacementInfo': 'エージェントの質問を表示する場所：メッセージ欄の上のポップアップ、またはエージェントのメッセージの後にチャット内のカードとして表示します。このデバイスに適用されます。',
     'settings.openchamber.visual.option.questionsPlacement.popup.label': 'ポップアップ',
@@ -50,6 +57,7 @@ export const questionsInChatI18n = {
     'chat.formDock.showInChatAria': 'チャット内の質問を表示',
   },
   ko: {
+    'chat.formCard.no': '아니요',
     'settings.openchamber.visual.field.questionsPlacement': '질문',
     'settings.openchamber.visual.field.questionsPlacementInfo': '에이전트의 질문이 표시되는 위치: 메시지 입력란 위의 팝업 또는 에이전트 메시지 다음에 채팅 안의 카드로 표시됩니다. 이 기기에 적용됩니다.',
     'settings.openchamber.visual.option.questionsPlacement.popup.label': '팝업',
@@ -57,6 +65,7 @@ export const questionsInChatI18n = {
     'chat.formDock.showInChatAria': '채팅에서 질문 보기',
   },
   pl: {
+    'chat.formCard.no': 'Nie',
     'settings.openchamber.visual.field.questionsPlacement': 'Pytania',
     'settings.openchamber.visual.field.questionsPlacementInfo': 'Gdzie pojawia się pytanie agenta: w okienku nad polem wiadomości albo jako karta w czacie po wiadomości agenta. Dotyczy tego urządzenia.',
     'settings.openchamber.visual.option.questionsPlacement.popup.label': 'Okienko',
@@ -64,6 +73,7 @@ export const questionsInChatI18n = {
     'chat.formDock.showInChatAria': 'Pokaż pytanie w czacie',
   },
   'pt-BR': {
+    'chat.formCard.no': 'Não',
     'settings.openchamber.visual.field.questionsPlacement': 'Perguntas',
     'settings.openchamber.visual.field.questionsPlacementInfo': 'Onde aparece a pergunta de um agente: em um pop-up acima da caixa de mensagem ou como cartão no chat depois da mensagem do agente. Vale para este dispositivo.',
     'settings.openchamber.visual.option.questionsPlacement.popup.label': 'Pop-up',
@@ -71,6 +81,7 @@ export const questionsInChatI18n = {
     'chat.formDock.showInChatAria': 'Mostrar a pergunta no chat',
   },
   tr: {
+    'chat.formCard.no': 'Hayır',
     'settings.openchamber.visual.field.questionsPlacement': 'Sorular',
     'settings.openchamber.visual.field.questionsPlacementInfo': 'Bir ajanın sorusunun nerede görüneceği: mesaj kutusunun üstünde açılır pencerede ya da ajanın mesajından sonra sohbette bir kart olarak. Bu cihaz için geçerlidir.',
     'settings.openchamber.visual.option.questionsPlacement.popup.label': 'Açılır pencere',
@@ -78,6 +89,7 @@ export const questionsInChatI18n = {
     'chat.formDock.showInChatAria': 'Soruyu sohbette göster',
   },
   uk: {
+    'chat.formCard.no': 'Ні',
     'settings.openchamber.visual.field.questionsPlacement': 'Запитання',
     'settings.openchamber.visual.field.questionsPlacementInfo': 'Де з’являється запитання агента: у спливному вікні над полем повідомлення або карткою в чаті після повідомлення агента. Діє на цьому пристрої.',
     'settings.openchamber.visual.option.questionsPlacement.popup.label': 'Спливне вікно',
@@ -85,6 +97,7 @@ export const questionsInChatI18n = {
     'chat.formDock.showInChatAria': 'Показати запитання в чаті',
   },
   'zh-CN': {
+    'chat.formCard.no': '否',
     'settings.openchamber.visual.field.questionsPlacement': '问题',
     'settings.openchamber.visual.field.questionsPlacementInfo': '智能体的问题显示在哪里：消息框上方的弹出面板，或在智能体消息之后以卡片形式显示在聊天中。仅适用于此设备。',
     'settings.openchamber.visual.option.questionsPlacement.popup.label': '弹出面板',
@@ -92,6 +105,7 @@ export const questionsInChatI18n = {
     'chat.formDock.showInChatAria': '在聊天中显示问题',
   },
   'zh-TW': {
+    'chat.formCard.no': '否',
     'settings.openchamber.visual.field.questionsPlacement': '問題',
     'settings.openchamber.visual.field.questionsPlacementInfo': '代理的問題顯示在哪裡：訊息框上方的彈出面板，或在代理訊息之後以卡片形式顯示在聊天中。僅適用於此裝置。',
     'settings.openchamber.visual.option.questionsPlacement.popup.label': '彈出面板',
@@ -99,6 +113,7 @@ export const questionsInChatI18n = {
     'chat.formDock.showInChatAria': '在聊天中顯示問題',
   },
   ar: {
+    'chat.formCard.no': 'لا',
     'settings.openchamber.visual.field.questionsPlacement': 'الأسئلة',
     'settings.openchamber.visual.field.questionsPlacementInfo': 'مكان ظهور سؤال الوكيل: في نافذة منبثقة فوق مربع الرسالة، أو كبطاقة في المحادثة بعد رسالة الوكيل. ينطبق على هذا الجهاز.',
     'settings.openchamber.visual.option.questionsPlacement.popup.label': 'نافذة منبثقة',

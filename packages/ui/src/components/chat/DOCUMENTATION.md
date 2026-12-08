@@ -178,6 +178,9 @@ OpenCode access.
 - Form resets compare content, not object identity, so pending-list rebuilds
   cannot discard answers. A fading-out dock retains its mounted runtime key
   and cannot save old answers under a newly selected runtime.
+- Native ACP elicitation uses the same card and dock. The request message and
+  field descriptions display as plain text. Optional fields may be left
+  blank. The original field types and values reach the ACP request owner.
 - Form exports omit local routing IDs, while a recovered question's new-turn
   context includes only answered fields and preserves their typed values.
 - Status-label width uses horizontal clipping so subpixel overflow cannot create

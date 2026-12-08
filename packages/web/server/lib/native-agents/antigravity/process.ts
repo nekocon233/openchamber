@@ -5,6 +5,8 @@ import { encodeAgyPrompt, parseAgyStreamFrame } from './protocol.js';
 import type { AgyInitFrame, AgyStreamFrame } from './protocol.js';
 import { createAgyAcp } from './acp.js';
 import type { AgyAcpOptions } from './acp.js';
+import type { AgyAcpImage } from './acp-capabilities.js';
+import type { AgySkillCommand } from './commands.js';
 
 export interface AgyProcessArgsOptions {
   cwd: string;
@@ -14,6 +16,7 @@ export interface AgyProcessArgsOptions {
   effort?: string | null | undefined;
   settingsFile?: string | null | undefined;
   allowSlashCommands?: boolean | undefined;
+  fork?: boolean | undefined;
 }
 
 export interface StartAgyProcessOptions {
@@ -32,7 +35,11 @@ export interface AgyProcessHandle {
   exited: Promise<void>;
   acceptsInput: () => boolean;
   preparePrompt?: () => void;
-  write: (text: string) => Promise<void>;
+  supportsImages: () => boolean;
+  supportsSteering: () => boolean;
+  commands: () => Promise<readonly AgySkillCommand[]>;
+  write: (text: string, images?: readonly AgyAcpImage[]) => Promise<void>;
+  steer?: (text: string, images?: readonly AgyAcpImage[]) => Promise<void>;
   stop: (reason: 'close' | 'interrupt') => Promise<void>;
 }
 
@@ -140,7 +147,8 @@ export const startAgyProcess = ({
     if (state !== 'stopping' && state !== 'exited') fail(error);
   });
   child.on('error', (error: Error) => fail(error));
-  child.on('close', (code, signal) => {
+  let receiving = Promise.resolve();
+  const finishClose = (code: number | null, signal: NodeJS.Signals | null): void => {
     clearTimers();
     lines.close();
     const previousState = state;
@@ -156,7 +164,8 @@ export const startAgyProcess = ({
       onExit(error);
     }
     resolveExited();
-  });
+  };
+  child.on('close', (code, signal) => { void receiving.then(() => finishClose(code, signal)); });
   const acceptFrame = (decoded: AgyStreamFrame): void => {
     if (state === 'starting') {
       if (decoded.event === 'init') {
@@ -178,15 +187,20 @@ export const startAgyProcess = ({
     });
   });
   if (acp) wire = createAgyAcp({ ...acp, writeLine, emit: acceptFrame, fail });
-  lines.on('line', (line: string) => {
-    if (line.trim() === '' || state === 'exited') return;
+  const invalidOutput = (error: Error): void => {
+    fail(new Error(wire ? 'Invalid Antigravity ACP output' : `Invalid Antigravity output: ${error.message}`));
+  };
+  const acceptHeadlessLine = (line: string): void => {
     try {
-      if (wire) wire.receive(line);
-      else acceptFrame(parseAgyStreamFrame(line));
+      acceptFrame(parseAgyStreamFrame(line));
     } catch (error) {
-      const message = wire ? 'Invalid Antigravity ACP output' : `Invalid Antigravity output: ${error instanceof Error ? error.message : String(error)}`;
-      fail(new Error(message));
+      invalidOutput(error instanceof Error ? error : new Error(String(error)));
     }
+  };
+  lines.on('line', (line: string) => {
+    if (state === 'exited' || line.trim() === '') return;
+    if (wire) receiving = receiving.then(() => wire?.receive(line)).catch(invalidOutput);
+    else acceptHeadlessLine(line);
   });
   if (wire) void wire.initialize().then(acceptFrame, (error: Error) => fail(new Error(agyDiagnostic(error.message))));
 
@@ -196,14 +210,18 @@ export const startAgyProcess = ({
     acceptsInput() {
       return state === 'ready' && stdin.writable && !stdin.destroyed;
     },
-    write(text) {
+    supportsImages: () => wire?.supportsImages() ?? false,
+    supportsSteering: () => wire?.supportsSteering() ?? false,
+    commands: () => wire?.commands() ?? Promise.resolve([]),
+    write(text, images) {
       if (state !== 'ready' || !stdin.writable) {
         return Promise.reject(new Error('Antigravity is not ready to accept a prompt'));
       }
-      return wire ? wire.prompt(text) : writeLine(encodeAgyPrompt(text));
+      return wire ? wire.prompt(text, images) : writeLine(encodeAgyPrompt(text));
     },
     stop,
   };
   if (wire) handle.preparePrompt = wire.preparePrompt;
+  if (wire) handle.steer = wire.steer;
   return handle;
 };

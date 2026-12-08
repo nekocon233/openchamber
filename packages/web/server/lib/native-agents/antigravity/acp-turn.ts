@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { decodeAgyToolArguments } from './protocol.js';
 import { agyInteractionTruncated } from './interaction-signals.js';
+import { agyTaskReceipt } from './tasks.js';
 import type { AgyResult, AgyStepUpdate, AgyStreamFrame, AgyTranscriptStep, AgyTranscriptToolCall } from './protocol.js';
 
 export interface AgyAcpTrace {
@@ -13,13 +14,13 @@ export interface AgyAcpTrace {
 
 const argumentsSchema = z.record(z.string(), z.json());
 export const sessionUpdateSchema = z.discriminatedUnion('sessionUpdate', [
-  z.object({ sessionUpdate: z.literal('agent_message_chunk'), content: z.object({ type: z.literal('text'), text: z.string().min(1) }) }),
+  z.object({ sessionUpdate: z.enum(['agent_message_chunk', 'agent_thought_chunk']), content: z.object({ type: z.literal('text'), text: z.string().min(1) }) }),
   z.object({ sessionUpdate: z.enum(['tool_call', 'tool_call_update']), toolCallId: z.string().min(1), name: z.string().optional() }),
   z.object({ sessionUpdate: z.literal('usage_update') }),
 ]);
 
 type PendingUpdate =
-  | { kind: 'text'; text: string }
+  | { kind: 'text' | 'thought'; text: string }
   | { kind: 'tool'; id: string; name?: string | undefined }
   | { kind: 'usage' };
 
@@ -29,12 +30,13 @@ const settled = (entry: AgyTranscriptStep): boolean => (
   entry.status === 'DONE' || entry.status === 'ERROR' || entry.status === 'INVALID'
 );
 
-export const createAgyAcpTurn = ({ sessionId, trace, emit }: {
+export const createAgyAcpTurn = ({ sessionId, trace, emit, afterIndex = trace.lastIndex() }: {
   sessionId: string;
   trace: AgyAcpTrace;
   emit: (frame: AgyStreamFrame) => void;
+  afterIndex?: number;
 }) => {
-  const previousIndex = trace.lastIndex();
+  const previousIndex = afterIndex;
   let savedThrough = previousIndex;
   let lastPlanner = previousIndex;
   let userIndex: number | null = null;
@@ -63,9 +65,9 @@ export const createAgyAcpTurn = ({ sessionId, trace, emit }: {
     return true;
   };
 
-  const streamText = (text: string): boolean => {
+  const streamText = (text: string, thought: boolean): boolean => {
     if (!bindUser()) return false;
-    const failure = executorFailure.exec(text)?.[1];
+    const failure = thought ? undefined : executorFailure.exec(text)?.[1];
     if (failure) {
       const index = trace.firstIndex('error', lastPlanner);
       if (index !== null) {
@@ -78,8 +80,8 @@ export const createAgyAcpTurn = ({ sessionId, trace, emit }: {
       if (index === null) return false;
       streaming = { index, text: '' };
     }
-    streaming.text += text;
-    step(streaming.index, 'agent_response', 'RUNNING', { text_delta: text });
+    if (!thought) streaming.text += text;
+    step(streaming.index, thought ? 'agent_thought' : 'agent_response', 'RUNNING', { text_delta: text });
     return true;
   };
 
@@ -101,7 +103,9 @@ export const createAgyAcpTurn = ({ sessionId, trace, emit }: {
   const reconcile = (through: number): void => {
     if (!bindUser()) return;
     for (const entry of trace.savedAfter(savedThrough)) {
-      if (entry.step_index > through || entry.type === 'USER_INPUT' || !settled(entry)) break;
+      const scheduled = entry.type === 'GENERIC' && tools.get(entry.step_index)?.name === 'schedule'
+        && agyTaskReceipt(sessionId, entry.step_index, entry.content ?? '');
+      if (entry.step_index > through || entry.type === 'USER_INPUT' || !settled(entry) && !scheduled) break;
       if (entry.type === 'PLANNER_RESPONSE') {
         const emitted = streaming?.index === entry.step_index ? streaming.text : '';
         if (streaming?.index === entry.step_index) streaming = null;
@@ -153,8 +157,8 @@ export const createAgyAcpTurn = ({ sessionId, trace, emit }: {
   const drain = (): void => {
     let consumed = 0;
     for (const update of pending) {
-      if (update.kind === 'text') {
-        if (!streamText(update.text)) break;
+      if (update.kind === 'text' || update.kind === 'thought') {
+        if (!streamText(update.text, update.kind === 'thought')) break;
       } else if (update.kind === 'tool') {
         const index = toolIndex(update.id, update.name);
         if (index === undefined) break;
@@ -170,15 +174,17 @@ export const createAgyAcpTurn = ({ sessionId, trace, emit }: {
   };
 
   return {
+    nextTurnBoundary: () => userIndex ?? previousIndex,
     update(update: z.infer<typeof sessionUpdateSchema>): void {
-      if (update.sessionUpdate === 'agent_message_chunk') {
+      if (update.sessionUpdate === 'agent_message_chunk' || update.sessionUpdate === 'agent_thought_chunk') {
+        const kind = update.sessionUpdate === 'agent_thought_chunk' ? 'thought' : 'text';
         const previous = pending.at(-1);
-        if (previous?.kind === 'text') previous.text += update.content.text;
-        else pending.push({ kind: 'text', text: update.content.text });
+        if (previous?.kind === kind) previous.text += update.content.text;
+        else pending.push({ kind, text: update.content.text });
       } else if (update.sessionUpdate === 'usage_update') {
         if (!streaming && pending.length === 0) return;
         if (pending.at(-1)?.kind !== 'usage') pending.push({ kind: 'usage' });
-      } else if (update.sessionUpdate === 'tool_call' || toolIndices.has(update.toolCallId) || update.name !== undefined) {
+      } else if ('toolCallId' in update && (update.sessionUpdate === 'tool_call' || toolIndices.has(update.toolCallId) || update.name !== undefined)) {
         pending.push({ kind: 'tool', id: update.toolCallId, name: update.name });
       }
       drain();

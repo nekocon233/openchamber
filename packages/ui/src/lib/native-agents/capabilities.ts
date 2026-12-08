@@ -26,19 +26,18 @@ type SessionActionSupport = { share: boolean; moveToWorktree: boolean; revert: b
  * no OpenCode share link and it cannot move to another worktree. The server
  * refuses those OpenCode routes for native ids; the menus leave them out.
  * Guarded native backends open actions only when their session metadata
- * advertises them. Antigravity stays closed because its adapter supports none.
+ * advertises them.
  */
 export const sessionActionSupport = (sessionId: string, metadata?: Session['metadata']): SessionActionSupport => {
   const native = isNativeSessionId(sessionId);
   const backend = nativeBackendOfSessionId(sessionId);
-  if (backend === 'antigravity') return { share: false, moveToWorktree: false, revert: false, delete: false, fork: false };
-  const guarded = backend === 'deepseek' || isUnifiedNativeSessionId(sessionId);
+  const guarded = backend === 'deepseek' || backend === 'antigravity' || isUnifiedNativeSessionId(sessionId);
   const actions = guarded ? guardedActions.safeParse(metadata).data?.openchamber.native.actions : null;
   return {
     share: !native,
     moveToWorktree: !native,
-    revert: guarded ? actions?.revert === true : true,
-    delete: guarded ? actions?.delete === true : true,
+    revert: backend !== 'antigravity' && (!guarded || actions?.revert === true),
+    delete: backend !== 'antigravity' && (!guarded || actions?.delete === true),
     fork: guarded ? actions?.fork === true : true,
   };
 };

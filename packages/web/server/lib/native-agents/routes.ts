@@ -42,6 +42,8 @@ const promptBody = z.object({
   variant: z.string().min(1).optional(),
   agent: z.enum(['build', 'plan']),
   preserveSelection: z.boolean().optional(),
+  steer: z.boolean().optional(),
+  expectedSourceSessionId: z.string().min(1).optional(),
   instructions: z.string().trim().min(1).max(8000).optional(),
 }).passthrough();
 const questionReplyBody = z.object({ answers: z.array(z.array(z.string())), execution: planExecutionChoiceSchema.optional() }).passthrough();
@@ -284,6 +286,8 @@ export const registerNativeAgentRoutes = (
       agent: body.agent,
       instructions: body.instructions,
       preserveSelection: body.preserveSelection,
+      steer: body.steer,
+      expectedSourceSessionId: body.expectedSourceSessionId,
     });
     return { accepted: true };
   }));

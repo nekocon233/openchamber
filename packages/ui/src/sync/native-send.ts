@@ -8,7 +8,7 @@ import { NativeAgentsRequestError, NativeAgentsUnsupportedError } from "@/lib/na
 import { formatMessage, useI18nStore } from "@/lib/i18n"
 import { getRuntimeEndpointGeneration, getRuntimeKey, RuntimeContextChangedError } from "@/lib/runtime-switch"
 
-/** A manual queued send can replace an AGY turn after a definite busy refusal. */
+/** Send to the active AGY process when the user chooses to interrupt the queue. */
 export const sendNativePrompt = async (
   api: NativeAgentsAPI,
   sessionId: string,
@@ -23,7 +23,12 @@ export const sendNativePrompt = async (
     if (runtimeKey !== getRuntimeKey() || generation !== getRuntimeEndpointGeneration()) throw new RuntimeContextChangedError()
   }
   try {
-    await api.prompt(sessionId, request)
+    let input = request
+    if (interruptAntigravity && nativeBackendOfProviderId(request.model.providerID) === 'antigravity') {
+      input = { ...request, steer: true }
+      if (expectedSourceSessionId) input.expectedSourceSessionId = expectedSourceSessionId
+    }
+    await api.prompt(sessionId, input)
   } catch (error) {
     assertRuntime()
     if (!interruptAntigravity || !(error instanceof NativeAgentsRequestError) || error.code !== 'NATIVE_SESSION_BUSY') throw error
@@ -46,7 +51,7 @@ export const sendNativePrompt = async (
       if (statuses[sessionId] && statuses[sessionId].type !== 'idle') throw error
     }
     // Reuse the captured client identity and the complete payload.
-    await api.prompt(sessionId, request)
+    await api.prompt(sessionId, execution?.sourceSessionID ? { ...request, expectedSourceSessionId: execution.sourceSessionID } : request)
   }
 }
 
@@ -152,4 +157,6 @@ export const nativeSendMessageId = (sessionId: string, requested: string | undef
 const NATIVE_LOCAL_COMMANDS = new Set(["undo", "redo", "timeline", "btw", "handoff-review", "compact"])
 
 /** Whether the composer runs `/name` itself in a native session. */
-export const isNativeLocalCommand = (name: string): boolean => NATIVE_LOCAL_COMMANDS.has(name)
+export const isNativeLocalCommand = (name: string, sessionId: string | null = null): boolean => (
+  NATIVE_LOCAL_COMMANDS.has(name) || (name === 'fork' && sessionId !== null && nativeBackendOfSessionId(sessionId) === 'antigravity')
+)

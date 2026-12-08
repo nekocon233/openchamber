@@ -123,7 +123,7 @@ export function useComposerQueueActions({
         };
         const native = isNativeSessionId(currentSessionId);
         const command = planLocalSlashCommand(inputSnapshot.message, inputMode, hasDrafts, true);
-        if ((command && (!native || isNativeLocalCommand(command.command.name)))
+        if ((command && (!native || isNativeLocalCommand(command.command.name, currentSessionId)))
             || (!native && routeGuestSlashCommand(inputSnapshot.message, inputMode, guestCommands))) {
             void handleSubmitRef.current();
             return;

@@ -140,8 +140,10 @@ cleanup retains registry ownership so conversation deletion can retry.
 Source-bound stops check `expectedSourceSessionId` under the conversation's
 mutation lock before interrupting anything. A changed source rejects with
 `NATIVE_CONVERSATION_SOURCE_CHANGED`, preserving the replacement execution.
-Manual AGY queue sends use this guard after a definite busy refusal and confirm
-whole-conversation readiness before sending their captured request again.
+An AGY follow-up can also set `steer` and attach the expected source to the
+prompt itself. The lock admits it only against the same active segment. A
+definite busy refusal still allows the UI's source-bound stop and retry on
+runtimes that need it.
 
 ### Why source-bound stops have a separate route
 

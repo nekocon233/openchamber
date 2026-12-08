@@ -241,7 +241,7 @@ export function useComposerSubmission({
             : null;
         if (commandPlan && (nativeSession || nativeBackendOfProviderId(providerIdToSend ?? ''))) {
             const { name } = commandPlan.command;
-            if (!isNativeLocalCommand(name) || (name === 'compact' && !nativeSession)) commandPlan = null;
+            if (!isNativeLocalCommand(name, nativeSession) || (name === 'compact' && !nativeSession)) commandPlan = null;
         }
         if (commandPlan?.kind === 'prompt') {
             const magicCommand = findMagicPromptCommand(commandPlan.command.name);

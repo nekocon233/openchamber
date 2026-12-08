@@ -3,6 +3,7 @@ import type { FormField, FormValue } from '@/lib/opencode/model';
 
 type FieldValue = {
     text: string;
+    editedText?: boolean;
     number: number | null;
     boolean: boolean;
     selected: string[];
@@ -72,12 +73,16 @@ export function initialFormValues(fields: readonly FormField[], options: Initial
 
 export const valueOf = (values: FormValues, key: string): FieldValue => values[key] ?? emptyValue();
 
-export function fieldAnswer(field: AnswerableField, values: FormValues): FormValue | undefined {
+export function fieldAnswer(field: AnswerableField, values: FormValues, elicitation = false): FormValue | undefined {
     const value = valueOf(values, field.key);
     switch (field.type) {
         case 'string': {
             if (field.options?.length && !value.custom) {
                 return value.selected[0];
+            }
+            if (elicitation) {
+                return value.text.length > 0 || value.editedText || field.default !== undefined || field.required && !field.minLength
+                    ? value.text : undefined;
             }
             const text = value.text.trim();
             return text.length > 0 ? text : undefined;
@@ -91,7 +96,7 @@ export function fieldAnswer(field: AnswerableField, values: FormValues): FormVal
             const selected = [...value.selected];
             const custom = value.text.trim();
             if (value.custom && custom.length > 0) selected.push(custom);
-            return selected.length > 0 ? selected : undefined;
+            return selected.length > 0 || elicitation && field.required && !field.minItems ? selected : undefined;
         }
     }
 }
@@ -104,11 +109,11 @@ export const acknowledgeLinks = (fields: readonly FormField[], values: FormValue
     return next;
 };
 
-export const isFieldAnswered = (field: FormField, values: FormValues): boolean => {
+export const isFieldAnswered = (field: FormField, values: FormValues, elicitation = false): boolean => {
     if (!isAnswerableField(field)) return valueOf(values, field.key).acknowledged;
-    const answer = fieldAnswer(field, values);
+    const answer = fieldAnswer(field, values, elicitation);
     if (answer === undefined) return false;
-    return !(Array.isArray(answer) && answer.length === 0);
+    return elicitation || !(Array.isArray(answer) && answer.length === 0);
 };
 
 export type FormEvaluation = {
@@ -122,7 +127,7 @@ const clauseMatches = (clause: NonNullable<AnswerableField['when']>[number], ans
     return clause.op === 'eq' ? hit : !hit;
 };
 
-export function evaluateForm(fields: readonly FormField[], values: FormValues): FormEvaluation {
+export function evaluateForm(fields: readonly FormField[], values: FormValues, elicitation = false): FormEvaluation {
     const active: FormField[] = [];
     const answer: Record<string, FormValue> = {};
     for (const field of fields) {
@@ -134,18 +139,18 @@ export function evaluateForm(fields: readonly FormField[], values: FormValues): 
         const isActive = (field.when ?? []).every((clause) => clauseMatches(clause, answer[clause.key]));
         if (!isActive) continue;
         active.push(field);
-        const value = fieldAnswer(field, values);
+        const value = fieldAnswer(field, values, elicitation);
         if (value !== undefined) answer[field.key] = value;
     }
     return { active, answer };
 }
 
-export function visibleFields(fields: readonly FormField[], values: FormValues): FormField[] {
-    return evaluateForm(fields, values).active;
+export function visibleFields(fields: readonly FormField[], values: FormValues, elicitation = false): FormField[] {
+    return evaluateForm(fields, values, elicitation).active;
 }
 
-export function missingRequiredKeys(fields: readonly FormField[], values: FormValues): string[] {
-    const { active, answer } = evaluateForm(fields, values);
+export function missingRequiredKeys(fields: readonly FormField[], values: FormValues, elicitation = false): string[] {
+    const { active, answer } = evaluateForm(fields, values, elicitation);
     const missing: string[] = [];
     for (const field of active) {
         const value = answer[field.key];
@@ -154,13 +159,13 @@ export function missingRequiredKeys(fields: readonly FormField[], values: FormVa
             continue;
         }
         if (!field.required) continue;
-        if (value === undefined || (Array.isArray(value) && value.length === 0)) {
+        if (value === undefined || Array.isArray(value) && value.length === 0 && !elicitation) {
             missing.push(field.key);
         }
     }
     return missing;
 }
 
-export function buildFormAnswer(fields: readonly FormField[], values: FormValues): Record<string, FormValue> {
-    return evaluateForm(fields, values).answer;
+export function buildFormAnswer(fields: readonly FormField[], values: FormValues, elicitation = false): Record<string, FormValue> {
+    return evaluateForm(fields, values, elicitation).answer;
 }

@@ -1,6 +1,6 @@
 import React from 'react';
 import { AnimatePresence } from 'motion/react';
-import { localizeNativeForm } from '@/lib/native-agents/forms';
+import { localizeNativeForm, nativeElicitationMessage, nativeFormFields } from '@/lib/native-agents/forms';
 import type { FormField, FormRequest } from '@/lib/opencode/model';
 import { ComposerFloatingPanel } from './composer/ui/ComposerFloatingPanel';
 import { Button } from '@/components/ui/button';
@@ -171,7 +171,9 @@ const FormDockPanel: React.FC<{
     const modelPickerRef = React.useRef<HTMLDivElement | null>(null);
     const [modelPickerHeight, setModelPickerHeight] = React.useState(0);
 
-    const fields = form.fields;
+    const fields = nativeFormFields(form);
+    const elicitation = nativeElicitationMessage(form);
+    const isElicitation = elicitation !== null;
     const fieldsSignature = fields.map((field) => `${field.key}:${field.type}`).join('|');
     const draftScope = React.useMemo(
         () => formDraftScope({ id: form.id, sessionID: form.sessionID }, recovered?.directory ?? directory, runtimeKey),
@@ -235,16 +237,16 @@ const FormDockPanel: React.FC<{
         return Boolean(source?.parentID);
     }, [form.sessionID, sessions]);
 
-    const shown = React.useMemo(() => visibleFields(fields, values), [fields, values]);
-    const missing = React.useMemo(() => missingRequiredKeys(fields, values), [fields, values]);
+    const shown = React.useMemo(() => visibleFields(fields, values, isElicitation), [fields, values, isElicitation]);
+    const missing = React.useMemo(() => missingRequiredKeys(fields, values, isElicitation), [fields, values, isElicitation]);
     const canSubmit = missing.length === 0;
     const lastStep = Math.max(0, shown.length - 1);
     const currentStep = Math.min(step, lastStep);
     const currentField = shown[currentStep];
-    const answered = React.useMemo(() => shown.map((field) => isFieldAnswered(field, values)), [shown, values]);
+    const answered = React.useMemo(() => shown.map((field) => isFieldAnswered(field, values, isElicitation)), [shown, values, isElicitation]);
     const allAnswered = answered.every(Boolean);
-    const answer = buildFormAnswer(fields, values);
-    const submitEnabled = !isResponding && allAnswered && (!planModel.approving(answer) || planModel.canApprove);
+    const answer = buildFormAnswer(fields, values, isElicitation);
+    const submitEnabled = !isResponding && (elicitation === null ? allAnswered : canSubmit) && (!planModel.approving(answer) || planModel.canApprove);
 
     const availableMaxHeight = useMobileAutocompleteMaxHeight(bodyRef, !collapsed, 320);
 
@@ -407,9 +409,9 @@ const FormDockPanel: React.FC<{
                             {t('chat.formCard.fromSubagent')}
                         </span>
                     ) : null}
-                    <span className="typography-micro shrink-0 tabular-nums text-muted-foreground">
+                    {shown.length > 0 ? <span className="typography-micro shrink-0 tabular-nums text-muted-foreground">
                         {t('chat.formDock.progress', { current: String(currentStep + 1), total: String(shown.length) })}
-                    </span>
+                    </span> : null}
                 </button>
                 </TooltipTrigger>
                 <TooltipContent side="top" sideOffset={6}>{collapsed ? t('chat.formDock.expandAria') : t('chat.formDock.collapseAria')}</TooltipContent>
@@ -481,6 +483,7 @@ const FormDockPanel: React.FC<{
                         className="overscroll-contain px-1.5"
                         disableHorizontal
                     >
+                        {elicitation ? <div dir="auto" className="typography-meta whitespace-pre-wrap break-words px-1.5 py-1 text-foreground">{elicitation}</div> : null}
                         {currentField ? (
                             currentField.type === 'external' ? (
                                 <div className="px-1.5 py-1">
@@ -507,6 +510,7 @@ const FormDockPanel: React.FC<{
                                     missing={missing}
                                     showErrors={showErrors}
                                     isResponding={isResponding}
+                                    elicitation={elicitation !== null}
                                     updateValue={updateValue}
                                     onTextKeyDown={handleTextKeyDown}
                                 />

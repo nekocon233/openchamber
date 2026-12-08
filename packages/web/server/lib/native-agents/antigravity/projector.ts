@@ -7,6 +7,7 @@ import {
   buildAssistantMessage,
   buildCompactionMessage,
   buildCompactionPart,
+  buildReasoningPart,
   buildTextPart,
   buildToolPart,
   stoppedError,
@@ -25,7 +26,8 @@ import type { NativeRegistry, RegistrySendRecord } from '../registry.js';
 import { agyTime, agyTokenUsage } from './protocol.js';
 import type { AgyStepUpdate, AgyTranscriptStep, AgyTranscriptToolCall, AgyUsage } from './protocol.js';
 import { mapAgyTool, agyEditMetadata, agyMissingFileDetails, agyToolInputTruncated, withAgyFileDetails } from './tools.js';
-import { antigravityChecklistSnapshot, AGY_CHECKLIST_PART_TOOL } from './checklist.js';
+import { antigravityChecklistSnapshot, AGY_CHECKLIST_PART_TOOL, AGY_NATIVE_STEPS_TOOL } from './checklist.js';
+import { agyTaskReceipt } from './tasks.js';
 import type { AgyGenerationContext } from './context-metadata.js';
 import { antigravityLivePromptParts } from './change-request-context.js';
 import type { JsonObject } from '../../shared/json-values.js';
@@ -84,6 +86,7 @@ export interface AgyLiveProjection {
 }
 
 export interface ProjectAntigravityHistoryInput {
+  inheritedTaskOwners?: ReadonlyMap<number, string> | undefined;
   sessionId: string;
   nativeId: string;
   directory: string;
@@ -267,6 +270,22 @@ export const createAntigravityLiveProjection = ({
     publish(record);
   };
 
+  const appendThought = (stepIndex: number, delta: string, time: number): void => {
+    if (delta === '') return;
+    const record = ensureAssistant(stepIndex, time);
+    const id = partId(nativeId, stepIndex, 'reasoning');
+    const existing = record.parts.find((part) => part.id === id);
+    if (existing?.type === 'reasoning') {
+      if (existing.time.end !== undefined) return;
+      existing.text += delta;
+      publisher.delta(directory, { sessionID: sessionId, messageID: record.info.id, partID: id, field: 'text', delta });
+      return;
+    }
+    record.parts.unshift(buildReasoningPart({ id, sessionID: sessionId, messageID: record.info.id, text: delta, start: created(time), end: null }));
+    publish(record);
+    if (record.parts.length > 1) publisher.emit(directory, 'message.parts.replaced', { sessionID: sessionId, messageID: record.info.id, parts: record.parts });
+  };
+
   return {
     records() {
       return [...records.values()];
@@ -304,8 +323,9 @@ export const createAntigravityLiveProjection = ({
           changed = true;
         } else if (part) {
           const held = record.parts[index];
-          if (held && held.type === 'reasoning' && held.metadata?.nativeOutputTruncated && !part.metadata?.nativeOutputTruncated) {
-            record.parts[index] = { ...part, time: held.time };
+          if (held && held.type === 'reasoning' && (held.time.end === undefined || held.metadata?.nativeOutputTruncated) && !part.metadata?.nativeOutputTruncated) {
+            part.time.start = held.time.start;
+            record.parts[index] = part;
             changed = true;
           }
         }
@@ -471,7 +491,7 @@ export const createAntigravityLiveProjection = ({
             return part;
           }
           if (part.type === 'reasoning' && held.type === 'reasoning'
-            && held.metadata?.nativeOutputTruncated && !part.metadata?.nativeOutputTruncated) {
+            && !part.metadata?.nativeOutputTruncated && (held.metadata?.nativeOutputTruncated || held.text !== part.text)) {
             changed = true;
             return { ...part, time: held.time };
           }
@@ -534,6 +554,10 @@ export const createAntigravityLiveProjection = ({
         appendResponseText(step.step_index, step.text_delta, step.state, step.usage, time);
         return undefined;
       }
+      if (step.step_type === 'agent_thought') {
+        appendThought(step.step_index, step.text_delta, time);
+        return undefined;
+      }
       if (step.step_type === 'checkpoint') {
         const timeCreated = created(time);
         const info = buildCompactionMessage({
@@ -572,7 +596,8 @@ export const createAntigravityLiveProjection = ({
       const exit = call.name === 'run_command' ? commandExitCode(info.output) : null;
       const failed = step.state === 'ERROR' || step.state === 'INVALID' || info.error !== null || (exit !== null && exit !== 0);
       const start = previous?.state.time.start ?? created(time);
-      const result = step.state === 'ACTIVE' || step.state === 'RUNNING'
+      const scheduled = call.name === 'schedule' && agyTaskReceipt(nativeId, step.step_index, info.output);
+      const result = step.state === 'ACTIVE' || step.state === 'RUNNING' && !scheduled
         ? null
         : failed
           ? { status: 'error' as const, error: info.error?.message ?? (info.output || 'Antigravity tool failed'), end: created(time) }
@@ -604,7 +629,7 @@ export const createAntigravityLiveProjection = ({
       else assistant.parts[index] = part;
       tools.set(id, part);
       publish(assistant);
-      if (part.tool === AGY_CHECKLIST_PART_TOOL && part.state.status === 'completed') {
+      if ((part.tool === AGY_CHECKLIST_PART_TOOL || part.tool === AGY_NATIVE_STEPS_TOOL) && part.state.status === 'completed') {
         try {
           const snapshot = antigravityChecklistSnapshot({ sessionId, records: [assistant], observedAt: time });
           if (snapshot.state === 'ready') publisher.checklist(directory, sessionId, snapshot);
@@ -672,7 +697,7 @@ export const createAntigravityLiveProjection = ({
         if (record.info.role !== 'assistant') continue;
         record.info.time.completed = settledAt;
         for (const part of record.parts) {
-          if (part.type === 'text' && part.time.end === undefined) part.time.end = settledAt;
+          if ((part.type === 'text' || part.type === 'reasoning') && part.time.end === undefined) part.time.end = settledAt;
         }
         if (outcome !== 'success' && record.info.id === reply.info.id) {
           record.info.error = outcome === 'aborted' ? stoppedError() : unknownError(error);

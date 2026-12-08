@@ -133,8 +133,10 @@ describe("native prompt parts", () => {
   })
 
   test("keep native session actions in the composer", () => {
-    expect(["undo", "redo", "timeline", "btw", "handoff-review", "compact"].every(isNativeLocalCommand)).toBe(true)
-    expect(["summary", "debug", "explore", "review", "init", "compaction"].some(isNativeLocalCommand)).toBe(false)
+    expect(["undo", "redo", "timeline", "btw", "handoff-review", "compact"].every((name) => isNativeLocalCommand(name))).toBe(true)
+    expect(["summary", "debug", "explore", "review", "init", "compaction"].some((name) => isNativeLocalCommand(name))).toBe(false)
+    expect(isNativeLocalCommand('fork', 'nag_f1033b7a-88c5-4b77-bbec-6d63ec3a1188')).toBe(true)
+    expect(isNativeLocalCommand('fork', SESSION)).toBe(false)
   })
 
   test("use the caller's message id only when the CLI can record it", () => {
@@ -211,8 +213,17 @@ describe('manual Antigravity queued sends', () => {
     releaseStop()
     await sending
     expect(calls).toEqual(['prompt', 'read', 'abort', 'read', 'prompt'])
-    expect(sent).toEqual([request, request])
-    expect(sent[1]).toBe(sent[0])
+    expect(sent).toEqual([{ ...request, steer: true }, { ...request, expectedSourceSessionId: sourceSessionID }])
+  })
+
+  test('passes the current AGY source to native steering and leaves the accepted turn running', async () => {
+    const sent: NativePromptRequest[] = []
+    const api = createTestNativeAgentsAPI({
+      prompt: async (_id, payload) => { sent.push(payload) },
+      abort: async () => { throw new Error('The native prompt was already accepted') },
+    })
+    await sendNativePrompt(api, sessionId, request, true, sourceSessionID)
+    expect(sent).toEqual([{ ...request, steer: true, expectedSourceSessionId: sourceSessionID }])
   })
 
   test('keeps an already accepted send and ordinary queue delivery free of interruptions', async () => {

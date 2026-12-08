@@ -4,6 +4,7 @@ import { z } from 'zod';
 
 import { invalidRequestError } from './errors.js';
 import type { NativeAgentError } from './errors.js';
+import type { AgentModel } from './agent-configuration.js';
 
 const DATA_URL = /^data:([^;,]+)(;base64)?,(.*)$/s;
 
@@ -20,6 +21,20 @@ export type PromptTextPart = {
 };
 
 export type PromptPart = PromptTextPart | PromptFilePart;
+
+export interface NativePromptInput {
+  directory: string;
+  messageID: string;
+  parts: PromptPart[];
+  model: { providerID: string; modelID: string };
+  variant?: string | undefined;
+  agent: 'build' | 'plan';
+  preserveSelection?: boolean | undefined;
+  instructions?: string | undefined;
+  subagentModel?: AgentModel | null | undefined;
+  steer?: boolean | undefined;
+  expectedSourceSessionId?: string | undefined;
+}
 
 export type ClaudePromptBlock =
   | { type: 'text'; text: string }

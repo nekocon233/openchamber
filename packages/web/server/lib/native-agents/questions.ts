@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { FormField } from '@opencode/client';
 
 import { NativeAgentError } from './errors.js';
 import type { JsonObject } from '../shared/json-values.js';
@@ -28,10 +29,13 @@ export type QuestionToolLink = {
   callID: string;
 };
 
+export type NativeElicitation = { title: string; fields: FormField[] };
+
 export type QuestionRequest = {
   id: string;
   sessionID: string;
   questions: QuestionInfo[];
+  form?: NativeElicitation;
   kind?: PlanExitKind;
   tool?: QuestionToolLink;
   canSelectExecutionModel?: boolean;
@@ -79,6 +83,7 @@ export interface QuestionAskInput {
   directory: string;
   sessionID: string;
   questions: QuestionInfo[];
+  form?: NativeElicitation | undefined;
   kind?: PlanExitKind | undefined;
   tool?: QuestionToolLink | undefined;
   signal?: AbortSignal | undefined;
@@ -197,7 +202,7 @@ export const createQuestionRegistry = ({
   };
 
   return {
-    ask({ id, directory, sessionID, questions, kind, tool, signal, onReply, transferred = false, executionPending }) {
+    ask({ id, directory, sessionID, questions, form, kind, tool, signal, onReply, transferred = false, executionPending }) {
       const request: QuestionRequest = {
         id: id ?? `ncq_${randomUUID()}`,
         sessionID,
@@ -205,6 +210,7 @@ export const createQuestionRegistry = ({
       };
       if (pending.has(request.id)) throw new NativeAgentError('This native question is already pending', { status: 409, code: 'NATIVE_QUESTION_REPLY_PENDING' });
       if (kind !== undefined) request.kind = kind;
+      if (form !== undefined) request.form = form;
       if (tool !== undefined) request.tool = tool;
       if (executePlan && kind?.endsWith('-plan-exit') && canExecutePlan(request)) request.canSelectExecutionModel = true;
       if (executionPending) request.executionPending = executionPending;

@@ -18,7 +18,7 @@ import { attachmentBasename, withMissingCitations } from "@/lib/attachmentIdenti
 import { isAutoModel } from "@/lib/routing/autoModel"
 import { Binary } from "./binary"
 import { dropSessionCaches } from "./session-cache"
-import { isTurnBoundary, transcriptCutForMessage } from "./transcript-cut"
+import { findLastCompletedTurnMessageId, isTurnBoundary, transcriptCutForMessage } from "./transcript-cut"
 import { useSessionUIStore, type SentMessage } from "./session-ui-store"
 import { useSelectionStore } from "./selection-store"
 import {
@@ -119,7 +119,7 @@ import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry"
 import type { NativeCompactRequest, NativePromptRequest, NativeSessionSelection, NativeSessionCreate } from "@/lib/api/types"
 import { isSpaceDirectory } from "@/lib/spaces/space-route"
 import { NativeAgentsRequestError, NativeAgentsUnsupportedError } from "@/lib/native-agents/errors"
-import { isNativeSessionId, nativeBackendOfProviderId, unifiedNativeSessionState, type NativeBackend } from "@/lib/native-agents/ids"
+import { isNativeSessionId, nativeBackendOfSessionId, nativeBackendOfProviderId, unifiedNativeSessionState, type NativeBackend } from "@/lib/native-agents/ids"
 import { supportsUnifiedNativeBackend } from "@/lib/native-agents/capabilities"
 import { nativeAgentOf } from "./native-send"
 import { nativeQuestionAnswers } from "@/lib/native-agents/forms"
@@ -3442,13 +3442,13 @@ async function inheritForkState(sourceSessionId: string, forkedSession: Session,
   })
 }
 
-export async function forkAfterMessage(sessionId: string, messageId: string): Promise<Session | null> {
+export async function forkAfterMessage(sessionId: string, messageId: string | null): Promise<Session | null> {
   const expectedRuntimeKey = getRuntimeKey()
   const { store, directory } = dirStoreForSession(sessionId)
   const messages = store.getState().message[sessionId] ?? []
   const index = messages.findIndex((message) => message.id === messageId)
-  if (index < 0) throw new Error("Fork source message is not loaded")
-  const boundary = messages.slice(index + 1).find(isTurnBoundary)
+  if (messageId !== null && index < 0) throw new Error("Fork source message is not loaded")
+  const boundary = messageId === null ? undefined : messages.slice(index + 1).find(isTurnBoundary)
 
   const forkedSession = isNativeSessionId(sessionId)
     ? await forkNativeSession(sessionId, boundary?.id ?? null, directory)
@@ -3463,31 +3463,7 @@ export async function forkAfterMessage(sessionId: string, messageId: string): Pr
   return forkedSession
 }
 
-const opensTurn = (messages: readonly Message[], index: number): boolean => {
-  for (let before = index - 1; before >= 0; before -= 1) {
-    const message = messages[before]
-    if (message.role !== "assistant") continue
-    return message.time.completed !== undefined && message.finish !== "tool-calls"
-  }
-  return true
-}
-
-export function findLastCompletedTurnMessageId(messages: readonly Message[], turnRunning: boolean): string | null {
-  let end = messages.length
-  if (turnRunning) {
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-      if (isTurnBoundary(messages[index]) && opensTurn(messages, index)) {
-        end = index
-        break
-      }
-    }
-  }
-  for (let index = end - 1; index >= 0; index -= 1) {
-    const message = messages[index]
-    if (message.role === "assistant" && message.time.completed !== undefined) return message.id
-  }
-  return null
-}
+export { findLastCompletedTurnMessageId } from "./transcript-cut"
 
 export class NothingToForkError extends Error {
   constructor() {
@@ -3497,6 +3473,7 @@ export class NothingToForkError extends Error {
 }
 
 export async function forkFromLastCompletedTurn(sessionId: string): Promise<Session | null> {
+  if (nativeBackendOfSessionId(sessionId) === "antigravity") return forkAfterMessage(sessionId, null)
   const { store } = dirStoreForSession(sessionId)
   const state = store.getState()
   const status = state.session_status?.[sessionId]

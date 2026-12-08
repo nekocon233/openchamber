@@ -41,6 +41,18 @@ describe('Antigravity transcript-owned checklist', () => {
     expect(snapshot(records, false)).toMatchObject({ complete: false, items: [{ status: 'pending' }] });
   });
 
+  it('takes a newer native update_steps result over a managed receipt in saved history', () => {
+    const records = project(input());
+    records[1].parts.push({ type: 'tool', tool: 'update_steps', callID: 'nag_t_fixture_8', state: {
+      status: 'completed', output: 'Updated steps', input: { steps: [
+        { title: 'Complete the integration', status: 'done' }, { title: 'Run browser checks', status: 'in_progress' },
+      ] }, metadata: { nativeBackend: 'antigravity' },
+    } });
+    expect(snapshot(records)).toMatchObject({ revision: 9, items: [
+      { subject: 'Complete the integration', status: 'completed' }, { subject: 'Run browser checks', status: 'in_progress' },
+    ] });
+  });
+
   it('recovers the real CLI wrapper and receipt from JSON-encoded preview logs', () => {
     const args = Object.fromEntries(Object.entries(call(input()).args).map(([key, value]) => [key, JSON.stringify(value)]));
     const entries = parseAgyTranscript([

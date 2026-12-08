@@ -42,7 +42,7 @@ import type { ReviewTransferDirection } from '@/lib/reviewFlow';
 import { toast } from 'sonner';
 import { useCopyMessageLink } from './message/useCopyMessageLink';
 import { useI18n } from '@/lib/i18n';
-import { isNativeSessionId } from '@/lib/native-agents/ids';
+import { isNativeSessionId, nativeBackendOfSessionId } from '@/lib/native-agents/ids';
 import { sessionActionSupport } from '@/lib/native-agents/capabilities';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { getContextObligatoryMessages } from '@/lib/contextObligatoryMessages';
@@ -139,7 +139,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
         useShallow((state) => sessionActionSupport(message.info.sessionID, state.entityById.get(message.info.sessionID)?.metadata))
     );
     const canRevert = actionSupport.revert;
-    const canFork = actionSupport.fork;
+    const canFork = actionSupport.fork && nativeBackendOfSessionId(message.info.sessionID) !== 'antigravity';
     const { isMobile, isTablet, hasTouchInput } = useDeviceInfo();
     const alwaysShowMessageActions = isMobile || isTablet;
     // Pins ride along OpenCode prompts as OpenChamber context; a native CLI

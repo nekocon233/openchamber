@@ -15,7 +15,7 @@ import * as sessionActions from '@/sync/session-actions';
 import { agentUnavailableFrom, connectionLostMessage, isFormRequestNotFoundError } from '@/sync/form-request-error';
 import { HoverTooltip } from '@/components/ui/row-tooltip';
 import { useI18n } from '@/lib/i18n';
-import { localizeNativeForm } from '@/lib/native-agents/forms';
+import { localizeNativeForm, nativeElicitationMessage, nativeFormFields } from '@/lib/native-agents/forms';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { serializeFormAnswerAsMarkdown, serializeFormAsJson, serializeFormAsMarkdown } from './formSerializers';
 import { dropFormDraft, formDraftScope, loadFormDraft, saveFormDraft } from './formDrafts';
@@ -63,7 +63,9 @@ const GenericFormCard: React.FC<FormCardProps> = ({ form, recovered, inChat = fa
         return Boolean(sourceSession?.parentID && sourceSession.parentID === currentSessionId);
     }, [form.sessionID, currentSessionId, sessions]);
 
-    const fields = form.fields;
+    const fields = nativeFormFields(form);
+    const elicitation = nativeElicitationMessage(form);
+    const isElicitation = elicitation !== null;
     const fieldsSignature = fields.map((field) => `${field.key}:${field.type}`).join('|');
     const recoveryDirectory = recovered?.directory;
     const draftScope = React.useMemo(
@@ -110,11 +112,11 @@ const GenericFormCard: React.FC<FormCardProps> = ({ form, recovered, inChat = fa
         savedValuesRef.current = values;
     }, [draftScope, fieldsSignature, values]);
 
-    const shown = React.useMemo(() => visibleFields(fields, values), [fields, values]);
-    const missing = React.useMemo(() => missingRequiredKeys(fields, values), [fields, values]);
+    const shown = React.useMemo(() => visibleFields(fields, values, isElicitation), [fields, values, isElicitation]);
+    const missing = React.useMemo(() => missingRequiredKeys(fields, values, isElicitation), [fields, values, isElicitation]);
     const canSubmit = missing.length === 0;
-    const allAnswered = React.useMemo(() => shown.every((field) => isFieldAnswered(field, values)), [shown, values]);
-    const answer = buildFormAnswer(fields, values);
+    const allAnswered = React.useMemo(() => shown.every((field) => isFieldAnswered(field, values, isElicitation)), [shown, values, isElicitation]);
+    const answer = buildFormAnswer(fields, values, isElicitation);
 
     const updateValue = React.useCallback((key: string, patch: Partial<FormValues[string]>) => {
         setValues((previous) => ({ ...previous, [key]: { ...valueOf(previous, key), ...patch } }));
@@ -126,7 +128,7 @@ const GenericFormCard: React.FC<FormCardProps> = ({ form, recovered, inChat = fa
             setShowErrors(true);
             return;
         }
-        if (inChat && !allAnswered) return;
+        if (inChat && elicitation === null && !allAnswered) return;
         respondingRef.current = true;
         setIsResponding(true);
         try {
@@ -161,7 +163,7 @@ const GenericFormCard: React.FC<FormCardProps> = ({ form, recovered, inChat = fa
             respondingRef.current = false;
             setIsResponding(false);
         }
-    }, [allAnswered, answer, canSubmit, draftScope, form, inChat, planModel, recovered, t]);
+    }, [allAnswered, answer, canSubmit, draftScope, elicitation, form, inChat, planModel, recovered, t]);
 
     const handleCancel = React.useCallback(async () => {
         if (respondingRef.current) return;
@@ -214,6 +216,7 @@ const GenericFormCard: React.FC<FormCardProps> = ({ form, recovered, inChat = fa
             missing={missing}
             showErrors={showErrors}
             isResponding={isResponding}
+            elicitation={elicitation !== null}
             updateValue={updateValue}
             onTextKeyDown={handleKeyDown}
         />
@@ -229,7 +232,7 @@ const GenericFormCard: React.FC<FormCardProps> = ({ form, recovered, inChat = fa
         toast.error(t('chat.questionCard.copyFailed'));
     }, [form, t]);
 
-    if (hasResponded || fields.length === 0) return null;
+    if (hasResponded || fields.length === 0 && elicitation === null) return null;
 
     return (
         <div className="group w-full pt-0 pb-2">
@@ -277,14 +280,17 @@ const GenericFormCard: React.FC<FormCardProps> = ({ form, recovered, inChat = fa
                         </div>
                     ) : null}
 
-                    <div className="px-2 py-2 space-y-1">{shown.map(renderField)}</div>
+                    <div className="px-2 py-2 space-y-1">
+                        {elicitation ? <div dir="auto" className="typography-meta whitespace-pre-wrap break-words px-1.5 text-foreground">{elicitation}</div> : null}
+                        {shown.map(renderField)}
+                    </div>
 
                     <PlanExecutionModelPicker selection={planModel} disabled={isResponding} />
                     <div className="px-2 pb-1.5 pt-1 flex items-center gap-1.5 border-t border-edge-muted">
                         <button
                             type="button"
                             onClick={() => void handleSubmit()}
-                            disabled={isResponding || (inChat && !allAnswered) || (planModel.approving(answer) && !planModel.canApprove)}
+                            disabled={isResponding || (elicitation === null ? inChat && !allAnswered : !canSubmit) || (planModel.approving(answer) && !planModel.canApprove)}
                             className={cn(
                                 'flex items-center gap-1 px-2 py-1 typography-meta font-medium rounded transition-colors',
                                 'bg-[var(--status-success)]/10 text-[var(--status-success)] hover:bg-[var(--status-success)]/20',

@@ -1,3 +1,4 @@
+import type { NativePlanExecutionChoice, NativePromptRequest, NativeSessionSelection } from '@/lib/native-agents/prompt-contract';
 import type {
   ClaudeConnection, ClaudeConnectionWrite, CodexConnection, CodexConnectionWrite,
 } from '@/lib/native-agents/connections';
@@ -2103,10 +2104,7 @@ export type NativeCommandResult = NativeCodexCommandResult;
 
 /** Cancels a native read early; every read also has its own deadline. */
 export type NativeReadOptions = { signal?: AbortSignal };
-
-export type NativePromptPart =
-  | { type: 'text'; text: string }
-  | { type: 'file'; mime: string; url: string; filename?: string };
+export type { NativePlanExecutionChoice, NativePromptPart, NativePromptRequest, NativeSessionSelection } from '@/lib/native-agents/prompt-contract';
 
 /** A compaction the CLI runs on the session's model; Claude Code may take summary instructions. */
 export type NativeCompactRequest = {
@@ -2127,23 +2125,6 @@ export type NativeSessionPatch = { title?: string; archived?: boolean; metadata?
 /** Refuses a stop if a unified conversation has switched its executing source. */
 export type NativeAbortOptions = { expectedSourceSessionId: string };
 
-/** Native prompts retain client identity; unified conversations map it to their source CLI. */
-export type NativePromptRequest = {
-  subagentModel?: NativeAgentModel | null;
-  directory: string;
-  messageID: string;
-  parts: NativePromptPart[];
-  model: { providerID: string; modelID: string };
-  variant?: string;
-  agent: 'build' | 'plan';
-  /** Queued sends keep the model selected for later messages. */
-  preserveSelection?: boolean;
-  /** A feature's instructions (the btw boundary): the CLI reads them, the conversation does not show them. */
-  instructions?: string;
-};
-
-export type NativeSessionSelection = Pick<NativePromptRequest, 'model' | 'variant' | 'agent'>;
-export type NativePlanExecutionChoice = Pick<NativePromptRequest, 'model' | 'variant'> & { expectedRevision?: number };
 export type NativeSessionCreate =
   | { backend: NativeBackend; directory: string; title?: string; kind?: 'single' }
   | { backend: NativeBackend; directory: string; title?: string; kind: 'unified'; selection: NativeSessionSelection; configuration?: NativeAgentConfigurationWrite };

@@ -22,7 +22,7 @@ import type {
 import type { RegistrySendRecord } from '../registry.js';
 import { agyTime, agyTokenUsage, agySubagentReferences, agyConversationMessage, agyPermissionError } from './protocol.js';
 import type { AgySubagentInfo, AgyTranscriptStep, AgyTranscriptToolCall } from './protocol.js';
-import { agyBackgroundResults } from './tasks.js';
+import { agyBackgroundResults, agyTaskReceipt } from './tasks.js';
 import { mapAgyTool, agyEditMetadata, agyToolInputTruncated } from './tools.js';
 import type { JsonObject } from '../../shared/json-values.js';
 import type { ProjectAntigravityHistoryInput, AgyAssistantRecord } from './projector.js';
@@ -173,6 +173,7 @@ export const reasoningPart = ({
 const toolPart = ({
   sessionId,
   nativeId,
+  taskOwner = nativeId,
   stepIndex,
   call,
   output,
@@ -186,6 +187,7 @@ const toolPart = ({
 }: {
   sessionId: string;
   nativeId: string;
+  taskOwner?: string;
   stepIndex: number;
   call: AgyTranscriptToolCall;
   output: string | undefined;
@@ -200,7 +202,8 @@ const toolPart = ({
   const mapped = mapAgyTool(call);
   const name = call.name;
   const exit = name === 'run_command' && output !== undefined ? commandExitCode(output) : null;
-  const missing = output === undefined || status === 'RUNNING';
+  const scheduled = name === 'schedule' && output !== undefined && agyTaskReceipt(taskOwner, stepIndex, output);
+  const missing = output === undefined || status === 'RUNNING' && !scheduled;
   const failed = status === 'ERROR' || status === 'INVALID' || status === 'CANCELED' || (exit !== null && exit !== 0);
   const result = missing
     ? { status: 'error' as const, error: MISSING_TOOL_RESULT, end }
@@ -237,6 +240,7 @@ export const projectAntigravityHistory = ({
   directory,
   entries,
   bindings,
+  inheritedTaskOwners,
   parentSessionId = null,
   childSessionIds = [],
   contextReading = null,
@@ -255,7 +259,7 @@ export const projectAntigravityHistory = ({
   };
   const byStep = new Map(entries.map((entry) => [entry.step_index, entry]));
   const children = new Set(childSessionIds);
-  const taskResults = agyBackgroundResults(entries, nativeId);
+  const taskResults = agyBackgroundResults(entries, nativeId, inheritedTaskOwners);
   const settlePermissionDenial = (): void => {
     const denial = parentSend?.antigravity?.denial;
     if (!denial) return;
@@ -430,8 +434,9 @@ export const projectAntigravityHistory = ({
     entry.tool_calls.forEach((call, index) => {
       const stepIndex = entry.step_index + index + 1;
       const resultStep = byStep.get(stepIndex);
-      const background = call.name === 'run_command' && resultStep?.type === 'GENERIC'
-        && (resultStep.content ?? '').split(/\r?\n/).includes(`Tool is running as a background task with task id: ${nativeId}/task-${stepIndex}`);
+      const taskOwner = inheritedTaskOwners?.get(stepIndex) ?? nativeId;
+      const background = (call.name === 'run_command' || call.name === 'schedule') && resultStep?.type === 'GENERIC'
+        && agyTaskReceipt(taskOwner, stepIndex, resultStep.content ?? '');
       const result = (background ? taskResults.get(stepIndex) : null) ?? resultStep;
       const output = resultStep?.type === 'GENERIC' ? result?.content ?? '' : undefined;
       const nativeStart = agyTime(resultStep?.created_at, time);
@@ -441,6 +446,7 @@ export const projectAntigravityHistory = ({
       const part = toolPart({
         sessionId,
         nativeId,
+        taskOwner,
         stepIndex,
         call,
         output,

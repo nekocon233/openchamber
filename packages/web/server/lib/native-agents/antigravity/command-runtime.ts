@@ -1,14 +1,18 @@
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { cliMissingError, NativeAgentError } from '../errors.js';
+import { decodeNativeSessionId } from '../ids.js';
 import { spawnCliProcess, signalCliProcess } from '../process.js';
 import { parseAntigravityModels, type AgyCatalogModel } from './catalog.js';
 import type { AgyCommand } from './command.js';
-import { createAntigravityCommands } from './commands.js';
+import { agyCommandOf, createAntigravityCommands, unsupportedAgyCommand, type AgySkillCommand } from './commands.js';
 import { prepareAgyChecklist } from './mcp-setup.js';
 import { agyDiagnostic, agyProcessArgs, startAgyProcess } from './process.js';
 import type { AgyProcessArgsOptions, StartAgyProcessOptions } from './process.js';
 import type { AgyAcpOptions } from './acp.js';
+import { acpSetup, initializationRequest, type AgyAcpSetup } from './acp-capabilities.js';
+import { z } from 'zod';
 import { createAntigravityQuota } from './quota.js';
 import type { CreateAntigravityBackendOptions } from './backend-contract.js';
 
@@ -61,6 +65,13 @@ export function createAntigravityCommandRuntime({
   };
 
   let commandPromise: Promise<AgyCommand> | null = null;
+  const advertisedCommands = new Map<string, { directory: string; commands: readonly AgySkillCommand[] }>();
+  const rememberCommands = (nativeId: string, directory: string, commands: readonly AgySkillCommand[]): void => {
+    advertisedCommands.delete(nativeId);
+    advertisedCommands.set(nativeId, { directory, commands });
+    const oldest = advertisedCommands.keys().next().value;
+    if (advertisedCommands.size > 64 && oldest !== undefined) advertisedCommands.delete(oldest);
+  };
   const requireCommand = (): Promise<AgyCommand> => {
     const resolve = resolveAcp ? async () => ({ executable: await resolveAcp(), argsPrefix: [] })
       : () => resolveCommand({ resolveExecutable, env: buildEnv() });
@@ -85,13 +96,16 @@ export function createAntigravityCommandRuntime({
       ...options,
       executable: command.executable,
       args: [...command.argsPrefix, ...args],
-      acp: resolveAcp ? { ...selection, ...acp, trace } : undefined,
+      acp: resolveAcp ? {
+        ...selection, ...acp, trace,
+        onCommands: (nativeId, commands) => rememberCommands(nativeId, selection.cwd, commands),
+      } : undefined,
     });
   };
 
   const probe = async (
     args: string[],
-    { native = false, cwd = process.cwd(), timeoutMs = 10_000 }: { native?: boolean | undefined; cwd?: string | undefined; timeoutMs?: number | undefined } = {},
+    { native = false, cwd = process.cwd(), timeoutMs = 10_000, input }: { native?: boolean; cwd?: string; timeoutMs?: number; input?: string } = {},
   ): Promise<string> => {
     const command = native
       ? { executable: await resolveExecutable(), argsPrefix: [] }
@@ -138,10 +152,14 @@ export function createAntigravityCommandRuntime({
           reject(backendError(agyDiagnostic(diagnostic), unauthenticated ? 'NATIVE_ANTIGRAVITY_UNAUTHENTICATED' : 'NATIVE_ANTIGRAVITY_ERROR'));
         }
       });
+      if (input !== undefined && child.stdin) {
+        child.stdin.on('error', reject);
+        child.stdin.end(input);
+      }
     });
   };
 
-  const commands = createAntigravityCommands({
+  const skills = createAntigravityCommands({
     now,
     readSkills: (directory) => probe([
       '--settings', JSON.stringify({ model: '' }),
@@ -149,6 +167,26 @@ export function createAntigravityCommandRuntime({
       '--add-dir', directory,
     ], { native: true, cwd: directory, timeoutMs: 25_000 }),
   });
+  const commands = {
+    list: async (directory: string, options?: { fresh?: boolean | undefined; sessionId?: string | undefined }) => {
+      const decoded = options?.sessionId ? decodeNativeSessionId(options.sessionId) : null;
+      const known = decoded?.backend === 'antigravity' ? advertisedCommands.get(decoded.conversationId) : undefined;
+      const native = known && path.resolve(known.directory) === path.resolve(directory) ? known.commands : [];
+      if (!native.length) return skills.list(directory, options);
+      const discovered = await Promise.race([skills.list(directory, options).catch(() => null), delay(1000, null, { ref: false })]);
+      const unique = new Map(discovered?.commands.map((command) => [command.name, command]));
+      for (const command of native) unique.set(command.name, command);
+      return discovered ? { commands: [...unique.values()] } : { commands: [...unique.values()], warnings: ['NATIVE_ANTIGRAVITY_SKILL_LIST_UNAVAILABLE'] };
+    },
+    prepareHeadless: skills.promptParts,
+    resolveAcp: async (parts: Parameters<typeof skills.promptParts>[0], directory: string, native: readonly AgySkillCommand[]) => {
+      const command = agyCommandOf(parts);
+      if (!command || native.some(({ name }) => name === command)) return { parts, command };
+      const resolved = await skills.promptParts(parts, directory, []);
+      if (resolved === parts) throw unsupportedAgyCommand(command);
+      return { parts: resolved, command: undefined };
+    },
+  };
 
   const quota = createAntigravityQuota({
     resolveExecutable,
@@ -158,6 +196,24 @@ export function createAntigravityCommandRuntime({
     ], { native: true }),
   });
 
+  let capabilitiesProbe: Promise<AgyAcpSetup> | undefined;
+  const acpFeatures = (): Promise<AgyAcpSetup | null> => {
+    if (!resolveAcp) return Promise.resolve(null);
+    const input = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { ...initializationRequest, clientCapabilities: {} } }) + '\n';
+    capabilitiesProbe ??= probe(['acp'], { input }).then((output) => {
+      const envelope = z.object({ id: z.literal(1), result: acpSetup });
+      for (const line of output.trim().split('\n')) {
+        const response = envelope.safeParse(JSON.parse(line));
+        if (response.success) return response.data.result;
+      }
+      throw backendError('Antigravity ACP handshake returned no capabilities');
+    }).catch((error) => {
+      capabilitiesProbe = undefined;
+      throw error;
+    });
+    return capabilitiesProbe;
+  };
+
   const readCatalog = async (): Promise<AgyCatalogModel[]> => {
     const version = (await probe(['--version'])).trim();
     if (!versionSupported(version)) {
@@ -165,9 +221,13 @@ export function createAntigravityCommandRuntime({
     }
     const settings = JSON.stringify({ customModelsConfig: { customModels: {} } });
     const models = parseAntigravityModels(await probe(['--settings', settings, 'models']));
+    const features = await acpFeatures();
+    if (features?.agentCapabilities?.promptCapabilities?.image) {
+      for (const model of models) model.input.image = true;
+    }
     setModelAliases(new Map(models.flatMap((model) => model.aliases.map((alias) => [alias.id, model.id]))));
     return models;
   };
 
-  return { checklistLaunch, launch, commands, quota, readCatalog };
+  return { checklistLaunch, launch, commands, quota, readCatalog, acpFeatures };
 }

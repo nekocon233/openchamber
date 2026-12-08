@@ -2,8 +2,23 @@ import { AGY_CHECKLIST_SERVER, AGY_CHECKLIST_TOOL, parseChecklistInput, checklis
 import type { AgyChecklistInput, AgyChecklistStatus } from './checklist-protocol.mjs';
 import { NativeAgentError } from '../errors.js';
 import type { JsonValue } from '../../shared/json-values.js';
+import { z } from 'zod';
 
 export const AGY_CHECKLIST_PART_TOOL = `${AGY_CHECKLIST_SERVER}_${AGY_CHECKLIST_TOOL}`;
+export const AGY_NATIVE_STEPS_TOOL = 'update_steps';
+
+const nativeSteps = z.object({ steps: z.array(z.object({
+  title: z.string().min(1),
+  status: z.enum(['pending', 'in_progress', 'done']),
+})).max(2000) });
+
+const nativeChecklist = (input: JsonValue | undefined): AgyChecklistInput | null => {
+  const parsed = nativeSteps.safeParse(input);
+  if (!parsed.success) return null;
+  return { todos: parsed.data.steps.map(({ title, status }, index) => ({
+    id: `step-${index + 1}`, content: title, status: status === 'done' ? 'completed' : status,
+  })) };
+};
 
 export interface AgyChecklistToolMetadata {
   nativeBackend?: JsonValue | undefined;
@@ -65,15 +80,18 @@ export const antigravityChecklistSnapshot = ({
   let latestUnrecorded = -1;
   for (const record of records) {
     for (const part of record.parts) {
-      if (part.type !== 'tool' || part.tool !== AGY_CHECKLIST_PART_TOOL || part.state.status !== 'completed'
-        || part.state.metadata?.nativeBackend !== 'antigravity' || part.state.metadata?.openchamberToolSource !== 'mcp') continue;
+      if (part.type !== 'tool' || part.state.status !== 'completed' || part.state.metadata?.nativeBackend !== 'antigravity') continue;
+      const managed = part.tool === AGY_CHECKLIST_PART_TOOL && part.state.metadata.openchamberToolSource === 'mcp';
+      const native = part.tool === AGY_NATIVE_STEPS_TOOL && part.state.metadata.openchamberToolSource !== 'mcp';
+      if (!managed && !native) continue;
       const step = /_(\d+)$/.exec(part.callID);
       const stepNumber = step?.[1];
       if (stepNumber === undefined) continue;
       const revision = Number(stepNumber) + 1;
-      const input = !part.state.metadata?.nativeInputTruncated ? parseChecklistInput(part.state.input) : null;
-      const receipt = input ? checklistReceipt(input) : null;
-      if (!input || !receipt || !part.state.output.split(/\r?\n/).some((line) => line === receipt)) {
+      const input = part.state.metadata?.nativeInputTruncated ? null
+        : native ? nativeChecklist(part.state.input) : parseChecklistInput(part.state.input);
+      const receipt = managed && input ? checklistReceipt(input) : null;
+      if (!input || managed && (!receipt || !part.state.output.split(/\r?\n/).includes(receipt))) {
         latestUnrecorded = Math.max(latestUnrecorded, revision);
         continue;
       }

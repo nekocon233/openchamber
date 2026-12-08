@@ -1,4 +1,5 @@
 import type { NativePlanExecutionChoice } from '@/lib/api/types';
+import type { NativeElicitationForm } from '@/lib/native-agents/schemas';
 
 /** The native CLI question protocol; OpenCode uses forms. */
 export interface QuestionOption {
@@ -21,6 +22,7 @@ export interface QuestionRequest {
   canSelectExecutionModel?: boolean;
   executionPending?: NativePlanExecutionChoice;
   questions: QuestionInfo[];
+  form?: NativeElicitationForm;
   tool?: {
     messageID: string;
     callID: string;

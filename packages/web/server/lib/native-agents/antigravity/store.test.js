@@ -56,6 +56,39 @@ const setup = ({ confirmed = true } = {}) => {
 const step = (value) => JSON.stringify({ created_at: '2026-10-01T12:00:00Z', status: 'DONE', ...value });
 
 describe('Antigravity native store', () => {
+  it('retains only the inherited prefix even after AGY writes new steps to the fork', async () => {
+    const { home, directory, registry, entry, filePath, writeSummary, writeTranscript } = setup();
+    await registry.registerSession(SESSION_ID, entry);
+    const source = [step({ step_index: 0, type: 'USER_INPUT', content: 'Initial request' }),
+      step({ step_index: 1, type: 'PLANNER_RESPONSE', content: 'Initial response', tool_calls: [{ name: 'schedule', args: {} }] }),
+      step({ step_index: 2, type: 'GENERIC', status: 'RUNNING', content: `Tool is running as a background task with task id: ${NATIVE_ID}/task-2` })];
+    writeSummary();
+    writeTranscript(source);
+    const store = createAntigravityStore({ registry, home });
+    const branch = '410d8822-277d-48ee-a2eb-42b5c19688dc';
+    const branchId = encodeAntigravitySessionId(branch);
+    const prefix = await store.forkSource(SESSION_ID, NATIVE_ID, directory);
+    await registry.registerSession(branchId, { ...entry, nativeId: branch, confirmedAt: undefined, antigravityFork: prefix });
+    expect(await store.loadHistory(branchId, branch, path.join(directory, 'other'))).toBeNull();
+    writeSummary(branch);
+    writeTranscript([...source, step({ step_index: 3, type: 'USER_INPUT', content: 'Original only' })]);
+    const texts = (history) => history.records.flatMap((record) => record.parts.filter((part) => part.type === 'text').map((part) => part.text));
+    expect(texts(await store.loadHistory(branchId, branch, directory))).toEqual(['Initial request', 'Initial response']);
+    writeTranscript([step({ step_index: 3, type: 'USER_INPUT', content: 'Fork only' }),
+      step({ step_index: 4, type: 'PLANNER_RESPONSE', content: 'Fork response' })], branch);
+    const reopenedRegistry = createNativeRegistry({ filePath });
+    const reopened = createAntigravityStore({ registry: reopenedRegistry, home });
+    const branchHistory = await reopened.loadHistory(branchId, branch, directory);
+    expect(texts(branchHistory)).toEqual(['Initial request', 'Initial response', 'Fork only', 'Fork response']);
+    expect(branchHistory.records[1].parts.find((part) => part.tool === 'schedule')).toMatchObject({ state: { status: 'completed' } });
+    expect(branchHistory.records.every((record) => record.info.sessionID === branchId)).toBe(true);
+    expect(branchHistory.records[0].info.id).not.toBe((await reopened.loadHistory(SESSION_ID, NATIVE_ID, directory)).records[0].info.id);
+    await reopenedRegistry.confirmSession(branchId);
+    fs.rmSync(reopened.transcriptPath(branch));
+    expect(await reopened.loadHistory(branchId, branch, directory)).toMatchObject({ metadataComplete: false, interactionSourceComplete: false });
+    await expect(reopened.forkSource(branchId, branch, directory)).rejects.toThrow('transcript is missing');
+  });
+
   it('counts native generations across roots, archives and children without counting child reports or checkpoints', async () => {
     const { home, directory, registry, entry, writeSummary, writeTranscript } = setup();
     await registry.registerSession(SESSION_ID, { ...entry, archivedAt: 5 });
@@ -437,6 +470,24 @@ describe('Antigravity native store', () => {
     fs.writeFileSync(outside, 'must stay outside the task response');
     fs.symlinkSync(outside, path.join(taskRoot, 'task-2.log'));
     expect(await restarted.taskOutput(SESSION_ID, NATIVE_ID, directory, id, snapshot.generation)).toEqual({ state: 'unavailable', reason: 'unreadable' });
+  });
+
+  it('shows a native schedule receipt as a successful dispatch and a separate read-only task', async () => {
+    const { home, directory, registry, writeSummary, writeTranscript } = setup();
+    writeSummary();
+    writeTranscript([
+      step({ step_index: 0, type: 'USER_INPUT', content: 'Schedule a follow-up' }),
+      step({ step_index: 1, type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'schedule', args: {} }] }),
+      step({ step_index: 2, type: 'GENERIC', status: 'RUNNING', content: `Tool is running as a background task with task id: ${NATIVE_ID}/task-2\nTask Description: Follow-up` }),
+      step({ step_index: 3, type: 'PLANNER_RESPONSE', content: 'The follow-up was scheduled.' }),
+    ]);
+    const store = createAntigravityStore({ registry, home });
+    const history = await store.loadHistory(SESSION_ID, NATIVE_ID, directory);
+    expect(history.records.flatMap(({ parts }) => parts).find((part) => part.type === 'tool' && part.tool === 'schedule'))
+      .toMatchObject({ state: { status: 'completed', output: expect.stringContaining('/task-2') } });
+    expect(await store.taskSnapshot(SESSION_ID, NATIVE_ID, directory)).toMatchObject({ state: 'history', tasks: [
+      { type: 'schedule', description: 'Follow-up', status: 'unknown', active: false, canStop: false },
+    ] });
   });
 
   it('restores complete text, arguments and compaction from the full native log', async () => {
