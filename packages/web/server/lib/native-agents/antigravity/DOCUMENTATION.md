@@ -95,6 +95,8 @@ adapter looks in both sources for the first matching step after the boundary.
 Assistant updates stay within their user step and the next user step. Saved
 receipts for dispatched background commands allow reconciliation
 to continue through later replies. A running command retains its task state.
+At a normal ACP stop, the bound turn's complete saved reply can settle the
+turn when it matches the reply text that ACP could not fully assign to steps.
 
 The configured executable uses `agy acp` and the existing AGY data directory.
 Model and effort selection use session configuration. `session/resume` keeps

@@ -369,6 +369,25 @@ export const createAntigravityStore = ({
   const readOwnedTranscript = (nativeId: string): AgyParsedTranscript | null => hasTranscript(nativeId) ? readTranscript(nativeId) : null;
   const readForkHistory = createAgyForkHistory({ getSession: registry.getSession, readOwnedTranscript });
 
+  const finalResponse: AgyStore['finalResponse'] = (nativeId, userStepIndex, { allowTruncatedContent = false } = {}) => {
+    if (userStepIndex === null) return null;
+    const transcript = readOwnedTranscript(nativeId);
+    if (!transcript || transcript.malformed > 0 || transcript.unknownTypes.length > 0) return null;
+    const current = transcript.entries.filter((entry) => (
+      entry.step_index >= userStepIndex && entry.type !== 'EPHEMERAL_MESSAGE'
+    ));
+    if (current[0]?.type !== 'USER_INPUT' || current[0].step_index !== userStepIndex
+      || current.slice(1).some((entry) => entry.type === 'USER_INPUT')) return null;
+    const last = current.at(-1);
+    return last?.type === 'PLANNER_RESPONSE'
+      && last.status === 'DONE'
+      && (last.content ?? '').trim() !== ''
+      && (last.error ?? '').trim() === ''
+      && !last.truncated_fields.some((field) => field === 'error' || field === 'tool_calls'
+        || (field === 'content' && !allowTruncatedContent))
+      && last.tool_calls.length === 0 ? last : null;
+  };
+
   const childrenOf = (nativeId: string, parent: NativeSessionRecord): AgyChildrenResult => {
     if (!hasSummaries()) return { childSessions: [], complete: true };
     let db: DatabaseSync | undefined;
@@ -704,6 +723,7 @@ export const createAntigravityStore = ({
           const entries = savedEntries();
           return entries.slice(offsetAfter(entries, after));
         },
+        finalResponse: (userStepIndex) => finalResponse(nativeId, userStepIndex),
         close() {
           db?.close();
           db = null;
@@ -738,24 +758,7 @@ export const createAntigravityStore = ({
       }, ACTIVE_TRANSCRIPT_CHECK_MS).unref();
       return () => clearInterval(timer);
     },
-    finalResponse(nativeId, userStepIndex, { allowTruncatedContent = false } = {}) {
-      if (!hasTranscript(nativeId) || userStepIndex === null) return null;
-      const transcript = readTranscript(nativeId);
-      if (transcript.malformed > 0 || transcript.unknownTypes.length > 0) return null;
-      const current = transcript.entries.filter((entry) => (
-        entry.step_index >= userStepIndex && entry.type !== 'EPHEMERAL_MESSAGE'
-      ));
-      if (current[0]?.type !== 'USER_INPUT' || current[0].step_index !== userStepIndex
-        || current.slice(1).some((entry) => entry.type === 'USER_INPUT')) return null;
-      const last = current.at(-1);
-      return last?.type === 'PLANNER_RESPONSE'
-        && last.status === 'DONE'
-        && (last.content ?? '').trim() !== ''
-        && (last.error ?? '').trim() === ''
-        && !last.truncated_fields.some((field) => field === 'error' || field === 'tool_calls'
-          || (field === 'content' && !allowTruncatedContent))
-        && last.tool_calls.length === 0 ? last : null;
-    },
+    finalResponse,
     transcriptPath,
     hasTranscript,
     readChildActivity(nativeIds) {

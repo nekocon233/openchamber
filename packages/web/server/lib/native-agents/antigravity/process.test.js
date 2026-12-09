@@ -20,7 +20,7 @@ describe('Antigravity ACP questions', () => {
     const registry = createQuestionRegistry({ publish: (_, event) => events.push(event.type) });
     const wire = createAgyAcp({
       cwd: directory,
-      trace: () => ({ lastIndex: () => -1, firstIndex: () => null, savedAfter: () => [], close: () => {} }),
+      trace: () => ({ lastIndex: () => -1, firstIndex: () => null, savedAfter: () => [], finalResponse: () => null, close: () => {} }),
       askQuestion: (input) => registry.ask({ ...input, directory, sessionID: sessionId }),
       emit: (frame) => frames.push(frame),
       fail: (error) => { throw error; },
@@ -178,6 +178,7 @@ describe('Antigravity ACP live history', () => {
       firstIndex: (type, after) => saved.find((step) => step.step_index > after
         && step.type === (type === 'user' ? 'USER_INPUT' : 'PLANNER_RESPONSE'))?.step_index ?? null,
       savedAfter: (after) => saved.filter((step) => step.step_index > after),
+      finalResponse: () => null,
     } });
     turn.update({ sessionUpdate: 'tool_call', toolCallId: 'background', name: 'run_command' });
     turn.finish('end_turn');
@@ -193,6 +194,7 @@ describe('Antigravity ACP live history', () => {
       firstIndex: (type, after) => saved.find((step) => step.step_index > after
         && step.type === (type === 'user' ? 'USER_INPUT' : 'PLANNER_RESPONSE'))?.step_index ?? null,
       savedAfter: (after) => saved.filter((step) => step.step_index > after),
+      finalResponse: () => null,
     } });
     turn.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Unconfirmed reply' } });
     turn.finish('end_turn');
@@ -210,7 +212,7 @@ describe('Antigravity ACP live history', () => {
       lastIndex: () => saved.at(-1)?.step_index ?? 10,
       firstIndex: (type, after) => saved.find((step) => step.step_index > after
         && step.type === (type === 'user' ? 'USER_INPUT' : 'PLANNER_RESPONSE'))?.step_index ?? null,
-      savedAfter: (after) => saved.filter((step) => step.step_index > after), close: () => {},
+      savedAfter: (after) => saved.filter((step) => step.step_index > after), finalResponse: () => null, close: () => {},
     }), writeLine: async (line) => {
       const request = JSON.parse(line);
       if (request.method === 'initialize') receive({ id: request.id, result: { protocolVersion: 1, agentInfo: { version: '1.5.26' } } });
@@ -254,6 +256,7 @@ describe('Antigravity ACP live history', () => {
       firstIndex: (type, after) => saved.find((step) => step.step_index > after && step.step_index <= databaseIndex
         && step.type === (type === 'user' ? 'USER_INPUT' : 'PLANNER_RESPONSE'))?.step_index ?? null,
       savedAfter: (after) => saved.filter(({ step_index: index }) => index > after && index <= savedIndex),
+      finalResponse: () => null,
     } });
     const text = (value) => turn.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: value } });
     text('Check');
@@ -293,6 +296,7 @@ describe('Antigravity ACP live history', () => {
       lastIndex: () => 0,
       firstIndex: (type, after) => type === 'user' ? 1 : type === 'planner' && steps.length && after < 2 ? 2 : null,
       savedAfter: (after) => steps.filter(({ step_index: index }) => index > after),
+      finalResponse: () => null,
     } });
     const answer = { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Complete answer' } };
     if (kind === 'repeated') {
@@ -306,6 +310,39 @@ describe('Antigravity ACP live history', () => {
       : { status: 'SUCCESS', response: 'Complete answer' };
     expect(frames.at(-1)?.result).toMatchObject(expected);
   });
+
+  it.each([
+    ['matches the whole saved reply', '', 'The native reply was saved.', 'SUCCESS'],
+    ['matches the saved reply with a streamed prefix', 'The native ', 'reply was saved.', 'SUCCESS'],
+    ['has not been saved', '', 'The later reply is still missing.', 'ERROR'],
+  ])('settles text that %s when a tool notification blocks the ACP queue', (_, emitted, finalText, status) => {
+    const frames = [];
+    const savedReply = entry(13, 'PLANNER_RESPONSE', { content: 'The native reply was saved.' });
+    const steps = [
+      entry(9, 'USER_INPUT'),
+      entry(10, 'PLANNER_RESPONSE', { tool_calls: [{ name: 'run_command', args: {} }] }),
+      entry(11, 'GENERIC', { status: 'RUNNING', content: 'Tool is running as a background task with task id: native-id/task-11' }),
+      entry(12, 'CHECKPOINT'),
+      savedReply,
+    ];
+    const turn = createAgyAcpTurn({ sessionId: 'native-id', emit: (frame) => frames.push(frame), trace: {
+      lastIndex: () => 8,
+      firstIndex: (type, after) => steps.find((step) => step.step_index > after
+        && step.type === (type === 'user' ? 'USER_INPUT' : 'PLANNER_RESPONSE'))?.step_index ?? null,
+      savedAfter: (after) => steps.filter((step) => step.step_index > after),
+      finalResponse: (after) => after === 9 ? savedReply : null,
+    } });
+    turn.update({ sessionUpdate: 'tool_call', name: 'run_command', toolCallId: 'background' });
+    if (emitted) turn.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: emitted } });
+    turn.update({ sessionUpdate: 'tool_call', name: 'unmatched', toolCallId: 'unmatched' });
+    turn.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: finalText.slice(0, 12) } });
+    turn.update({ sessionUpdate: 'usage_update' });
+    turn.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: finalText.slice(12) } });
+    turn.finish('end_turn');
+    expect(frames.filter(({ step_update: update }) => update?.step_index === 13).map(({ step_update: update }) => update.text_delta).join(''))
+      .toBe(savedReply.content);
+    expect(frames.at(-1)?.result).toMatchObject({ status, response: status === 'SUCCESS' ? savedReply.content : '' });
+  });
 });
 
 
@@ -315,6 +352,7 @@ it('surfaces a native executor error even if ACP ends the turn normally', () => 
     lastIndex: () => 3,
     firstIndex: (type) => ({ user: 4, planner: null, error: 5 })[type],
     savedAfter: () => [],
+    finalResponse: () => null,
   } });
   turn.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n⚠ agent executor error: Error 403: account refused\n' } });
   turn.finish('end_turn');

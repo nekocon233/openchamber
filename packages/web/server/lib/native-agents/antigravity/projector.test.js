@@ -480,6 +480,7 @@ describe('Antigravity saved tool outcomes', () => {
           firstIndex: (kind, after) => entries.find((entry) => entry.step_index > after
             && entry.type === (kind === 'user' ? 'USER_INPUT' : 'PLANNER_RESPONSE'))?.step_index ?? null,
           savedAfter: (after) => entries.filter((entry) => entry.step_index > after),
+          finalResponse: () => null,
           close: () => {},
         },
       });

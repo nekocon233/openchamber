@@ -9,6 +9,7 @@ export interface AgyAcpTrace {
   lastIndex: () => number;
   firstIndex: (type: 'user' | 'planner' | 'error', after: number) => number | null;
   savedAfter: (after: number) => AgyTranscriptStep[];
+  finalResponse: (userStepIndex: number) => AgyTranscriptStep | null;
   close: () => void;
 }
 
@@ -200,15 +201,29 @@ export const createAgyAcpTurn = ({ sessionId, trace, emit, afterIndex = trace.la
     },
     finish(reason: string, error?: string): void {
       drain();
+      const partial = streaming;
       reconcile(Number.POSITIVE_INFINITY);
-      const unsynchronized = pending.some((update) => update.kind === 'text');
-      const success = !nativeError && !unsynchronized && (reason === 'end_turn' || reason === 'stop' || reason === 'max_tokens');
+      const lastText = pending.findLastIndex((update) => update.kind === 'text');
+      const unsynchronized = lastText !== -1;
+      const completed = reason === 'end_turn' || reason === 'stop' || reason === 'max_tokens';
+      let recovered: AgyTranscriptStep | null = null;
+      if (completed && !error && unsynchronized && userIndex !== null) {
+        const savedReply = trace.finalResponse(userIndex);
+        if (savedReply?.content && (!nativeError || savedReply.step_index > nativeError.index)) {
+          const lastTool = pending.findLastIndex((update, index) => update.kind === 'tool' && index < lastText);
+          const tail = pending.slice(lastTool + 1, lastText + 1)
+            .flatMap((update) => update.kind === 'text' ? [update.text] : []).join('');
+          const prefix = partial?.index === savedReply.step_index ? partial.text : '';
+          if (savedReply.content.trimEnd() === (prefix + tail).trimEnd()) recovered = savedReply;
+        }
+      }
+      const success = completed && (recovered !== null || !nativeError && !unsynchronized);
       const status = reason === 'cancelled' ? 'CANCELED' : success ? 'SUCCESS' : 'ERROR';
       const failure = nativeError?.message || error || (unsynchronized
         ? 'Antigravity has not saved the reply yet. Reload this conversation to check for the reply.'
         : `Antigravity stopped with ACP reason ${reason}`);
       const result: AgyResult = {
-        conversation_id: sessionId, status, response: unsynchronized ? '' : streaming?.text || response, denied_actions: [],
+        conversation_id: sessionId, status, response: recovered?.content ?? (unsynchronized ? '' : streaming?.text || response), denied_actions: [],
       };
       if (status === 'ERROR') result.error = failure;
       emit({ event: 'result', result });
