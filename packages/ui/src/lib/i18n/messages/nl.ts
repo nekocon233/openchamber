@@ -237,6 +237,8 @@ export const dict = {
   "quota.magpie.error.unavailable": "Magpie is niet bereikbaar op deze server. Controleer of het actief is.",
   "quota.magpie.error.forbidden": "Magpie heeft toegang tot de quota geweigerd. Controleer de gatewayrechten.",
   "quota.magpie.error.request": "Magpie kon de quota niet vernieuwen. Probeer het opnieuw.",
+  "quota.magpie.error.stale": "Magpie kon dit quotum niet vernieuwen. De laatst opgeslagen stand wordt getoond.",
+  "quota.magpie.error.agySignInRenewal": "De AGY-aanmelding moet worden vernieuwd. De laatst opgeslagen stand wordt getoond.",
   "quota.magpie.error.invalid": "Magpie heeft onleesbare quotagegevens teruggestuurd.",
   "quota.magpie.error.timeout": "Magpie reageerde niet op tijd. Probeer het opnieuw.",
   ...linearIssuePickerI18n.nl,

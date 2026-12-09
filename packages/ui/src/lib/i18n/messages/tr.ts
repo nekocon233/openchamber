@@ -292,6 +292,8 @@ export const dict = {
   "quota.magpie.error.unavailable": "Bu sunucudaki Magpie uygulamasına ulaşılamadı. Çalıştığını kontrol edin.",
   "quota.magpie.error.forbidden": "Magpie kotalara erişimi reddetti. Ağ geçidi izinlerini kontrol edin.",
   "quota.magpie.error.request": "Magpie kotaları yenileyemedi. Tekrar deneyin.",
+  "quota.magpie.error.stale": "Magpie bu kotayı yenileyemedi. Son kaydedilen değer gösteriliyor.",
+  "quota.magpie.error.agySignInRenewal": "AGY oturumunun yenilenmesi gerekiyor. Son kaydedilen değer gösteriliyor.",
   "quota.magpie.error.invalid": "Magpie okunamayan kota verileri döndürdü.",
   "quota.magpie.error.timeout": "Magpie zamanında yanıt vermedi. Tekrar deneyin.",
   ...linearIssuePickerI18n.tr,

@@ -292,6 +292,8 @@ export const dict = {
   "quota.magpie.error.unavailable": "Impossible de joindre Magpie sur ce serveur. Vérifiez qu'il est démarré.",
   "quota.magpie.error.forbidden": "Magpie refuse l'accès aux quotas. Vérifiez les autorisations de sa passerelle.",
   "quota.magpie.error.request": "Magpie n'a pas pu actualiser les quotas. Réessayez.",
+  "quota.magpie.error.stale": "Magpie n’a pas pu actualiser ce quota. La dernière valeur enregistrée est affichée.",
+  "quota.magpie.error.agySignInRenewal": "La connexion AGY doit être renouvelée. La dernière valeur enregistrée est affichée.",
   "quota.magpie.error.invalid": "Les données de quota renvoyées par Magpie sont illisibles.",
   "quota.magpie.error.timeout": "Magpie a mis trop de temps à répondre. Réessayez.",
   'gitView.operation.title': 'Opération Git',

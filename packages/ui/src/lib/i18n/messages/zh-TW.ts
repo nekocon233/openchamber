@@ -293,6 +293,8 @@ export const dict: Record<I18nKey, string> = {
   "quota.magpie.error.unavailable": "無法連線至此伺服器上的 Magpie，請確認它正在執行。",
   "quota.magpie.error.forbidden": "Magpie 拒絕讀取額度，請檢查閘道權限。",
   "quota.magpie.error.request": "Magpie 無法重新整理額度，請重試。",
+  "quota.magpie.error.stale": "Magpie 無法更新此額度。目前顯示上次儲存的讀數。",
+  "quota.magpie.error.agySignInRenewal": "AGY 登入需要續期。目前顯示上次儲存的讀數。",
   "quota.magpie.error.invalid": "無法讀取 Magpie 傳回的額度資料。",
   "quota.magpie.error.timeout": "Magpie 回應逾時，請重試。",
   'gitView.operation.title': 'Git 操作',

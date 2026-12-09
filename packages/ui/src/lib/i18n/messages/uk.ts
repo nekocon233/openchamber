@@ -299,6 +299,8 @@ export const dict: Record<I18nKey, string> = {
   "quota.magpie.error.unavailable": "Не вдалося підключитися до Magpie на цьому сервері. Перевірте, чи його запущено.",
   "quota.magpie.error.forbidden": "Magpie відмовив у доступі до квот. Перевірте дозволи шлюзу.",
   "quota.magpie.error.request": "Magpie не зміг оновити квоти. Спробуйте ще раз.",
+  "quota.magpie.error.stale": "Magpie не вдалося оновити цю квоту. Показано останнє збережене значення.",
+  "quota.magpie.error.agySignInRenewal": "Потрібно поновити вхід в AGY. Показано останнє збережене значення.",
   "quota.magpie.error.invalid": "Magpie повернув нечитабельні дані квот.",
   "quota.magpie.error.timeout": "Час очікування відповіді Magpie минув. Спробуйте ще раз.",
   'gitView.context.configure': 'Налаштувати репозиторій',

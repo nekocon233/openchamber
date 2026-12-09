@@ -51,6 +51,7 @@ const cardSchema = z.object({
   from: z.string().optional(), plan: z.string().optional(),
   windows: z.array(z.unknown()), balance: z.string().optional(),
   sharedBalance: z.string().optional(), error: z.string().optional(),
+  readError: z.string().optional().catch(undefined),
   readAt: z.string().optional(), asOf: z.string().optional(), readDeferred: z.boolean().optional(),
 });
 const windowSchema = z.object({
@@ -105,6 +106,12 @@ function accountsFrom(payload: z.infer<typeof envelope>, history: MagpieHistory 
     const accountHistory = !card.from && historyKeys.get(historyKey) === 1 ? history?.get(historyKey) : undefined;
     const windows = new Map<string, MagpieUsageWindow>();
     let error = card.error || null;
+    const readError = card.readError?.trim();
+    if (!error && readError) {
+      error = card.provider === 'agy-cli' && readError.startsWith("agy's sign-in is due to be renewed")
+        ? 'MAGPIE_AGY_SIGN_IN_RENEWAL'
+        : 'MAGPIE_QUOTA_STALE';
+    }
     for (const [windowIndex, rawWindow] of card.windows.entries()) {
       const parsedWindow = windowSchema.safeParse(rawWindow);
       if (!parsedWindow.success) { error ||= 'MAGPIE_INVALID_RESPONSE'; continue; }

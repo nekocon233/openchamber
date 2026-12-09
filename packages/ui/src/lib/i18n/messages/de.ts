@@ -292,6 +292,8 @@ export const dict = {
   "quota.magpie.error.unavailable": "Magpie ist auf diesem Server nicht erreichbar. Prüfen Sie, ob es läuft.",
   "quota.magpie.error.forbidden": "Magpie verweigert den Zugriff auf Kontingente. Prüfen Sie die Gateway-Berechtigungen.",
   "quota.magpie.error.request": "Magpie konnte die Kontingente nicht aktualisieren. Versuchen Sie es erneut.",
+  "quota.magpie.error.stale": "Magpie konnte dieses Kontingent nicht aktualisieren. Der zuletzt gespeicherte Stand wird angezeigt.",
+  "quota.magpie.error.agySignInRenewal": "Die AGY-Anmeldung muss erneuert werden. Der zuletzt gespeicherte Stand wird angezeigt.",
   "quota.magpie.error.invalid": "Magpie hat unlesbare Kontingentdaten zurückgegeben.",
   "quota.magpie.error.timeout": "Magpie hat nicht rechtzeitig geantwortet. Versuchen Sie es erneut.",
   'gitView.operation.title': 'Git-Vorgang',

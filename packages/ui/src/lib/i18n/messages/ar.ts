@@ -4000,6 +4000,8 @@ export const dict: Record<I18nKey, string> = {
   "quota.magpie.error.unavailable": "تعذر الاتصال بـ Magpie على هذا الخادم. تحقق من أنه يعمل.",
   "quota.magpie.error.forbidden": "رفض Magpie الوصول إلى الحصص. تحقق من أذونات البوابة.",
   "quota.magpie.error.request": "تعذر على Magpie تحديث الحصص. حاول مجددًا.",
+  "quota.magpie.error.stale": "تعذّر على Magpie تحديث هذه الحصة. تُعرض آخر قراءة محفوظة.",
+  "quota.magpie.error.agySignInRenewal": "يلزم تجديد تسجيل الدخول إلى AGY. تُعرض آخر قراءة محفوظة.",
   "quota.magpie.error.invalid": "أعاد Magpie بيانات حصص غير قابلة للقراءة.",
   "quota.magpie.error.timeout": "استغرق رد Magpie وقتًا طويلًا. حاول مجددًا.",
   ...linearIssuePickerI18n.ar,

@@ -293,6 +293,8 @@ export const dict: Record<I18nKey, string> = {
   "quota.magpie.error.unavailable": "このサーバーの Magpie に接続できません。起動しているか確認してください。",
   "quota.magpie.error.forbidden": "Magpie が残量の取得を拒否しました。ゲートウェイの権限を確認してください。",
   "quota.magpie.error.request": "Magpie の残量を更新できませんでした。再試行してください。",
+  "quota.magpie.error.stale": "Magpie はこの使用枠を更新できませんでした。最後に保存した値を表示しています。",
+  "quota.magpie.error.agySignInRenewal": "AGY のサインインを更新する必要があります。最後に保存した値を表示しています。",
   "quota.magpie.error.invalid": "Magpie が読み取れない残量データを返しました。",
   "quota.magpie.error.timeout": "Magpie の応答がタイムアウトしました。再試行してください。",
   'gitView.operation.title': 'Git 操作',

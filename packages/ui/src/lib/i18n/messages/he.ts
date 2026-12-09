@@ -3994,6 +3994,8 @@ export const dict = {
   "quota.magpie.error.unavailable": "לא ניתן להתחבר ל-Magpie בשרת הזה. יש לוודא שהוא פועל.",
   "quota.magpie.error.forbidden": "Magpie דחה את הגישה למכסות. יש לבדוק את הרשאות השער.",
   "quota.magpie.error.request": "Magpie לא הצליח לרענן את המכסות. יש לנסות שוב.",
+  "quota.magpie.error.stale": "Magpie לא הצליח לרענן את המכסה הזו. מוצגת הקריאה האחרונה שנשמרה.",
+  "quota.magpie.error.agySignInRenewal": "יש לחדש את הכניסה ל-AGY. מוצגת הקריאה האחרונה שנשמרה.",
   "quota.magpie.error.invalid": "Magpie החזיר נתוני מכסות שאינם קריאים.",
   "quota.magpie.error.timeout": "תם הזמן להמתנה לתשובה מ-Magpie. יש לנסות שוב.",
   ...linearIssuePickerI18n.he,

@@ -299,6 +299,8 @@ export const dict: Record<I18nKey, string> = {
   "quota.magpie.error.unavailable": "Não foi possível conectar ao Magpie neste servidor. Verifique se ele está em execução.",
   "quota.magpie.error.forbidden": "O Magpie recusou o acesso às cotas. Verifique as permissões do gateway.",
   "quota.magpie.error.request": "O Magpie não conseguiu atualizar as cotas. Tente novamente.",
+  "quota.magpie.error.stale": "O Magpie não conseguiu atualizar esta cota. A última leitura salva está sendo exibida.",
+  "quota.magpie.error.agySignInRenewal": "É preciso renovar a sessão do AGY. A última leitura salva está sendo exibida.",
   "quota.magpie.error.invalid": "O Magpie retornou dados de cota ilegíveis.",
   "quota.magpie.error.timeout": "O Magpie demorou demais para responder. Tente novamente.",
   'gitView.context.configure': 'Configurar repositório',

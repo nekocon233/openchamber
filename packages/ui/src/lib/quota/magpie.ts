@@ -7,6 +7,8 @@ const errors = new Map<string, I18nKey>([
   ['MAGPIE_UNAVAILABLE', 'quota.magpie.error.unavailable'],
   ['MAGPIE_FORBIDDEN', 'quota.magpie.error.forbidden'],
   ['MAGPIE_REQUEST_FAILED', 'quota.magpie.error.request'],
+  ['MAGPIE_QUOTA_STALE', 'quota.magpie.error.stale'],
+  ['MAGPIE_AGY_SIGN_IN_RENEWAL', 'quota.magpie.error.agySignInRenewal'],
   ['MAGPIE_INVALID_RESPONSE', 'quota.magpie.error.invalid'],
   ['MAGPIE_TIMEOUT', 'quota.magpie.error.timeout'],
 ]);

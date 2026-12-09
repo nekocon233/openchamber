@@ -103,6 +103,8 @@ export const dict: Record<I18nKey, string> = {
   "quota.magpie.error.unavailable": "Nie można połączyć się z Magpie na tym serwerze. Sprawdź, czy działa.",
   "quota.magpie.error.forbidden": "Magpie odmówił dostępu do limitów. Sprawdź uprawnienia bramy.",
   "quota.magpie.error.request": "Magpie nie mógł odświeżyć limitów. Spróbuj ponownie.",
+  "quota.magpie.error.stale": "Magpie nie udało się odświeżyć tego limitu. Wyświetlany jest ostatni zapisany odczyt.",
+  "quota.magpie.error.agySignInRenewal": "Trzeba odnowić logowanie do AGY. Wyświetlany jest ostatni zapisany odczyt.",
   "quota.magpie.error.invalid": "Magpie zwrócił nieczytelne dane limitów.",
   "quota.magpie.error.timeout": "Magpie nie odpowiedział na czas. Spróbuj ponownie.",
   ...linearIssuePickerI18n['pl'],

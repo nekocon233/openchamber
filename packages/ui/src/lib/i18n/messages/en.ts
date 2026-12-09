@@ -293,6 +293,8 @@ export const dict = {
   "quota.magpie.error.unavailable": "Could not reach Magpie on this server. Check that it is running.",
   "quota.magpie.error.forbidden": "Magpie refused access to allowances. Check its gateway permissions.",
   "quota.magpie.error.request": "Magpie could not refresh allowances. Try again.",
+  "quota.magpie.error.stale": "Magpie couldn't refresh this quota. Showing the last saved reading.",
+  "quota.magpie.error.agySignInRenewal": "AGY sign-in needs renewing. Showing the last saved reading.",
   "quota.magpie.error.invalid": "Magpie returned unreadable allowance data.",
   "quota.magpie.error.timeout": "Magpie took too long to respond. Try again.",
   'gitView.operation.title': 'Git operation',

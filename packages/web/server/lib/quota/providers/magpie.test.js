@@ -208,6 +208,40 @@ describe('Magpie allowance boundary', () => {
     expect(result.usage.accounts.map(a => a.error)).toEqual(['MAGPIE_INVALID_RESPONSE', 'vendor unavailable', 'MAGPIE_INVALID_RESPONSE']);
   });
 
+  it('marks a kept quota as stale after a failed read and clears the warning when it refreshes', async () => {
+    const readAt = '2026-12-05T22:57:14.165Z';
+    const agy = card({
+      provider: 'agy-cli', name: 'Antigravity (local agy CLI)', readAt,
+      windows: [{ name: 'Gemini · 7 days', used: 0, remaining: 100 }],
+      readError: "agy's sign-in is due to be renewed. Internal diagnostic",
+    });
+    const { read } = await setup([
+      agy,
+      card({ windows: [{ name: 'weekly', used: 40 }], readError: 'Internal diagnostic' }),
+      card({ windows: [{ name: 'weekly', used: 0 }], readError: null }),
+    ]);
+    const kept = await read();
+    expect(kept.ok).toBe(true);
+    expect(kept.usage.accounts.map(account => account.error)).toEqual([
+      'MAGPIE_AGY_SIGN_IN_RENEWAL', 'MAGPIE_QUOTA_STALE', null,
+    ]);
+    expect(kept.usage.accounts[0]).toMatchObject({
+      sampledAt: Date.parse(readAt),
+      windows: { 'Gemini · 7 days': { usedPercent: 0, remainingPercent: 100 } },
+    });
+    expect(JSON.stringify(kept)).not.toContain('Internal diagnostic');
+
+    delete agy.readError;
+    agy.readAt = '2026-12-09T06:00:00Z';
+    agy.windows[0] = { name: 'Gemini · 7 days', used: 8, remaining: 92 };
+    const refreshed = await read({ refresh: true });
+    expect(refreshed.usage.accounts[0]).toMatchObject({
+      error: null,
+      sampledAt: Date.parse(agy.readAt),
+      windows: { 'Gemini · 7 days': { usedPercent: 8, remainingPercent: 92 } },
+    });
+  });
+
   it('keeps the representative shared wallet balance once even when it also carries sharedBalance', async () => {
     const { read } = await setup([
       card({ user: 'first key', sharedBalance: 'first key', balance: '$12.00' }),

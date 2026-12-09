@@ -85,7 +85,7 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean }> = ({ visibl
                 size="icon"
                 variant="ghost"
                 className="size-6 shrink-0 text-muted-foreground"
-                onClick={() => void fetchQuotas(dropdownProviderIds)}
+                onClick={() => void fetchQuotas(dropdownProviderIds, { manual: true })}
                 aria-label={t('settings.usage.sidebar.actions.refreshAria')}
                 disabled={isLoading}
               >
