@@ -97,6 +97,9 @@ receipts for dispatched background commands allow reconciliation
 to continue through later replies. A running command retains its task state.
 At a normal ACP stop, the bound turn's complete saved reply can settle the
 turn when it matches the reply text that ACP could not fully assign to steps.
+Failed planner steps can retain proposed calls. ACP waits for a native
+generic step before publishing those tools. An error message in a proposed
+tool's slot is recorded as the generation error in saved history and analytics.
 
 The configured executable uses `agy acp` and the existing AGY data directory.
 Model and effort selection use session configuration. `session/resume` keeps

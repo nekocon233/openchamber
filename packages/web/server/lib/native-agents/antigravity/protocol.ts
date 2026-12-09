@@ -166,6 +166,19 @@ export interface AgyDecodedToolArguments {
 
 export const parseAgyStreamFrame = (line: string): AgyStreamFrame => frame.parse(JSON.parse(line));
 
+export const isAgyFailedPlanner = (entry: AgyTranscriptStep): boolean => (
+  entry.status === 'ERROR' || entry.status === 'INVALID'
+);
+
+export const agyToolCallsBeforeGenerationError = (
+  entry: AgyTranscriptStep,
+  stepAt: (index: number) => AgyTranscriptStep | undefined,
+): AgyTranscriptToolCall[] => {
+  if (!isAgyFailedPlanner(entry)) return entry.tool_calls;
+  const errorOffset = entry.tool_calls.findIndex((_, offset) => stepAt(entry.step_index + offset + 1)?.type === 'ERROR_MESSAGE');
+  return errorOffset === -1 ? entry.tool_calls : entry.tool_calls.slice(0, errorOffset);
+};
+
 export const agyPermissionError = (actions: readonly string[]): string => (
   `Antigravity stopped because these tools require permission: ${actions.join(', ')}. Interactive permission approvals are unavailable in this session. Review the CLI permissions, then send another message to continue.`
 );

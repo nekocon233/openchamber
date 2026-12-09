@@ -1,5 +1,5 @@
 import { antigravityVisiblePromptText } from '../prompt-parts.js';
-import { agyConversationMessage, agyTime, agyTokenUsage } from './protocol.js';
+import { agyConversationMessage, agyTime, agyTokenUsage, agyToolCallsBeforeGenerationError } from './protocol.js';
 import type { AgyTokenUsage, AgyTranscriptStep } from './protocol.js';
 import { agyBackgroundResults } from './tasks.js';
 import { mapAgyTool } from './tools.js';
@@ -92,7 +92,7 @@ export const antigravityStatisticsRecords = ({
     if (entry.type !== 'PLANNER_RESPONSE') continue;
     const tokens = entry.usage ? agyTokenUsage(entry.usage) : undefined;
     const parts: AgyStatisticsToolPart[] = tools === 'detail'
-      ? entry.tool_calls.map((call, offset) => {
+      ? agyToolCallsBeforeGenerationError(entry, (index) => byStep.get(index)).map((call, offset) => {
           const stepIndex = entry.step_index + offset + 1;
           const started = byStep.get(stepIndex);
           const isBackground = call.name === 'run_command' && (started?.content ?? '').split(/\r?\n/)

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { decodeAgyToolArguments } from './protocol.js';
+import { decodeAgyToolArguments, isAgyFailedPlanner } from './protocol.js';
 import { agyInteractionTruncated } from './interaction-signals.js';
 import { agyTaskReceipt } from './tasks.js';
 import type { AgyResult, AgyStepUpdate, AgyStreamFrame, AgyTranscriptStep, AgyTranscriptToolCall } from './protocol.js';
@@ -45,6 +45,7 @@ export const createAgyAcpTurn = ({ sessionId, trace, emit, afterIndex = trace.la
   let response = '';
   let nativeError: { index: number; message: string } | null = null;
   const tools = new Map<number, AgyTranscriptToolCall>();
+  const failedPlannerTools = new Map<number, AgyTranscriptToolCall>();
   const toolIndices = new Map<string, number>();
   const pending: PendingUpdate[] = [];
 
@@ -111,10 +112,20 @@ export const createAgyAcpTurn = ({ sessionId, trace, emit, afterIndex = trace.la
   const reconcile = (through: number): void => {
     if (!bindUser()) return;
     for (const entry of trace.savedAfter(savedThrough)) {
-      const call = entry.type === 'GENERIC' ? tools.get(entry.step_index) : undefined;
+      const proposed = entry.type === 'GENERIC' ? failedPlannerTools.get(entry.step_index) : undefined;
+      const call = entry.type === 'GENERIC' ? proposed ?? tools.get(entry.step_index) : undefined;
       const backgroundDispatched = entry.status === 'RUNNING' && (call?.name === 'run_command' || call?.name === 'schedule')
         && agyTaskReceipt(sessionId, entry.step_index, entry.content ?? '');
-      if (entry.step_index > through || entry.type === 'USER_INPUT' || !settled(entry) && !backgroundDispatched) break;
+      if (entry.step_index > through || entry.type === 'USER_INPUT') break;
+      if (!settled(entry) && !backgroundDispatched) {
+        if (proposed && (entry.status === 'ACTIVE' || entry.status === 'RUNNING')) {
+          failedPlannerTools.delete(entry.step_index);
+          tools.set(entry.step_index, proposed);
+          toolStep(entry.step_index, proposed, entry);
+        }
+        break;
+      }
+      if (entry.type !== 'GENERIC') failedPlannerTools.clear();
       if (entry.type === 'PLANNER_RESPONSE') {
         const emitted = streaming?.index === entry.step_index ? streaming.text : '';
         if (streaming?.index === entry.step_index) streaming = null;
@@ -124,14 +135,19 @@ export const createAgyAcpTurn = ({ sessionId, trace, emit, afterIndex = trace.la
         step(entry.step_index, 'agent_response', entry.status ?? 'DONE', { text_delta: delta, usage: entry.usage ?? null });
         lastPlanner = entry.step_index;
         if (entry.status === 'DONE' && nativeError && entry.step_index > nativeError.index) nativeError = null;
+        const failed = isAgyFailedPlanner(entry);
         entry.tool_calls.forEach((call, offset) => {
           const index = entry.step_index + offset + 1;
-          tools.set(index, call);
-          toolStep(index, call);
+          if (failed) failedPlannerTools.set(index, call);
+          else {
+            tools.set(index, call);
+            toolStep(index, call);
+          }
         });
       } else if (call) {
         toolStep(entry.step_index, call, entry);
         tools.delete(entry.step_index);
+        failedPlannerTools.delete(entry.step_index);
       } else if (entry.type === 'CHECKPOINT') {
         step(entry.step_index, 'checkpoint', entry.status ?? 'DONE');
       } else if (entry.type === 'ERROR_MESSAGE') {
@@ -146,12 +162,18 @@ export const createAgyAcpTurn = ({ sessionId, trace, emit, afterIndex = trace.la
     const bound = toolIndices.get(id);
     if (bound !== undefined || name === undefined || !bindUser() || userIndex === null) return bound;
     const claimed = new Set(toolIndices.values());
-    for (const entry of trace.savedAfter(userIndex)) {
+    const saved = trace.savedAfter(userIndex);
+    for (const entry of saved) {
       if (entry.type === 'USER_INPUT') return undefined;
       if (entry.type !== 'PLANNER_RESPONSE' || !settled(entry)) continue;
-      const offset = entry.tool_calls.findIndex((call, index) => (
-        call.name === name && !claimed.has(entry.step_index + index + 1)
-      ));
+      const offset = entry.tool_calls.findIndex((call, offset) => {
+        const index = entry.step_index + offset + 1;
+        if (call.name !== name || claimed.has(index)) return false;
+        if (!isAgyFailedPlanner(entry)) return true;
+        const result = saved.find((step) => step.step_index > entry.step_index
+          && (step.step_index >= index || step.type !== 'GENERIC'));
+        return result?.type === 'GENERIC' && result.step_index === index;
+      });
       if (offset === -1) continue;
       const index = entry.step_index + offset + 1;
       toolIndices.set(id, index);

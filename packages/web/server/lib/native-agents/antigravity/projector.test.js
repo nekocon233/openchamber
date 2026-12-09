@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createAntigravityLiveProjection, projectAntigravityHistory, resolveAntigravityBindings } from './projector.js';
 import { agyTokenUsage, parseAgyTranscript } from './protocol.js';
 import { createAgyAcpTurn } from './acp-turn.js';
+import { antigravityStatisticsRecords } from './statistics.js';
 import { createNativeEventPublisher } from '../publisher.js';
 import { antigravityPromptFingerprint, antigravityPromptText, withInstructions } from '../prompt-parts.js';
 
@@ -504,6 +505,53 @@ describe('Antigravity saved tool outcomes', () => {
       }
     },
   );
+
+  it('keeps a timed-out generation separate from confirmed tool calls and its successful retry', () => {
+    const timeout = 'API error (attempt 1): stream idle timeout';
+    const command = { name: 'run_command', args: { CommandLine: 'git status' } };
+    const steps = [
+      { step_index: 0, type: 'USER_INPUT', content: 'Check the workspace' },
+      { step_index: 1, type: 'PLANNER_RESPONSE', status: 'ERROR', error: timeout,
+        tool_calls: [{ name: 'read_file', args: { Path: '/repo/missing.txt' } }, command, command, command] },
+      { step_index: 2, type: 'GENERIC', status: 'ERROR', error: 'file does not exist' },
+      { step_index: 3, type: 'ERROR_MESSAGE', error: timeout },
+      { step_index: 4, type: 'PLANNER_RESPONSE', tool_calls: [command] },
+      { step_index: 5, type: 'GENERIC', content: 'Command exited with code 0.\nClean working tree' },
+      { step_index: 6, type: 'PLANNER_RESPONSE', content: 'Workspace checked.' },
+    ];
+    const { entries } = parseAgyTranscript(steps.map((step) => JSON.stringify({ status: 'DONE', ...step })).join('\n') + '\n');
+    const frames = [];
+    const type = { user: 'USER_INPUT', planner: 'PLANNER_RESPONSE', error: 'ERROR_MESSAGE' };
+    const turn = createAgyAcpTurn({
+      sessionId: NATIVE_ID, emit: (frame) => frames.push(frame), trace: {
+        lastIndex: () => -1,
+        firstIndex: (kind, after) => entries.find((entry) => entry.step_index > after && entry.type === type[kind])?.step_index ?? null,
+        savedAfter: (after) => entries.filter((entry) => entry.step_index > after),
+        finalResponse: () => null,
+      },
+    });
+    const readResult = entries[2];
+    entries[2] = { ...readResult, status: 'RUNNING', error: undefined };
+    turn.update({ sessionUpdate: 'tool_call', toolCallId: 'original-read', name: 'read_file' });
+    turn.update({ sessionUpdate: 'tool_call_update', toolCallId: 'original-read' });
+    expect(frames.filter(({ step_update: step }) => step?.step_type === 'tool').map(({ step_update: step }) => [step.step_index, step.state]))
+      .toEqual([[2, 'RUNNING']]);
+    entries[2] = readResult;
+    turn.update({ sessionUpdate: 'tool_call', toolCallId: 'command-retry', name: 'run_command' });
+    const tools = frames.flatMap(({ step_update: step }) => step?.step_type === 'tool' ? [[step.step_index, step.state]] : []);
+    expect(tools).toEqual([[2, 'RUNNING'], [2, 'ERROR'], [5, 'ACTIVE'], [5, 'DONE']]);
+    turn.finish('end_turn');
+    expect(frames.at(-1)?.result).toMatchObject({ status: 'SUCCESS', response: 'Workspace checked.' });
+
+    const saved = project(steps);
+    const savedTools = saved.flatMap(({ parts }) => parts.filter((part) => part.type === 'tool'));
+    expect(savedTools.map((part) => [part.tool, part.state.status])).toEqual([['read', 'error'], ['bash', 'completed']]);
+    expect(saved.find((record) => record.info.finish === 'error')?.info.error?.data?.message).toBe(timeout);
+    const stats = antigravityStatisticsRecords({ nativeId: NATIVE_ID, entries, sends: new Map(), tools: 'detail' });
+    expect(stats.flatMap(({ parts }) => parts.filter((part) => part.type === 'tool')).map((part) => [part.tool, part.state.status]))
+      .toEqual([['read', 'error'], ['bash', 'completed']]);
+  });
+
   it('scopes a saved permission denial to its turn and accepts a later native final response', () => {
     const send = { messageId: 'client-message', providerID: 'antigravity-native', modelID: 'gemini-test', agent: 'plan',
       antigravity: { stepIndex: 0, denial: { actions: ['read_file'], time: 1000 } } };

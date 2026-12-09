@@ -20,7 +20,7 @@ import type {
   NativeUserMessage,
 } from '../records.js';
 import type { RegistrySendRecord } from '../registry.js';
-import { agyTime, agyTokenUsage, agySubagentReferences, agyConversationMessage, agyPermissionError } from './protocol.js';
+import { agyTime, agyTokenUsage, agySubagentReferences, agyConversationMessage, agyPermissionError, agyToolCallsBeforeGenerationError } from './protocol.js';
 import type { AgySubagentInfo, AgyTranscriptStep, AgyTranscriptToolCall } from './protocol.js';
 import { agyBackgroundResults, agyTaskReceipt } from './tasks.js';
 import { mapAgyTool, agyEditMetadata, agyToolInputTruncated } from './tools.js';
@@ -431,7 +431,8 @@ export const projectAntigravityHistory = ({
       parts.push(textPart);
     }
     let completed: number | null = entry.status === 'DONE' ? time : null;
-    entry.tool_calls.forEach((call, index) => {
+    const calls = agyToolCallsBeforeGenerationError(entry, (index) => byStep.get(index));
+    calls.forEach((call, index) => {
       const stepIndex = entry.step_index + index + 1;
       const resultStep = byStep.get(stepIndex);
       const taskOwner = inheritedTaskOwners?.get(stepIndex) ?? nativeId;
@@ -473,7 +474,7 @@ export const projectAntigravityHistory = ({
       ...send,
       cwd: directory,
       tokens: assistantTokens,
-      finish: entry.tool_calls.length > 0 ? 'tool-calls' : 'stop',
+      finish: calls.length > 0 ? 'tool-calls' : 'stop',
     });
     lastAssistant = { info: assistantInfo, parts };
     if (contextReading?.stepIndex === entry.step_index) Object.assign(assistantInfo, contextReading.context);
