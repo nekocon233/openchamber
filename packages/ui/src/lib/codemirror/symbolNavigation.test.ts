@@ -261,4 +261,23 @@ describe('symbolNavigation', () => {
       ['fetchOrders', 'function', 'src/utils.ts'],
     ]);
   });
+
+  test('selects the matched declarations on a line and jumps to each original column', () => {
+    const text = 'class First {} class Wanted {} class WantedAgain {}';
+    const first = text.indexOf('class Wanted');
+    const second = text.indexOf('class WantedAgain');
+    const parsed = parseWorkspaceSymbolMatches([{
+      path: '/repo/decl.ts',
+      relativePath: 'decl.ts',
+      line: 3,
+      column: first + 3,
+      text,
+      ranges: [[first, first + 'class Wanted'.length], [second, second + 'class WantedAgain'.length]],
+      cutStart: false,
+    }]);
+    expect(parsed.map(({ name, column }) => [name, column])).toEqual([
+      ['Wanted', first + 3],
+      ['WantedAgain', second + 3],
+    ]);
+  });
 });

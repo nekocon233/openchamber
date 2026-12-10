@@ -7,6 +7,8 @@ import { Button } from '@/components/ui/button';
 import { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import type { FileEditorHandle } from '@/components/views/FilesView';
+import { useIsVSCodeRuntime } from '@/hooks/useRuntimeAPIs';
+import { useWorkspaceSearchLauncher } from '@/hooks/useWorkspaceSearchLauncher';
 import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
@@ -20,6 +22,7 @@ import { useFilesViewTabsStore } from '@/stores/useFilesViewTabsStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { GuestIcon } from './GuestRailIcon';
 import { MovablePane } from './MovablePane';
+import { ContextPanelHeaderSlotProvider, ContextPanelHeaderToolbar } from './contextPanelHeaderSlot';
 import { useDefaultContextZone, useIsEditorWorkspaceLayout } from './workspaceLayout';
 import { useWorkspaceHosts } from './workspaceHosts';
 
@@ -32,12 +35,15 @@ export const FileEditorPane: React.FC<{
   directoryKey: string;
   classicHost: HTMLElement | null;
   classicVisible: boolean;
+  classicSearchSlot: HTMLElement | null;
+  searchDirectory: string;
   onDiffHostChange: (host: HTMLDivElement | null) => void;
   onDesktopHostChange: (host: HTMLDivElement | null) => void;
   onDesktopHeaderSlotChange: (slot: HTMLDivElement | null) => void;
-}> = ({ directoryKey, classicHost, classicVisible, onDiffHostChange, onDesktopHostChange, onDesktopHeaderSlotChange }) => {
+}> = ({ directoryKey, classicHost, classicVisible, classicSearchSlot, searchDirectory, onDiffHostChange, onDesktopHostChange, onDesktopHeaderSlotChange }) => {
   const { t, direction } = useI18n();
   const editorLayout = useIsEditorWorkspaceLayout();
+  const isVSCode = useIsVSCodeRuntime();
   const residentHost = useWorkspaceHosts((state) => state.editor);
   const panel = useUIStore((state) => state.contextPanelByDirectory[directoryKey]);
   const showsStats = useUIStore((state) => editorLayout && state.isEditorUsageStatsOpen);
@@ -61,6 +67,29 @@ export const FileEditorPane: React.FC<{
   ) ?? [];
   const [loaded, setLoaded] = React.useState(files.length > 0);
   if (files.length > 0 && !loaded) setLoaded(true);
+
+  const search = useWorkspaceSearchLauncher({
+    directory: searchDirectory,
+    panelDirectory: directoryKey,
+    enabled: !isVSCode && Boolean(searchDirectory && (editorLayout
+      ? residentHost && !showsDiff && !showsDesktop && !showsStats
+      : classicSearchSlot)),
+    onOpenResult: (result, isCurrent) => {
+      const open = () => {
+        if (!isCurrent()) return;
+        const state = useUIStore.getState();
+        useFilesViewTabsStore.getState().setSelectedPath(searchDirectory, result.path);
+        if (result.line !== undefined) {
+          state.openContextFileAtLine(directoryKey, result.path, result.line, result.column);
+        } else {
+          state.openContextFile(directoryKey, result.path);
+        }
+      };
+      if (editorRef.current) editorRef.current.requestOpenFile({ path: result.path, open, isCurrent });
+      else open();
+    },
+  });
+  const searchButton = search.renderButton();
 
   React.useEffect(() => {
     if (!editorLayout || !directoryKey || files.some((tab) => tab.targetPath === selectedPath)) return;
@@ -97,7 +126,15 @@ export const FileEditorPane: React.FC<{
     }, sectionRef);
   }, [directoryKey, showsDesktop, showsDiff, showsStats]);
 
-  return (
+  return <>
+    {classicSearchSlot && searchButton && (
+      <ContextPanelHeaderSlotProvider value={classicSearchSlot}>
+        <ContextPanelHeaderToolbar preserveTitle>
+          <div className="flex items-center">{searchButton}</div>
+        </ContextPanelHeaderToolbar>
+      </ContextPanelHeaderSlotProvider>
+    )}
+    {search.dialog}
     <MovablePane host={editorLayout ? residentHost : classicHost}>
       <section ref={sectionRef} data-file-editor="true" className={cn('relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-background', editorLayout && 'oc-panel-edge rounded-[10px]')}>
         {showsStats ? <header className="flex min-h-10 shrink-0 items-center justify-between gap-2 border-b border-border px-2">
@@ -162,11 +199,12 @@ export const FileEditorPane: React.FC<{
               {showsDesktop ? <div ref={onDesktopHeaderSlotChange} className="flex h-10 shrink-0 items-center gap-1 px-1.5 empty:hidden" /> : null}
             </>
           ) : <div className="flex items-center gap-1.5 px-3 typography-ui-label"><Icon name="file-code" className="size-3.5" />{t('contextPanel.mode.files')}</div>}
+          {searchButton && <div className="ms-auto flex shrink-0 items-center px-1">{searchButton}</div>}
         </header>}
         <div className="relative min-h-0 flex-1">
           <div ref={onDiffHostChange} data-editor-diff-host="" className={cn('absolute inset-0', !showsDiff && 'hidden')} />
           <div ref={onDesktopHostChange} data-editor-desktop-host="" className={cn('absolute inset-0', !showsDesktop && 'hidden')} />
-          {loaded && <div className={cn('absolute inset-0', (files.length === 0 || showsDiff || showsDesktop || showsStats) && 'hidden')}>
+          {loaded && <div {...search.editorKeyHandlers} className={cn('absolute inset-0', (files.length === 0 || showsDiff || showsDesktop || showsStats) && 'hidden')}>
             <React.Suspense fallback={null}><FilesView editorRef={editorRef} mode="editor-only" visible={files.length > 0 && !showsDiff && !showsDesktop && !showsStats && (editorLayout || classicVisible)} onCloseFile={onCloseFile} /></React.Suspense>
           </div>}
           {showsStats ? <ErrorBoundary><React.Suspense fallback={null}><UsageStatsView /></React.Suspense></ErrorBoundary> : null}
@@ -178,5 +216,5 @@ export const FileEditorPane: React.FC<{
         </div>
       </section>
     </MovablePane>
-  );
+  </>;
 };

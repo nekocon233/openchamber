@@ -784,17 +784,15 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
           onTabDragOut={handleTabDragOut}
         />
       ) : (
-        <>
         <div className="flex min-w-0 flex-1 items-center gap-1.5 px-3 group-has-[[data-context-panel-toolbar]]/panel-header:hidden">
           {activeTab ? getTabIcon(activeTab, faviconByOrigin) : null}
           <span className="truncate typography-ui-label text-foreground">
             {activeTab ? getModeLabel(activeTab.mode, tabT) : null}
           </span>
         </div>
-        {/* The active surface's own toolbar lands here (contextPanelHeaderSlot). */}
-        <div ref={registerHeaderSlot} className="flex min-w-0 flex-1 items-stretch ps-1.5 empty:hidden has-[[data-context-panel-actions]]:flex-none" />
-        </>
       )}
+      {/* The active surface's toolbar lands here. In Classic, Files already has a tab strip. */}
+      {(!isMultiInstanceMode || isFileTabActive) && <div ref={registerHeaderSlot} className={cn('flex min-w-0 items-stretch empty:hidden', isMultiInstanceMode ? 'h-10' : 'flex-1 ps-1.5 has-[[data-context-panel-actions]]:flex-none')} />}
       <div className="flex h-10 shrink-0 items-center gap-1 self-start px-1.5">
         {activeTab?.mode === 'browser' ? (
           <Tooltip>

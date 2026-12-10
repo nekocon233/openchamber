@@ -3,6 +3,7 @@ import { devtools, persist } from 'zustand/middleware';
 
 import { createDeferredSafeJSONStorage } from './utils/safeStorage';
 import { rebaseMovedPath } from '@/lib/filePathMoves';
+import { isFilePathWithinDirectory } from '@/lib/path-utils';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 
 type RootTabsState = {
@@ -70,15 +71,8 @@ const toComparablePath = (value: string): string => {
   return value;
 };
 
-const isPathWithinRoot = (path: string, root: string): boolean => {
-  const normalizedRoot = normalizePath(root);
-  const normalizedPath = normalizePath(path);
-  if (!normalizedRoot || !normalizedPath) return false;
-
-  const comparableRoot = toComparablePath(normalizedRoot);
-  const comparablePath = toComparablePath(normalizedPath);
-  return comparablePath === comparableRoot || comparablePath.startsWith(`${comparableRoot}/`);
-};
+const isPathWithinRoot = (path: string, root: string): boolean =>
+  isFilePathWithinDirectory(path, root, { preserveWhitespace: true });
 
 const sanitizeByRoot = (input: unknown): Record<string, RootTabsState> => {
   if (!input || typeof input !== 'object') {

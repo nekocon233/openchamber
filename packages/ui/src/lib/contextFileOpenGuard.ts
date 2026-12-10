@@ -24,6 +24,7 @@ type ContextFileOpenValidationResult = { ok: true } | ({ ok: false } & ContextFi
 
 type ContextFileOpenOptions = {
   directory?: string;
+  requireExisting?: boolean;
 };
 
 const classifyReadError = (error: unknown): ContextFileOpenFailure => {
@@ -73,14 +74,15 @@ const readFileContent = async (
   const allowOutsideWorkspace = isOutsideWorkspace(path, options);
   if (files.readFile) {
     const result = await files.readFile(path, {
-      optional: true,
+      optional: !options?.requireExisting,
+      fresh: options?.requireExisting,
       directory: options?.directory,
       allowOutsideWorkspace,
     });
     return result.content ?? '';
   }
 
-  const params = new URLSearchParams({ path, optional: 'true' });
+  const params = new URLSearchParams({ path, optional: String(!options?.requireExisting) });
   if (options?.directory) {
     params.set('directory', options.directory);
   }
@@ -105,6 +107,17 @@ export const validateContextFileOpen = async (
   options?: ContextFileOpenOptions,
 ): Promise<ContextFileOpenValidationResult> => {
   if (isBinaryFile(path) || isPdfFile(path) || isImageFile(path) || isDelimitedTableFile(path)) {
+    if (options?.requireExisting && files.statFile) {
+      try {
+        const stat = await files.statFile(path, {
+          directory: options.directory,
+          allowOutsideWorkspace: isOutsideWorkspace(path, options),
+        });
+        if (!stat.isFile) return { ok: false, reason: 'missing' };
+      } catch (error) {
+        return { ok: false, ...classifyReadError(error) };
+      }
+    }
     return { ok: true };
   }
 

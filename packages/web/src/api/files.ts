@@ -182,6 +182,7 @@ export const createWebFilesAPI = ({ getDirectory, searchFiles = defaultSearchFil
         ? payload.maxResults
         : undefined,
       type: 'file',
+      signal: payload.signal,
     });
 
     return hits.map((hit) => ({

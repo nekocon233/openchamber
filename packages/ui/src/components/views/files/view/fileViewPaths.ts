@@ -1,4 +1,5 @@
 import type { FileNode } from './fileViewTypes';
+import { isFilePathWithinDirectory } from '@/lib/path-utils';
 
 export const getParentDirectoryPath = (path: string): string => {
   const normalized = normalizePath(path);
@@ -61,15 +62,8 @@ export const toComparablePath = (value: string): string => {
   return value;
 };
 
-export const isPathWithinRoot = (path: string, root: string): boolean => {
-  const normalizedRoot = normalizePath(root);
-  const normalizedPath = normalizePath(path);
-  if (!normalizedRoot || !normalizedPath) return false;
-
-  const comparableRoot = toComparablePath(normalizedRoot);
-  const comparablePath = toComparablePath(normalizedPath);
-  return comparablePath === comparableRoot || comparablePath.startsWith(`${comparableRoot}/`);
-};
+export const isPathWithinRoot = (path: string, root: string): boolean =>
+  isFilePathWithinDirectory(path, root, { preserveWhitespace: true });
 
 export const getAncestorPaths = (filePath: string, root: string): string[] => {
   const normalizedRoot = normalizePath(root);

@@ -43,6 +43,18 @@ name filter remains as a fallback. Search already follows the same setting.
 
 ## Searching
 
+Search Everywhere opens from the desktop file editor or mobile Files surface.
+Two short Shift taps open it while focus is in the document. Typing, selection,
+composition and blur cancel a partial gesture. The editor owns focus restoration.
+
+The search uses the visible project or worktree directory and excludes other
+registered worktrees nested inside it. Names, declarations and saved text
+settle independently. Each category owns its debounced request. Changing the
+query, scope or runtime ends that request and drops late results. Picking a
+result checks that the file still exists before leaving the search. A jump to
+another document goes through the editor's unsaved-changes prompt, where
+Cancel keeps the current document and its draft.
+
 The field above the sidebar tree searches file names, as it always did. Where
 the runtime has `files.searchContents` (web and desktop; VS Code has its own
 search and the mobile browser keeps name search), the search icon is a menu

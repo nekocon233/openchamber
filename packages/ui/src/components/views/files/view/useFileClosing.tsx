@@ -1,5 +1,5 @@
 import React from 'react';
-import { type FileNode, type FilesViewOptions } from './fileViewTypes';
+import { type FileNode, type FileOpenRequest, type FilesViewOptions } from './fileViewTypes';
 import { registerCloseTabTarget } from '@/lib/closeTabTarget';
 import { type useFileSaving, type useFileDraft } from './useFileSaving';
 import { type useFileOpening } from './useFileOpening';
@@ -42,6 +42,15 @@ export function useFileClosing({ canvasState, closeState, draft, fileDocument, f
   const { setShowMobilePageContent } = layout;
   const { root } = scope;
   const { openFiles, removeOpenPath, selectedFile, setSelectedPath } = tabs;
+  const [pendingOpen, setPendingOpen] = React.useState<(FileOpenRequest & { sourcePath: string; root: string }) | null>(null);
+  const cancelPendingOpen = React.useCallback(() => {
+    setPendingOpen(null);
+    setConfirmDiscardOpen(false);
+  }, [setConfirmDiscardOpen]);
+
+  if (pendingOpen && (pendingOpen.root !== root || pendingOpen.sourcePath !== selectedFile?.path)) {
+    cancelPendingOpen();
+  }
 
   const pendingClosePathsRef = React.useRef<readonly string[] | null>(null);
   const closeOpenFile = React.useCallback((path: string, nextFile: FileNode | null) => {
@@ -78,19 +87,28 @@ export function useFileClosing({ canvasState, closeState, draft, fileDocument, f
   }, [handleSelectFile, isMobile, onCloseFile, removeOpenPath, root, selectedFile?.path, setSelectedPath]);
 
   const discardAndContinue = React.useCallback(() => {
+    if (pendingOpen && !pendingOpen.isCurrent()) {
+      cancelPendingOpen();
+      return;
+    }
     const nextFile = pendingSelectFileRef.current;
     const closePath = pendingClosePathRef.current;
 
     pendingSelectFileRef.current = null;
     pendingClosePathRef.current = null;
 
-    skipDirtyOnceRef.current = true;
-
     setConfirmDiscardOpen(false);
 
     setCanvasDirty(false);
     setCanvasRemountNonce((nonce) => nonce + 1);
     setDraftContent(fileContent);
+
+    if (pendingOpen) {
+      setPendingOpen(null);
+      pendingOpen.open();
+      return;
+    }
+    skipDirtyOnceRef.current = true;
 
     if (closePath) {
       closeOpenFile(closePath, nextFile);
@@ -102,9 +120,13 @@ export function useFileClosing({ canvasState, closeState, draft, fileDocument, f
       return;
     }
 
-  }, [closeOpenFile, fileContent, handleSelectFile]);
+  }, [cancelPendingOpen, closeOpenFile, fileContent, handleSelectFile, pendingOpen]);
 
   const saveAndContinue = React.useCallback(async () => {
+    if (pendingOpen && !pendingOpen.isCurrent()) {
+      cancelPendingOpen();
+      return;
+    }
     const nextFile = pendingSelectFileRef.current;
     const closePath = pendingClosePathRef.current;
 
@@ -117,9 +139,14 @@ export function useFileClosing({ canvasState, closeState, draft, fileDocument, f
     pendingSelectFileRef.current = null;
     pendingClosePathRef.current = null;
 
-    skipDirtyOnceRef.current = true;
-
     setConfirmDiscardOpen(false);
+
+    if (pendingOpen) {
+      setPendingOpen(null);
+      if (pendingOpen.isCurrent()) pendingOpen.open();
+      return;
+    }
+    skipDirtyOnceRef.current = true;
 
     if (closePath) {
       closeOpenFile(closePath, nextFile);
@@ -131,7 +158,7 @@ export function useFileClosing({ canvasState, closeState, draft, fileDocument, f
       return;
     }
 
-  }, [closeOpenFile, handleSelectFile, saveDraft]);
+  }, [cancelPendingOpen, closeOpenFile, handleSelectFile, pendingOpen, saveDraft]);
 
   const handleCloseFile = React.useCallback((path: string) => {
     const isActive = selectedFile?.path === path;
@@ -157,7 +184,19 @@ export function useFileClosing({ canvasState, closeState, draft, fileDocument, f
       }
       for (const path of paths) handleCloseFile(path);
     },
-  }), [handleCloseFile, isDirty, selectedFile]);
+    requestOpenFile: (request) => {
+      if (!request.isCurrent()) return;
+      if (!selectedFile || request.path === selectedFile.path || !isDirty) {
+        request.open();
+        return;
+      }
+      pendingClosePathsRef.current = null;
+      pendingClosePathRef.current = null;
+      pendingSelectFileRef.current = null;
+      setPendingOpen({ ...request, sourcePath: selectedFile.path, root });
+      setConfirmDiscardOpen(true);
+    },
+  }), [handleCloseFile, isDirty, root, selectedFile, setConfirmDiscardOpen]);
 
   const handleCloseFileRef = React.useRef(handleCloseFile);
   React.useEffect(() => {
@@ -171,5 +210,6 @@ export function useFileClosing({ canvasState, closeState, draft, fileDocument, f
   }, [closeTargetPath, visible]);
   return {
   discardAndContinue, saveAndContinue, handleCloseFile, rootRef,
+  cancelOpen: pendingOpen ? cancelPendingOpen : null,
   };
 }

@@ -14,7 +14,10 @@ export type SelectedLineRange = {
 
 export interface FileEditorHandle {
   requestCloseFiles: (paths: readonly string[]) => void;
+  requestOpenFile: (request: FileOpenRequest) => void;
 }
+
+export type FileOpenRequest = { path: string; open: () => void; isCurrent: () => boolean };
 
 export interface FilesViewProps {
   editorRef?: React.Ref<FileEditorHandle>;

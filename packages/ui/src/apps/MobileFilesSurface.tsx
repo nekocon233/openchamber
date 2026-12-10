@@ -20,7 +20,9 @@ import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { Icon } from '@/components/icon/Icon';
 import { useFileTreeUpload } from '@/components/views/files/useFileTreeUpload';
 import { AUTO_RELIST_MAX_ENTRIES, useFileTreeChanges, type FileTreeChangeBatch } from '@/components/views/files/useFileTreeChanges';
+import type { FileEditorHandle } from '@/components/views/FilesView';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
+import { useWorkspaceSearchLauncher } from '@/hooks/useWorkspaceSearchLauncher';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useDraftSpaceTarget } from '@/lib/spaces/useDraftSpaceTarget';
 import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
@@ -34,6 +36,7 @@ import { cn } from '@/lib/utils';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { notifyFileContentInvalidated } from '@/lib/fileContentInvalidation';
 import { normalizePath as normalizePathImpl } from '@/lib/pathNormalization';
+import { normalizeFilePath } from '@/lib/path-utils';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu';
 import { toast } from '@/components/ui';
@@ -128,6 +131,7 @@ const MobileFilesSurfaceForRoot: React.FC<MobileFilesSurfaceProps & { root: stri
   const [isActionPending, setIsActionPending] = React.useState(false);
   const actionPendingRef = React.useRef(false);
   const mountedRef = React.useRef(true);
+  const editorRef = React.useRef<FileEditorHandle | null>(null);
 
   React.useEffect(() => {
     mountedRef.current = true;
@@ -310,10 +314,32 @@ const MobileFilesSurfaceForRoot: React.FC<MobileFilesSurfaceProps & { root: stri
     setRoute({ type: 'file', path, returnDirectory: currentDirectory || root });
   };
 
+  const search = useWorkspaceSearchLauncher({
+    directory: root,
+    panelDirectory: root,
+    enabled: visible && Boolean(root),
+    mobile: true,
+    onOpenResult: (result, isCurrent) => {
+      const open = () => {
+        if (!isCurrent()) return;
+        const state = useUIStore.getState();
+        state.setPendingFileFocusPath(null);
+        state.setPendingFileNavigation(result.line === undefined ? null : {
+          path: result.path,
+          line: result.line,
+          column: result.column ?? 1,
+        });
+        openFile(result.path);
+      };
+      if (editorRef.current) editorRef.current.requestOpenFile({ path: result.path, open, isCurrent });
+      else open();
+    },
+  });
+
   const pendingFileFocusPath = useUIStore((state) => state.pendingFileFocusPath);
   const pendingFileNavigation = useUIStore((state) => state.pendingFileNavigation);
   React.useEffect(() => {
-    const target = normalizePath(pendingFileNavigation?.path ?? pendingFileFocusPath ?? '');
+    const target = normalizeFilePath(pendingFileNavigation?.path ?? pendingFileFocusPath, { preserveWhitespace: true });
     if (!target || !root) return;
     setSelectedPath(root, target, { allowOutsideRoot: true });
     setRoute((current) => ({ type: 'file', path: target, returnDirectory: current.type === 'file' ? current.returnDirectory : root }));
@@ -327,6 +353,7 @@ const MobileFilesSurfaceForRoot: React.FC<MobileFilesSurfaceProps & { root: stri
   if (route.type === 'file') {
     return (
       <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
+        {search.dialog}
         <header className={cn(MOBILE_HEADER_CLASS, 'border-b border-edge text-foreground')}>
           <button
             type="button"
@@ -340,11 +367,12 @@ const MobileFilesSurfaceForRoot: React.FC<MobileFilesSurfaceProps & { root: stri
           <div className="min-w-0 flex-1">
             <h2 className={cn('truncate', MOBILE_HEADER_TITLE_CLASS)}>{getNameFromPath(route.path)}</h2>
           </div>
+          {search.renderButton(MOBILE_HEADER_BUTTON_CLASS)}
         </header>
-        <div className="min-h-0 flex-1 overflow-hidden">
+        <div {...search.editorKeyHandlers} className="min-h-0 flex-1 overflow-hidden">
           <ErrorBoundary>
             <React.Suspense fallback={<MobileFilesState loading message={t('filesView.state.loading')} />}>
-              <LazyFilesEditor mode="editor-only" />
+              <LazyFilesEditor mode="editor-only" editorRef={editorRef} />
             </React.Suspense>
           </ErrorBoundary>
         </div>
@@ -363,6 +391,7 @@ const MobileFilesSurfaceForRoot: React.FC<MobileFilesSurfaceProps & { root: stri
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
+      {search.dialog}
       {uploadElements}
       <Dialog open={actionDialog !== null} onOpenChange={(open) => {
         if (!open && !actionPendingRef.current) setActionDialog(null);
@@ -427,6 +456,7 @@ const MobileFilesSurfaceForRoot: React.FC<MobileFilesSurfaceProps & { root: stri
           placeholder={t('mobile.files.search.placeholder')}
           actions={(
             <>
+              {search.renderButton(FILES_ACTION_CLASS)}
               <button
                 type="button"
                 className={FILES_ACTION_CLASS}

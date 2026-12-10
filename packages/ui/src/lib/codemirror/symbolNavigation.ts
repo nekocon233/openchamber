@@ -1011,38 +1011,32 @@ export const parseWorkspaceSymbolMatches = (matches: readonly FileContentSearchM
   const items: WorkspaceSymbolItem[] = [];
   const seen = new Set<string>();
   for (const match of matches) {
-    let name: string | undefined;
-    let kind: DocumentSymbolKind = 'method';
-    const kwMatch = WORKSPACE_KEYWORD_SYMBOL_RE.exec(match.text);
-    if (kwMatch) {
-      name = kwMatch[5];
-      kind = kwMatch[1]
-        ? 'module'
-        : kwMatch[2]
-          ? 'class'
-          : kwMatch[3]
-            ? 'type'
-            : 'function';
-    } else {
-      const methodMatch = WORKSPACE_METHOD_SYMBOL_RE.exec(match.text);
-      if (methodMatch) {
-        name = methodMatch[1];
-        kind = 'method';
-      }
+    const firstStart = match.ranges[0]?.[0] ?? 0;
+    for (const [start, end] of match.ranges) {
+      const declaration = match.text.slice(start, end);
+      const keyword = WORKSPACE_KEYWORD_SYMBOL_RE.exec(declaration);
+      const method = keyword ? null : WORKSPACE_METHOD_SYMBOL_RE.exec(declaration);
+      const name = keyword?.[5] ?? method?.[1];
+      if (!name) continue;
+
+      const key = `${match.path}:${match.line}:${name}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      let kind: DocumentSymbolKind = 'method';
+      if (keyword?.[1]) kind = 'module';
+      else if (keyword?.[2]) kind = 'class';
+      else if (keyword?.[3]) kind = 'type';
+      else if (keyword) kind = 'function';
+      items.push({
+        name,
+        kind,
+        path: match.path,
+        relativePath: match.relativePath,
+        line: match.line,
+        column: match.column + start - firstStart,
+        detail: match.text,
+      });
     }
-    if (!name) continue;
-    const key = `${match.path}:${match.line}:${name}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    items.push({
-      name,
-      kind,
-      path: match.path,
-      relativePath: match.relativePath,
-      line: match.line,
-      column: match.column,
-      detail: match.text,
-    });
   }
   return items;
 };

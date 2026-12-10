@@ -79,6 +79,13 @@ describe('path-utils', () => {
     expect(isFilePathWithinDirectory('/C:/example/project/package.json', 'C:/example/project')).toBe(true);
   });
 
+  test('finds paths under a filesystem root using its existing slash', () => {
+    expect(getRelativeFilePath('/work/file.ts', '/')).toBe('work/file.ts');
+    expect(getRelativeFilePath('c:/work/file.ts', 'C:/')).toBe('work/file.ts');
+    expect(isFilePathWithinDirectory('D:/work/file.ts', 'C:/')).toBe(false);
+    expect(isFilePathWithinDirectory('//server/share/file.ts', '/')).toBe(false);
+  });
+
   test('does not prefix Windows absolute targets with the workspace directory', () => {
     expect(toAbsoluteFilePath('C:/Users/Bohdan Triapitsyn/projects/openchamber', 'C:/Users/Bohdan Triapitsyn/projects/openchamber/packages/ui/Button.tsx')).toBe(
       'C:/Users/Bohdan Triapitsyn/projects/openchamber/packages/ui/Button.tsx',

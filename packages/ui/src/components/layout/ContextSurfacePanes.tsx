@@ -522,6 +522,8 @@ export const ContextSurfacePanes: React.FC = () => {
         directoryKey={directoryKey}
         classicHost={classicEditorHost}
         classicVisible={!contentHidden(fileZone.zone) && isFileTabActive && showsEditor}
+        classicSearchSlot={!editorLayout && fileZone.isOpen && isFileTabActive ? headerSlotFor(fileZone.zone, true) : null}
+        searchDirectory={spacePreparing ? '' : draftSpaceDirectory ?? directoryKey}
         onDiffHostChange={setEditorDiffHost}
         onDesktopHostChange={setEditorDesktopHost}
         onDesktopHeaderSlotChange={setEditorDesktopHeaderSlot}

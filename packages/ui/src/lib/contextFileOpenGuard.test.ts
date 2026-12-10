@@ -136,6 +136,23 @@ describe('validateContextFileOpen', () => {
     expect(await validateContextFileOpen(filesApi('hello\nworld\n'), '/repo/notes.txt')).toEqual({ ok: true });
   });
 
+  test('rejects a result deleted since searching, including files opened by a preview', async () => {
+    const files: FilesAPI = {
+      ...filesApi(''),
+      statFile: async () => { throw new Error('File not found'); },
+      readFile: async (path, options) => {
+        if (!options?.optional) throw new Error('File not found');
+        return { path, content: '' };
+      },
+    };
+    for (const path of ['/repo/notes.txt', '/repo/picture.png']) {
+      expect(await validateContextFileOpen(files, path, { directory: '/repo', requireExisting: true })).toEqual({
+        ok: false,
+        reason: 'missing',
+      });
+    }
+  });
+
   test('reads outside-workspace paths with allowOutsideWorkspace', async () => {
     const reads: Array<{ path: string; allowOutsideWorkspace: boolean | undefined }> = [];
     const files: FilesAPI = {

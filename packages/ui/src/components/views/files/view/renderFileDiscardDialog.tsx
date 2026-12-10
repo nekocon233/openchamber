@@ -7,16 +7,17 @@ import { useI18n } from '@/lib/i18n';
 export function renderFileDiscardDialog({ closeState, draft, fileClosing, t }: {
   closeState: Pick<ReturnType<typeof useFileCloseState>, 'confirmDiscardOpen' | 'setConfirmDiscardOpen'>;
   draft: Pick<ReturnType<typeof useFileDraft>, 'isSaving'>;
-  fileClosing: Pick<ReturnType<typeof useFileClosing>, 'discardAndContinue' | 'saveAndContinue'>;
+  fileClosing: Pick<ReturnType<typeof useFileClosing>, 'discardAndContinue' | 'saveAndContinue' | 'cancelOpen'>;
   t: ReturnType<typeof useI18n>['t'];
 }) {
   const { confirmDiscardOpen, setConfirmDiscardOpen } = closeState;
   const { isSaving } = draft;
-  const { discardAndContinue, saveAndContinue } = fileClosing;
+  const { discardAndContinue, saveAndContinue, cancelOpen } = fileClosing;
   return (
       <Dialog open={confirmDiscardOpen} onOpenChange={(open) => {
-        if (!open) {
-          setConfirmDiscardOpen(true);
+        if (!open && !isSaving) {
+          if (cancelOpen) cancelOpen();
+          else setConfirmDiscardOpen(true);
         }
       }}>
         <DialogContent showCloseButton={false} className="max-w-md">
@@ -27,6 +28,9 @@ export function renderFileDiscardDialog({ closeState, draft, fileClosing, t }: {
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
+            {cancelOpen && (
+              <Button variant="ghost" onClick={cancelOpen} disabled={isSaving}>{t('dialog.common.actions.cancel')}</Button>
+            )}
             <Button
               variant="outline"
               onClick={() => void saveAndContinue()}
@@ -35,7 +39,7 @@ export function renderFileDiscardDialog({ closeState, draft, fileClosing, t }: {
             >
               {t('filesView.unsaved.saveChanges')}
             </Button>
-            <Button variant="destructive" onClick={discardAndContinue}>{t('filesView.unsaved.discard')}</Button>
+            <Button variant="destructive" onClick={discardAndContinue} disabled={Boolean(cancelOpen) && isSaving}>{t('filesView.unsaved.discard')}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

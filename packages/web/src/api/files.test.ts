@@ -298,12 +298,14 @@ describe('createWebFilesAPI', () => {
       { name: 'package.json', path: '/workspace/package.json', relativePath: 'package.json' },
     ]);
 
-    const results = await api.search({ directory: '/workspace', query: 'package', maxResults: 40 });
+    const { signal } = new AbortController();
+    const results = await api.search({ directory: '/workspace', query: 'package', maxResults: 40, signal });
 
     expect(searchFilesMock).toHaveBeenCalledWith('package', {
       directory: '/workspace',
       limit: 40,
       type: 'file',
+      signal,
     });
     expect(results).toEqual([{ path: '/workspace/package.json', preview: ['package.json'] }]);
   });

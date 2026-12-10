@@ -2127,38 +2127,37 @@ class OpencodeService {
       directory?: string | null
       limit?: number
       type?: "file" | "directory"
+      signal?: AbortSignal
     },
   ): Promise<ProjectFileSearchHit[]> {
     const directory = this.resolveDirectory(options?.directory)
     const normalizedDirectory = directory ? normalizeFsPath(directory) : null
 
-    try {
-      const response = await call("file.find", () =>
-        this.clientFor(directory).file.find({
-          query,
-          limit: options?.limit !== undefined && Number.isFinite(options.limit) ? options.limit : undefined,
-          type: options?.type,
-        }),
-      )
-
-      return response.data.map<ProjectFileSearchHit>((item) => {
-        const normalizedRelativePath = normalizeFsPath(item.path)
-        const name = normalizedRelativePath.split("/").filter(Boolean).pop() || normalizedRelativePath
-        const normalizedPath = normalizedDirectory
-          ? normalizeFsPath(`${normalizedDirectory}/${normalizedRelativePath}`)
-          : normalizeFsPath(normalizedRelativePath)
-
-        return {
-          name,
-          path: normalizedPath,
-          relativePath: normalizedRelativePath,
-          extension: name.includes(".") ? name.split(".").pop()?.toLowerCase() : undefined,
-        }
-      })
-    } catch (error) {
-      console.error("Failed to search files:", error)
+    const response = await call("file.find", () =>
+      this.clientFor(directory).file.find({
+        query,
+        limit: options?.limit !== undefined && Number.isFinite(options.limit) ? options.limit : undefined,
+        type: options?.type,
+      }, { signal: options?.signal }),
+    ).catch((error) => {
+      if (!options?.signal?.aborted) console.error("Failed to search files:", error)
       throw error
-    }
+    })
+
+    return response.data.map<ProjectFileSearchHit>((item) => {
+      const normalizedRelativePath = normalizeFsPath(item.path)
+      const name = normalizedRelativePath.split("/").filter(Boolean).pop() || normalizedRelativePath
+      const normalizedPath = normalizedDirectory
+        ? `${normalizedDirectory.replace(/\/$/, "")}/${normalizedRelativePath}`
+        : normalizeFsPath(normalizedRelativePath)
+
+      return {
+        name,
+        path: normalizedPath,
+        relativePath: normalizedRelativePath,
+        extension: name.includes(".") ? name.split(".").pop()?.toLowerCase() : undefined,
+      }
+    })
   }
 
   async getFilesystemHome(): Promise<string | null> {
