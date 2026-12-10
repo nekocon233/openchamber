@@ -44,6 +44,8 @@ name filter remains as a fallback. Search already follows the same setting.
 ## Searching
 
 Search Everywhere opens from the desktop file editor or mobile Files surface.
+The desktop window uses the shared centered dialog, with a fixed height while
+results load. On phones it opens as a bottom sheet.
 Two short Shift taps open it while focus is in the document. Typing, selection,
 composition and blur cancel a partial gesture. The editor owns focus restoration.
 

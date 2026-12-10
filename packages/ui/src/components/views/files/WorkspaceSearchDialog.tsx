@@ -205,7 +205,6 @@ export function WorkspaceSearchDialog({ directory, panelDirectory, mobile, focus
     }}>
       <DialogContent
         className="h-[min(28rem,64dvh)] max-w-[min(36rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0"
-        layerClassName="items-start pt-[12vh]"
         initialFocus={inputRef}
         finalFocus={false}
         showCloseButton={false}

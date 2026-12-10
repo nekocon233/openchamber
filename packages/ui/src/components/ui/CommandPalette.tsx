@@ -1065,7 +1065,7 @@ export const CommandPalette: React.FC = () => {
       </DialogHeader>
       <DialogContent
         className="gap-0 overflow-hidden p-0 max-w-[min(720px,calc(100vw-2rem))]"
-        layerClassName="items-start pt-[12vh]"
+        layerClassName={isMobile ? 'items-start pt-[12vh]' : undefined}
         showCloseButton={false}
       >
         <Command

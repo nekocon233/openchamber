@@ -146,11 +146,11 @@
     },
     {
       "id": "overlays",
-      "name": "The command palette and the shortcuts list",
-      "sources": ["packages/ui/src/components/ui/CommandPalette.tsx", "packages/ui/src/components/ui/HelpDialog.tsx", "packages/ui/src/hooks/useKeyboardShortcuts.ts"],
-      "what": "Cmd/Ctrl+P opens the command palette and closes it again; Cmd/Ctrl+K then H lists the keyboard shortcuts.",
-      "reach": "The shortcuts, anywhere in the app.",
-      "proof": "The palette shows its commands and goes away on the second press; the Keyboard shortcuts dialog opens and Escape closes it.",
+      "name": "Search dialogs and the shortcuts list",
+      "sources": ["packages/ui/src/components/ui/CommandPalette.tsx", "packages/ui/src/components/views/files/WorkspaceSearchDialog.tsx", "packages/ui/src/components/ui/HelpDialog.tsx", "packages/ui/src/hooks/useKeyboardShortcuts.ts"],
+      "what": "The command palette and Search Everywhere open centered on the desktop. Cmd/Ctrl+K then H lists keyboard shortcuts.",
+      "reach": "Cmd/Ctrl+P and the file editor's search button.",
+      "proof": "Both search dialogs are centered. The palette shows commands and goes away on the second press. Escape closes the Keyboard shortcuts dialog.",
       "scenarios": [
         {
           "id": "palette-help",
@@ -168,6 +168,24 @@
             {"do": "see", "on": "dialog", "text": "Keyboard shortcuts"},
             {"do": "press", "key": "Escape"},
             {"do": "gone", "on": "dialog"}
+          ]
+        },
+        {
+          "id": "search-position",
+          "kind": "path",
+          "title": "The command palette and Search Everywhere both open centered",
+          "steps": [
+            {"do": "settings", "values": {"workspaceLayout": "editor"}},
+            {"do": "session.create", "as": "s", "title": "Search dialog positioning"},
+            {"do": "open", "session": "s"},
+            {"do": "press", "key": "p", "mods": ["mod"]},
+            {"do": "style", "on": "dialog.searchLayer", "property": "align-items", "equals": "center"},
+            {"do": "press", "key": "Escape"},
+            {"do": "gone", "on": "dialog.searchLayer"},
+            {"do": "click", "on": "editor.searchEverywhere"},
+            {"do": "style", "on": "dialog.searchLayer", "property": "align-items", "equals": "center"},
+            {"do": "press", "key": "Escape"},
+            {"do": "gone", "on": "dialog.searchLayer"}
           ]
         }
       ]

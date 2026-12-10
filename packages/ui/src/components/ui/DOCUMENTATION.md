@@ -159,7 +159,7 @@ A side column resizes these controls on every animation frame. Toolbar fitting a
 
 ### Why the palette resets on opening and keeps search results stationary
 
-Resetting on opening leaves content visible throughout the closing animation. A fixed-height, top-anchored palette keeps the input stationary as results and the Back row change, and idle git loading avoids flooding the first render and file search with store updates.
+Resetting on opening leaves content visible throughout the closing animation. The shared dialog centers the desktop palette in the viewport. The phone layout keeps the palette near the top. A fixed height keeps the input stationary as results and the Back row change, and idle git loading avoids flooding the first render and file search with store updates.
 
 ### Why palette searches distinguish names, metadata and hidden content
 
