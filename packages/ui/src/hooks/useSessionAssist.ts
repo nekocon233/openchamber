@@ -7,6 +7,7 @@ const RECAP_VISIBILITY_DELAY_MS = 60 * 1000;
 
 export interface SessionAssistState {
   assist: SessionAssistPayload | null;
+  recap: string | null;
   visibleRecap: string | null;
   suggestion: string | null;
   sessionKnown: boolean;
@@ -20,6 +21,7 @@ export function useSessionAssistState(sessionId: string, directory?: string): Se
 
   const isIdle = !status || status.type === 'idle';
   const assist = isIdle ? getCurrentSessionAssist(session) : null;
+  const recap = sessionRecapEnabled ? assist?.recap || null : null;
 
   const idleAt = session?.time?.idle ?? 0;
   const [, forceTick] = React.useReducer((tick: number) => tick + 1, 0);
@@ -35,7 +37,8 @@ export function useSessionAssistState(sessionId: string, directory?: string): Se
 
   return {
     assist,
-    visibleRecap: sessionRecapEnabled && assist && assist.recap && quietElapsed ? assist.recap : null,
+    recap,
+    visibleRecap: quietElapsed ? recap : null,
     suggestion: sessionSuggestionEnabled && assist && assist.suggestion ? assist.suggestion : null,
     sessionKnown: session !== undefined && session !== null,
   };

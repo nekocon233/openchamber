@@ -578,23 +578,18 @@ padding the visible band at rest is about 104px. A row appearing inside the
 composer (suggestion, "looks done", background commands) or a few lines of
 text grow into the band without moving the transcript; growth past 88px
 (`FLOATING_COMPOSER_GROWTH_ALLOWANCE_PX`) pushes the transcript and keeps
-about 16px between the last row and the composer. While the session works,
-the composer gets no growth allowance and the spacer never drops below the
-current height plus the full gap: the floating status row and the live end
-fade sit in that gap, and a composer grown into it left the last line under
-the row. The rule and the resting
-height per column live in `state/composerTailInset.ts`; the mobile morph uses
-the same rule to announce how far the transcript's end moves, which is less
-than the slot's height change whenever part of it is taken from the gap. While the slot is taller than at rest
-the column carries `data-composer-grown`, and the recap hint hides until the
-composer is back at rest. Only the composer itself at its natural height sets
+about 16px between the last row and the composer. The spacer keeps the full
+gap above the current composer while the session works, or when a visible
+suggestion has a current recap. The status row and live end fade use the gap
+during work. A recap can appear in the reserved gap after its display delay
+with the suggestion still visible. The mobile morph uses the same inset rule
+and accounts for the suggestion's reservation before and after the swap.
+A composer using the growth allowance hides the hint while it occupies the
+gap. Only the composer itself at its natural height sets
 the resting height: what stands in for it in the slot (a subagent's read-only
 banner, the mobile comment composer) carries `data-composer-transient`, and a
 slot the pill morph pins carries an inline height; both are shorter than the
-resting composer and, kept as the floor, left it "grown" until a reload. The hint lies under the latest answer's footer as an
-overlay over this gap (`MessageBody`), taking no room, so its arrival and
-leaving move nothing (maintainer, 2026-10-29); a composer grown into the gap
-would cover it.
+resting composer and, kept as the floor, left it "grown" until a reload.
 The transcript's end fade is a band in the chat background over the
 scroller's end (`.chat-scroll-fade--end` in `index.css`; a mask on the
 scroller made the GPU recomposite the whole transcript every frame). It reads

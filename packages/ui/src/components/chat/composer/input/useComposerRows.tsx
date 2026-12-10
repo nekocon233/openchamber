@@ -82,7 +82,7 @@ export function useComposerRows({
     const { handleCycleThinking, handleOpenThinkingPanel, handleCycleAgent } = editorActions;
     const { handleOpenAgentPanel } = referencePicker;
 
-    const { suggestion } = useSessionAssistState(currentSessionId ?? '', currentSessionDirectoryForSync ?? currentDirectory);
+    const { recap, suggestion } = useSessionAssistState(currentSessionId ?? '', currentSessionDirectoryForSync ?? currentDirectory);
     const applyAssistSuggestion = React.useCallback(() => {
         const editor = composerRef.current;
         if (!suggestion || (editor?.getValue() ?? draftText.composerText.get()).length) return;
@@ -101,7 +101,9 @@ export function useComposerRows({
 
     const suggestionHidden = hasContent || newSessionDraftOpen || isBtwActive || isBtwPanelVisible
         || queuedMessages.length > 0 || hasPendingForm || sessionPhase !== 'idle' || sessionScope.inputMode !== 'normal';
-    const suggestionRow = suggestion && !suggestionHidden ? <PromptSuggestion text={suggestion} onAccept={applyAssistSuggestion} /> : null;
+    const suggestionRow = suggestion && !suggestionHidden
+        ? <PromptSuggestion text={suggestion} reserveRecapSpace={Boolean(recap)} onAccept={applyAssistSuggestion} />
+        : null;
 
     const doneHintRow = !isBtwActive && !newSessionDraftOpen ? (
         <SessionDoneHintRow

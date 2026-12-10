@@ -154,6 +154,7 @@ export const ChatViewport = React.memo(({
         </div>
     ), [isLoadingOlder, onLoadOlder, showLoadOlderButton, t]);
 
+    const keepComposerGap = sessionIsWorking ? '1' : 'var(--chat-composer-keep-gap, 0)';
     const listFooter = React.useMemo(() => (
         <>
             <SessionErrorNotice sessionId={currentSessionId} directory={directory} />
@@ -161,12 +162,13 @@ export const ChatViewport = React.memo(({
 
             <div
                 ref={registerComposerInsetReader}
+                data-composer-tail={floatingComposer ? '' : undefined}
                 className="relative flex-shrink-0"
                 style={{
                     height: floatingComposer
-                        ? `calc(${sessionIsWorking
-                            ? `max(var(--chat-composer-tail-inset, ${FLOATING_COMPOSER_DEFAULT_TAIL_INSET_PX}px), var(--chat-composer-inset, 0px) + ${FLOATING_COMPOSER_GAP_PX}px)`
-                            : `var(--chat-composer-tail-inset, ${FLOATING_COMPOSER_DEFAULT_TAIL_INSET_PX}px)`} + var(--chat-floating-panel-reserve, 0px))`
+                        ? `calc(max(var(--chat-composer-tail-inset, ${FLOATING_COMPOSER_DEFAULT_TAIL_INSET_PX}px),
+                            (var(--chat-composer-inset, 0px) + ${FLOATING_COMPOSER_GAP_PX}px) * ${keepComposerGap})
+                            + var(--chat-floating-panel-reserve, 0px))`
                         : (isMobile ? '40px' : '10vh'),
                 }}
             >
@@ -179,7 +181,7 @@ export const ChatViewport = React.memo(({
                 ) : null}
             </div>
         </>
-    ), [currentSessionId, directory, floatingComposer, formsInChat, isMobile, sessionIsWorking]);
+    ), [currentSessionId, directory, floatingComposer, formsInChat, isMobile, keepComposerGap]);
 
     const endFadeStyle: React.CSSProperties & Record<'--chat-status-row-clearance', string> = {
         '--chat-status-row-clearance': `${statusRowClearance}px`,

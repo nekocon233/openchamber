@@ -12,6 +12,11 @@ describe('resolveComposerTailInset', () => {
         expect(resolveComposerTailInset(120, 208)).toBe(200);
     });
 
+    test('a suggestion with a recap leaves the full gap above the composer', () => {
+        expect(resolveComposerTailInset(120, 160, true)).toBe(240);
+        expect(resolveComposerTailInset(120, 248, true)).toBe(328);
+    });
+
     test('growth past the allowance pushes the end by the excess only', () => {
         expect(resolveComposerTailInset(120, 248)).toBe(240);
     });

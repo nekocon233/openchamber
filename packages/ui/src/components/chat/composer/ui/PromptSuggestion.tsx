@@ -5,15 +5,19 @@ import { useI18n } from '@/lib/i18n';
 
 interface PromptSuggestionProps {
     text: string;
+    reserveRecapSpace: boolean;
     onAccept: () => void;
 }
 
 // The composer's top row on desktop and mobile. Applying fills the draft.
-export function PromptSuggestion({ text, onAccept }: PromptSuggestionProps) {
+export function PromptSuggestion({ text, reserveRecapSpace, onAccept }: PromptSuggestionProps) {
     const { t } = useI18n();
 
     return (
-        <div className="flex h-10 shrink-0 items-center border-b border-border/60 px-3">
+        <div
+            data-suggestion-with-recap={reserveRecapSpace ? '' : undefined}
+            className="flex h-10 shrink-0 items-center border-b border-border/60 px-3"
+        >
             <Tooltip>
                 <TooltipTrigger asChild>
                     <Button

@@ -931,11 +931,19 @@ html[data-glass-redraw-guard] body::before {
   opacity: 0;
 }
 
-/* The same goes for a composer taller than at rest (a top row, more lines of
-   text): it grows into the band, under the hint. See the composer slot
-   observer in ChatContainer. */
-[data-composer-bound][data-composer-grown] .oc-recap-hint {
-  opacity: 0;
+/* Growing composers use the transcript gap. Reserve the full gap when a
+   suggestion has a recap so the hint can appear in place after its delay. */
+[data-composer-bound][data-composer-grown] [data-composer-tail] {
+  --chat-recap-opacity: 0;
+}
+
+[data-composer-bound]:has(> [data-composer-slot="floating"] [data-suggestion-with-recap]) [data-composer-tail] {
+  --chat-composer-keep-gap: 1;
+  --chat-recap-opacity: 1;
+}
+
+.oc-recap-hint {
+  opacity: var(--chat-recap-opacity, 1);
 }
 
 @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {

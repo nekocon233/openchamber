@@ -71,9 +71,9 @@ The session gate can mount the composer slot after the first commit. Node-based 
 
 Read-only banners, mobile comment composers, and morph-pinned inline heights cannot establish the resting height. Their shorter measurements can otherwise leave the natural composer permanently classified as grown, hiding the recap until reload.
 
-### Why place the recap in the tail spacer and not an answer row
+### Recap space beneath the latest answer
 
-Row paint containment clips content outside each row. The recap is absolutely positioned in the spacer so showing it never shifts the transcript, and it hides while work, composer growth, or a docked panel occupies that band.
+The recap floats in the tail spacer below the answer. The composer reserves any extra room for it when the suggestion appears, so the recap's display delay leaves the transcript in place. See the composer's [floating composer](../composer/DOCUMENTATION.md#floating-composer) layout.
 
 ### Why anchor composer riders together and not position them independently
 

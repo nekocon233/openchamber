@@ -35,6 +35,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - Autocomplete: no resizing, no favorites, no word completion.
 - The composer is moving off CodeMirror, so nothing new builds on CodeMirror.
 - A quote is exactly what the user selected and is never widened implicitly.
+- When a session has a recap and a next message suggestion, chat shows them together so the reader can review the work before deciding what to send.
 - No usage timers that resend a prompt. Quota exhaustion is handled by a fallback provider or model and by switching accounts.
 - A model that can't read images always gets images as saved files and their paths, with no setting. `savePastedImagesAsFiles` only adds the saved copy for models that read images (Discord report on browser annotation screenshots, 2026-11). The inserted link confirms a successful path-only save.
 

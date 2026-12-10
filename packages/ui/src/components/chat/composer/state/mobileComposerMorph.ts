@@ -9,6 +9,7 @@ export type ComposerMorphDirection = 'expand' | 'collapse';
 const BOX_SELECTOR = '[data-composer-box]';
 const PROMPT_SELECTOR = '[data-composer-morph-prompt]';
 const FLOATING_SLOT_SELECTOR = '[data-composer-slot="floating"]';
+const RECAP_SPACE_SELECTOR = '[data-suggestion-with-recap]';
 const RIDERS_SELECTOR = '[data-composer-riders]';
 const ARRIVING_CONTROLS_SELECTOR = '[data-chat-input-footer] .composer-mobile-actions > :not(:first-child)';
 
@@ -62,7 +63,11 @@ export function createComposerMorphController(): ComposerMorphController {
         const fromRect = outgoingBox?.getBoundingClientRect() ?? null;
         const fromPromptRect = outgoingPrompt?.getBoundingClientRect() ?? null;
         const slot = outgoingBox?.closest<HTMLElement>(FLOATING_SLOT_SELECTOR) ?? null;
+        const column = slot?.parentElement ?? null;
         const fromSlotHeight = slot?.getBoundingClientRect().height ?? null;
+        const fromTailInset = column && fromSlotHeight !== null
+            ? composerTailInsetFor(column, fromSlotHeight, Boolean(slot?.querySelector(RECAP_SPACE_SELECTOR)))
+            : null;
         cancel();
         swap();
 
@@ -106,10 +111,9 @@ export function createComposerMorphController(): ComposerMorphController {
         if (slot && fromSlotHeight !== null) {
             pinSlot(direction === 'expand' ? slot.getBoundingClientRect().height : fromSlotHeight);
         }
-        const column = slot?.parentElement ?? null;
         const transcriptDeltaFor = (toSlotHeight: number): number => (
-            column && fromSlotHeight !== null
-                ? Math.abs(composerTailInsetFor(column, toSlotHeight) - composerTailInsetFor(column, fromSlotHeight))
+            column && fromTailInset !== null
+                ? Math.abs(composerTailInsetFor(column, toSlotHeight, Boolean(slot?.querySelector(RECAP_SPACE_SELECTOR))) - fromTailInset)
                 : delta
         );
         const initialSlotHeight = slot?.getBoundingClientRect().height ?? null;
