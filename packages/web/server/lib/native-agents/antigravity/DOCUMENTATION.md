@@ -97,6 +97,10 @@ receipts for dispatched background commands allow reconciliation
 to continue through later replies. A running command retains its task state.
 At a normal ACP stop, the bound turn's complete saved reply can settle the
 turn when it matches the reply text that ACP could not fully assign to steps.
+ACP can add paragraph separators and replay earlier commentary after a
+background task. Buffered text can match the saved final reply and preceding
+complete passages from that same turn. Pending text beyond the final reply
+still requires its own saved evidence.
 Failed planner steps can retain proposed calls. ACP waits for a native
 generic step before publishing those tools. An error message in a proposed
 tool's slot is recorded as the generation error in saved history and analytics.

@@ -31,6 +31,33 @@ const settled = (entry: AgyTranscriptStep): boolean => (
   entry.status === 'DONE' || entry.status === 'ERROR' || entry.status === 'INVALID'
 );
 
+const matchesSavedPassages = (text: string, final: string, readEarlier: () => readonly AgyTranscriptStep[]): boolean => {
+  const received = text.trim();
+  const beforePassage = (end: number, passage: string): number | null => {
+    if (!passage || !received.endsWith(passage, end)) return null;
+    const preceding = received.slice(0, end - passage.length);
+    return !preceding || /\r?\n[ \t]*\r?\n[ \t]*$/.test(preceding) ? preceding.trimEnd().length : null;
+  };
+  const beforeFinal = beforePassage(received.length, final);
+  if (beforeFinal === null || beforeFinal === 0) return beforeFinal === 0;
+
+  const possibleEnds = new Set([beforeFinal]);
+  const earlier = readEarlier();
+  for (let offset = earlier.length - 1; offset >= 0; offset -= 1) {
+    const entry = earlier[offset];
+    if (entry?.type !== 'PLANNER_RESPONSE' || entry.status !== 'DONE'
+      || entry.error?.trim() || entry.truncated_fields.includes('content')) continue;
+    const passage = entry.content?.trim();
+    if (!passage) continue;
+    for (const end of [...possibleEnds]) {
+      const preceding = beforePassage(end, passage);
+      if (preceding === 0) return true;
+      if (preceding !== null) possibleEnds.add(preceding);
+    }
+  }
+  return false;
+};
+
 export const createAgyAcpTurn = ({ sessionId, trace, emit, afterIndex = trace.lastIndex() }: {
   sessionId: string;
   trace: AgyAcpTrace;
@@ -228,15 +255,20 @@ export const createAgyAcpTurn = ({ sessionId, trace, emit, afterIndex = trace.la
       const lastText = pending.findLastIndex((update) => update.kind === 'text');
       const unsynchronized = lastText !== -1;
       const completed = reason === 'end_turn' || reason === 'stop' || reason === 'max_tokens';
+      const userStepIndex = userIndex;
       let recovered: AgyTranscriptStep | null = null;
-      if (completed && !error && unsynchronized && userIndex !== null) {
-        const savedReply = trace.finalResponse(userIndex);
+      if (completed && !error && unsynchronized && userStepIndex !== null) {
+        const savedReply = trace.finalResponse(userStepIndex);
         if (savedReply?.content && (!nativeError || savedReply.step_index > nativeError.index)) {
           const lastTool = pending.findLastIndex((update, index) => update.kind === 'tool' && index < lastText);
-          const tail = pending.slice(lastTool + 1, lastText + 1)
+          const textAfter = (offset: number) => pending.slice(offset, lastText + 1)
             .flatMap((update) => update.kind === 'text' ? [update.text] : []).join('');
           const prefix = partial?.index === savedReply.step_index ? partial.text : '';
-          if (savedReply.content.trimEnd() === (prefix + tail).trimEnd()) recovered = savedReply;
+          const final = savedReply.content.trim();
+          if (final === (prefix + textAfter(lastTool + 1)).trim()
+            || matchesSavedPassages(prefix + textAfter(0), final,
+              () => trace.savedAfter(userStepIndex)
+                .filter((entry) => entry.step_index < savedReply.step_index))) recovered = savedReply;
         }
       }
       const success = completed && (recovered !== null || !nativeError && !unsynchronized);

@@ -313,6 +313,7 @@ describe('Antigravity ACP live history', () => {
 
   it.each([
     ['matches the whole saved reply', '', 'The native reply was saved.', 'SUCCESS'],
+    ['includes the ACP paragraph separator', '', '\n\nThe native reply was saved.', 'SUCCESS'],
     ['matches the saved reply with a streamed prefix', 'The native ', 'reply was saved.', 'SUCCESS'],
     ['has not been saved', '', 'The later reply is still missing.', 'ERROR'],
   ])('settles text that %s when a tool notification blocks the ACP queue', (_, emitted, finalText, status) => {
@@ -342,6 +343,42 @@ describe('Antigravity ACP live history', () => {
     expect(frames.filter(({ step_update: update }) => update?.step_index === 13).map(({ step_update: update }) => update.text_delta).join(''))
       .toBe(savedReply.content);
     expect(frames.at(-1)?.result).toMatchObject({ status, response: status === 'SUCCESS' ? savedReply.content : '' });
+  });
+
+  const savedProgress = 'The background check is still running.\n\nWaiting for the result.';
+  it.each([
+    ['saved progress and final reply', savedProgress, '', 'SUCCESS'],
+    ['only a later saved passage', 'Waiting for the result.', '', 'SUCCESS'],
+    ['unrelated progress', 'Unknown contents.', '', 'ERROR'],
+    ['text after the saved reply', savedProgress, '\n\nThis newer answer is missing.', 'ERROR'],
+  ])('settles buffered ACP commentary with %s', (_, progress, extra, status) => {
+    const frames = [];
+    const final = 'The scheduled verification is complete.';
+    const reply = entry(15, 'PLANNER_RESPONSE', { content: final });
+    const saved = [
+      entry(9, 'USER_INPUT'),
+      entry(10, 'PLANNER_RESPONSE', { tool_calls: [{ name: 'schedule', args: {} }] }),
+      entry(11, 'GENERIC', { status: 'RUNNING', content: 'Tool is running as a background task with task id: native-id/task-11' }),
+      entry(12, 'PLANNER_RESPONSE', { content: savedProgress }),
+      entry(13, 'PLANNER_RESPONSE', { content: 'Waiting for the result.' }),
+      entry(14, 'SYSTEM_MESSAGE'),
+      reply,
+    ];
+    const turn = createAgyAcpTurn({ sessionId: 'native-id', emit: (frame) => frames.push(frame), trace: {
+      lastIndex: () => 8,
+      firstIndex: (type, after) => saved.find((step) => step.step_index > after
+        && step.type === (type === 'user' ? 'USER_INPUT' : 'PLANNER_RESPONSE'))?.step_index ?? null,
+      savedAfter: (after) => saved.filter((step) => step.step_index > after),
+      finalResponse: (after) => after === 9 ? reply : null,
+    } });
+    const text = (value) => turn.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: value } });
+    turn.update({ sessionUpdate: 'tool_call', name: 'schedule', toolCallId: 'scheduled-check' });
+    turn.update({ sessionUpdate: 'tool_call', name: 'unmatched', toolCallId: 'unmatched' });
+    text('\n\n' + progress + '\n\n' + final.slice(0, 14));
+    turn.update({ sessionUpdate: 'tool_call_update', name: 'schedule', toolCallId: 'scheduled-check' });
+    text(final.slice(14) + extra);
+    turn.finish('end_turn');
+    expect(frames.at(-1)?.result).toMatchObject({ status, response: status === 'SUCCESS' ? final : '' });
   });
 });
 
