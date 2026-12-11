@@ -7,6 +7,7 @@ import { slimToolResult } from './tools.js';
 import { compareMessagesChronologically } from '@openchamber/ui/sync/message-ordering';
 import { nativePartSchema } from '@openchamber/ui/lib/native-agents/schemas';
 import { showsWithFileChangesOnly } from '@openchamber/ui/components/chat/message/parts/toolRenderUtils';
+import { selectLoadedSkills } from '@openchamber/ui/components/chat/work-status/loadedSkills';
 import { getLatestCompletedTurnStats } from '@openchamber/ui/components/chat/work-status/telemetry';
 
 const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8'));
@@ -29,6 +30,69 @@ const projectHistory = (entries, options = {}) => {
 };
 
 const toolParts = (records) => records.flatMap((record) => record.parts).filter((part) => part.type === 'tool');
+
+describe('Claude skill activity', () => {
+  const projectTools = (calls, live = false) => projectHistory([
+    { type: 'user', uuid: 'prompt', message: { content: 'Work' } },
+    { type: 'assistant', uuid: 'reply', message: {
+      id: 'msg_test', content: calls.map(({ name, input }, index) => ({ type: 'tool_use', id: `call_${index}`, name, input })),
+    } },
+    { type: 'user', uuid: 'results', message: {
+      content: calls.map(({ output, error }, index) => ({ type: 'tool_result', tool_use_id: `call_${index}`, content: output, is_error: error })),
+    } },
+  ], { live });
+
+  it.each([true, false])('lists native and shell-loaded skills alongside file reads once in work status (live %s)', (live) => {
+    const records = projectTools([
+      { name: 'Skill', input: { skill: 'theme-system' }, output: 'Launching skill: theme-system' },
+      { name: 'Bash', input: { command: 'echo ----; cat ".agents/skills/communication-style/SKILL.md" | head -150' },
+        output: '----\n---\nname: communication-style\ndescription: Writing\n---\nGuide' },
+      { name: 'Read', input: { file_path: '.agents/skills/theme-system/SKILL.md' }, output: 'Guide' },
+    ], live);
+    expect(toolParts(records).map((part) => part.tool)).toEqual(['skill', 'bash', 'read', 'skill', 'skill']);
+    const messages = records.map((record) => record.info);
+    const parts = Object.fromEntries(records.map((record) => [record.info.id, record.parts]));
+    expect(selectLoadedSkills(messages, parts)).toEqual([
+      { id: 'theme-system', name: 'theme-system', directory: '/work/project/.agents/skills/theme-system' },
+      { id: 'communication-style', name: 'communication-style', directory: '/work/project/.agents/skills/communication-style' },
+    ]);
+  });
+
+  it('keeps each confirmed manifest in a compound command once', () => {
+    const records = projectTools([{
+      name: 'Bash',
+      input: { command: `cd /other && head -100 'some path/first/SKILL.md' && sed -n '1,80p' second/SKILL.md; cat second/SKILL.md` },
+      output: '---\r\nname: "first"\r\n---\r\nOne\r\n---\nname: second\n---\nTwo',
+    }]);
+    const skills = toolParts(records).filter((part) => part.tool === 'skill');
+    expect(skills.map((part) => part.state.input.id)).toEqual(['first', 'second']);
+    expect(skills[0].id).not.toBe(skills[1].id);
+    expect(skills[0].state.metadata.dir).toBe('/other/some path/first');
+  });
+
+  it('shows a confirmed name without guessing which same-name path succeeded', () => {
+    const records = projectTools([{
+      name: 'Bash',
+      input: { command: 'cat /gone/demo/SKILL.md | head -150; cat /real/demo/SKILL.md' },
+      output: 'cat: /gone/demo/SKILL.md: No such file\n---\nname: demo\n---\nGuide',
+    }]);
+    const skills = toolParts(records).filter((part) => part.tool === 'skill');
+    expect(skills.map((part) => part.state.input.id)).toEqual(['demo']);
+    expect(skills[0].state.metadata.dir).toBeUndefined();
+  });
+
+  it('ignores shell mentions, missing results, and unsuccessful reads', () => {
+    const output = '---\nname: demo\n---\nGuide';
+    const records = projectTools([
+      { name: 'Bash', input: { command: 'echo cat /skills/demo/SKILL.md' }, output },
+      { name: 'Bash', input: { command: 'cat /skills/wrong/SKILL.md | head' }, output },
+      { name: 'Bash', input: { command: 'cat /skills/demo/SKILL.md | head' }, output: 'No such file' },
+      { name: 'Bash', input: { command: 'cat /skills/demo/SKILL.md' }, output, error: true },
+      { name: 'Read', input: { file_path: '/skills/demo/SKILL.md' }, output, error: true },
+    ]);
+    expect(toolParts(records).filter((part) => part.tool === 'skill')).toEqual([]);
+  });
+});
 
 describe('Claude history projection', () => {
   const records = projectHistory(fixture('haiku-tools.session-messages.json'));

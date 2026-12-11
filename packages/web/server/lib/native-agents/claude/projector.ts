@@ -42,7 +42,7 @@ import { mapClaudeToolResult, mapClaudeToolUse } from './tools.js';
 import type { SlimClaudeToolResult } from './tools.js';
 import { promptTextAttachmentFile, readPromptTextBlock } from '../prompt-parts.js';
 import type { ClaudePromptBlock } from '../prompt-parts.js';
-import { buildSkillReadPart } from '../skill-records.js';
+import { skillReadsForTool } from '../skill-records.js';
 
 const DEFAULT_AGENT = 'build';
 const MAX_INLINE_IMAGE_BYTES = 2 * 1024 * 1024;
@@ -532,19 +532,7 @@ export const createClaudeProjection = ({
         : { status: 'completed', output, end: time },
     });
     toolParts.delete(block.tool_use_id);
-    const filePath = state.input.filePath;
-    if (part.tool === 'read' && block.is_error !== true && isString(filePath) && filePath) {
-      const skill = buildSkillReadPart({
-        id: `${part.id}_skill`,
-        sessionID: sessionId,
-        messageID: record.info.id,
-        filePath,
-        cwd,
-        start: state.time.start,
-        end: time,
-      });
-      if (skill) upsertPart(record, skill);
-    }
+    for (const skill of skillReadsForTool(finished, cwd)) upsertPart(record, skill);
     const completed = record.info.time.completed;
     record.info.time = {
       created: record.info.time.created,

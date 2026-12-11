@@ -655,6 +655,11 @@ context handoff. A native `truncated_fields: ['content']` marker survives as
 
 ## Skill commands
 
+Completed `read_file` and `view_file` calls for `SKILL.md` and confirmed
+shell reads follow the [native skill activity rules](../DOCUMENTATION.md#why-skill-activity-requires-a-completed-tool).
+Live and saved steps use the same skill identity. History can supply a missing
+result but a live failure or a running read takes precedence.
+
 The command menu lists skills from the direct executable's local `--print /skills`
 command in the requested directory. The discovery process clears the saved model
 selection and uses the CLI's configured authentication, including Gemini API key

@@ -275,9 +275,9 @@ const StaticToolRowInner: React.FC<{
             if (!name) continue;
 
             const skill = skillByName.get(name);
-            const rawPath = skill?.path || getToolSkillDirectory(activity);
+            const rawPath = getToolSkillDirectory(activity) || skill?.path;
             const path = rawPath ? resolveSkillFilePath(rawPath) : '';
-            if (!path || entries.some((entry) => entry.name === name && entry.path === path)) continue;
+            if (entries.some((entry) => entry.name === name && entry.path === path)) continue;
             entries.push({ name, path });
         }
 
@@ -389,9 +389,11 @@ const StaticToolRowInner: React.FC<{
                 ? skillEntries.map((entry, index) => (
                     <React.Fragment key={`${entry.name}-${entry.path}`}>
                         {index > 0 ? ', ' : null}
-                        <button type="button" onClick={(event) => openFile(event, entry.path)} className={linkClassName} title={entry.path}>
-                            {entry.name}
-                        </button>
+                        {entry.path ? (
+                            <button type="button" onClick={(event) => openFile(event, entry.path)} className={linkClassName} title={entry.path}>
+                                {entry.name}
+                            </button>
+                        ) : entry.name}
                     </React.Fragment>
                 ))
                 : descriptions.join(', ');
@@ -495,7 +497,7 @@ const StaticToolRowInner: React.FC<{
                 ))
                 : null}
             {isSkillGroup && skillEntries.length > 0
-                ? skillEntries.map((entry, index) => (
+                ? skillEntries.map((entry, index) => entry.path ? (
                     <button
                         key={`${entry.name}-${entry.path}-${index}`}
                         type="button"
@@ -510,6 +512,10 @@ const StaticToolRowInner: React.FC<{
                     >
                         {entry.name}
                     </button>
+                ) : (
+                    <span key={entry.name} dir="auto" className={cn('min-w-0 truncate', TOOL_ROW_DESCRIPTION_CLASS)} style={{ color: 'var(--tools-title)' }}>
+                        {entry.name}
+                    </span>
                 ))
                 : null}
             {!isReadGroup && !isSearchGroup && !isFetchGroup && !isSkillGroup && descriptions.length > 0 ? (

@@ -1018,6 +1018,15 @@ counts.
 
 ### Skills the session loaded
 
+For native CLI sessions, Context sources contains just the loaded skills, and
+the header counts those rows. It disappears when the loaded history contains
+none. The available skills, MCP servers and knowledge of an OpenCode session
+belong to a different runtime. Native skill records can supply the folder as
+`dir` and older Claude records identify the skill by `input.name`. The native
+folder wins over a same-name catalog entry. Skills with no known file appear
+as text. A managed Chat uses its session directory to open files, even when
+its panel has no project.
+
 One row per skill, in the order it first loaded, read from the session's
 loaded history (`loadedSkills.ts`): completed `skill` tool calls, skills
 attached to a prompt (`$name`, the user message's `skills`), and skill

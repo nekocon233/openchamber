@@ -27,9 +27,9 @@ describe('Claude tool source mapping', () => {
     expect(mapClaudeToolUse(name, {}).metadata).toBeUndefined();
   });
 
-  it('keeps Skill on its existing navigation input contract', () => {
+  it('identifies Skill for both work status and transcript navigation', () => {
     expect(mapClaudeToolUse('Skill', { skill: 'theme-system', args: 'buttons' })).toEqual({
-      tool: 'skill', input: { name: 'theme-system' }, title: 'theme-system',
+      tool: 'skill', input: { id: 'theme-system', name: 'theme-system' }, title: 'theme-system',
     });
   });
 });

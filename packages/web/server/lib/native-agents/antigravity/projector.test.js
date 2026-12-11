@@ -440,6 +440,81 @@ describe('Antigravity native plan prefix', () => {
 });
 
 describe('Antigravity saved tool outcomes', () => {
+  it.each(['read_file', 'view_file'])('reports a successful %s skill read once during streaming and history recovery', async (name) => {
+    const events = [];
+    const sessionId = `nag_${NATIVE_ID}`;
+    const request = { messageID: 'live-user', sentAt: 1, model: { providerID: 'antigravity-native', modelID: 'test' }, agent: 'build', parts: [] };
+    const projection = createAntigravityLiveProjection({
+      sessionId, nativeId: NATIVE_ID, directory: '/repo', request,
+      publisher: createNativeEventPublisher({ publishNativeEvent: (event) => events.push(event) }),
+    });
+    const path = '.agents/skills/demo/SKILL.md';
+    const parameters = name === 'read_file' ? { Path: path } : { AbsolutePath: path };
+    const tool = { step_index: 2, step_type: 'tool', tool_info: { name, parameters, output: 'Guide', error: null } };
+    const skills = () => projection.records().flatMap((record) => record.parts).filter((part) => part.tool === 'skill');
+    await projection.applyStep({ ...tool, state: 'ACTIVE' }, 2, async () => {});
+    expect(skills()).toEqual([]);
+    await projection.applyStep({ ...tool, state: 'DONE' }, 3, async () => {});
+    await projection.applyStep({ ...tool, state: 'DONE' }, 4, async () => {});
+    const [read, skill] = projection.records()[1].parts;
+    expect(read).toMatchObject({ tool: 'read', state: { status: 'completed', output: 'Guide' } });
+    expect(skill).toMatchObject({
+      tool: 'skill', sessionID: sessionId, messageID: read.messageID,
+      state: { input: { id: 'demo', name: 'demo' }, status: 'completed', time: read.state.time,
+        metadata: { nativeBackend: 'antigravity', dir: '/repo/.agents/skills/demo' } },
+    });
+    const history = project([
+      { step_index: 0, type: 'USER_INPUT', content: 'Work' },
+      { step_index: 1, type: 'PLANNER_RESPONSE', tool_calls: [{ name, args: parameters }] },
+      { step_index: 2, type: 'GENERIC', content: 'Guide' },
+    ], new Map([[0, { messageId: request.messageID, ...request.model, agent: 'build' }]]));
+    expect(history[1].parts[1]).toMatchObject({ id: skill.id, callID: skill.callID, tool: 'skill', state: { input: skill.state.input } });
+    projection.restoreMissingHistory(history);
+    projection.restoreMissingHistory(history);
+    expect(skills()).toHaveLength(1);
+    expect(events.filter(({ payload }) => payload.type === 'message.part.updated' && payload.properties.part.tool === 'skill')).toHaveLength(1);
+  });
+
+  it('requires a confirmed read with a complete path to show skill activity', () => {
+    const read = { name: 'read_file', args: { Path: '/repo/skills/demo/SKILL.md' } };
+    const records = project([
+      { step_index: 0, type: 'USER_INPUT', content: 'Work' },
+      { step_index: 1, type: 'PLANNER_RESPONSE', tool_calls: [read, read, read, read, read, read], truncated_fields: ['tool_calls[2].args.Path'] },
+      { step_index: 2, type: 'GENERIC', status: 'ERROR', content: 'Denied' },
+      { step_index: 3, type: 'GENERIC', status: 'CANCELED' },
+      { step_index: 4, type: 'GENERIC', content: 'Partial' },
+      { step_index: 5, type: 'GENERIC', status: 'RUNNING' },
+      { step_index: 6, type: 'GENERIC', status: 'DONE', error: 'Read failed' },
+    ]);
+    expect(records[1].parts.map((part) => part.tool)).toEqual(Array(6).fill('read'));
+    expect(records[1].parts[4].state).toMatchObject({ status: 'error', error: 'Read failed' });
+  });
+
+  it('recovers a missing skill result without overriding a failed live read', async () => {
+    const projection = createAntigravityLiveProjection({
+      sessionId: `nag_${NATIVE_ID}`, nativeId: NATIVE_ID, directory: '/repo',
+      publisher: createNativeEventPublisher({ publishNativeEvent: () => {} }),
+      request: { messageID: 'live-user', sentAt: 1, model: { providerID: 'antigravity-native', modelID: 'test' }, agent: 'build', parts: [] },
+    });
+    const read = (name) => ({ name: 'read_file', args: { Path: `/skills/${name}/SKILL.md` } });
+    const calls = [read('blocked'), read('retrieved')];
+    await projection.applyStep({ step_index: 1, step_type: 'agent_response', state: 'DONE', text_delta: 'Working' }, 2, async () => {});
+    for (const [index, call] of calls.entries()) {
+      await projection.applyStep({
+        step_index: index + 2, step_type: 'tool', state: index === 0 ? 'ERROR' : 'ACTIVE',
+        tool_info: { name: call.name, parameters: call.args, output: '', error: null },
+      }, 3, async () => {});
+    }
+    projection.finish({ outcome: 'success', time: 4, response: 'Working' });
+    projection.restoreMissingHistory(project([
+      { step_index: 0, type: 'USER_INPUT', content: 'Work' },
+      { step_index: 1, type: 'PLANNER_RESPONSE', content: 'Working', tool_calls: calls },
+      { step_index: 2, type: 'GENERIC', content: 'Guide' },
+      { step_index: 3, type: 'GENERIC', content: 'Guide' },
+    ], new Map([[0, { messageId: 'live-user', providerID: 'antigravity-native', modelID: 'test', agent: 'build' }]])));
+    expect(projection.records()[1].parts.filter((part) => part.tool === 'skill').map((part) => part.state.input.id)).toEqual(['retrieved']);
+  });
+
   it('shows recorded replacement excerpts and identifies their source after logical projection', () => {
     const records = project([
       { step_index: 0, type: 'USER_INPUT', content: 'Edit' },

@@ -9,8 +9,8 @@ export type LoadedSkill = {
 };
 
 const optionalText = z.string().trim().min(1).optional().catch(undefined);
-const skillCallInput = z.object({ id: optionalText }).catch({});
-const skillCallMetadata = z.object({ name: optionalText, directory: optionalText }).catch({});
+const skillCallInput = z.object({ id: optionalText, name: optionalText }).catch({});
+const skillCallMetadata = z.object({ name: optionalText, directory: optionalText, dir: optionalText }).catch({});
 
 export const selectLoadedSkills = (messages: readonly Message[], parts: Record<string, Part[] | undefined>): LoadedSkill[] => {
   const loaded = new Map<string, LoadedSkill>();
@@ -34,10 +34,11 @@ export const selectLoadedSkills = (messages: readonly Message[], parts: Record<s
     } else if (message.role === 'assistant') {
       for (const part of parts[message.id] ?? []) {
         if (part.type !== 'tool' || !isSkillTool(part.tool) || part.state.status !== 'completed') continue;
-        const { id } = skillCallInput.parse(part.state.input);
+        const input = skillCallInput.parse(part.state.input);
+        const id = input.id ?? input.name;
         if (!id) continue;
-        const { name, directory } = skillCallMetadata.parse(part.state.metadata ?? {});
-        add({ id, name: name ?? id, directory });
+        const { name, directory, dir } = skillCallMetadata.parse(part.state.metadata ?? {});
+        add({ id, name: name ?? input.name ?? id, directory: directory ?? dir });
       }
     }
   }

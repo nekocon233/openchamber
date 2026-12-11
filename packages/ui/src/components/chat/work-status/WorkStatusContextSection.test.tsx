@@ -46,12 +46,12 @@ describe('agent-linked threads in the context section', () => {
   let restoreGlobals: () => void;
   let fetchSpy: ReturnType<typeof spyOn>;
   const sdk = OpenCode.make({ baseUrl: 'http://unlink.test', fetch: () => new Promise<Response>(() => undefined) });
-  const render = async (apis: RuntimeAPIs | null = null) => {
+  const render = async (apis: RuntimeAPIs | null = null, activeSession = sessionId, panelDirectory: string | null = directory) => {
     await act(async () => root.render(
       <I18nProvider>
         <RuntimeAPIContext.Provider value={apis}>
           <SyncProvider sdk={sdk} directory={directory}>
-            <WorkStatusContextSection sessionId={sessionId} directory={directory} />
+            <WorkStatusContextSection sessionId={activeSession} directory={panelDirectory} />
           </SyncProvider>
         </RuntimeAPIContext.Provider>
       </I18nProvider>,
@@ -172,6 +172,39 @@ describe('agent-linked threads in the context section', () => {
     expect(openFile.mock.calls.length).toBe(1);
     expect(useUIStore.getState()).toMatchObject({ isSettingsDialogOpen: true, settingsPage: 'skills.installed' });
     expect(useSkillsStore.getState().selectedSkillName).toBe('opencode');
+  });
+
+  test('native context shows only confirmed skills and updates when a tool finishes', async () => {
+    const nativeId = 'ncv_73aecb58-1b09-467f-b617-b0de37eaad03';
+    await render(null, nativeId, null);
+    const store = getSyncChildStores().getChild(directory);
+    if (!store) throw new Error('Expected directory store');
+    const call = { id: 'call', sessionID: nativeId, messageID: 'msg_native', type: 'tool', callID: 'tool', tool: 'skill' } as const;
+    const input = { name: 'guide' };
+    await act(async () => store.setState({
+      session: [{ ...sessionWith([]), id: nativeId }],
+      message: { [nativeId]: [{ id: 'msg_native', sessionID: nativeId, role: 'assistant', time: { created: 1 }, agent: 'build', providerID: 'claude-native', modelID: 'test' }] },
+      part: { msg_native: [{ ...call, state: { status: 'running', input, time: { start: 1 } } }] },
+    }));
+    expect(container.textContent).toBe('');
+    await act(async () => store.setState({
+      part: { msg_native: [{ ...call, state: { status: 'completed', input, output: '', time: { start: 1, end: 2 } } }] },
+    }));
+    const row = () => container.querySelector<HTMLButtonElement>('[aria-label="Open skill guide"]');
+    expect(container.textContent).toContain('guide');
+    expect(row()).toBeNull();
+    expect(container.textContent).not.toContain('MCP');
+    expect(container.textContent).not.toContain('Skills');
+    const openFile = spyOn(useUIStore.getState(), 'openContextFile').mockImplementation(() => undefined);
+    const dir = '/repo/.claude/skills/guide';
+    await act(async () => store.setState({
+      part: { msg_native: [{ ...call, state: { status: 'completed', input, output: '', metadata: { dir }, time: { start: 1, end: 2 } } }] },
+    }));
+    await act(async () => row()?.click());
+    expect(openFile.mock.calls).toEqual([[directory, `${dir}/SKILL.md`]]);
+    openFile.mockRestore();
+    await render(null, 'nag_88888888-1234-1234-1234-444444444444');
+    expect(container.textContent).toBe('');
   });
 
   test('opens the copy of a skill in the directory the session runs in', async () => {

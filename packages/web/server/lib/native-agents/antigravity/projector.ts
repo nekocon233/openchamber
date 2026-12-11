@@ -22,6 +22,7 @@ import type {
   NativeToolPart,
 } from '../records.js';
 import type { NativeEventPublisher } from '../publisher.js';
+import { skillReadsForTool } from '../skill-records.js';
 import type { NativeRegistry, RegistrySendRecord } from '../registry.js';
 import { agyTime, agyTokenUsage } from './protocol.js';
 import type { AgyStepUpdate, AgyTranscriptStep, AgyTranscriptToolCall, AgyUsage } from './protocol.js';
@@ -477,7 +478,11 @@ export const createAntigravityLiveProjection = ({
           live.info.contextCompaction = historical.info.contextCompaction;
           changed = true;
         }
-        const parts = historical.parts.map((part): NativePart => {
+        const parts = historical.parts.filter((part) => {
+          if (part.type !== 'tool' || part.tool !== 'skill' || part.state.metadata.source !== 'read') return true;
+          const source = liveParts.get(part.id.replace(/_skill\d*$/, ''));
+          return !source || unfinishedTools.has(source.id) || (source.type === 'tool' && source.state.status === 'completed');
+        }).map((part): NativePart => {
           const held = liveParts.get(part.id);
           if (recovered(part) && part.type === 'tool') {
             changed = true;
@@ -594,7 +599,7 @@ export const createAntigravityLiveProjection = ({
       const call: AgyTranscriptToolCall = { name: info.name || step.tool_name, args: info.parameters, argumentsEncoded: false };
       const mapped = mapAgyTool(call);
       const exit = call.name === 'run_command' ? commandExitCode(info.output) : null;
-      const failed = step.state === 'ERROR' || step.state === 'INVALID' || info.error !== null || (exit !== null && exit !== 0);
+      const failed = step.state === 'ERROR' || step.state === 'INVALID' || step.state === 'CANCELED' || info.error !== null || (exit !== null && exit !== 0);
       const start = previous?.state.time.start ?? created(time);
       const scheduled = call.name === 'schedule' && agyTaskReceipt(nativeId, step.step_index, info.output);
       const result = step.state === 'ACTIVE' || step.state === 'RUNNING' && !scheduled
@@ -628,6 +633,7 @@ export const createAntigravityLiveProjection = ({
       if (index === -1) assistant.parts.push(part);
       else assistant.parts[index] = part;
       tools.set(id, part);
+      if (step.state === 'DONE') assistant.parts.push(...skillReadsForTool(part, directory));
       publish(assistant);
       if ((part.tool === AGY_CHECKLIST_PART_TOOL || part.tool === AGY_NATIVE_STEPS_TOOL) && part.state.status === 'completed') {
         try {

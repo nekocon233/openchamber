@@ -22,7 +22,7 @@ import { WorkStatusChecklistSection } from './WorkStatusChecklistSection';
 import { WorkStatusBackgroundTasksSection } from './WorkStatusBackgroundTasksSection';
 import { WorkStatusPlanSection } from './WorkStatusPlanSection';
 
-const openCodeSections = new Set<WorkStatusSectionId>(['tasks', 'workflows', 'mcp', 'pinned', 'contextSources']);
+const openCodeSections = new Set<WorkStatusSectionId>(['tasks', 'workflows', 'mcp', 'pinned']);
 
 export const WorkStatusSectionList: React.FC<{
   sessionId: string | null;

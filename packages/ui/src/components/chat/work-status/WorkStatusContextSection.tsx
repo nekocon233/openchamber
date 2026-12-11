@@ -2,10 +2,11 @@ import React from 'react';
 import { toast } from 'sonner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/lib/i18n';
+import { isNativeSessionId } from '@/lib/native-agents/ids';
 import { Icon } from '@/components/icon/Icon';
 import { selectAvailableSkillsForDirectory, selectSkillsForDirectory, useSkillsStore } from '@/stores/useSkillsStore';
 import { useMcpStore } from '@/stores/useMcpStore';
-import { useSession, useSessionMessagesSelector } from '@/sync/sync-context';
+import { useSession, useSessionDirectory, useSessionMessagesSelector } from '@/sync/sync-context';
 import type { State } from '@/sync/types';
 import type { Message } from '@/lib/opencode/model';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
@@ -81,7 +82,78 @@ const LinkedReference: React.FC<{ reference: string; status?: string | null; url
   return <>{[reference, repository, status].filter(Boolean).join(' · ')}</>;
 };
 
-export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory }) => {
+type SkillRowsProps = { skills: LoadedSkill[]; directory: string | null; native?: boolean };
+
+const LoadedSkillRows: React.FC<SkillRowsProps> = ({ skills, directory, native }) => {
+  const { t } = useI18n();
+  const runtimeApis = React.useContext(RuntimeAPIContext);
+  const mobile = useMobileAppActions();
+  const leaveWorkStatus = useLeaveWorkStatus();
+  const installed = useSkillsStore((state) => selectSkillsForDirectory(state, directory));
+  const openLoadedSkill = (target: ReturnType<typeof resolveLoadedSkillTarget>) => {
+    const ui = useUIStore.getState();
+    if (target.kind === 'settings') {
+      useSkillsStore.getState().setSelectedSkill(target.name);
+      ui.setSettingsPage('skills.installed');
+      ui.setSettingsDialogOpen(true);
+      leaveWorkStatus?.();
+      return;
+    }
+    if (runtimeApis?.editor) {
+      void runtimeApis.editor.openFile(target.path);
+      return;
+    }
+    if (!directory) return;
+    ui.openContextFile(directory, target.path);
+    mobile?.openFiles();
+  };
+
+  return skills.map((skill) => {
+    const target = resolveLoadedSkillTarget(skill, native && skill.directory ? [] : installed);
+    const canOpen = target.kind === 'file' ? Boolean(directory || runtimeApis?.editor) : !native;
+    return (
+      <WorkStatusRow
+        key={`skill:${skill.id}`}
+        muted
+        icon="book"
+        label={<span dir="auto">{skill.name}</span>}
+        tooltip={skill.name}
+        onClick={canOpen ? () => openLoadedSkill(target) : undefined}
+        ariaLabel={t('chat.workStatus.loadedSkills.open', { name: skill.name })}
+      />
+    );
+  });
+};
+
+export const WorkStatusContextSection: React.FC<Props> = (props) => (
+  props.sessionId && isNativeSessionId(props.sessionId)
+    ? <NativeContextSection {...props} />
+    : <OpenCodeContextSection {...props} />
+);
+
+const NativeContextSection: React.FC<Props> = ({ sessionId, directory }) => {
+  const { t } = useI18n();
+  const sessionDirectory = useSessionDirectory(sessionId, directory ?? undefined);
+  const scope = directory ?? sessionDirectory;
+  const skills = useSessionMessagesSelector(sessionId ?? '', scope, selectSessionLoadedSkills, sameLoadedSkills, true);
+  useReportWorkStatusPresence('context-sources', skills.length > 0);
+  if (!skills.length) return null;
+
+  return (
+    <WorkStatusCollapsibleSection
+      id="context-sources"
+      title={t('chat.workStatus.section.contextBreakdown')}
+      icon="stack"
+      summary={skills.length === 1
+        ? t('chat.workStatus.breakdown.skillCountSingle', { count: skills.length })
+        : t('chat.workStatus.breakdown.skillCountPlural', { count: skills.length })}
+    >
+      <LoadedSkillRows skills={skills} directory={scope ?? null} native />
+    </WorkStatusCollapsibleSection>
+  );
+};
+
+const OpenCodeContextSection: React.FC<Props> = ({ sessionId, directory }) => {
   const { t } = useI18n();
 
   const session = useSession(sessionId ?? '', directory ?? undefined);
@@ -91,7 +163,6 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
   const projects = useProjectsStore((state) => state.projects);
   const isDraft = sessionId === null && newSessionDraft.open;
   const skills = useSkillsStore((state) => selectAvailableSkillsForDirectory(state));
-  const installedSkills = useSkillsStore((state) => selectSkillsForDirectory(state, directory));
   const loadedSkills = useSessionMessagesSelector(sessionId ?? '', directory ?? undefined, selectSessionLoadedSkills, sameLoadedSkills, true);
   const mcpStatus = useMcpStore(
     React.useCallback((state) => state.getStatusForDirectory(directory), [directory]),
@@ -194,26 +265,7 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
     else openProjectKnowledgePlan(directory, resolveProjectContextId(projectRef), plan.id);
   };
 
-  const runtimeApis = React.useContext(RuntimeAPIContext);
   const leaveWorkStatus = useLeaveWorkStatus();
-  const openLoadedSkill = (skill: LoadedSkill) => {
-    const target = resolveLoadedSkillTarget(skill, installedSkills);
-    const ui = useUIStore.getState();
-    if (target.kind === 'settings') {
-      useSkillsStore.getState().setSelectedSkill(target.name);
-      ui.setSettingsPage('skills.installed');
-      ui.setSettingsDialogOpen(true);
-      leaveWorkStatus?.();
-      return;
-    }
-    if (runtimeApis?.editor) {
-      void runtimeApis.editor.openFile(target.path);
-      return;
-    }
-    if (!directory) return;
-    ui.openContextFile(directory, target.path);
-    mobile?.openFiles();
-  };
 
   const memoryCount = visibleKnowledge.memory.global + visibleKnowledge.memory.project;
   const pinnedCount = visibleKnowledge.notes.length + visibleKnowledge.plans.length;
@@ -521,17 +573,7 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
           value={<WorkStatusValue tone="muted">{t('chat.workStatus.breakdown.pinnedPlan')}</WorkStatusValue>}
         />
       ))}
-      {loadedSkills.map((skill) => (
-        <WorkStatusRow
-          key={`skill:${skill.id}`}
-          muted
-          icon="book"
-          label={<span dir="auto">{skill.name}</span>}
-          tooltip={skill.name}
-          onClick={() => openLoadedSkill(skill)}
-          ariaLabel={t('chat.workStatus.loadedSkills.open', { name: skill.name })}
-        />
-      ))}
+      <LoadedSkillRows skills={loadedSkills} directory={directory} />
       {memoryCount > 0 ? (
         <WorkStatusRow
           muted

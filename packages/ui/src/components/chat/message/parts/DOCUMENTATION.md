@@ -705,7 +705,7 @@ The `conciseTranscript` UI setting (Settings > Chat > Display, on by default, al
 - The name is the extension rule's title when one matches, else the CLI name from `getConciseToolName` (`bash` -> `Bash`, `apply_patch` -> `Patch`); any other tool keeps the name it was called by. The argument is the standard row's justification or description.
 - `getConciseToolResult` owns the result line: a failure's first error line; a running command's timer; `+added -removed` for edits and `+lines` for writes; a subagent's tool-call count; otherwise the finished output's line count or "no output". File tools without diff numbers, and tools whose body already says what happened (question, todos, plan mode, skill), get no line. A command whose CLI recorded its file changes reads like a file tool: `+added -removed` when every changed file has a diff, no line otherwise. Output lines are counted only once a call finishes, never while it streams.
 - A `task` row folds its subagent summary away until expanded, like any other row's details.
-- `StaticToolRow` (read, skill) renders the same row without a result line or expansion; its files and skills stay links.
+- `StaticToolRow` (read, skill) renders the same row without a result line or expansion. It links files and skills with known paths.
 - The dot is green on success, red on failure, and pulses (opacity only) while running.
 - `MessageBody` keeps the turn footer's facts (model, effort, agent, duration, completion time) visible on pointer and touch surfaces. Narrow rows wrap, including long model names. `useFactsFit` only measures standard transcript footers; switching to the concise transcript clears any facts it hid and releases its resize and font listeners. Action buttons retain their existing hover or touch-menu behavior.
 - A finished file change (`isFileChangeTool`: edit, multiedit, write, apply_patch) shows what it did under its row in `ConciseDiff`: numbered lines, added on `--tools-edit-added-bg` and removed on `--tools-edit-removed-bg`, parsed by `parseConciseDiffRows` from the same per-file patches the expanded view uses (`getDiffPatchEntries`). A write with complete non-empty `content` and no diff metadata shows its content as added lines (`addedFilePatch`) in the concise view and as a file diff in the expanded view; path-only or `nativeInputTruncated` writes omit line counts and synthesized previews and fall back to recorded tool output when expanded, and failed writes show their error without added-file styling. Past 16 rows the rest folds behind a "show more" button. Plain text only, no highlighting, so every edit in view stays cheap; opening the row shows the highlighted diff instead.
@@ -768,7 +768,9 @@ consumers; the message role owns the current context-window boundary.
   choice; a reload clears it. Plain plan input uses the existing
   Markdown and scrolling presentation rather than a JSON argument dump.
 - Explicit native skill inputs and successful manifest reads use the existing
-  static skill row. Catalog availability or a textual mention is not usage.
+  static skill row. The reported directory takes precedence over a same-name
+  catalog entry. Both transcript modes show the name as text when there is
+  no file to open. Catalog availability or a textual mention is not usage.
 
 ### Why a stored running call is not enough for a page to wait
 

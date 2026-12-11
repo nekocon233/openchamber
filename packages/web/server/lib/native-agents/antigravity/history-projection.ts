@@ -24,6 +24,7 @@ import { agyTime, agyTokenUsage, agySubagentReferences, agyConversationMessage, 
 import type { AgySubagentInfo, AgyTranscriptStep, AgyTranscriptToolCall } from './protocol.js';
 import { agyBackgroundResults, agyTaskReceipt } from './tasks.js';
 import { mapAgyTool, agyEditMetadata, agyToolInputTruncated } from './tools.js';
+import { skillReadsForTool } from '../skill-records.js';
 import type { JsonObject } from '../../shared/json-values.js';
 import type { ProjectAntigravityHistoryInput, AgyAssistantRecord } from './projector.js';
 import { antigravitySavedPromptParts, type AntigravityDisplayPromptPart } from './change-request-context.js';
@@ -204,7 +205,7 @@ const toolPart = ({
   const exit = name === 'run_command' && output !== undefined ? commandExitCode(output) : null;
   const scheduled = name === 'schedule' && output !== undefined && agyTaskReceipt(taskOwner, stepIndex, output);
   const missing = output === undefined || status === 'RUNNING' && !scheduled;
-  const failed = status === 'ERROR' || status === 'INVALID' || status === 'CANCELED' || (exit !== null && exit !== 0);
+  const failed = Boolean(error) || status === 'ERROR' || status === 'INVALID' || status === 'CANCELED' || (exit !== null && exit !== 0);
   const result = missing
     ? { status: 'error' as const, error: MISSING_TOOL_RESULT, end }
     : failed
@@ -461,6 +462,7 @@ export const projectAntigravityHistory = ({
       });
       part.messageID = id;
       parts.push(part);
+      if (result?.status === 'DONE') parts.push(...skillReadsForTool(part, directory));
       if (output !== undefined) completed = Math.max(completed ?? 0, resultTime);
     });
     const send = parentSend ? selectionOf(parentSend) : selectionForStep(entry.step_index, bindings);

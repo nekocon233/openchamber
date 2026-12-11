@@ -11,6 +11,7 @@ import { I18nProvider, useI18nStore } from '@/lib/i18n';
 import { ThemeSystemContext, type ThemeContextValue } from '@/contexts/theme-system-context';
 import { getDefaultTheme } from '@/lib/theme/themes';
 import { useUIStore } from '@/stores/useUIStore';
+import { useSkillsStore } from '@/stores/useSkillsStore';
 
 // Bun does not implement Vite's worker asset-query imports.
 plugin({
@@ -24,6 +25,7 @@ plugin({
 });
 
 const { default: ToolPart } = await import('./ToolPart');
+const { StaticToolRow } = await import('./ProgressiveGroup');
 
 const unexpectedThemeChange = (): never => { throw new Error('Rendering must not change the theme'); };
 const theme = getDefaultTheme(false);
@@ -183,6 +185,7 @@ test('the concise transcript shows a call as Name(argument) over one result line
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
   };
   const row = () => container.querySelector<HTMLElement>('[role="button"][aria-expanded]');
+  const originalSkills = useSkillsStore.getState().skills;
 
   try {
     useUIStore.setState({ conciseTranscript: true });
@@ -373,8 +376,32 @@ test('the concise transcript shows a call as Name(argument) over one result line
     await render(bash);
     expect(container.textContent).toContain('Shell Command');
     expect(container.textContent).not.toContain('Bash(ls -la)');
+
+    const activities = ['name-only', 'guide'].map((name, partIndex) => ({
+      id: name, turnId: 'turn', messageId: 'msg_concise', kind: 'tool' as const, partIndex,
+      part: toolPart(name, 'skill', {
+        status: 'completed', input: { name }, output: '', time: { start: 1, end: 2 },
+        metadata: name === 'guide' ? { dir: '/workspace/.claude/skills/guide' } : {},
+      }),
+    }));
+    await act(async () => {
+      useSkillsStore.setState({ skills: [{ id: 'guide', name: 'guide', path: '/other/guide/SKILL.md', source: 'opencode', scope: 'user' }] });
+      root.render(
+        <SyncProvider sdk={sdk} directory="/workspace">
+          <I18nProvider>
+            <StaticToolRow toolName="skill" activities={activities} animateTailText={false} />
+          </I18nProvider>
+        </SyncProvider>,
+      );
+    });
+    for (const conciseTranscript of [false, true]) {
+      await act(async () => useUIStore.setState({ conciseTranscript }));
+      expect(container.textContent).toContain('name-only');
+      expect(container.querySelector('button[title="/workspace/.claude/skills/guide/SKILL.md"]')?.textContent).toBe('guide');
+    }
   } finally {
     await act(async () => { root.unmount(); });
+    useSkillsStore.setState({ skills: originalSkills });
     await useI18nStore.getState().setLocale('en');
     useUIStore.setState({ conciseTranscript: useUIStore.getInitialState().conciseTranscript });
     await happyWindow.happyDOM.abort();

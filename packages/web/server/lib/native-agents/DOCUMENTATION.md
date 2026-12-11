@@ -417,6 +417,17 @@ Codex gotchas:
   thread is missing. Every other error propagates, so a transport failure is
   never reported as a deleted session.
 
+### Why skill activity requires a completed tool
+
+Claude's `Skill` tool supplies the name for both the `skill` input id and
+the chat label. A successful `SKILL.md` read in Claude or Antigravity also
+produces a `skill` part beside the original tool, with the same interval and
+a stable id derived from that tool. Shell commands can mention a file, skip
+an operand or mask a failed read in a pipeline. A shell read needs both a
+literal manifest path passed to a file reader and matching `name` frontmatter
+in the returned text. Multiple candidate folders for one name leave the
+folder unknown. Projection uses only the recorded tool and its result.
+
 ### Why text prompt attachments carry explicit boundaries
 
 Codex, Claude Code and Antigravity send text uploads as model-readable text.

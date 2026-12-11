@@ -194,7 +194,7 @@ const mapKnownTool = (name: string, rawInput?: JsonValue): MappedClaudeToolUse |
       const input = skillInput.safeParse(rawInput);
       if (!input.success) return null;
       const skillName = input.data.skill ?? input.data.command ?? '';
-      return { tool: 'skill', input: { name: skillName }, title: skillName };
+      return { tool: 'skill', input: { id: skillName, name: skillName }, title: skillName };
     }
     default:
       return null;
