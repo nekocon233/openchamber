@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Metadata } from '@/lib/opencode/model';
+import { parseMetadata } from '@/lib/metadataParse';
 import { nativeBackendSchema } from './ids';
 
 const namespaceSchema = z.object({ native: z.union([
@@ -8,7 +9,7 @@ const namespaceSchema = z.object({ native: z.union([
 ]) }).catchall(z.json());
 
 export const nativeHistoryRevision = (metadata: Metadata | undefined): number | null => (
-  namespaceSchema.safeParse(metadata?.openchamber).data?.native.historyRevision ?? null
+  parseMetadata(namespaceSchema, metadata?.openchamber).data?.native.historyRevision ?? null
 );
 
 export const withNativeHistoryRevision = (metadata: Metadata | undefined, revision: number): Metadata | undefined => {

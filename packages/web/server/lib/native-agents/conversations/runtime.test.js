@@ -279,6 +279,23 @@ describe('unified native backend contract', () => {
     expect(event.payload.properties.nativeHistoryRevision).not.toBe(500);
   });
 
+  it.each(['claude', 'codex'])('marks %s message events with the history revision they belong to', async (backend) => {
+    const h = await setup();
+    const session = await h.conversation(backend);
+    await h.send(session.id, backend, 'Keep');
+    const cut = await h.send(session.id, backend, 'Discard');
+    const before = (await h.api.getSession(session.id, h.directory)).metadata.openchamber.native.historyRevision;
+    await h.api.revert(session.id, cut, h.directory);
+    const sent = h.events.length;
+    await h.send(session.id, backend, 'Replacement');
+    const after = (await h.api.getSession(session.id, h.directory)).metadata.openchamber.native.historyRevision;
+    const revisions = (events) => new Set(events.filter((event) => event.payload.type.startsWith('message.'))
+      .map((event) => event.payload.properties.nativeHistoryRevision));
+    expect(after).toBeGreaterThan(before);
+    expect(revisions(h.events.slice(0, sent))).toEqual(new Set([before]));
+    expect(revisions(h.events.slice(sent))).toEqual(new Set([after]));
+  });
+
   it('streams a retry after Codex committed the first forked turn rewind but refused its replacement', async () => {
     const h = await setup();
     const session = await h.conversation('codex');
@@ -693,7 +710,7 @@ describe('unified native backend contract', () => {
     const event = h.events.at(-1).payload;
     const historical = (await h.history(session.id)).records.at(-1);
     expect(event.type).toBe('message.parts.replaced');
-    expect(event.properties).toEqual({ sessionID: session.id, messageID: historical.info.id, parts: historical.parts });
+    expect(event.properties).toEqual({ sessionID: session.id, messageID: historical.info.id, parts: historical.parts, nativeHistoryRevision: 0 });
   });
 
   it.each(pairs)('switches %s to %s with stable live and saved identities and source retirement', async (from, to) => {
@@ -865,7 +882,7 @@ describe('unified native backend contract', () => {
     publishMeasurements(first.info.id);
     await h.api.updateSession(session.id, h.directory, { title: 'Flush completed measurements' });
     expect(h.events.filter(event => event.payload.type === 'message.patched').map(event => event.payload.properties))
-      .toEqual([{ sessionID: session.id, messageID: logicalFirst, patch }]);
+      .toEqual([{ sessionID: session.id, nativeHistoryRevision: 0, messageID: logicalFirst, patch }]);
 
     h.missing.delete(unrelated);
     await h.api.revert(session.id, secondUser, h.directory);

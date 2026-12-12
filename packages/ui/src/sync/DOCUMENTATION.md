@@ -1500,6 +1500,13 @@ revision precedes native timestamps when rejecting stale session patches.
 Native message pages carry an optional `historyRevision`; the loader replaces
 an obsolete confirmed window even if every commit/metadata event was missed,
 and restarts a mixed initial window rather than merging different branches.
+Message events of a unified conversation carry the `nativeHistoryRevision` they
+were published at, and `handleEvent` drops one older than the session record's
+revision. A client that was away during a revert receives the discarded turns'
+events in its stream replay, often after a read already moved it to the new
+branch, and the pipeline folds later session patches into the first one, so
+arrival order cannot tell the branches apart. An event without a revision (an
+older server, a standalone session) applies as before.
 Server-advertised native action flags gate undo, permanent deletion and message
 forks across desktop, timeline, bulk and mobile controls.
 The host contract is in

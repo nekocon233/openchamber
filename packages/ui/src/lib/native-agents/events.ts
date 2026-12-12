@@ -17,6 +17,8 @@ import {
 
 const sessionId = z.string().refine(isNativeSessionId);
 const sessionIdentity = z.object({ sessionID: sessionId });
+const historyPosition = { nativeHistoryRevision: z.number().int().nonnegative().optional() };
+const messageIdentity = sessionIdentity.extend({ messageID: z.string().min(1), ...historyPosition });
 const questionIdentity = sessionIdentity.extend({ requestID: z.string().min(1) });
 
 // Native CLI frames have their own protocol. Parse their complete payload
@@ -26,7 +28,7 @@ const nativeEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('session.created'), properties: z.object({ info: nativeSessionSchema }) }),
   z.object({ type: z.literal('session.updated'), properties: z.object({ info: nativeSessionSchema }) }),
   z.object({ type: z.literal('session.deleted'), properties: sessionIdentity }),
-  z.object({ type: z.literal('session.revert.committed'), properties: sessionIdentity.extend({ to: z.string().min(1), nativeHistoryRevision: z.number().int().nonnegative().optional() }) }),
+  z.object({ type: z.literal('session.revert.committed'), properties: sessionIdentity.extend({ to: z.string().min(1), ...historyPosition }) }),
   z.object({ type: z.literal('session.status'), properties: sessionIdentity.extend({ status: nativeSessionStatusSchema }) }),
   z.object({ type: z.literal('session.background.updated'), properties: sessionIdentity.extend({ tasks: z.array(nativeBackgroundTaskSchema) }) }),
   z.object({ type: z.literal('session.checklist.updated'), properties: sessionIdentity.extend({ snapshot: nativeChecklistSnapshotSchema }) }),
@@ -34,23 +36,22 @@ const nativeEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('session.todos.updated'), properties: sessionIdentity.extend({ snapshot: nativeTodosSnapshotSchema }) }),
   z.object({ type: z.literal('session.idle'), properties: sessionIdentity }),
   z.object({ type: z.literal('session.error'), properties: sessionIdentity.extend({ error: nativeMessageErrorSchema }) }),
-  z.object({ type: z.literal('message.updated'), properties: z.object({ info: nativeMessageSchema }) }),
-  z.object({ type: z.literal('message.patched'), properties: sessionIdentity.extend({
-    messageID: z.string().min(1),
+  z.object({ type: z.literal('message.updated'), properties: z.object({ info: nativeMessageSchema, ...historyPosition }) }),
+  z.object({ type: z.literal('message.patched'), properties: messageIdentity.extend({
     patch: z.object({
       telemetry: z.object({ toolWaitDurationMs: z.number().nonnegative().nullable() }),
       tokens: nativeMessageTokensSchema.optional(),
     }),
   }) }),
-  z.object({ type: z.literal('message.removed'), properties: sessionIdentity.extend({ messageID: z.string().min(1) }) }),
-  z.object({ type: z.literal('message.part.updated'), properties: z.object({ part: nativePartSchema }) }),
-  z.object({ type: z.literal('message.parts.replaced'), properties: sessionIdentity.extend({
-    messageID: z.string().min(1), parts: z.array(nativePartSchema),
+  z.object({ type: z.literal('message.removed'), properties: messageIdentity }),
+  z.object({ type: z.literal('message.part.updated'), properties: z.object({ part: nativePartSchema, ...historyPosition }) }),
+  z.object({ type: z.literal('message.parts.replaced'), properties: messageIdentity.extend({
+    parts: z.array(nativePartSchema),
   }).refine((properties) => properties.parts.every((part) => (
     part.sessionID === properties.sessionID && part.messageID === properties.messageID
   ))) }),
-  z.object({ type: z.literal('message.part.delta'), properties: sessionIdentity.extend({
-    messageID: z.string().min(1), partID: z.string().min(1), field: z.enum(['text', 'raw']), delta: z.string(),
+  z.object({ type: z.literal('message.part.delta'), properties: messageIdentity.extend({
+    partID: z.string().min(1), field: z.enum(['text', 'raw']), delta: z.string(),
   }) }),
   z.object({ type: z.literal('question.asked'), properties: nativeQuestionSchema }),
   z.object({ type: z.literal('question.replied'), properties: questionIdentity }),

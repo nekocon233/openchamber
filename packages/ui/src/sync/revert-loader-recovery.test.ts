@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import type { MessagePage } from "@/lib/opencode/client"
-import type { Message } from "@/lib/opencode/model"
+import type { JsonValue, Message, Session } from "@/lib/opencode/model"
+import { translateNativeEvent } from "@/lib/native-agents/events"
 import { getRuntimeKey } from "@/lib/runtime-switch"
 import { ChildStoreManager } from "./child-store"
 import { SessionMessageLoader, setImperativeSessionMessageLoader, type SessionMessagePageSource } from "./session-message-loader"
@@ -149,4 +150,34 @@ test("a commit that cuts every loaded record starts coverage over", async () => 
   commit()
   expect(store.getState().message[target.sessionID]).toEqual([])
   expect(loader.getSnapshot(target)).toMatchObject({ resolved: false, cursor: undefined, complete: false })
+})
+
+test("a replay of events from before a native revert cannot restore the discarded messages", () => {
+  const childStores = new ChildStoreManager()
+  cleanups.push(() => childStores.disposeAll())
+  const sessionID = "ncv_00000000-0000-4000-8000-000000000001"
+  const session: Session = {
+    id: sessionID, projectID: "project", title: "Session", directory: target.directory, cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }, time: { created: 1, updated: 1 },
+    metadata: { openchamber: { native: { kind: "unified", backend: "claude", historyRevision: 2 } } },
+  }
+  const kept: Message = { id: "ncv_u_kept", sessionID, role: "user", time: { created: 1 } }
+  const store = childStores.ensureChild(target.directory, { bootstrap: false })
+  store.setState({ session: [session], message: { [sessionID]: [kept] }, part: {} })
+  const replay = (type: string, properties: Record<string, JsonValue>) => {
+    const event = translateNativeEvent({ id: "event", type, properties })
+    if (!event) throw new Error(`The native event schema refused ${type}`)
+    handleEvent(target.directory, event, childStores, createEventRoutingIndex(), getRuntimeKey())
+  }
+  const prompt = (id: string, created: number) => ({ id, sessionID, role: "user", time: { created }, agent: "build", model: { providerID: "claude-native", modelID: "opus" } })
+  const text = (messageID: string) => ({ id: `${messageID}_p0`, sessionID, messageID, type: "text", text: "text" })
+
+  replay("message.updated", { info: prompt("ncv_u_discarded", 2), nativeHistoryRevision: 1 })
+  replay("message.part.updated", { part: text("ncv_u_discarded"), nativeHistoryRevision: 1 })
+  expect(store.getState().message[sessionID]).toEqual([kept])
+  expect(store.getState().part.ncv_u_discarded).toBeUndefined()
+
+  replay("message.updated", { info: prompt("ncv_u_resent", 3), nativeHistoryRevision: 2 })
+  replay("message.updated", { info: prompt("ncv_u_unstamped", 4) })
+  expect(store.getState().message[sessionID].map((record) => record.id)).toEqual(["ncv_u_kept", "ncv_u_resent", "ncv_u_unstamped"])
 })

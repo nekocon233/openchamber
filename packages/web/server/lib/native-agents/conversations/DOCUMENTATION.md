@@ -234,6 +234,9 @@ replacement can be retried. An uncertain send keeps its admission and confirms
 the same message from native history without replay.
 Native revert-commit events use the admission's logical cut and the manifest's
 history revision, never the backend's independent message ID or branch version.
+Every published `message.*` event carries the manifest's current history revision
+as `nativeHistoryRevision`. The event hub replays events from before a revert to
+reconnecting clients, and the revision lets them drop the discarded turns.
 
 Before restoring files, the
 controller stops and settles the active source through its backend's own

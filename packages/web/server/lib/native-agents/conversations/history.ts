@@ -79,6 +79,10 @@ export const conversationPartId = (
   return `ncv_p_${digest(`${conversationId}:${segment.sessionId}:${nativeId}`)}`;
 };
 
+export const messageHistoryPosition = (type: string, manifest: ConversationManifest): { nativeHistoryRevision?: number } => (
+  type.startsWith('message.') ? { nativeHistoryRevision: manifest.historyRevision } : {}
+);
+
 const shiftedTime = <Time extends ShiftableTime>(time: Time, offset: number): Time => {
   const shifted = { ...time };
   if (shifted.created !== undefined) shifted.created += offset;

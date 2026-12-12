@@ -97,13 +97,13 @@ export type SyncEvent =
   | { type: "session.todos.updated"; properties: { sessionID: string; snapshot: NativeTodosSnapshot } }
   | { type: "session.idle"; properties: { sessionID: string; outcome?: SessionOutcome } }
   | { type: "session.error"; properties: { sessionID: string; error: StructuredError } }
-  | { type: "message.updated"; properties: { info: Message } }
-  | { type: "message.patched"; properties: { sessionID: string; messageID: string; patch: MessagePatch } }
-  | { type: "message.removed"; properties: { sessionID: string; messageID: string } }
-  | { type: "message.part.updated"; properties: { sessionID: string; part: Part } }
-  | { type: "message.part.delta"; properties: { sessionID: string; messageID: string; partID: string; field: "text" | "raw"; delta: string } }
+  | { type: "message.updated"; properties: { info: Message; nativeHistoryRevision?: number } }
+  | { type: "message.patched"; properties: { sessionID: string; messageID: string; patch: MessagePatch; nativeHistoryRevision?: number } }
+  | { type: "message.removed"; properties: { sessionID: string; messageID: string; nativeHistoryRevision?: number } }
+  | { type: "message.part.updated"; properties: { sessionID: string; part: Part; nativeHistoryRevision?: number } }
+  | { type: "message.part.delta"; properties: { sessionID: string; messageID: string; partID: string; field: "text" | "raw"; delta: string; nativeHistoryRevision?: number } }
   | { type: "message.tool.transition"; properties: { sessionID: string; messageID: string; partID: string; transition: ToolTransition } }
-  | { type: "message.parts.replaced"; properties: { sessionID: string; messageID: string; parts: Part[] } }
+  | { type: "message.parts.replaced"; properties: { sessionID: string; messageID: string; parts: Part[]; nativeHistoryRevision?: number } }
   | { type: "message.compaction.delta"; properties: { sessionID: string; delta: string } }
   | { type: "permission.asked"; properties: PermissionRequest }
   | { type: "permission.replied"; properties: { sessionID: string; requestID: string } }

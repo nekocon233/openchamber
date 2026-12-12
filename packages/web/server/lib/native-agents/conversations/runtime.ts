@@ -41,7 +41,7 @@ import {
   readConversationHistory,
   readConversationSegment,
   readConversationPage,
-  conversationPrefix,
+  conversationPrefix, messageHistoryPosition,
 } from './history.js';
 import type { ConversationHistory, ConversationNativeMessagePage, ConversationPage } from './history.js';
 import { prepareConversationContext } from './context.js';
@@ -543,7 +543,7 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
 
   const emit = (manifest: ConversationManifest, type: string, properties: JsonObject): void => publishNativeEvent({
     directory: manifest.directory,
-    payload: { id: `ncvevt_${now()}_${++sequence}`, type, properties },
+    payload: { id: `ncvevt_${now()}_${++sequence}`, type, properties: { ...properties, ...messageHistoryPosition(type, manifest) } },
   });
 
   const publish = (manifest: ConversationManifest, created = false): NativeSessionRecord => {
@@ -1624,7 +1624,7 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
         publish(manifest);
         return;
       }
-      const projected: JsonObject = { ...properties, sessionID: manifest.id };
+      const projected: JsonObject = { ...properties, ...messageHistoryPosition(payload.type, manifest), sessionID: manifest.id };
       if (payload.type === 'session.revert.committed') {
         const admission = manifest.admission;
         if (admission?.rewindSource !== source || !admission.rollback.cut) return;

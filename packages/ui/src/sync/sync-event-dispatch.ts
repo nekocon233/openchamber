@@ -11,6 +11,7 @@ import { runBackgroundNetworkTask } from "@/lib/background-network"
 import { recordDirectoryRecoveryEvent } from "./directory-recovery-snapshots"
 import { adoptSessionMove } from "./session-actions"
 import { applySessionEventToGlobalSessions } from "./session-event-router"
+import { isFromDiscardedHistory } from "./session-event-freshness"
 import { shouldConsumeBulkArchiveEcho } from "./bulk-archive-echo"
 import { applyForkedSession, noteForkedSessionPatched } from "./forked-session"
 import { useBtwStore } from "@/stores/useBtwStore"
@@ -151,6 +152,8 @@ export function handleEvent(
   if (shouldConsumeBulkArchiveEcho(payload, expectedRuntimeKey)) return
 
   const directory = resolveDirectoryFromRoutingIndex(routingIndex, rawDirectory, payload, childStores, batch)
+  const owningStore = directory ? childStores.getChild(directory) : undefined
+  if (owningStore && isFromDiscardedHistory(payload, getDirectoryEventState(owningStore, batch).session)) return
 
   if (payload.type === "session.checklist.updated" || payload.type === "session.tasks.updated" || payload.type === "session.todos.updated") {
     if (!directory || directory === "global") return
