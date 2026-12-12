@@ -25,7 +25,11 @@ export const isStaticTool = (toolName: ToolName, metadata?: Metadata): boolean =
 };
 
 /** Whether a tool call survives the simplified transcript's routine-tool filter. */
-export const showsWithFileChangesOnly = (part: Pick<ToolPart, 'tool' | 'state'>): boolean => {
+export const showsWithFileChangesOnly = (
+    part: Pick<ToolPart, 'tool' | 'state'>,
+    { liveTurn = false }: { liveTurn?: boolean } = {},
+): boolean => {
+    if (liveTurn && (part.state.status === 'pending' || part.state.status === 'running')) return true;
     const metadata = part.state.status === 'pending' ? undefined : part.state.metadata;
     if (metadata?.openchamberToolSource === 'mcp') return true;
     if (FILE_CHANGES_ONLY_TOOL_NAMES.has(normalizeToolName(part.tool))) return true;

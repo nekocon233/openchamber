@@ -64,7 +64,7 @@ async function renderMessage() {
               onToggleTool={() => {}} onShowPopup={() => {}} streamPhase="completed" allowAnimation={false}
               hasTextContent footerProviderID="sharellm" footerModelName="Test model" footerAgentName="build"
               turnGroupingContext={{ turnId: 'turn', isFirstAssistantInTurn: true, isLastAssistantInTurn: true,
-                isLatestTurn: true, isWorking: false, hasTools: false, hasReasoning: false }}
+                isLatestTurn: true, isLiveTurn: false, isWorking: false, hasTools: false, hasReasoning: false }}
             />
           </I18nProvider>
         </SyncProvider>

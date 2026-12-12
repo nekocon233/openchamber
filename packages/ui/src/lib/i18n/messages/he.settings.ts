@@ -2894,7 +2894,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.conciseTranscriptInfo': 'Each tool call takes one line with a short result below; click it for details. The model, duration and completion time stay visible below replies and wrap on narrow screens.',
   'settings.openchamber.visual.field.transcriptFileChangesOnly': 'Hide routine tool calls',
   'settings.openchamber.visual.field.transcriptFileChangesOnlyAria': 'Hide routine tool calls while keeping skills and MCP calls in the Claude Code-style transcript',
-  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': 'Hide routine tool calls such as commands, file reads and searches. Keep replies, reasoning, file changes, questions, subagents, plan steps, skills and identified MCP calls. Commands with CLI-recorded file changes also remain. Applies to the Claude Code-style transcript.',
+  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': 'הסתרת קריאות כלים שגרתיות כמו פקודות, קריאת קבצים וחיפושים. תשובות, חשיבה, שינויי קבצים, שאלות, תת-סוכנים, שלבי תוכנית, מיומנויות וקריאות MCP מזוהות נשארים גלויים. גם פקודות שה-CLI תיעד את שינויי הקבצים שלהן נשארות. בזמן שתשובה בעיצומה, הקריאה שרצה כעת מוצגת עד שהיא מסתיימת. חל על התמליל בסגנון Claude Code.',
   'settings.openchamber.visual.field.liveBrowserTabs': 'לשוניות דפדפן שנשארות טעונות',
   'settings.openchamber.visual.field.liveBrowserTabsInfo': 'עד מספר זה של לשוניות הדפדפן שלך, בכל הפרויקטים, נשארות טעונות, כך שכשחוזרים ללשונית רואים את הדף כפי שהשארת אותו. לשוניות ישנות יותר טוענות את הדף מחדש כשפותחים אותן. כל לשונית טעונה צורכת זיכרון.',
   'settings.openchamber.visual.field.liveBrowserTabsUnit': 'לשוניות',

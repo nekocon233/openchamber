@@ -2404,7 +2404,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.conciseTranscriptInfo': 'Her araç çağrısı bir satırda, kısa sonucu ise altında gösterilir; ayrıntılar için tıklayın. Model, süre ve bitiş saati yanıtların altında her zaman görünür ve dar ekranlarda alt satıra geçer.',
   'settings.openchamber.visual.field.transcriptFileChangesOnly': 'Rutin araç çağrılarını gizle',
   'settings.openchamber.visual.field.transcriptFileChangesOnlyAria': 'Claude Code tarzı konuşma görünümünde rutin araç çağrılarını gizle, becerileri ve MCP çağrılarını göster',
-  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': 'Komutlar, dosya okumaları ve aramalar gibi rutin araç çağrılarını gizler. Yanıtlar, akıl yürütme, dosya değişiklikleri, sorular, alt ajanlar, plan adımları, beceriler ve tanımlanmış MCP çağrıları görünür kalır. CLI tarafından dosya değişiklikleri kaydedilen komutlar da gösterilir. Claude Code tarzı konuşma görünümünde geçerlidir.',
+  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': 'Komutlar, dosya okumaları ve aramalar gibi rutin araç çağrılarını gizler. Yanıtlar, akıl yürütme, dosya değişiklikleri, sorular, alt ajanlar, plan adımları, beceriler ve tanımlanmış MCP çağrıları görünür kalır. CLI tarafından dosya değişiklikleri kaydedilen komutlar da gösterilir. Bir yanıt sürerken çalışan çağrı bitene kadar görünür kalır. Claude Code tarzı konuşma görünümünde geçerlidir.',
   'settings.openchamber.visual.field.showDotfilesAria': 'Dotfile\'ları göster',
   'settings.openchamber.visual.field.showDotfiles': 'Dotfile\'ları göster',
   'settings.openchamber.visual.field.persistDraftMessagesAria': 'Taslak mesajları kalıcı olarak sakla',

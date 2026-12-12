@@ -121,7 +121,7 @@ const render = (currentMessage = message, slice: MessageSlice | null = null) => 
             <MessageSliceContext.Provider value={slice}>
             <ChatMessage message={currentMessage} turnGroupingContext={currentMessage.info.role === 'assistant' ? {
               turnId: 'turn-1', isFirstAssistantInTurn: true, isLastAssistantInTurn: true,
-              isLatestTurn: true, hasTools: false, hasReasoning: false, isWorking: false,
+              isLatestTurn: true, isLiveTurn: false, hasTools: false, hasReasoning: false, isWorking: false,
             } : undefined} />
             </MessageSliceContext.Provider>
           </React.Profiler>

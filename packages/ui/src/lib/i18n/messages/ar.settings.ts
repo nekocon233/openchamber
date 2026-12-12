@@ -2895,7 +2895,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.conciseTranscriptInfo': 'Each tool call takes one line with a short result below; click it for details. The model, duration and completion time stay visible below replies and wrap on narrow screens.',
   'settings.openchamber.visual.field.transcriptFileChangesOnly': 'Hide routine tool calls',
   'settings.openchamber.visual.field.transcriptFileChangesOnlyAria': 'Hide routine tool calls while keeping skills and MCP calls in the Claude Code-style transcript',
-  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': 'Hide routine tool calls such as commands, file reads and searches. Keep replies, reasoning, file changes, questions, subagents, plan steps, skills and identified MCP calls. Commands with CLI-recorded file changes also remain. Applies to the Claude Code-style transcript.',
+  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': 'يخفي استدعاءات الأدوات الروتينية مثل الأوامر وقراءة الملفات وعمليات البحث. تبقى الردود والتفكير وتغييرات الملفات والأسئلة والوكلاء الفرعيون وخطوات الخطة والمهارات واستدعاءات MCP المعروفة ظاهرة. وتبقى أيضًا الأوامر التي سجّلت أداة CLI تغييرات ملفاتها. أثناء سير الرد، يبقى الاستدعاء الجاري ظاهرًا حتى ينتهي. ينطبق على سجل المحادثة بأسلوب Claude Code.',
   'settings.openchamber.visual.field.liveBrowserTabs': 'علامات تبويب المتصفح المحمّلة',
   'settings.openchamber.visual.field.liveBrowserTabsInfo': 'يبقى حتى هذا العدد من علامات تبويب المتصفح في كل المشاريع محمّلًا، فعند العودة إلى علامة تبويب ترى الصفحة كما تركتها. تعيد علامات التبويب الأقدم تحميل صفحتها عند فتحها. تستهلك كل علامة تبويب محمّلة ذاكرة.',
   'settings.openchamber.visual.field.liveBrowserTabsUnit': 'علامات تبويب',

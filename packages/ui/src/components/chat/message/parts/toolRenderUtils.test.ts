@@ -89,4 +89,14 @@ describe('tool rendering classification', () => {
         // Only a command's record counts.
         expect(showsWithFileChangesOnly(finished('grep', recorded({ withoutDiff: ['/work/project/Big.cs'], unnamed: 0 })))).toBe(false);
     });
+
+    test('shows a routine call while the live turn runs it, and hides it once it ends', () => {
+        const live = { liveTurn: true };
+        expect(showsWithFileChangesOnly({ tool: 'bash', state: { status: 'running', input: { command: 'sleep 600' }, time: { start: 1 } } }, live)).toBe(true);
+        expect(showsWithFileChangesOnly({ tool: 'read', state: { status: 'pending', input: {}, raw: '' } }, live)).toBe(true);
+        expect(showsWithFileChangesOnly(finished('bash', { output: 'done', exit: 0 }), live)).toBe(false);
+        expect(showsWithFileChangesOnly({ tool: 'bash', state: { status: 'error', input: {}, error: 'Interrupted', time: { start: 1, end: 2 } } }, live)).toBe(false);
+        // A call left running in a settled turn stays hidden.
+        expect(showsWithFileChangesOnly({ tool: 'bash', state: { status: 'running', input: {}, time: { start: 1 } } }, { liveTurn: false })).toBe(false);
+    });
 });

@@ -114,7 +114,7 @@ function Harness({ record, retired = false, changedFiles, isLatestTurn = true, o
                     turnId: 'user', isFirstAssistantInTurn: message === record.assistantMessages[0],
                     isLastAssistantInTurn: message === record.assistantMessages.at(-1),
                     finalPlanPartID: record.finalPlan?.messageID === message.info.id ? record.finalPlan.part.id : undefined,
-                    isLatestTurn, changedFiles, isWorking: false, hasTools: record.hasTools, hasReasoning: record.hasReasoning,
+                    isLatestTurn, isLiveTurn: false, changedFiles, isWorking: false, hasTools: record.hasTools, hasReasoning: record.hasReasoning,
                 }}
             />
         </div>

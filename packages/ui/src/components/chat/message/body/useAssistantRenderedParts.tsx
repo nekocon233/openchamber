@@ -74,6 +74,7 @@ export const useAssistantRenderedParts = ({
     return React.useMemo(() => {
         const finalPlanPartID = turnGroupingContext ? turnGroupingContext.finalPlanPartID
             : findFinalPlan([{ info: { id: messageId }, parts: visibleParts }])?.part.id;
+        const transcriptFilter = { liveTurn: turnGroupingContext?.isLiveTurn === true };
         const answerRendered: React.ReactNode[] = [];
         const activityRendered: React.ReactNode[] = [];
         let rendered = answerRendered;
@@ -85,7 +86,7 @@ export const useAssistantRenderedParts = ({
                 return false;
             }
             if (activity.part.type === 'tool') {
-                return !hoistedPlan?.has(activity.part.id) && isToolRowShown(activity.part) && (!fileChangesOnly || showsWithFileChangesOnly(activity.part));
+                return !hoistedPlan?.has(activity.part.id) && isToolRowShown(activity.part) && (!fileChangesOnly || showsWithFileChangesOnly(activity.part, transcriptFilter));
             }
             return showReasoningTraces && !isEmptyTextPart(activity.part);
         }));
@@ -233,7 +234,7 @@ export const useAssistantRenderedParts = ({
                     continue;
                 }
 
-                if (fileChangesOnly && !showsWithFileChangesOnly(toolPart)) {
+                if (fileChangesOnly && !showsWithFileChangesOnly(toolPart, transcriptFilter)) {
                     i++;
                     continue;
                 }

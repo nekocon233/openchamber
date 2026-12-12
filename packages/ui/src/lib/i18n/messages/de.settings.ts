@@ -2485,7 +2485,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.conciseTranscriptInfo': 'Jeder Tool-Aufruf belegt eine Zeile mit einem kurzen Ergebnis darunter; ein Klick zeigt die Details. Modell, Dauer und Abschlusszeit bleiben unter den Antworten sichtbar und werden auf schmalen Bildschirmen umgebrochen.',
   'settings.openchamber.visual.field.transcriptFileChangesOnly': 'Gewöhnliche Tool-Aufrufe ausblenden',
   'settings.openchamber.visual.field.transcriptFileChangesOnlyAria': 'Gewöhnliche Tool-Aufrufe im Verlauf im Claude-Code-Stil ausblenden und Skills sowie MCP-Aufrufe beibehalten',
-  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': 'Blendet gewöhnliche Tool-Aufrufe wie Befehle, Dateizugriffe und Suchen aus. Antworten, Denkschritte, Dateiänderungen, Fragen, Unteragenten, Planungsschritte, Skills und erkannte MCP-Aufrufe bleiben sichtbar. Auch Befehle mit von der CLI aufgezeichneten Dateiänderungen bleiben erhalten. Gilt für den Verlauf im Claude-Code-Stil.',
+  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': 'Blendet gewöhnliche Tool-Aufrufe wie Befehle, Dateizugriffe und Suchen aus. Antworten, Denkschritte, Dateiänderungen, Fragen, Unteragenten, Planungsschritte, Skills und erkannte MCP-Aufrufe bleiben sichtbar. Auch Befehle mit von der CLI aufgezeichneten Dateiänderungen bleiben erhalten. Während eine Antwort läuft, bleibt der gerade laufende Aufruf sichtbar, bis er endet. Gilt für den Verlauf im Claude-Code-Stil.',
   'settings.openchamber.visual.field.showDotfilesAria': 'Dotfiles anzeigen',
   'settings.openchamber.visual.field.showDotfiles': 'Dotfiles anzeigen',
   'settings.openchamber.visual.field.persistDraftMessagesAria': 'Entwurfsnachrichten speichern',
