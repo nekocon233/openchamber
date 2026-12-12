@@ -30,27 +30,42 @@ const skillPart = (context: SkillReadContext, name: string, dir: string | undefi
   result: { status: 'completed', output: '', end: context.end },
 });
 
-export const buildSkillReadPart = (input: BuildSkillReadPartInput): NativeToolPart | null => {
-  if (!/(?:^|[\\/])SKILL\.md$/i.test(input.filePath)) return null;
-  const file = path.isAbsolute(input.filePath) ? input.filePath : path.resolve(input.cwd || '.', input.filePath);
+export const skillManifest = (filePath: string, cwd: string): { name: string; dir: string } | null => {
+  if (!/(?:^|[\\/])SKILL\.md$/i.test(filePath)) return null;
+  const file = path.isAbsolute(filePath) ? filePath : path.resolve(cwd, filePath);
   const name = /([^\\/]+)[\\/]SKILL\.md$/i.exec(file)?.[1];
-  return name ? skillPart(input, name, file.replace(/[\\/]SKILL\.md$/i, '')) : null;
+  return name ? { name, dir: file.replace(/[\\/]SKILL\.md$/i, '') } : null;
+};
+
+export const buildSkillReadPart = (input: BuildSkillReadPartInput): NativeToolPart | null => {
+  const manifest = skillManifest(input.filePath, input.cwd || '.');
+  return manifest ? skillPart(input, manifest.name, manifest.dir) : null;
 };
 
 const readers = new Set(['cat', 'head', 'tail', 'sed', 'bat']);
 
-const shellSkillReads = (command: string, output: string, cwd: string): Map<string, string | undefined> => {
+export const shellSkillReads = (command: string, output: string, cwd: string): Map<string, string | undefined> => {
   const folders = new Map<string, string | undefined>();
   const names = new Set<string>();
+  const listsManifests = /[*?][^/\s]*\/SKILL\.md/i.test(command);
   for (const header of output.matchAll(/^---[ \t]*\r?\n([\s\S]*?)^---[ \t]*\r?$/gm)) {
+    if (listsManifests) {
+      const body = output.slice(header.index + header[0].length).trimStart();
+      if (!body || /^[^\n]*\/SKILL\.md[ \t]*\r?(?:\n|$)/i.test(body) || /^---[ \t]*\r?\nname:/.test(body)) continue;
+    }
     const name = /^name:[ \t]*['"]?([^'"\s]+)['"]?[ \t]*\r?$/m.exec(header[1] ?? '')?.[1];
     if (name) names.add(name);
   }
   if (!names.size) return folders;
-  let directory = cwd;
+  let directory: string | undefined = cwd;
+  let destination: string | undefined;
   let program: string | undefined;
-  for (const [token] of command.matchAll(/'[^']*'|"[^"]*"|[^\s'";&|<>]+|[;&|<>\n]/g)) {
-    if (/^[;&|\n]$/.test(token)) {
+  for (const [token] of command.matchAll(/'[^']*'|"[^"]*"|[^\s'";&|<>]+|&&|\|\||[;&|<>\n]/g)) {
+    if (/^[;&|\n]/.test(token)) {
+      if (program === 'cd' && token !== '|' && token !== '&') {
+        directory = token === '&&' ? destination : undefined;
+      }
+      destination = undefined;
       program = undefined;
       continue;
     }
@@ -63,12 +78,13 @@ const shellSkillReads = (command: string, output: string, cwd: string): Map<stri
     if (file.startsWith('-') || (program !== 'cd' && !/(?:^|\/)SKILL\.md$/i.test(file))) continue;
     const expanded = token.startsWith("'") ? file : file.replace(/^(?:~|\$HOME)\//, () => `${os.homedir()}/`);
     if (/[$`*?]/.test(expanded)) continue;
+    const resolved = path.isAbsolute(expanded) ? expanded : directory ? path.resolve(directory, expanded) : undefined;
     if (program === 'cd') {
-      directory = path.resolve(directory, expanded);
+      destination = resolved;
       continue;
     }
-    const folder = path.dirname(path.resolve(directory, expanded));
-    const name = path.basename(folder);
+    const folder = resolved ? path.dirname(resolved) : undefined;
+    const name = path.basename(folder ?? path.dirname(expanded));
     if (!names.has(name)) continue;
     folders.set(name, folders.has(name) && folders.get(name) !== folder ? undefined : folder);
   }

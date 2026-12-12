@@ -206,12 +206,20 @@ describe('Codex session store', () => {
     const turns = fixture('gpt55-tools.turns.json');
     const command = turns.data.flatMap((turn) => turn.items).find((item) => item.type === 'commandExecution');
     command.commandActions = [{ type: 'search', path: null }];
+    turns.data[0].items.push({
+      type: 'commandExecution', id: 'script', command: 'bash -lc "cat skills/demo/SKILL.md; pwd"',
+      commandActions: [{ type: 'unknown', command: 'cat skills/demo/SKILL.md; pwd' }],
+      aggregatedOutput: '---\nname: demo\n---\nInstructions\n/work/project', status: 'completed', exitCode: 0,
+    });
     const { store, calls } = createHarness({
       'thread/read': async () => ({ thread: thread(THREAD_ID) }),
       ...historyHandlers(turns.data),
     });
     const snapshot = await store.loadStatistics(`ncx_${THREAD_ID}`, DIRECTORY);
     expect(snapshot.records.some((record) => record.info.role === 'assistant')).toBe(true);
+    expect(snapshot.records.flatMap((record) => record.parts).filter((part) => part.tool === 'skill')).toMatchObject([
+      { state: { status: 'completed', input: { id: 'demo' } } },
+    ]);
     expect(calls.every((call) => ['thread/read', 'thread/turns/list', 'thread/items/list'].includes(call.method))).toBe(true);
     expect(snapshot.records.flatMap((record) => record.parts).filter((part) => part.type === 'tool')
       .every((part) => !part.state.output && !part.state.time.end)).toBe(true);

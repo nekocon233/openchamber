@@ -5,7 +5,7 @@ import type { JsonObject, JsonValue } from '../../shared/json-values.js';
 import { deleteForkSourceError, invalidRequestError, messageNotFoundError, revertMidTurnError } from '../errors.js';
 import { decodeNativeSessionId, encodeCodexSessionId } from '../ids.js';
 import { buildSessionRecord, unconfirmedSessionRecord } from '../records.js';
-import { codexPlanItemSchema } from './items.js';
+import { codexCommandItem, codexPlanItemSchema, inferredCodexSkills, type CodexSkillItem } from './items.js';
 import { codexUserMessages, isCodexToolPart, projectCodexTurns, type CodexProjectedRecord, type CodexSendRecord } from './projector.js';
 import { JsonRpcError, type JsonRpcRequest } from './rpc.js';
 import { codexItemTimes, readCodexHistoryDetails, type CodexTurnDetails } from './history-details.js';
@@ -131,6 +131,7 @@ export interface CodexListThreadsOptions {
 
 export interface CodexLoadHistoryOptions {
   statistics?: boolean | undefined;
+  tools?: 'none' | 'detail' | undefined;
   signal?: AbortSignal | undefined;
 }
 
@@ -180,7 +181,7 @@ type StatisticsTurnSummary = {
   startedAt?: number | null | undefined;
   completedAt?: number | null | undefined;
   error?: JsonValue | undefined;
-  items: StatisticsTurnItemSummary[];
+  items: Array<StatisticsTurnItemSummary | CodexSkillItem>;
 };
 
 export const createCodexSessionStore = ({
@@ -315,7 +316,7 @@ export const createCodexSessionStore = ({
     return items;
   };
 
-  const readAllTurns = async (threadId: string, statistics = false, signal?: AbortSignal): Promise<JsonValue[]> => {
+  const readAllTurns = async (threadId: string, statistics?: { directory: string; tools: boolean }, signal?: AbortSignal): Promise<JsonValue[]> => {
     const turns: JsonValue[] = [];
     let cursor: string | null = null;
     do {
@@ -337,7 +338,7 @@ export const createCodexSessionStore = ({
         const snapshot = statisticsTurnSchema.parse(turn);
         const summaryTurn: StatisticsTurnSummary = {
           ...snapshot,
-          items: snapshot.items.map((item): StatisticsTurnItemSummary => {
+          items: snapshot.items.flatMap((item, index): StatisticsTurnItemSummary | Array<StatisticsTurnItemSummary | CodexSkillItem> => {
             const summary: StatisticsTurnItemSummary = {
               ...item,
               text: '',
@@ -348,6 +349,10 @@ export const createCodexSessionStore = ({
               commandActions: item.commandActions?.map((action) => ({ type: action.type, path: action.path ?? undefined })),
             };
             if (item.type !== 'userMessage') summary.content = [];
+            if (statistics.tools && item.type === 'commandExecution' && item.command && /SKILL\.md/i.test(item.command)) {
+              const command = codexCommandItem.safeParse(turn.items[index]);
+              if (command.success) return [summary, ...inferredCodexSkills(command.data, statistics.directory)];
+            }
             return summary;
           }),
         };
@@ -376,14 +381,14 @@ export const createCodexSessionStore = ({
     return null;
   };
 
-  const loadHistory = async (sessionId: string, directory: string, { statistics = false, signal }: CodexLoadHistoryOptions = {}): Promise<CodexHistorySnapshot | null> => {
+  const loadHistory = async (sessionId: string, directory: string, { statistics = false, tools, signal }: CodexLoadHistoryOptions = {}): Promise<CodexHistorySnapshot | null> => {
     signal?.throwIfAborted();
     const decoded = decodeNativeSessionId(sessionId);
     if (!decoded || decoded.backend !== 'codex') return null;
     const thread = await readThread(decoded.threadId);
     if (!thread) return (await unconfirmedEntry(sessionId)) ? { records: [], childSessions: [] } : null;
     const [turns, sendRecords, details] = await Promise.all([
-      readAllTurns(decoded.threadId, statistics, signal),
+      readAllTurns(decoded.threadId, statistics ? { directory, tools: tools !== 'none' } : undefined, signal),
       registry.sendRecords(sessionId),
       readCodexHistoryDetails(thread.path, decoded.threadId).catch(() => null),
     ]);

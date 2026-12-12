@@ -7,7 +7,7 @@ import { codexPartId, encodeCodexSessionId, isNativeClientUserMessageId } from '
 import { readPromptTextBlock, type PromptTextAttachment } from '../prompt-parts.js';
 import { buildReasoningPart, buildTextPart, buildToolPart } from '../records.js';
 import type { NativeFilePart } from '../records.js';
-import { buildSkillReadPart } from '../skill-records.js';
+import { buildSkillReadPart, shellSkillReads, skillManifest } from '../skill-records.js';
 
 const jsonValueSchema = z.custom<JsonValue>(() => true);
 
@@ -24,11 +24,11 @@ const reasoningItem = z.object({
   content: z.array(z.string()).catch([]),
 }).passthrough();
 export const codexPlanItemSchema = z.object({ type: z.literal('plan'), id: z.string(), text: z.string().catch('') }).passthrough();
-const commandItem = z.object({
+export const codexCommandItem = z.object({
   type: z.literal('commandExecution'),
   id: z.string(),
   command: z.string(),
-  commandActions: z.array(z.object({ command: z.string().optional(), type: z.string().optional(), path: z.string().optional() }).passthrough()).catch([]),
+  commandActions: z.array(z.object({ command: z.string().optional(), type: z.string().optional(), path: z.string().nullish() }).passthrough()).catch([]),
   cwd: z.string().nullish(),
   aggregatedOutput: z.string().nullish(),
   exitCode: z.number().nullish(),
@@ -100,11 +100,11 @@ const textOfContent = z.array(z.unknown()).transform((items) => items
   .map((parsed) => parsed.data.text)
   .join('\n')).catch('');
 
-const displayCommand = (item: z.infer<typeof commandItem>): string => {
+const displayCommand = (item: z.infer<typeof codexCommandItem>): string => {
   const actions = item.commandActions.map((action) => action.command).filter((command): command is string => Boolean(command));
   if (actions.length > 0) return actions.join(' && ');
-  const wrapped = /^\S+\s+-l?c\s+'([\s\S]*)'$/.exec(item.command);
-  return wrapped?.[1] ?? item.command;
+  const wrapped = /^\S+\s+-l?c\s+(['"])([\s\S]*)\1$/.exec(item.command);
+  return wrapped?.[2] ?? item.command;
 };
 
 const FINISHED_STATUSES = new Set(['completed', 'failed', 'declined']);
@@ -113,10 +113,31 @@ export type CodexQuestionItem = z.infer<typeof codexQuestionItem>;
 export type CodexSkillItem = z.infer<typeof skillItem>;
 export type CodexRawItem = JsonValue | CodexQuestionItem | CodexSkillItem | undefined;
 
+export const inferredCodexSkills = (item: z.infer<typeof codexCommandItem>, cwd: string, command = displayCommand(item)): CodexSkillItem[] => {
+  if (!item.aggregatedOutput || item.status !== 'completed' || item.exitCode !== 0 || !/SKILL\.md/i.test(command)) return [];
+  const unclassified = item.commandActions.length === 0 || item.commandActions.some((action) =>
+    !action.type || action.type === 'unknown' || (action.type === 'read' && !action.path));
+  if (!unclassified) return [];
+  const directory = item.cwd || cwd;
+  const reads = shellSkillReads(command, item.aggregatedOutput, directory);
+  for (const action of item.commandActions) {
+    if (action.type !== 'read' || !action.path) continue;
+    const manifest = skillManifest(action.path, directory);
+    if (manifest) reads.delete(manifest.name);
+  }
+  const skills: CodexSkillItem[] = [];
+  for (const [name, dir] of reads) {
+    const id = codexSkillId('read', item.id, name);
+    skills.push({ type: 'openchamberSkill', id, name, path: dir && `${dir}/SKILL.md`, source: 'read' });
+  }
+  return skills;
+};
+
 export interface CodexItemContext {
   sessionId: string;
   threadId: string;
   messageId: string;
+  cwd?: string;
   start: number;
   end: number | null;
 }
@@ -131,13 +152,32 @@ export type CodexReasoningPart = ReturnType<typeof buildReasoningPart>;
 export type CodexToolPart = ReturnType<typeof buildToolPart>;
 export type CodexItemPart = CodexTextPart | CodexReasoningPart | CodexToolPart;
 
+const codexSkillPart = (item: CodexSkillItem, { sessionId, threadId, messageId, start, end }: CodexItemContext): CodexToolPart => {
+  const metadata = item.path
+    ? { source: item.source, dir: item.path.replace(/[\\/]SKILL\.md$/i, '') }
+    : { source: item.source };
+  return buildToolPart({
+    sessionID: sessionId,
+    messageID: messageId,
+    id: codexPartId(threadId, item.id),
+    callID: item.id,
+    tool: 'skill',
+    input: { id: item.name, name: item.name },
+    title: item.name,
+    start,
+    metadata,
+    result: { status: 'completed', output: '', end: end ?? start },
+  });
+};
+
 const toolResult = (status: string, output: string, end: number | null): ToolPartResult => {
   if (end === null || !FINISHED_STATUSES.has(status)) return null;
   if (status === 'completed') return { status: 'completed', output, end };
   return { status: 'error', error: output || `Command ${status}`, end };
 };
 
-export const partsForCodexItem = (rawItem: CodexRawItem, { sessionId, threadId, messageId, start, end }: CodexItemContext): CodexItemPart[] => {
+export const partsForCodexItem = (rawItem: CodexRawItem, context: CodexItemContext): CodexItemPart[] => {
+  const { sessionId, threadId, messageId, cwd = '', start, end } = context;
   const base = { sessionID: sessionId, messageID: messageId };
 
   const question = codexQuestionItem.safeParse(rawItem);
@@ -160,23 +200,7 @@ export const partsForCodexItem = (rawItem: CodexRawItem, { sessionId, threadId, 
     })];
   }
   const skill = skillItem.safeParse(rawItem);
-  if (skill.success) {
-    const item = skill.data;
-    const metadata = item.path
-      ? { source: item.source, dir: item.path.replace(/[\\/]SKILL\.md$/i, '') }
-      : { source: item.source };
-    return [buildToolPart({
-      ...base,
-      id: codexPartId(threadId, item.id),
-      callID: item.id,
-      tool: 'skill',
-      input: { id: item.name, name: item.name },
-      title: item.name,
-      start,
-      metadata,
-      result: { status: 'completed', output: '', end: end ?? start },
-    })];
-  }
+  if (skill.success) return [codexSkillPart(skill.data, context)];
 
   const agentMessage = agentMessageItem.safeParse(rawItem);
   if (agentMessage.success) {
@@ -201,7 +225,7 @@ export const partsForCodexItem = (rawItem: CodexRawItem, { sessionId, threadId, 
       result: toolResult('completed', '', end),
     })];
   }
-  const command = commandItem.safeParse(rawItem);
+  const command = codexCommandItem.safeParse(rawItem);
   if (command.success) {
     const item = command.data;
     const output = item.aggregatedOutput ?? '';
@@ -221,12 +245,14 @@ export const partsForCodexItem = (rawItem: CodexRawItem, { sessionId, threadId, 
       metadata,
       result: toolResult(item.status, output, end),
     });
-    const skills = item.status === 'completed' && item.exitCode === 0 && end !== null
-      ? item.commandActions.flatMap((action, index) => {
-        if (action.type !== 'read' || !action.path) return [];
-        const readSkill = buildSkillReadPart({ ...base, id: `${part.id}_s${index}`, filePath: action.path, cwd: item.cwd ?? '', start, end });
-        return readSkill ? [readSkill] : [];
-      }) : [];
+    if (item.status !== 'completed' || item.exitCode !== 0 || end === null) return [part];
+    const skills: CodexToolPart[] = [];
+    for (const [index, action] of item.commandActions.entries()) {
+      if (action.type !== 'read' || !action.path) continue;
+      const read = buildSkillReadPart({ ...base, id: `${part.id}_s${index}`, filePath: action.path, cwd: item.cwd || cwd, start, end });
+      if (read) skills.push(read);
+    }
+    for (const inferred of inferredCodexSkills(item, cwd, shown)) skills.push(codexSkillPart(inferred, context));
     return [part, ...skills];
   }
   const fileChange = fileChangeItem.safeParse(rawItem);

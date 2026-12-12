@@ -289,6 +289,7 @@ export const projectCodexTurns = ({
       const parts = partsForCodexItem(rawItem, {
         sessionId,
         threadId,
+        cwd,
         messageId: currentAssistant?.info.id ?? codexAssistantMessageId(threadId, segmentKey),
         start: partStart,
         end: itemTime?.end ?? (outcome === null ? null : Math.max(end ?? start, partStart)),
