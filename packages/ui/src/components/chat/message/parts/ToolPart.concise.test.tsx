@@ -279,6 +279,84 @@ test('the concise transcript shows a call as Name(argument) over one result line
     await render(toolPart('shell-counted-pairs', 'bash', { ...completed, input: { command: countedPairs } }));
     expect(container.textContent).toContain('-old+new');
     expect(row()?.textContent).not.toContain('+2');
+    const pyVarMulti = [
+      "python3 - <<'EOF'",
+      'p = "src/one.ts"',
+      's = open(p, encoding="utf-8").read()',
+      "old = '''alpha'''",
+      "new = '''beta'''",
+      'assert old in s',
+      's = s.replace(old, new, 1)',
+      'open(p, "w", encoding="utf-8").write(s)',
+      'p = "src/two.ts"',
+      's = open(p, encoding="utf-8").read()',
+      'anchor = "## End"',
+      'add = "Note\\n"',
+      's = s.replace(anchor, add + anchor, 1)',
+      'open(p, "w", encoding="utf-8").write(s)',
+      'EOF',
+    ].join('\n');
+    await render(toolPart('shell-py-vars', 'bash', { ...completed, input: { command: pyVarMulti } }));
+    expect(row()?.textContent).toBe('Patch(src/one.ts, src/two.ts)');
+    expect(container.textContent).toContain('Command preview');
+    expect(container.textContent).toContain('-alpha+beta');
+    expect(container.textContent).toContain('+Note ## End');
+    const pyGlobalRep = [
+      "python3 - <<'EOF'",
+      "p = 'src/app.ts'",
+      "s = open(p, encoding='utf-8').read()",
+      'def rep(a, b):',
+      '    global s',
+      '    s = s.replace(a, b)',
+      "rep('beforeVal', 'afterVal')",
+      "open(p, 'w').write(s)",
+      'EOF',
+    ].join('\n');
+    await render(toolPart('shell-py-rep-helper', 'bash', { ...completed, input: { command: pyGlobalRep } }));
+    expect(row()?.textContent).toBe('Write(src/app.ts)');
+    expect(container.textContent).toContain('-beforeVal+afterVal');
+    const pyInlineAndPath = [
+      "python3 - <<'EOF'",
+      "import pathlib",
+      "p = pathlib.Path('src/cfg.ts')",
+      "s = p.read_text(encoding='utf-8')",
+      "old = r'foo\\bar'",
+      "p.write_text(s.replace(old, 'baz'), encoding='utf-8')",
+      'EOF',
+    ].join('\n');
+    await render(toolPart('shell-py-inline-replace', 'bash', { ...completed, input: { command: pyInlineAndPath } }));
+    expect(row()?.textContent).toBe('Write(src/cfg.ts)');
+    expect(container.textContent).toContain('-foo\\bar+baz');
+    const pyWithBlock = [
+      "python3 - <<'EOF'",
+      "p = 'src/with.ts'",
+      "s = open(p).read()",
+      "s = s.replace('oldW', 'newW')",
+      "with open(p, 'w') as fh:",
+      '    fh.write(s)',
+      'EOF',
+    ].join('\n');
+    await render(toolPart('shell-py-with', 'bash', { ...completed, input: { command: pyWithBlock } }));
+    expect(row()?.textContent).toBe('Write(src/with.ts)');
+    expect(container.textContent).toContain('-oldW+newW');
+    const pyEdgePositives = [
+      "python3 - <<'EOF'",
+      "p = 'src/edge.ts'",
+      "s = open(p).read()",
+      "old = r'foo\\\\'",
+      "note = '''a\\'''b'''",
+      'log(',
+      "    old='kwarg',",
+      ')',
+      "s = s.replace(old, 'bar')",
+      "with open(p, 'w') as fh:",
+      "    fh.write(s.replace('w1', 'w2'))",
+      'EOF',
+    ].join('\n');
+    await render(toolPart('shell-py-edge-positives', 'bash', { ...completed, input: { command: pyEdgePositives } }));
+    expect(row()?.textContent).toBe('Write(src/edge.ts)');
+    expect(container.textContent).toContain('-foo\\\\+bar');
+    expect(container.textContent).toContain('-w1+w2');
     for (const command of ["sed -i 's/before/after/g' a.ts", "apply_patch <<'PATCH'\n*** Begin Patch\n*** Update File: a.ts\n@@\n-before\n+after\n*** End Patch\nPATCH"]) {
       await render(toolPart('shell-change', 'bash', { ...completed, input: { command } }));
       expect(container.textContent).toContain('-before+after');
@@ -290,6 +368,22 @@ test('the concise transcript shows a call as Name(argument) over one result line
       "cat <<'EOF' 2>errors.txt\nbody\nEOF", "cat <<'EOF' > a.txt >/dev/null\nbody\nEOF",
       "cat <<'EOF' | sort > sorted.txt\nbody\nEOF",
       "python - <<PY\nopen('target','w').write('$VALUE')\nPY",
+      "python3 - <<'PY'\nimport re\np='a.ts'\ns=open(p).read()\ns=re.sub('x','y',s)\ns=s.replace('a','b')\nopen(p,'w').write(s)\nPY",
+      "python3 - <<'PY'\np='a.ts'\ns=open(p).read()\nx='v'\ns=s.replace('a', f'{x}')\nopen(p,'w').write(s)\nPY",
+      "python3 - <<'PY'\np='a.ts'\ns=open(p).read()\nif True:\n    s=s.replace('a','b')\nopen(p,'w').write(s)\nPY",
+      "python3 - <<'PY'\np='a.ts'\ns=open(p).read()\ns=s.replace('a','b')\ns+='\\nextra'\nopen(p,'w').write(s)\nPY",
+      "python3 - <<'PY'\np='a.ts'\ns=open(p).read()\nold='a'\nold+='b'\ns=s.replace(old,'c')\nopen(p,'w').write(s)\nPY",
+      "python3 - <<'PY'\np='a.ts'\ns=open(p).read()\nif cond: s=s.replace('a','b')\nopen(p,'w').write(s)\nPY",
+      "python3 - <<'PY'\np='a.ts'\ns=open(p).read()\ns=s.replace('a','b')\nif cond: open(p,'w').write(s)\nPY",
+      "python3 - <<'PY'\np='a.ts'\ns=open(p).read()\nold='a'\nif cond:\n    old='b'\ns=s.replace(old,'c')\nopen(p,'w').write(s)\nPY",
+      "python3 - <<'PY'\np='a.ts'\ns=open(p).read()\ndef rep(a,b):\n    global s\n    s=s.replace(a,b)\nfor _ in xs: rep('a','b')\nopen(p,'w').write(s)\nPY",
+      "python3 - <<'PY'\np='a.ts'\ns=open(p).read()\ndef rep(a,b):\n    global s\n    s=s.replace(a,b+'_x')\nrep('a','b')\nopen(p,'w').write(s)\nPY",
+      "python3 - <<'PY'\np='a.ts'\ns=open(p).read()\ndef rep(a,b):\n    global s\n    if a not in s: return\n    s=s.replace(a,b)\nrep('a','b')\nopen(p,'w').write(s)\nPY",
+      "python3 - <<'PY'\np='a.ts'\ns=open(p).read()\ndef tweak():\n    global s\n    s+='x'\ns=s.replace('a','b')\ntweak()\nopen(p,'w').write(s)\nPY",
+      "python3 - <<'PY'\np='a.ts'\ns=open(p).read()\ns=s.replace('a','b')\nwith open(p,'w') as fh:\n    if flag:\n        fh.write(s)\nPY",
+      "python3 - <<'PY'\np='a.ts'\ns=open(p).read()\ns=s.replace('a','b')\nwith open(p,'w') as fh:\n    fh.write(s)\n    fh.writelines(extra)\nPY",
+      "python3 - <<'PY'\np='a.ts'\ns=open(p).read()\ns=s.replace('a','b',0)\nopen(p,'w').write(s)\nPY",
+      "python3 - <<'PY'\ns=open('other.ts').read()\ns=s.replace('a','b')\nopen('target.ts','w').write(s)\nPY",
       "apply_patch <<PATCH\n*** Begin Patch\n*** Add File: demo.ts\n+$VALUE\n*** End Patch\nPATCH",
       "sed -i 's/^start.*/end/' dynamic", "sed -Ei 's/a+b/c/g' file", "sed -i -e s/a/b/ -e s/c/d/ file",
       'sed -i "s/old/\x60hostname\x60/" file', "python -c \"open('target', 'w').write(getData())\"",

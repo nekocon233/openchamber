@@ -20,15 +20,23 @@ export const shellPreviewFiles = (files: { path: string; label: string; preview?
     return sources.length && !isToolDiffPreviewOversized(sources.join('\n')) ? previews : [];
 };
 
-const literal = (source: string) => {
-    const start = /^\s*('''|"""|'|")/.exec(source);
+const literal = (source: string): { value: string; rest: string } | null => {
+    const start = /^\s*([rR])?('''|"""|'|")/.exec(source);
     if (!start) return null;
-    const quote = start[1];
+    const isRaw = Boolean(start[1]);
+    const quote = start[2];
     let value = '';
     for (let index = start[0].length; index < source.length; index++) {
         if (source.startsWith(quote, index)) return { value, rest: source.slice(index + quote.length) };
         const char = source[index];
         if (char === '\\') {
+            if (isRaw) {
+                const next = source[index + 1];
+                if (next === undefined) return null;
+                value += `\\${next}`;
+                index++;
+                continue;
+            }
             const escape = source[++index];
             if (escape === 'n') value += '\n';
             else if (escape === 't') value += '\t';
@@ -43,9 +51,92 @@ const literal = (source: string) => {
     return null;
 };
 
-export const literalWrite = (argument: string): ShellInputChange[] => {
-    const content = literal(argument);
-    return content && /^\s*\)/.test(content.rest) ? [{ before: '', after: content.value }] : [];
+const literalStringAtom = (
+    source: string,
+    vars: ReadonlyMap<string, string>,
+): { value: string; rest: string } | null => {
+    const lit = literal(source);
+    if (lit) return lit;
+    const ident = /^\s*([a-zA-Z_]\w*)/.exec(source);
+    if (!ident) return null;
+    const bound = vars.get(ident[1]);
+    if (bound === undefined) return null;
+    const after = source.slice(ident[0].length);
+    if (/^\s*[.([]/.test(after)) return null;
+    return { value: bound, rest: after };
+};
+
+export const literalStringExpr = (
+    source: string,
+    vars: ReadonlyMap<string, string>,
+): { value: string; rest: string } | null => {
+    const first = literalStringAtom(source, vars);
+    if (!first) return null;
+    let value = first.value;
+    let rest = first.rest;
+    while (/^\s*\+/.test(rest)) {
+        const next = literalStringAtom(rest.replace(/^\s*\+/, ''), vars);
+        if (!next) return null;
+        value += next.value;
+        rest = next.rest;
+    }
+    return { value, rest };
+};
+
+export const parseLiteralReplaceChain = (
+    source: string,
+    vars: ReadonlyMap<string, string>,
+    requireStatementEnd = true,
+): { changes: ShellInputChange[]; rest: string } | null => {
+    let rest = source;
+    const changes: ShellInputChange[] = [];
+    let sawReplace = false;
+    while (/^\s*\.replace\s*\(/.test(rest)) {
+        sawReplace = true;
+        const afterOpen = rest.replace(/^\s*\.replace\s*\(/, '');
+        const before = literalStringExpr(afterOpen, vars);
+        if (!before || !/^\s*,/.test(before.rest)) return null;
+        const after = literalStringExpr(before.rest.replace(/^\s*,/, ''), vars);
+        if (!after) return null;
+        const close = /^\s*(?:,\s*(\d+)\s*)?\)/.exec(after.rest);
+        if (!close) return null;
+        const count = close[1] !== undefined ? Number(close[1]) : undefined;
+        const isLineEndingNormalization = before.value === '\r\n' && after.value === '\n';
+        if (count !== 0 && !isLineEndingNormalization && before.value !== after.value) {
+            changes.push({ before: before.value, after: after.value });
+        }
+        rest = after.rest.slice(close[0].length);
+    }
+    if (!sawReplace) return null;
+    if (requireStatementEnd && !/^[ \t]*(?:[;\n#]|\/\/|$)/.test(rest)) return null;
+    return { changes, rest };
+};
+
+export const parseReplaceCallArgs = (
+    source: string,
+    vars: ReadonlyMap<string, string>,
+): ShellInputChange[] | null => {
+    const before = literalStringExpr(source, vars);
+    if (!before || !/^\s*,/.test(before.rest)) return null;
+    const after = literalStringExpr(before.rest.replace(/^\s*,/, ''), vars);
+    if (!after) return null;
+    const close = /^\s*(?:,\s*(\d+)\s*)?\)/.exec(after.rest);
+    if (!close) return null;
+    const count = close[1] !== undefined ? Number(close[1]) : undefined;
+    if (count === 0) return [];
+    return before.value !== after.value ? [{ before: before.value, after: after.value }] : [];
+};
+
+export const literalWrite = (
+    argument: string,
+    vars?: ReadonlyMap<string, string>,
+    trailingPattern: RegExp = /^[ \t]*(?:[;\n#]|\/\/|$)/,
+): ShellInputChange[] => {
+    const content = vars ? literalStringExpr(argument, vars) : literal(argument);
+    const close = content ? /^\s*(?:,\s*(?:encoding\s*=\s*)?['"][^'"]+['"]\s*)?\)/.exec(content.rest) : null;
+    return content && close && trailingPattern.test(content.rest.slice(close[0].length))
+        ? [{ before: '', after: content.value }]
+        : [];
 };
 
 export const literalOutput = ([program, first, second, extra]: string[]): string | undefined => {

@@ -272,4 +272,21 @@ describe('tool rendering classification', () => {
             { action: 'delete', path: 'cache/', recursive: true },
         ]);
     });
+
+    test('filters Claude project-slug scratchpad paths, suffix redirects and chained scratchpad variables', () => {
+        for (const scratchOnly of [
+            'L=/tmp/claude-0/-tmp-magpie-claude-work-0/69265505-5c48-4690-b16c-dd73d5403774/scratchpad/promote.log; gh run view 1 > "$L" 2>"$L.err"',
+            'S=/tmp/claude-0/-opt-perohub/adfdca26-b34a-4bce-87c3-0a57033a727a/scratchpad; D=$S/ui; rm -rf $D; mkdir -p $D',
+            "S=/tmp/claude-0/-tmp-magpie-claude-work-0/3f38351f-2fa9-4fc1-af54-bf78fae48593/scratchpad; cat > \"$S/body.md\" <<'EOF'\nhello\nEOF",
+        ]) {
+            expect(shellEditTargets({ command: scratchOnly })).toEqual([]);
+            expect(showsWithFileChangesOnly({ tool: 'bash', state: { status: 'completed', input: { command: scratchOnly }, output: '', metadata: {}, time: { start: 1, end: 2 } } })).toBe(false);
+        }
+
+        // Real workspace edit alongside a project-slug scratchpad redirect keeps only the workspace edit.
+        const mixed = 'S=/tmp/claude-0/-tmp-magpie-claude-work-0/abc/scratchpad; gh run view 42 > "$S/out.log"; cd ../feature && sed -i s/a/b/ src/app.ts';
+        expect(shellEditTargets({ command: mixed }).map((e) => ({ action: e.action, path: e.path }))).toEqual([
+            { action: 'edit', path: '../feature/src/app.ts' },
+        ]);
+    });
 });
