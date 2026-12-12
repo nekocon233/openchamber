@@ -144,7 +144,6 @@ export const useTurnMessageRenderer = ({
                     opensAnswerText: message.info.id === answerTextOpenerId,
                     earlierAssistantText: isLastAssistant && turnEarlierAssistantText.length > 0 ? turnEarlierAssistantText : undefined,
                     isLatestTurn: isLastTurn,
-                    isLiveTurn: isLastTurn && sessionIsWorking,
                     isWorking: isLastTurn && sessionIsWorking && message.info.id === streamingAssistantMessageId,
                     hasTools: turn.hasTools,
                     hasReasoning: turn.hasReasoning,

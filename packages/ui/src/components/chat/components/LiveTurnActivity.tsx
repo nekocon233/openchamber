@@ -27,6 +27,15 @@ import { DiffCount } from '@/components/ui/diff-count';
 
 const NO_MESSAGES: ChatMessageEntry[] = [];
 
+function useActivityTrim(messages: ChatMessageEntry[], expanded: boolean, excluded: ReadonlySet<string> | undefined) {
+    const showReasoning = useUIStore((state) => state.showReasoningTraces);
+    const fileChangesOnly = useUIStore((state) => state.conciseTranscript && state.transcriptFileChangesOnly);
+    return React.useMemo(() => expanded ? null : planActivityTrim(
+        messages.map((message) => activityRowParts(message.parts, showReasoning, excluded, fileChangesOnly).length),
+        LIVE_ACTIVITY_VISIBLE_ROWS,
+    ), [messages, expanded, excluded, showReasoning, fileChangesOnly]);
+}
+
 interface LiveTurnActivityProps {
     turn: TurnRecord;
     hasLaterAssistant: boolean;
@@ -48,14 +57,7 @@ export function LiveTurnActivity({ turn, hasLaterAssistant, expanded, onToggle, 
     );
     const settled = Boolean(finalMessage) || hasLaterAssistant;
     const isExpanded = !settled || expanded;
-    const showReasoningTraces = useUIStore((state) => state.showReasoningTraces);
-    const trimRows = !expanded;
-    const trim = React.useMemo(() => (trimRows
-        ? planActivityTrim(
-            activityMessages.map((message) => activityRowParts(message.parts, showReasoningTraces, planParts ?? undefined).length),
-            LIVE_ACTIVITY_VISIBLE_ROWS,
-        )
-        : null), [activityMessages, showReasoningTraces, trimRows, planParts]);
+    const trim = useActivityTrim(activityMessages, expanded, planParts ?? undefined);
     const shownMessages = React.useMemo(
         () => (trim && trim.hiddenMessages > 0 ? activityMessages.slice(trim.hiddenMessages) : activityMessages),
         [activityMessages, trim],
@@ -164,13 +166,7 @@ export function TurnFold({ turn, hasLaterAssistant, expanded, finalMessageId, on
     const { finalMessage, activityMessages, settled, isExpanded, pages } = useTurnFold(turn, hasLaterAssistant, expanded, finalMessageId);
     const finalPlan = turn.finalPlan;
     const planParts = finalPlan?.sourcePartIDs ?? null;
-    const showReasoningTraces = useUIStore((state) => state.showReasoningTraces);
-    const trim = React.useMemo(() => (expanded
-        ? null
-        : planActivityTrim(
-            activityMessages.map((message) => activityRowParts(message.parts, showReasoningTraces, planParts ?? undefined).length),
-            LIVE_ACTIVITY_VISIBLE_ROWS,
-        )), [activityMessages, expanded, showReasoningTraces, planParts]);
+    const trim = useActivityTrim(activityMessages, expanded, planParts ?? undefined);
     const shownMessages = React.useMemo(
         () => (trim && trim.hiddenMessages > 0 ? activityMessages.slice(trim.hiddenMessages) : activityMessages),
         [activityMessages, trim],

@@ -1,7 +1,10 @@
 import { createContext } from 'react';
 
 import type { Part, ToolPart } from '@/lib/opencode/model';
+import { readSessionNoticePart } from '@/lib/opencode/session-notices';
+import { isShownInPlace } from '@/lib/opencode/tools';
 import { filterVisibleParts, isEmptyTextPart } from '../../message/partUtils';
+import { showsWithFileChangesOnly } from '../../message/parts/toolRenderUtils';
 
 
 export const LIVE_ACTIVITY_VISIBLE_ROWS = 7;
@@ -17,15 +20,18 @@ export const isToolRowShown = (toolPart: ToolPart): boolean => {
     return state.time.end >= state.time.start;
 };
 
-export const isActivityRowPart = (part: Part): boolean => {
-    if (part.type === 'tool') return isToolRowShown(part);
+export const isActivityRowPart = (part: Part, fileChangesOnly: boolean): boolean => {
+    if (part.type === 'tool') {
+        return isToolRowShown(part) && (!fileChangesOnly || showsWithFileChangesOnly(part)
+            || isShownInPlace(part.tool, part.state) || Boolean(readSessionNoticePart(part)));
+    }
     if (part.type === 'text') return !isEmptyTextPart(part);
     return part.type === 'reasoning';
 };
 
 
-export const activityRowParts = (parts: Part[], showReasoning: boolean, excluded?: ReadonlySet<string>): Part[] => (
-    filterVisibleParts(parts, { includeReasoning: showReasoning }).filter((part) => !excluded?.has(part.id) && isActivityRowPart(part))
+export const activityRowParts = (parts: Part[], showReasoning: boolean, excluded?: ReadonlySet<string>, fileChangesOnly = false): Part[] => (
+    filterVisibleParts(parts, { includeReasoning: showReasoning }).filter((part) => !excluded?.has(part.id) && isActivityRowPart(part, fileChangesOnly))
 );
 
 interface ActivityTrim {

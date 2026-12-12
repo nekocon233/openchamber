@@ -107,7 +107,6 @@ export interface TurnGroupingContext {
     opensAnswerText?: boolean;
     earlierAssistantText?: string[];
     isLatestTurn: boolean;
-    isLiveTurn: boolean;
     summaryBody?: string;
     activityParts?: TurnActivityRecord[];
     headerMessageId?: string;

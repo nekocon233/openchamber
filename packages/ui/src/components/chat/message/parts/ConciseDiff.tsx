@@ -2,6 +2,7 @@ import React from 'react';
 
 import { useI18n } from '@/lib/i18n';
 import { parseConciseDiffRows, type ConciseDiffRow } from './conciseDiffRows';
+import { renderShellFileLabel } from './toolRow/toolPathRendering';
 
 // Rows shown before the rest folds away: enough for a typical edit.
 const FOLDED_ROW_LIMIT = 16;
@@ -20,7 +21,7 @@ const SIGN_COLOR = {
     context: 'var(--tools-edit-line-number)',
 } satisfies Record<'added' | 'removed' | 'context', string>;
 
-export type ConciseDiffFile = { id: string; title: string; patch: string };
+export type ConciseDiffFile = { id: string; title: string; patch: string; operation?: string };
 
 const DiffRow: React.FC<{ row: ConciseDiffRow; showLineNumbers: boolean }> = ({ row, showLineNumbers }) => {
     if (row.kind === 'gap') {
@@ -48,18 +49,18 @@ export const ConciseDiff: React.FC<{ files: ConciseDiffFile[]; alwaysNameFiles?:
     const { t } = useI18n();
     const [unfolded, setUnfolded] = React.useState(false);
     const parsed = React.useMemo(
-        () => files.map((file) => ({ ...file, rows: parseConciseDiffRows(file.patch, !showLineNumbers) })).filter((file) => file.rows.length > 0),
+        () => files.map((file) => ({ ...file, rows: parseConciseDiffRows(file.patch, !showLineNumbers) })).filter((file) => file.rows.length > 0 || file.operation),
         [files, showLineNumbers],
     );
     const totalRows = parsed.reduce((sum, file) => sum + file.rows.length, 0);
-    if (totalRows === 0) return null;
+    if (!parsed.length) return null;
 
     let remaining = unfolded ? totalRows : FOLDED_ROW_LIMIT;
-    const shown = parsed.map((file) => {
+    const shown = parsed.flatMap((file) => {
         const rows = file.rows.slice(0, Math.max(0, remaining));
         remaining -= rows.length;
-        return { ...file, rows };
-    }).filter((file) => file.rows.length > 0);
+        return rows.length || !file.rows.length ? [{ ...file, rows }] : [];
+    });
     const hiddenRows = totalRows - shown.reduce((sum, file) => sum + file.rows.length, 0);
     const namesFiles = alwaysNameFiles || parsed.length > 1;
 
@@ -73,9 +74,11 @@ export const ConciseDiff: React.FC<{ files: ConciseDiffFile[]; alwaysNameFiles?:
                 <div key={file.id}>
                     {namesFiles ? (
                         <div className="px-2 pt-1 typography-meta" style={{ color: 'var(--tools-description)' }}>
-                            <div dir="rtl" className="truncate" style={{ unicodeBidi: 'isolate' }} title={file.title}>
-                                <bdi dir="ltr">{file.title}</bdi>
-                            </div>
+                            {file.operation ? renderShellFileLabel(file.operation, file.title) : (
+                                <div dir="rtl" className="truncate" style={{ unicodeBidi: 'isolate' }} title={file.title}>
+                                    <bdi dir="ltr">{file.title}</bdi>
+                                </div>
+                            )}
                         </div>
                     ) : null}
                     {file.rows.map((row, index) => <DiffRow key={index} row={row} showLineNumbers={showLineNumbers} />)}

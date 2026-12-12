@@ -2572,7 +2572,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.conciseTranscriptInfo': 'ツール呼び出しは1行、その下に短い結果を表示し、クリックすると詳細を確認できます。返信の下にはモデル、所要時間、終了時刻を常に表示し、狭い画面では折り返します。',
   'settings.openchamber.visual.field.transcriptFileChangesOnly': '通常のツール呼び出しを非表示',
   'settings.openchamber.visual.field.transcriptFileChangesOnlyAria': 'Claude Code スタイルの会話表示で通常のツール呼び出しを隠し、スキルと MCP 呼び出しを表示',
-  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': '通常のコマンド、ファイルの読み取り、検索は完了後に非表示になります。タスクの作成、更新、停止と、識別できたファイル編集は、別のワークツリーで CLI が差分を記録しなかった場合も表示されます。',
+  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': '通常のコマンド、ファイルの読み取り、検索を最初から非表示にします。タスクの作成、更新、停止と、識別できたファイル編集は、別のワークツリーで CLI が差分を記録しなかった場合も表示されます。',
   'settings.openchamber.visual.field.showDotfilesAria': 'ドットファイルを表示',
   'settings.openchamber.visual.field.showDotfiles': 'ドットファイルを表示',
   'settings.openchamber.visual.field.persistDraftMessagesAria': '下書きメッセージを保持',

@@ -2539,7 +2539,7 @@ export const settingsDict = {
   "settings.openchamber.visual.field.conciseTranscriptInfo": "Cada llamada a una herramienta ocupa una línea, con un resultado breve debajo; haz clic para ver los detalles. El modelo, la duración y la hora de finalización permanecen visibles bajo las respuestas y se ajustan en varias líneas en pantallas estrechas.",
   "settings.openchamber.visual.field.transcriptFileChangesOnly": "Ocultar llamadas rutinarias a herramientas",
   "settings.openchamber.visual.field.transcriptFileChangesOnlyAria": "Ocultar llamadas rutinarias a herramientas y mantener habilidades y llamadas MCP en la transcripción al estilo de Claude Code",
-  "settings.openchamber.visual.field.transcriptFileChangesOnlyInfo": "Oculta los comandos rutinarios, las lecturas y las búsquedas al terminar. Los cambios en las tareas y las ediciones de archivos detectadas siguen visibles aunque la CLI no muestre las diferencias de otro árbol de trabajo.",
+  "settings.openchamber.visual.field.transcriptFileChangesOnlyInfo": "Oculta desde el inicio los comandos rutinarios, las lecturas y las búsquedas. Los cambios en las tareas y las ediciones de archivos detectadas siguen visibles aunque la CLI no muestre las diferencias de otro árbol de trabajo.",
   "settings.openchamber.visual.field.showDotfilesAria": "Mostrar archivos ocultos",
   "settings.openchamber.visual.field.showDotfiles": "Mostrar archivos ocultos",
   "settings.openchamber.visual.field.persistDraftMessagesAria": "Mantener borradores de mensajes",

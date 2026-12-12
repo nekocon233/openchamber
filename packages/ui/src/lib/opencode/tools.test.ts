@@ -114,7 +114,7 @@ describe("tool input and metadata", () => {
 
   test("reads native and legacy file identities without losing valid siblings", () => {
     const metadata: Metadata = { files: [
-      { filePath: "/work/a.ts", additions: 1, deletions: 2 },
+      { filePath: "/work/a.ts", type: "update", additions: 1, deletions: 2 },
       { file: " ", filePath: "/work/old.ts", movePath: "/work/new.ts" },
       { relativePath: "src/legacy.ts" },
       { file: "src/v2.ts", movePath: "/ignored.ts" },
@@ -126,6 +126,7 @@ describe("tool input and metadata", () => {
       .toEqual(["/work/a.ts", "/work/new.ts", "src/legacy.ts", "src/v2.ts"])
     expect(toolFileDiffs(metadata)[0]?.additions).toBe(1)
     expect(toolFileDiffs(metadata)[0]?.deletions).toBe(2)
+    expect(toolFileDiffs(metadata)[0]?.type).toBe("update")
     expect(metadata).toEqual(before)
   })
 

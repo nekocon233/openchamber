@@ -29,7 +29,7 @@ const answer: Part = { id: 'text', sessionID: 'session', messageID: 'answer', ty
 const reasoning = (text: string): Part => ({ id: 'reasoning', sessionID: 'session', messageID: 'answer', type: 'reasoning', text, time: { start: 0, end: 1 } });
 const context: TurnGroupingContext = {
   turnId: 'turn', isFirstAssistantInTurn: true, isLastAssistantInTurn: true,
-  isLatestTurn: true, isLiveTurn: false, isWorking: false, hasTools: false, hasReasoning: false,
+  isLatestTurn: true, isWorking: false, hasTools: false, hasReasoning: false,
 };
 const renderAnswer = (parts: Part[], turnContext = context, showReasoningTraces = true) => renderToStaticMarkup(
   <RuntimeAPIContext.Provider value={runtimeApis}>

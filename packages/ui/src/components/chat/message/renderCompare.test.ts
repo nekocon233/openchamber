@@ -8,17 +8,10 @@ const finalAnswerContext: TurnGroupingContext = {
   isFirstAssistantInTurn: false,
   isLastAssistantInTurn: true,
   isLatestTurn: true,
-  isLiveTurn: false,
   isWorking: false,
   hasTools: false,
   hasReasoning: false,
 };
-
-describe('live turn context', () => {
-  test('updates an assistant message when its turn stops being live', () => {
-    expect(areRelevantTurnGroupingContextsEqual({ ...finalAnswerContext, isLiveTurn: true }, finalAnswerContext, 'answer', false)).toBe(false);
-  });
-});
 
 describe('earlier assistant text context', () => {
   test('updates the final answer when earlier text appears, changes or disappears', () => {

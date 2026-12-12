@@ -160,6 +160,7 @@ const fileDiffSchema = z.object({
   patch: optionalText,
   additions: optionalCount,
   deletions: optionalCount,
+  type: z.enum(["add", "delete", "update"]).optional().catch(undefined),
   status: z.enum(["added", "deleted", "modified"]).optional().catch(undefined),
 }).transform(({ file, filePath, relativePath, movePath, ...entry }) => ({
   ...entry,
@@ -270,8 +271,7 @@ export function toolInputPath(input: ToolInput | undefined): string | undefined 
 }
 
 export function toolFileDiffs(metadata: Metadata | undefined): ToolFileDiff[] {
-  const files = metadataSchema.parse(metadata ?? {}).files ?? []
-  return files.filter((entry): entry is ToolFileDiff => entry !== null && entry.file !== undefined)
+  return (metadataSchema.parse(metadata ?? {}).files ?? []).filter((entry): entry is ToolFileDiff => entry?.file !== undefined)
 }
 
 export type ExecuteToolCall = {

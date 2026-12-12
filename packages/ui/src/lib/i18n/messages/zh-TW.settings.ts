@@ -2417,7 +2417,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.conciseTranscriptInfo': '工具呼叫以一行顯示，下方附簡短結果，點擊可查看詳情。回覆下方常駐顯示模型、耗時和結束時間，窄螢幕自動換行。',
   'settings.openchamber.visual.field.transcriptFileChangesOnly': '隱藏一般工具呼叫',
   'settings.openchamber.visual.field.transcriptFileChangesOnlyAria': '在 Claude Code 風格的對話紀錄中隱藏一般工具呼叫，保留技能和 MCP 呼叫',
-  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': '一般指令、讀取和搜尋在結束後隱藏。建立、更新和停止任務的操作，以及可辨識的檔案編輯都會保留，包括 CLI 未提供差異的跨工作樹編輯。',
+  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': '從一開始就隱藏讀取、搜尋和一般指令。建立、更新和停止任務的操作，以及可辨識的檔案編輯都會保留，包括 CLI 未提供差異的跨工作樹編輯。',
   'settings.openchamber.visual.field.showDotfilesAria': '顯示點檔案',
   'settings.openchamber.visual.field.showDotfiles': '顯示點檔案',
   'settings.openchamber.visual.field.persistDraftMessagesAria': '保留草稿訊息',

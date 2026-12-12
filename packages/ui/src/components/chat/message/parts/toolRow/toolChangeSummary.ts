@@ -1,6 +1,33 @@
-import type { Metadata } from '@/lib/opencode/model';
+import type { Metadata, ToolInput } from '@/lib/opencode/model';
 import { getPatchText } from '../toolDiffUtils';
-import { toolFileDiffs } from '@/lib/opencode/tools';
+import { toolFileDiffs, type RecordedFileChanges } from '@/lib/opencode/tools';
+import type { useI18n } from '@/lib/i18n';
+import { shellEditTargets, type ShellEdit } from '../shellEdits';
+import { getRelativePath } from './toolPaths';
+
+export const shellFileSummary = (
+    input: ToolInput, metadata: Metadata | undefined, recorded: RecordedFileChanges | null,
+    directory: string, t: ReturnType<typeof useI18n>['t'],
+) => {
+    const edits: ShellEdit[] = recorded ? toolFileDiffs(metadata).map((file) => ({
+        path: file.file,
+        action: file.type === 'add' || file.status === 'added' ? 'create'
+            : file.type === 'delete' || file.status === 'deleted' ? 'delete' : 'edit',
+    })) : shellEditTargets(input);
+    if (!edits.length && !recorded) return null;
+    const files = edits.flatMap(({ path, action }) => path ? [{
+        path: getRelativePath(path, directory),
+        label: t(`chat.toolPart.shell.${action}`),
+    }] : []);
+    const count = files.length + (recorded ? recorded.withoutDiff.length + recorded.unnamed : 0);
+    const single = count !== 1 ? undefined
+        : recorded?.withoutDiff.length === 1 ? { path: getRelativePath(recorded.withoutDiff[0], directory), label: '' }
+        : edits.length === 1 ? files[0] : undefined;
+    const summary = single ? [single.label, single.path].filter(Boolean).join(' ')
+        : count > 0 && files.length === edits.length ? t('chat.toolPart.filesCount', { count })
+        : undefined;
+    return { files, single, summary };
+};
 
 export const parseDiffStats = (metadata?: Metadata): { added: number; removed: number } | null => {
     const files = toolFileDiffs(metadata);

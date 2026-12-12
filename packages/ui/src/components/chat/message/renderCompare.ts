@@ -239,7 +239,6 @@ export const areRelevantTurnGroupingContextsEqual = (
   if (left.finalPlanPartID !== right.finalPlanPartID) return false;
   if (left.opensAnswerText !== right.opensAnswerText) return false;
   if (left.isLatestTurn !== right.isLatestTurn) return false;
-  if (left.isLiveTurn !== right.isLiveTurn) return false;
   if (left.isWorking !== right.isWorking) return false;
   if (left.hasTools !== right.hasTools) return false;
   if (left.hasReasoning !== right.hasReasoning) return false;

@@ -3,6 +3,13 @@ import { Text } from '@/components/ui/text';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { TOOL_ROW_DESCRIPTION_CLASS } from './toolRowStyles';
 
+export const renderShellFileLabel = (label: string, path: string) => (
+    <span key={path} className="flex min-w-0 items-baseline">
+        {label ? <span className="shrink-0 whitespace-pre">{label} </span> : null}
+        {renderAnimatedPathWithIcon(path, false, false, false)}
+    </span>
+);
+
 export const renderPathLikeGitChanges = (path: string, grow = true) => {
     const lastSlash = path.lastIndexOf('/');
     if (lastSlash === -1) {

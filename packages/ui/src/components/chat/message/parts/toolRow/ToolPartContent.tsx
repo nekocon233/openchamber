@@ -11,7 +11,6 @@ import { TaskToolSummary } from "./TaskToolSummary";
 import { type ConciseToolStatus, ConciseToolHeader } from "../ConciseToolHeader";
 import { getConciseToolName, getConciseToolResult } from "../conciseToolRow";
 import { isTaskChange } from '../toolRenderUtils';
-import { hasShellEdit } from '../shellEdits';
 import { ChangedFilesWithoutDiff } from "../ChangedFilesWithoutDiff";
 import React from 'react';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
@@ -39,10 +38,10 @@ import type { ToolStateWithMetadata, ToolPartProps, ToolRowHeader } from './type
 import { TOOL_ROW_TITLE_CLASS, TOOL_ROW_DESCRIPTION_CLASS, TOOL_ERROR_ICON_STYLE, TOOL_NORMAL_ICON_STYLE, TOOL_ERROR_TITLE_STYLE, TOOL_NORMAL_TITLE_STYLE } from './toolRowStyles';
 import { LiveDuration } from './LiveDuration';
 import { useDeferredExpandedContent } from './deferredExpandedContent';
-import { parseDiffStats, parseWriteLineCount } from './toolChangeSummary';
+import { parseDiffStats, parseWriteLineCount, shellFileSummary } from './toolChangeSummary';
 import { getToolDescriptionPath, toolDisplayName, getToolDescription, describeOpenChamberRow, describeOpencodeRow, describeTaskChange } from './toolDescriptions';
 import { OpenSubtaskButton } from './OpenSubtaskButton';
-import { renderAnimatedPathWithIcon } from './toolPathRendering';
+import { renderAnimatedPathWithIcon, renderShellFileLabel } from './toolPathRendering';
 import { ToolExpandedContent } from './ToolExpandedContent';
 import { useToolRowTiming } from './useToolRowTiming';
 import { useToolRowOpenActions } from './useToolRowOpenActions';
@@ -166,6 +165,11 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
 
     // The file changes a command's CLI recorded; null for every other call.
     const recordedChanges = React.useMemo(() => recordedFileChanges(part.tool, metadata), [metadata, part.tool]);
+    const shellInput = isShellTool(normalizedPartTool) && !presentation && metadata?.openchamberToolSource !== 'mcp' ? input : null;
+    const fileMetadata = recordedChanges ? metadata : undefined;
+    const shellFiles = React.useMemo(() => shellInput
+        ? shellFileSummary(shellInput, fileMetadata, recordedChanges, currentDirectory, t)
+        : null, [shellInput, fileMetadata, recordedChanges, currentDirectory, t]);
     const recordedPaths = React.useMemo(
         () => recordedChanges?.withoutDiff.map((path) => getRelativePath(path, currentDirectory)) ?? [],
         [currentDirectory, recordedChanges],
@@ -192,11 +196,18 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         if (!recordedChanges && !isFileChangeTool(normalizedPartTool)) return [];
         const entries = getDiffPatchEntries(metadata, getToolFallbackDiff(metadata), (path) => getRelativePath(path, currentDirectory))
             .filter((entry) => entry.renderMode === 'diff');
+        if (recordedChanges && shellFiles && !shellFiles.single) {
+            const byPath = new Map(entries.map((entry) => [getRelativePath(entry.filePath ?? entry.title, currentDirectory), entry]));
+            return shellFiles.files.map(({ path, label }) => {
+                const entry = byPath.get(path);
+                return { id: entry?.id ?? path, title: path, operation: label, patch: entry?.patch ?? '' };
+            });
+        }
         if (entries.length > 0) return entries;
         return writtenInput && writtenInput.content.length > 0
             ? [{ id: 'write', title: writtenInput.filePath ?? '', patch: addedFilePatch(writtenInput.content) }]
             : [];
-    }, [conciseTranscript, currentDirectory, metadata, normalizedPartTool, recordedChanges, status, writtenInput]);
+    }, [conciseTranscript, currentDirectory, metadata, normalizedPartTool, recordedChanges, shellFiles, status, writtenInput]);
     const isMultiFileApplyPatch = isPatchTool(normalizedPartTool) && Array.isArray(metadata?.files) && metadata.files.length > 1;
     const normalizedPart = normalizedPartTool !== part.tool ? ({ ...part, tool: normalizedPartTool } as ToolPartType) : part;
     const descriptionPath = getToolDescriptionPath(normalizedPart, state, currentDirectory);
@@ -229,8 +240,9 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         if (conciseTranscript && isTaskChange(normalizedPartTool)) {
             return describeTaskChange(input, t);
         }
-        if (isShellTool(normalizedPartTool) && (!conciseTranscript || recordedChanges || !input.description || !hasShellEdit(input))) {
-            return null;
+        if (isShellTool(normalizedPartTool)) {
+            if (!shellFiles || (!conciseTranscript && !shellFiles.single)) return null;
+            if (shellFiles.summary) return shellFiles.summary;
         }
         if (isPatchTool(normalizedPartTool)) {
             return null;
@@ -246,7 +258,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
             return inputDesc;
         }
         return null;
-    }, [descriptionPath, guestSubtitle, normalizedPartTool, input, conciseTranscript, recordedChanges, t]);
+    }, [descriptionPath, guestSubtitle, normalizedPartTool, input, conciseTranscript, shellFiles, t]);
     const runtime = React.useContext(RuntimeAPIContext);
     const { openApplyPatchFile, handleMainClick, handleMainRowClick, handleMainKeyDown, quickOpenTarget, handleQuickOpen } = useToolRowOpenActions({
         part,
@@ -353,9 +365,11 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
             ? 'failed'
             : !isFinalized ? 'running' : status === 'completed' ? 'completed' : 'stopped';
         const argument = justificationText || description;
-        const argumentDisplay = descriptionPath && !justificationText && !guestHeader?.subtitle && isFileChangeTool(normalizedPartTool)
-            ? <span className="flex min-w-0 max-w-full">{renderAnimatedPathWithIcon(descriptionPath, false, true, false)}</span>
-            : argument;
+        const argumentDisplay = shellFiles?.single
+            ? renderShellFileLabel(shellFiles.single.label, shellFiles.single.path)
+            : descriptionPath && !justificationText && !guestHeader?.subtitle && isFileChangeTool(normalizedPartTool)
+                ? <span className="flex min-w-0 max-w-full">{renderAnimatedPathWithIcon(descriptionPath, false, true, false)}</span>
+                : argument;
         return (
             <div>
                 <ConciseToolHeader
@@ -369,7 +383,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                         error: stateWithData.error,
                         output: stateOutput,
                         diffStats,
-                        recordsFileChanges: recordedChanges !== null,
+                        showsFileChanges: recordedChanges !== null || shellFiles !== null,
                         writeLines: writeLineCount,
                         subagentToolCalls: metadataTaskSummaryEntries.length,
                     })}
@@ -383,11 +397,16 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                     }}
                     actions={quickOpenButton}
                 />
-                {!isExpanded && conciseDiffFiles.length > 0 ? <ConciseDiff files={conciseDiffFiles} alwaysNameFiles={recordedChanges !== null} showLineNumbers={!isReplacementPreview(metadata)} /> : null}
+                {!isExpanded && conciseDiffFiles.length > 0 ? <ConciseDiff files={conciseDiffFiles} alwaysNameFiles={recordedChanges !== null && !shellFiles?.single} showLineNumbers={!isReplacementPreview(metadata)} /> : null}
+                {!isExpanded && !recordedChanges && shellFiles && !shellFiles.single && shellFiles.files.length > 0 ? (
+                    <div className="ms-5 typography-meta text-muted-foreground">
+                        {shellFiles.files.slice(0, COLLAPSED_CHANGED_FILE_NAMES).map((file) => renderShellFileLabel(file.label, file.path))}
+                    </div>
+                ) : null}
                 {!isExpanded && recordedChanges ? (
                     <ChangedFilesWithoutDiff
                         changes={recordedChanges}
-                        paths={recordedPaths}
+                        paths={shellFiles?.single ? [] : recordedPaths}
                         limit={COLLAPSED_CHANGED_FILE_NAMES}
                         className="mt-0.5 mb-1 ms-5"
                     />

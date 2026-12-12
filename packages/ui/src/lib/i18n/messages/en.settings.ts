@@ -2630,7 +2630,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.conciseTranscriptInfo': 'Each tool call takes one line with a short result below; click it for details. The model, duration and completion time stay visible below replies and wrap on narrow screens.',
   'settings.openchamber.visual.field.transcriptFileChangesOnly': 'Hide routine tool calls',
   'settings.openchamber.visual.field.transcriptFileChangesOnlyAria': 'Hide routine tool calls while keeping skills and MCP calls in the Claude Code-style transcript',
-  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': 'Hides routine commands, reads and searches once they finish. Task changes and recognized file edits stay visible, even when the CLI omits the diff for another worktree.',
+  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': 'Hides routine commands, reads and searches from the start. Task changes and recognized file edits stay visible, even when the CLI omits the diff for another worktree.',
   'settings.openchamber.visual.field.showDotfilesAria': 'Show dotfiles',
   'settings.openchamber.visual.field.showDotfiles': 'Show dotfiles',
   'settings.openchamber.visual.field.persistDraftMessagesAria': 'Persist draft messages',

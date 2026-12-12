@@ -17,7 +17,7 @@ export const ChangedFilesWithoutDiff: React.FC<{
     className?: string;
 }> = ({ changes, paths, limit, className }) => {
     const { t } = useI18n();
-    const listed = paths.length > 0 || changes.unnamed > 0;
+    const listed = changes.withoutDiff.length > 0 || changes.unnamed > 0;
     if (!listed && !changes.shared) return null;
 
     const shown = limit === undefined ? paths : paths.slice(0, limit);

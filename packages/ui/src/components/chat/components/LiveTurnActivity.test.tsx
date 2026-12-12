@@ -114,7 +114,7 @@ function Harness({ record, retired = false, changedFiles, isLatestTurn = true, o
                     turnId: 'user', isFirstAssistantInTurn: message === record.assistantMessages[0],
                     isLastAssistantInTurn: message === record.assistantMessages.at(-1),
                     finalPlanPartID: record.finalPlan?.messageID === message.info.id ? record.finalPlan.part.id : undefined,
-                    isLatestTurn, isLiveTurn: false, changedFiles, isWorking: false, hasTools: record.hasTools, hasReasoning: record.hasReasoning,
+                    isLatestTurn, changedFiles, isWorking: false, hasTools: record.hasTools, hasReasoning: record.hasReasoning,
                 }}
             />
         </div>
@@ -226,7 +226,8 @@ describe('live Activity with the real message body', () => {
     });
 
     test('keeps active prose and tools visible; stop folds history but leaves the answer', async () => {
-        const progress = assistant('progress', [text('progress-text', 'Checking the source'), readPart], 'tool-calls');
+        const reads = Array.from({ length: 7 }, (_, index) => ({ ...readPart, id: 'read-' + index, callID: 'read-' + index }));
+        const progress = assistant('progress', [text('progress-text', 'Checking the source'), ...reads], 'tool-calls');
         await act(async () => root.render(<Harness record={turn([progress])} />));
         expect(container.textContent).toContain('Checking the source');
         // The header shows from the first step, folded to the latest rows.

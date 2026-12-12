@@ -2485,7 +2485,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.conciseTranscriptInfo': 'Jeder Tool-Aufruf belegt eine Zeile mit einem kurzen Ergebnis darunter; ein Klick zeigt die Details. Modell, Dauer und Abschlusszeit bleiben unter den Antworten sichtbar und werden auf schmalen Bildschirmen umgebrochen.',
   'settings.openchamber.visual.field.transcriptFileChangesOnly': 'Gewöhnliche Tool-Aufrufe ausblenden',
   'settings.openchamber.visual.field.transcriptFileChangesOnlyAria': 'Gewöhnliche Tool-Aufrufe im Verlauf im Claude-Code-Stil ausblenden und Skills sowie MCP-Aufrufe beibehalten',
-  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': 'Blendet gewöhnliche Befehle, Lesezugriffe und Suchen nach Abschluss aus. Aufgabenänderungen und erkannte Dateibearbeitungen bleiben sichtbar, auch wenn die CLI für einen anderen Worktree keinen Diff liefert.',
+  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': 'Blendet gewöhnliche Befehle, Lesezugriffe und Suchen von Anfang an aus. Aufgabenänderungen und erkannte Dateibearbeitungen bleiben sichtbar, auch wenn die CLI für einen anderen Worktree keinen Diff liefert.',
   'settings.openchamber.visual.field.showDotfilesAria': 'Dotfiles anzeigen',
   'settings.openchamber.visual.field.showDotfiles': 'Dotfiles anzeigen',
   'settings.openchamber.visual.field.persistDraftMessagesAria': 'Entwurfsnachrichten speichern',

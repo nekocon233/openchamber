@@ -104,6 +104,7 @@ describe('tool rendering classification', () => {
             "python3 - <<'PY'\ntext = '''// browser's settings\nexport default {}'''\nopen(p,'w').write(text)\nPY",
             "python3 - <<'PY'\nwith open(\n    Path('app.py'),\n    mode='w'\n) as dest:\n    dest.write(data)\nPY",
             "python -c \"Path('../feature/notes.md').write_text(text)\"",
+            "python3 - <<'PY'\ndef edit(path):\n    open(path, 'w').write(data)\nfor name in names:\n    edit(name)\nPY",
             "node -e \"require('fs').writeFileSync('../feature/app.ts', contents)\"",
             'git -C /worktrees/feature apply change.patch',
             'printf %s new >> "../feature/file name.txt"',
@@ -122,11 +123,17 @@ describe('tool rendering classification', () => {
             "sed -n '1,20p' ../feature/src/app.ts",
             "git -C ../feature diff --stat && git status --short",
             'git apply --check change.patch',
+            'git rm --cached notes.txt',
+            'git rm --dry-run notes.txt',
+            'git mv -n src.ts dst.ts',
             'npm test >/dev/null 2>&1 | tail -20',
             'npm run test > /tmp/build.log 2>&1; tail /tmp/build.log',
             'git status | tee -a /tmp/verify.log',
             'cat docs.md | grep -i write 2>/dev/null',
             "echo \"open(p, 'w').write(s)\"",
+            'git commit -m "Document the CLI\n\nExample <user@example.org>" && git status --short',
+            'printf "%s" "first line\nrm -f example.txt"',
+            'grep "file" notes.md 2>&1',
         ]) {
             expect(visible(command)).toBe(false);
         }
@@ -139,13 +146,20 @@ describe('tool rendering classification', () => {
         expect(showsWithFileChangesOnly({ tool: 'grep', state: { status: 'completed', input, output: '', time } })).toBe(false);
     });
 
-    test('shows a routine call while the live turn runs it, and hides it once it ends', () => {
-        const live = { liveTurn: true };
-        expect(showsWithFileChangesOnly({ tool: 'bash', state: { status: 'running', input: { command: 'sleep 600' }, time: { start: 1 } } }, live)).toBe(true);
-        expect(showsWithFileChangesOnly({ tool: 'read', state: { status: 'pending', input: {}, raw: '' } }, live)).toBe(true);
-        expect(showsWithFileChangesOnly(finished('bash', { output: 'done', exit: 0 }), live)).toBe(false);
-        expect(showsWithFileChangesOnly({ tool: 'bash', state: { status: 'error', input: {}, error: 'Interrupted', time: { start: 1, end: 2 } } }, live)).toBe(false);
-        // A call left running in a settled turn stays hidden.
-        expect(showsWithFileChangesOnly({ tool: 'bash', state: { status: 'running', input: {}, time: { start: 1 } } }, { liveTurn: false })).toBe(false);
+    test('hides routine calls from the start and shows a file operation as soon as its input arrives', () => {
+        for (const state of [
+            { status: 'pending', raw: '' },
+            { status: 'running', time: { start: 1 } },
+        ] as const) {
+            for (const tool of ['read', 'grep', 'glob', 'websearch', 'TaskGet', 'bash']) {
+                expect(showsWithFileChangesOnly({ tool, state: { ...state, input: { command: 'sleep 600' } } })).toBe(false);
+            }
+            for (const tool of ['TaskCreate', 'TaskUpdate', 'TaskStop', 'skill', 'edit']) {
+                expect(showsWithFileChangesOnly({ tool, state: { ...state, input: {} } })).toBe(true);
+            }
+            expect(showsWithFileChangesOnly({ tool: 'bash', state: { ...state, input: {} } })).toBe(false);
+            expect(showsWithFileChangesOnly({ tool: 'bash', state: { ...state, input: { command: 'rm ../feature/old.ts' } } })).toBe(true);
+        }
+        expect(showsWithFileChangesOnly({ tool: 'bash', state: { status: 'error', input: {}, error: 'Interrupted', time: { start: 1, end: 2 } } })).toBe(false);
     });
 });

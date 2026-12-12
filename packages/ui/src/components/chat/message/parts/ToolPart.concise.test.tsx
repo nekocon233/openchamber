@@ -207,9 +207,43 @@ test('the concise transcript shows a call as Name(argument) over one result line
     const script = "cd ../branch && python3 - <<'PY'\nopen('notes.md', 'w').write('new')\nPY";
     const external = toolPart('cross-worktree', 'bash', { ...completed, input: { command: script, description: 'Update notes.md' } });
     await render(external);
-    expect(row()?.textContent).toContain('Bash(Update notes.md)');
+    expect(row()?.textContent).toBe('Bash(Write ../branch/notes.md)');
     await render(external, true);
     expect(container.textContent).toContain("open('notes.md', 'w')");
+    for (const [command, expected] of [
+      ['touch "src/new file.ts"', 'Create src/new file.ts'],
+      ["cd ../feature && sed -i 's/red/green/' src/style.css", 'Edit ../feature/src/style.css'],
+      ['git -C ../feature rm -- obsolete.ts', 'Delete ../feature/obsolete.ts'],
+      ['printf %s value > config.json', 'Write config.json'],
+      ['cp -r results ../report 2>&1', 'Write ../report'],
+      ['rm old.log 2>/dev/null', 'Delete old.log'],
+      ['touch path\\ with\\ spaces.ts', 'Create path with spaces.ts'],
+      ['sed -i -e "s/red/blue/" app.ts 2>&1', 'Edit app.ts'],
+      ["sed -i '' 's/a/b/' app.ts", 'Edit app.ts'],
+      ["python3 - <<'PY' | sort\nopen('data.txt', 'x').write(text)\nPY", 'Create data.txt'],
+      ['mv src/a.ts src/b.ts archive/', 'mv src/a.ts src/b.ts archive/'],
+      ["node -e \"fs.writeFileSync('app.ts', data)\"", 'Write app.ts'],
+      ["python3 - <<'PY'\np = 'src/app.py'\nopen(p, 'w').write(data)\nPY", 'Write src/app.py'],
+      ["python -c \"Path('obsolete.txt').unlink()\"", 'Delete obsolete.txt'],
+      ["apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: demo.ts\n+value\n*** End Patch\nEOF", 'Create demo.ts'],
+    ]) {
+      await render(toolPart('shell-edit', 'bash', { ...completed, input: { command } }));
+      expect(row()?.textContent).toBe(`Bash(${expected})`);
+    }
+    await render(toolPart('shell-many', 'bash', { ...completed, input: { command: 'rm old.ts test.ts && touch new.ts' } }));
+    expect(container.textContent).toContain('Delete old.ts');
+    expect(container.textContent).toContain('Delete test.ts');
+    expect(container.textContent).toContain('Create new.ts');
+    const batch = "cd ../feature && python3 - <<'PY'\ndef edit(path, pairs):\n    text = open(path).read()\n    open(path, 'w').write(text)\nedit('src/one.ts', [])\nedit('src/two.ts', [])\nprint('not a path')\nPY";
+    await render(toolPart('shell-batch', 'bash', { ...completed, input: { command: batch } }));
+    expect(row()?.textContent).toBe('Bash(Files: 2)');
+    expect(container.textContent).toContain('Edit ../feature/src/one.ts');
+    expect(container.textContent).toContain('Edit ../feature/src/two.ts');
+    expect(container.textContent).not.toContain('not a path');
+    await render(toolPart('shell-error', 'bash', {
+      status: 'error', time: completed.time, input: { command: 'rm old.ts' }, error: 'Permission denied',
+    }));
+    expect(row()?.textContent).toBe('Bash(Delete old.ts)Permission denied');
 
     await render(edit);
     expect(row()?.textContent).toContain('Edit(hello.txt)');
@@ -325,15 +359,39 @@ test('the concise transcript shows a call as Name(argument) over one result line
 
     // A command shows what it changed, the file named even when it is the only one.
     await render(commandWithDiff);
-    expect(row()?.textContent).toBe('Bash(python3 edit.py)+1-1');
-    expect(container.textContent).toContain('/p/src/a.cs');
+    expect(row()?.textContent).toBe('Bash(Edit /p/src/a.cs)+1-1');
+    expect(container.textContent?.split('/p/src/a.cs')).toHaveLength(2);
     expect(container.textContent).toContain('1-old line');
     expect(container.textContent).toContain('1+new line');
 
+    const recordedFiles = [
+      { filePath: 'new.ts', type: 'add', diff: '--- /dev/null\n+++ new.ts\n@@ -0,0 +1 @@\n+new\n', additions: 1, deletions: 0 },
+      { filePath: 'old.ts', type: 'delete', diff: '--- old.ts\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n', additions: 0, deletions: 1 },
+    ];
+    for (const files of [recordedFiles, recordedFiles.slice(0, 1), recordedFiles.slice(1)]) {
+      await render(toolPart('recorded', 'bash', {
+        ...completed, input: { command: 'touch unrelated.ts' },
+        metadata: { files, recordedFileChanges: { withoutDiff: [], unnamed: 0 } },
+      }));
+      expect(container.textContent).not.toContain('unrelated.ts');
+      if (files.includes(recordedFiles[0])) expect(container.textContent).toContain('Create new.ts');
+      if (files.includes(recordedFiles[1])) expect(container.textContent).toContain('Delete old.ts');
+    }
+    await render(toolPart('empty-files', 'bash', {
+      ...completed, input: { command: 'python3 generate.py' },
+      metadata: {
+        files: recordedFiles.map((file) => ({ ...file, additions: 0, deletions: 0, diff: file.diff.split('@@')[0] + '@@ -0,0 +0,0 @@\n' })),
+        recordedFileChanges: { withoutDiff: [], unnamed: 0 },
+      },
+    }));
+    expect(container.textContent).toContain('Create new.ts');
+    expect(container.textContent).toContain('Delete old.ts');
+
     // A file without a diff shows by name, and the row gives no partial total.
     await render(commandNamesOnly);
-    expect(row()?.textContent).toBe('Bash(cat > /p/src/Big.cs)');
-    expect(container.textContent).toContain('Changed without a diff to show: binary, mode only or too large/p/src/Big.cs');
+    expect(row()?.textContent).toBe('Bash(/p/src/Big.cs)');
+    expect(container.textContent).toContain('Changed without a diff to show: binary, mode only or too large');
+    expect(container.textContent?.split('/p/src/Big.cs')).toHaveLength(2);
 
     await render(commandManyNames);
     expect(container.textContent).toContain('/p/gen/5.txt');

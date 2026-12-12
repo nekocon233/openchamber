@@ -8,7 +8,7 @@ const call = (overrides: Partial<ConciseToolCall>): ConciseToolCall => ({
     error: undefined,
     output: undefined,
     diffStats: null,
-    recordsFileChanges: false,
+    showsFileChanges: false,
     writeLines: null,
     subagentToolCalls: 0,
     ...overrides,
@@ -44,9 +44,10 @@ describe('concise tool rows', () => {
     });
 
     test('show what a command changed in files instead of its output, when its CLI recorded it', () => {
-        expect(getConciseToolResult(call({ output: 'done', recordsFileChanges: true, diffStats: { added: 20, removed: 3 } }))).toEqual({ kind: 'diff', added: 20, removed: 3 });
+        expect(getConciseToolResult(call({ output: 'done', showsFileChanges: true, diffStats: { added: 20, removed: 3 } }))).toEqual({ kind: 'diff', added: 20, removed: 3 });
         // Some files without a diff: no total rather than a partial one.
-        expect(getConciseToolResult(call({ output: 'done', recordsFileChanges: true }))).toBeNull();
+        expect(getConciseToolResult(call({ output: 'done', showsFileChanges: true }))).toBeNull();
+        expect(getConciseToolResult(call({ showsFileChanges: true, diffStats: { added: 0, removed: 0 } }))).toBeNull();
     });
 
     test('show the first line of a failure', () => {

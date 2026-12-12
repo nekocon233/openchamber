@@ -26,16 +26,10 @@ export const isStaticTool = (toolName: ToolName, metadata?: Metadata): boolean =
 };
 
 /** Whether a tool call survives the simplified transcript's routine-tool filter. */
-export const showsWithFileChangesOnly = (
-    part: Pick<ToolPart, 'tool' | 'state'>,
-    { liveTurn = false }: { liveTurn?: boolean } = {},
-): boolean => {
-    if (liveTurn && (part.state.status === 'pending' || part.state.status === 'running')) return true;
+export const showsWithFileChangesOnly = (part: Pick<ToolPart, 'tool' | 'state'>): boolean => {
     const metadata = part.state.status === 'pending' ? undefined : part.state.metadata;
     if (metadata?.openchamberToolSource === 'mcp') return true;
     const tool = normalizeToolName(part.tool);
     if (FILE_CHANGES_ONLY_TOOL_NAMES.has(tool) || isTaskChange(tool)) return true;
-    if (tool !== OPENCODE_TOOLS.shell || part.state.status === 'pending') return false;
-    if (recordedFileChanges(tool, metadata)) return true;
-    return part.state.status !== 'running' && hasShellEdit(part.state.input);
+    return tool === OPENCODE_TOOLS.shell && (recordedFileChanges(tool, metadata) !== null || hasShellEdit(part.state.input));
 };

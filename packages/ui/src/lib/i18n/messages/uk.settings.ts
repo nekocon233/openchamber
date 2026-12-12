@@ -2539,7 +2539,7 @@ export const settingsDict = {
   "settings.openchamber.visual.field.conciseTranscriptInfo": "Кожен виклик інструмента займає один рядок із коротким результатом нижче; натисніть, щоб переглянути подробиці. Модель, тривалість і час завершення завжди видно під відповідями, а на вузьких екранах текст переноситься на наступні рядки.",
   "settings.openchamber.visual.field.transcriptFileChangesOnly": "Приховувати звичайні виклики інструментів",
   "settings.openchamber.visual.field.transcriptFileChangesOnlyAria": "Приховувати звичайні виклики інструментів, зберігаючи навички та виклики MCP у розмові в стилі Claude Code",
-  "settings.openchamber.visual.field.transcriptFileChangesOnlyInfo": "Приховує звичайні команди, читання й пошук після завершення. Зміни завдань і виявлені правки файлів залишаються видимими, навіть коли CLI не надає різниці для іншого робочого дерева.",
+  "settings.openchamber.visual.field.transcriptFileChangesOnlyInfo": "Приховує звичайні команди, читання й пошук від самого початку. Зміни завдань і виявлені правки файлів залишаються видимими, навіть коли CLI не надає різниці для іншого робочого дерева.",
   "settings.openchamber.visual.field.showDotfilesAria": "Показати dotfiles",
   "settings.openchamber.visual.field.showDotfiles": "Показати dotfiles",
   "settings.openchamber.visual.field.persistDraftMessagesAria": "Зберігати чернетки повідомлень",
