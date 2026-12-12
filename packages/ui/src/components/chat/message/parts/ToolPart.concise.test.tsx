@@ -222,6 +222,7 @@ test('the concise transcript shows a call as Name(argument) over one result line
       ["sed -i '' 's/a/b/' app.ts", 'Edit app.ts'],
       ["python3 - <<'PY' | sort\nopen('data.txt', 'x').write(text)\nPY", 'Create data.txt'],
       ['mv src/a.ts src/b.ts archive/', 'mv src/a.ts src/b.ts archive/'],
+      ['S=/tmp/claude-0/s/abc123/scratchpad; gh run view 42 --log > $S/inspect.log; cd ../feature && sed -i s/a/b/ src/app.ts', 'Edit ../feature/src/app.ts'],
       ["node -e \"fs.writeFileSync('app.ts', data)\"", 'Write app.ts'],
       ["python3 - <<'PY'\np = 'src/app.py'\nopen(p, 'w').write(data)\nPY", 'Write src/app.py'],
       ["python -c \"Path('obsolete.txt').unlink()\"", 'Delete obsolete.txt'],

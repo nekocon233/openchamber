@@ -90,6 +90,7 @@ describe('tool rendering classification', () => {
     });
 
     test('keeps shell edits in another worktree when the CLI omitted the change record', () => {
+        const scratch = '/tmp/claude-1000/s/abc123/scratchpad';
         const visible = (command: string) => showsWithFileChangesOnly({
             tool: 'bash',
             state: { status: 'completed', input: { command }, output: '', time: { start: 1, end: 2 } },
@@ -110,6 +111,17 @@ describe('tool rendering classification', () => {
             'printf %s new >> "../feature/file name.txt"',
             'apply_patch <<PATCH\n*** Begin Patch\n*** End Patch\nPATCH',
             'mv src/old.ts ../feature/src/new.ts',
+            'cd /tmp/feature && touch src/app.ts',
+            'cat > docs/scratchpad/check.mts',
+            `cd ${scratch} && gh run view 42 --log > inspect.log && sed -i s/old/new/ /work/other/src/app.ts`,
+            `S=${scratch}; S=../feature; rm "$S/old.ts"`,
+            `cd ${scratch} && touch ../../../../../worktrees/feature/file.ts`,
+            `cd ../feature && git status | tee ${scratch}/status.txt && cat > src/notes.md`,
+            `cd "${scratch}" && git status > status.txt && cd - && printf x > README.md`,
+            `OUT=/work/feature/README.md; cd "${scratch}" && printf x > "$OUT"`,
+            `S=/work/feature; (S=${scratch}; echo hello > "$S/run.log"); echo ok > "$S/README.md"`,
+            `S=${scratch}; printf x > "$S/../../../../../work/feature/fixtures/output.log"`,
+            `S=${scratch}; cat > "$S/edit.py" <<'PY'\nopen('/work/feature/README.md', 'w').write(text)\nPY\npython "$S/edit.py"`,
         ]) {
             expect(visible(command)).toBe(true);
         }
@@ -129,6 +141,18 @@ describe('tool rendering classification', () => {
             'npm test >/dev/null 2>&1 | tail -20',
             'npm run test > /tmp/build.log 2>&1; tail /tmp/build.log',
             'git status | tee -a /tmp/verify.log',
+            `cd ${scratch}/ops && for run in 1 2; do gh run view $run --log > inspect-$run.log 2>/dev/null; grep event inspect-$run.log; done`,
+            `cd ${scratch} && gh run view 42 --log | tee run.log | head`,
+            `cd ../feature && cat > ${scratch}/probe.mts <<'EOF'\nconsole.log('probe')\nEOF\nnode ${scratch}/probe.mts`,
+            `S=${scratch}; cat > "$S/check.js" <<'JS'\nconsole.log('ok')\nJS\nnode "$S/check.js"`,
+            `S=${scratch}; cd $S; gh issue view 2 > $n-x.md; cat $n-x.md`,
+            `S="${scratch}"; gh run view 42 --log > "\${S}/run.log"`,
+            `cd ${scratch} && python -c "open('results.json', 'w').write(data)"`,
+            `cp -r test-results ${scratch}/results`,
+            'cd /tmp && gh run view 42 --log > inspect.log',
+            `S=${scratch}; git status > "$S"/status.txt`,
+            `cd "${scratch}" && git status | tee "$name.log"`,
+            `S=${scratch}; cat > "$S/probe.py" <<'PY'\nprint(open('/work/feature/README.md').read())\nPY\npython "$S/probe.py"`,
             'cat docs.md | grep -i write 2>/dev/null',
             "echo \"open(p, 'w').write(s)\"",
             'git commit -m "Document the CLI\n\nExample <user@example.org>" && git status --short',

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { ToolInput } from '@/lib/opencode/model';
+import { toAbsoluteFilePath } from '@/lib/path-utils';
 
 export type ShellEdit = { action: 'create' | 'write' | 'edit' | 'delete'; path?: string };
 
@@ -8,6 +9,8 @@ const writers = new Set(['cp', 'mv', 'rm', 'unlink', 'touch', 'truncate', 'ln', 
 const wrappers = new Set(['command', 'env', 'sudo', 'exec', 'then', 'do', 'else']);
 const interpreter = /^(?:python(?:\d+(?:\.\d+)?)?|node|nodejs|bun|deno)$/;
 const streamTarget = /^(?:\/dev\/(?:null|stdout|stderr|tty|fd\/\d+)|nul|&\d+|\/(?:private\/|var\/)?tmp\/.*\.log)$/i;
+const scratchpad = /^\/(?:private\/|var\/)?tmp\/claude-\d+\/s\/[^/]+\/scratchpad(?:\/|$)/;
+const tempRootLog = /^\/(?:private\/|var\/)?tmp\/[^/]+\.log$/i;
 const xargsOptions = new Set(['-I', '-n', '-P', '-L', '-d', '-s', '-E', '--replace', '--max-args', '--max-procs']);
 
 const scriptTokens = /#[^\n]*|\/\/[^\n]*|'''[\s\S]*?'''|"""[\s\S]*?"""|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|\b(?:(Path\(\s*(?:'[^'\n]+'|"[^"\n]+")\s*\)|\w+)\.)?(open|write_text|write_bytes|writeFile(?:Sync)?|appendFile(?:Sync)?|createWriteStream|writeTextFile(?:Sync)?|Bun\.write|unlink(?:Sync)?|os\.remove|rmSync)\s*\(|\b([a-zA-Z_]\w*)[ \t]*=(?!=)|^def[ \t]+(\w+)\([ \t]*(\w+)|\b([a-zA-Z_]\w*)\(|[(),]/gm;
@@ -78,7 +81,7 @@ function* targets(action: ShellEdit['action'], paths: string[]): Generator<Shell
     for (const path of paths) yield { action, path };
 }
 
-function* commandEdits(words: string[]): Generator<ShellEdit> {
+function* commandEdits(words: string[], directory: string, scripts: ReadonlyMap<string, string>): Generator<ShellEdit> {
     const [program, ...args] = words;
     if (!program || args.includes('--help') || args.includes('--version')) return;
     if (program === 'apply_patch' || (program === 'patch' && !args.includes('--dry-run'))) {
@@ -126,11 +129,19 @@ function* commandEdits(words: string[]): Generator<ShellEdit> {
     } else if (interpreter.test(program)) {
         const flag = args.findIndex((arg) => ['-c', '-e', '--eval', 'eval'].includes(arg));
         if (flag >= 0) yield* scriptEdits(args[flag + 1] ?? '');
+        else if (scripts.size) {
+            const script = args.find((arg) => !arg.startsWith('-'));
+            const source = script && scripts.get(resolvePath(script, directory));
+            if (source) yield* scriptEdits(source);
+        }
     }
 }
 
-const resolvePath = (path: string, directory: string): string =>
-    !directory || /^(?:[/~$]|[a-zA-Z]:[\\/])/.test(path) ? path : directory.replace(/\/$/, '') + '/' + path.replace(/^\.\//, '');
+const resolvePath = (path: string, directory: string): string => {
+    if (!directory || /^(?:[/~]|[a-zA-Z]:[\\/])/.test(path)) return path;
+    if (path.startsWith('$') && !/^\$(?:\{\w+\}|\w+)[.-][^/]*$/.test(path)) return path;
+    return directory.replace(/\/$/, '') + '/' + path.replace(/^\.\//, '');
+};
 
 const inDirectory = (edit: ShellEdit, directory: string): ShellEdit =>
     edit.path && directory ? { ...edit, path: resolvePath(edit.path, directory) } : edit;
@@ -146,12 +157,29 @@ function* patchEdits(lines: string[]): Generator<ShellEdit> {
     if (!found) yield { action: 'edit' };
 }
 
-function* shellEdits(input: ToolInput): Generator<ShellEdit> {
+const unquote = (word: string) => word.replace(/^(['"])([\s\S]*)\1$/, '$2').replace(/\\([ \t])/g, '$1');
+
+const normalizeScratchPath = (path: string) => scratchpad.test(path) && path.includes('/..')
+    ? toAbsoluteFilePath('/', path.slice(1)) : path;
+
+const shellWord = (token: string, scratchDirectories: ReadonlyMap<string, string>) => {
+    const word = unquote(token);
+    if (!scratchDirectories.size || token.startsWith("'")) return normalizeScratchPath(word);
+    const variable = /^"?\$(?:\{(\w+)\}|(\w+))"?(?=\/|$)/.exec(word);
+    const base = variable && scratchDirectories.get(variable[1] ?? variable[2]);
+    return normalizeScratchPath(base && variable ? base + word.slice(variable[0].length) : word);
+};
+
+function* requestedEdits(input: ToolInput): Generator<ShellEdit> {
     const command = commandText.parse(input.command).replace(/\\\r?\n/g, '') + '\n';
     const tokens = /#[^\n]*|<<-?[ \t]*['"]?([\w-]+)['"]?|\d*>>?&\d+|\d*>>?|[\n;|&()]|(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\<>;|&()])+/g;
     const words: string[] = [];
-    const directories: string[] = [];
+    const scopes: { directory: string; previous: string; scratchDirectories: Map<string, string> }[] = [];
+    let scratchDirectories = new Map<string, string>();
+    const scripts = new Map<string, string>();
     let directory = '';
+    let previous = '';
+    let scriptPath = '';
     let hereDoc: { end: string; program: string } | undefined;
     let redirect = false;
     for (let match = tokens.exec(command); match; match = tokens.exec(command)) {
@@ -167,13 +195,22 @@ function* shellEdits(input: ToolInput): Generator<ShellEdit> {
         }
         if (/^[\n;|&()]$/.test(token)) {
             const [program] = words;
-            if (program === 'cd' && words.length > 1) {
-                directory = resolvePath(words[words.length - 1], directory);
+            if (program === 'cd') {
+                const target = words.length > 1 ? words[words.length - 1] : '';
+                const next = target === '-' ? previous : target && resolvePath(target, directory);
+                previous = directory;
+                directory = next;
             } else if (!(hereDoc && program === 'apply_patch')) {
-                for (const edit of commandEdits(words)) yield inDirectory(edit, directory);
+                for (const edit of commandEdits(words, directory, scripts)) yield inDirectory(edit, directory);
             }
-            if (token === '(') directories.push(directory);
-            if (token === ')') directory = directories.pop() ?? directory;
+            if (token === '(') {
+                scopes.push({ directory, previous, scratchDirectories });
+                scratchDirectories = new Map(scratchDirectories);
+            }
+            if (token === ')') {
+                const parent = scopes.pop();
+                if (parent) ({ directory, previous, scratchDirectories } = parent);
+            }
             if (token === '\n' && hereDoc) {
                 const start = tokens.lastIndex;
                 let end = start;
@@ -186,22 +223,45 @@ function* shellEdits(input: ToolInput): Generator<ShellEdit> {
                     const body = command.slice(start, end);
                     const edits = hereDoc.program === 'apply_patch' ? patchEdits(body.split(/\r?\n/)) : scriptEdits(body);
                     for (const edit of edits) yield inDirectory(edit, directory);
+                } else if (hereDoc.program === 'cat' && scriptPath) {
+                    scripts.set(scriptPath, command.slice(start, end));
                 }
                 hereDoc = undefined;
             }
+            if (!hereDoc) scriptPath = '';
             words.length = 0;
             redirect = false;
             continue;
         }
-        const word = token.replace(/^(['"])([\s\S]*)\1$/, '$2').replace(/\\([ \t])/g, '$1');
+        const assignment = !redirect && (!words.length || words[0] === 'export') && /^([A-Za-z_]\w*)=([\s\S]*)$/.exec(token);
+        if (assignment) {
+            const path = unquote(assignment[2]);
+            if (scratchpad.test(path)) scratchDirectories.set(assignment[1], path);
+            else scratchDirectories.delete(assignment[1]);
+            continue;
+        }
+        const word = shellWord(token, scratchDirectories);
         if (redirect) {
-            if (!streamTarget.test(word)) yield inDirectory({ action: 'write', path: word }, directory);
+            if (!streamTarget.test(word)) {
+                const path = resolvePath(word, directory);
+                if (words[0] === 'cat' && scratchpad.test(path)) scriptPath = path;
+                yield { action: 'write', path };
+            }
             redirect = false;
             continue;
         }
         if (words[0] === 'xargs' && !word.startsWith('-') && !xargsOptions.has(words[words.length - 1])) words.length = 0;
         if (words.length) words.push(word);
-        else if (!wrappers.has(word) && !/^[A-Za-z_]\w*=/.test(word)) words.push(word.slice(word.lastIndexOf('/') + 1));
+        else if (!wrappers.has(word)) words.push(word.slice(word.lastIndexOf('/') + 1));
+    }
+}
+
+function* shellEdits(input: ToolInput): Generator<ShellEdit> {
+    for (const edit of requestedEdits(input)) {
+        const { path } = edit;
+        if (path && scratchpad.test(normalizeScratchPath(path))) continue;
+        if (path && edit.action === 'write' && tempRootLog.test(path)) continue;
+        yield edit;
     }
 }
 
