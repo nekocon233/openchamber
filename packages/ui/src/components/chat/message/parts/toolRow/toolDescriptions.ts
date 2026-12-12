@@ -1,4 +1,5 @@
 import { getToolMetadata } from '@/lib/toolHelpers';
+import { z } from 'zod';
 import type { ToolInput, ToolPart as ToolPartType, ToolState as ToolStateUnion } from '@/lib/opencode/model';
 import { useI18n } from '@/lib/i18n';
 import { isTodoWriteTool, isOpenChamberTool, openChamberCallSummary, toolDescription, type ToolDescription } from '@/lib/opencode/tools';
@@ -18,6 +19,23 @@ export const getToolDescriptionPath = (part: ToolPartType, state: ToolStateUnion
 };
 
 type DescriptionTranslate = ReturnType<typeof useI18n>['t'];
+
+const taskField = z.string().trim().optional().catch(undefined);
+const taskChange = z.object({
+    taskId: taskField,
+    task_id: taskField,
+    subject: taskField,
+    status: taskField,
+});
+
+export const describeTaskChange = (input: ToolInput, t: DescriptionTranslate): string => {
+    const { taskId, task_id, subject, status } = taskChange.parse(input);
+    const label = status === 'in_progress' ? t('chat.nativeTasks.status.running')
+        : status === 'completed' ? t('chat.nativeTasks.status.completed')
+        : status === 'pending' ? t('chat.nativeTasks.status.pending')
+        : status;
+    return [taskId || task_id, label, subject].filter(Boolean).join(' · ');
+};
 
 const describeTool = (described: ToolDescription | null, currentDirectory: string, t: DescriptionTranslate, namespace?: string): string => {
     if (!described) return '';

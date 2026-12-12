@@ -2896,7 +2896,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.conciseTranscriptInfo': 'Each tool call takes one line with a short result below; click it for details. The model, duration and completion time stay visible below replies and wrap on narrow screens.',
   'settings.openchamber.visual.field.transcriptFileChangesOnly': 'Hide routine tool calls',
   'settings.openchamber.visual.field.transcriptFileChangesOnlyAria': 'Hide routine tool calls while keeping skills and MCP calls in the Claude Code-style transcript',
-  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': 'Verbergt routinematige toolaanroepen zoals opdrachten, het lezen van bestanden en zoekacties. Antwoorden, denkstappen, bestandswijzigingen, vragen, subagents, planstappen, skills en herkende MCP-aanroepen blijven zichtbaar. Opdrachten waarvan de CLI bestandswijzigingen heeft vastgelegd, blijven ook staan. Terwijl een antwoord loopt, blijft de aanroep die nu draait zichtbaar tot hij klaar is. Geldt voor het transcript in Claude Code-stijl.',
+  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': 'Verbergt gewone opdrachten, leesacties en zoekopdrachten zodra ze klaar zijn. Taakwijzigingen en herkende bestandsbewerkingen blijven zichtbaar, ook als de CLI geen diff voor een andere werkboom levert.',
   'settings.snippets.page.field.aliasesPlaceholder': 'veilig, voorzichtig',
   'settings.snippets.page.hint': 'Gebruik #name in prompts. Ondersteunt aliassen en prepend/append-blokken die compatibel zijn met opencode-snippets.',
   'settings.openchamber.tunnel.state.noExpiry': 'Geen verloop',

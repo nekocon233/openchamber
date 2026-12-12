@@ -1429,7 +1429,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.conciseTranscriptInfo': 'Każde wywołanie narzędzia zajmuje jeden wiersz z krótkim wynikiem poniżej; kliknij je, aby zobaczyć szczegóły. Model, czas trwania i godzina zakończenia pozostają widoczne pod odpowiedziami, a na wąskich ekranach tekst zawija się do kolejnych wierszy.',
   'settings.openchamber.visual.field.transcriptFileChangesOnly': 'Ukryj zwykłe wywołania narzędzi',
   'settings.openchamber.visual.field.transcriptFileChangesOnlyAria': 'Ukryj zwykłe wywołania narzędzi, zachowując umiejętności i wywołania MCP w zapisie rozmowy w stylu Claude Code',
-  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': 'Ukrywa zwykłe wywołania narzędzi, takie jak polecenia, odczyty plików i wyszukiwania. Zachowuje odpowiedzi, rozumowanie, zmiany w plikach, pytania, podagentów, kroki planu, umiejętności i rozpoznane wywołania MCP. Polecenia ze zmianami plików zapisanymi przez CLI też pozostają widoczne. Podczas trwającej odpowiedzi wykonywane wywołanie jest widoczne do jego zakończenia. Dotyczy zapisu rozmowy w stylu Claude Code.',
+  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': 'Ukrywa rutynowe polecenia, odczyty i wyszukiwania po ich zakończeniu. Zmiany zadań i wykryte edycje plików pozostają widoczne, nawet gdy CLI nie podaje różnic dla innego drzewa roboczego.',
   'settings.openchamber.visual.field.showTurnChangedFilesAria': 'Pokaż zmienione pliki w ukończonych turach',
   'settings.openchamber.visual.field.spacingDensity': 'Gęstość odstępów',
   'settings.openchamber.visual.field.stickyUserHeader': 'Przyklejony nagłówek użytkownika',

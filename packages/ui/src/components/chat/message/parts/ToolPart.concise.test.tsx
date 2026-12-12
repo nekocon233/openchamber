@@ -197,6 +197,20 @@ test('the concise transcript shows a call as Name(argument) over one result line
     await act(async () => { row()?.click(); });
     expect(toggled).toEqual(['prt_bash']);
 
+    const completed = { status: 'completed', time: { start: 1, end: 2 }, output: 'OK' } as const;
+    await render(toolPart('task-create', 'TaskCreate', { ...completed, input: { subject: 'Prepare patch', description: 'Longer instructions' } }));
+    expect(row()?.textContent).toBe('TaskCreate(Prepare patch)');
+    await render(toolPart('task-update', 'TaskUpdate', { ...completed, input: { taskId: '41', status: 'completed' } }));
+    expect(row()?.textContent).toBe('TaskUpdate(41 · Completed)');
+    await render(toolPart('task-stop', 'TaskStop', { ...completed, input: { task_id: 'build-07' } }));
+    expect(row()?.textContent).toBe('TaskStop(build-07)');
+    const script = "cd ../branch && python3 - <<'PY'\nopen('notes.md', 'w').write('new')\nPY";
+    const external = toolPart('cross-worktree', 'bash', { ...completed, input: { command: script, description: 'Update notes.md' } });
+    await render(external);
+    expect(row()?.textContent).toContain('Bash(Update notes.md)');
+    await render(external, true);
+    expect(container.textContent).toContain("open('notes.md', 'w')");
+
     await render(edit);
     expect(row()?.textContent).toContain('Edit(hello.txt)');
     expect(row()?.textContent).toContain('+1-1');

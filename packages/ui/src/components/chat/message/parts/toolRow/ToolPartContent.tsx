@@ -10,6 +10,8 @@ import { type ConciseDiffFile, ConciseDiff } from "../ConciseDiff";
 import { TaskToolSummary } from "./TaskToolSummary";
 import { type ConciseToolStatus, ConciseToolHeader } from "../ConciseToolHeader";
 import { getConciseToolName, getConciseToolResult } from "../conciseToolRow";
+import { isTaskChange } from '../toolRenderUtils';
+import { hasShellEdit } from '../shellEdits';
 import { ChangedFilesWithoutDiff } from "../ChangedFilesWithoutDiff";
 import React from 'react';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
@@ -38,7 +40,7 @@ import { TOOL_ROW_TITLE_CLASS, TOOL_ROW_DESCRIPTION_CLASS, TOOL_ERROR_ICON_STYLE
 import { LiveDuration } from './LiveDuration';
 import { useDeferredExpandedContent } from './deferredExpandedContent';
 import { parseDiffStats, parseWriteLineCount } from './toolChangeSummary';
-import { getToolDescriptionPath, toolDisplayName, getToolDescription, describeOpenChamberRow, describeOpencodeRow } from './toolDescriptions';
+import { getToolDescriptionPath, toolDisplayName, getToolDescription, describeOpenChamberRow, describeOpencodeRow, describeTaskChange } from './toolDescriptions';
 import { OpenSubtaskButton } from './OpenSubtaskButton';
 import { renderAnimatedPathWithIcon } from './toolPathRendering';
 import { ToolExpandedContent } from './ToolExpandedContent';
@@ -224,7 +226,10 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         if (guestSubtitle) {
             return null;
         }
-        if (isShellTool(normalizedPartTool)) {
+        if (conciseTranscript && isTaskChange(normalizedPartTool)) {
+            return describeTaskChange(input, t);
+        }
+        if (isShellTool(normalizedPartTool) && (!conciseTranscript || recordedChanges || !input.description || !hasShellEdit(input))) {
             return null;
         }
         if (isPatchTool(normalizedPartTool)) {
@@ -241,7 +246,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
             return inputDesc;
         }
         return null;
-    }, [descriptionPath, guestSubtitle, normalizedPartTool, input]);
+    }, [descriptionPath, guestSubtitle, normalizedPartTool, input, conciseTranscript, recordedChanges, t]);
     const runtime = React.useContext(RuntimeAPIContext);
     const { openApplyPatchFile, handleMainClick, handleMainRowClick, handleMainKeyDown, quickOpenTarget, handleQuickOpen } = useToolRowOpenActions({
         part,

@@ -2539,7 +2539,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.conciseTranscriptInfo': '工具调用以一行显示，下方附简短结果，点击可查看详情。回复下方常显模型、耗时和结束时间，窄屏自动换行。',
   'settings.openchamber.visual.field.transcriptFileChangesOnly': '隐藏常规工具调用',
   'settings.openchamber.visual.field.transcriptFileChangesOnlyAria': '在 Claude Code 风格的对话记录中隐藏常规工具调用，保留技能和 MCP 调用',
-  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': '隐藏命令、读文件和搜索等常规工具调用。保留回答、思考过程、文件改动、提问、子代理、计划步骤、技能和已识别的 MCP 调用。CLI 记录了文件改动的命令也会保留。回复进行中时，正在运行的调用会一直显示到结束。适用于 Claude Code 风格的对话记录。',
+  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': '常规命令、读取和搜索在结束后隐藏。任务创建、更新、停止和可识别的文件编辑会保留，包括 CLI 未附差异的跨工作树编辑。',
   'settings.openchamber.visual.field.showDotfilesAria': '显示点文件',
   'settings.openchamber.visual.field.showDotfiles': '显示点文件',
   'settings.openchamber.visual.field.persistDraftMessagesAria': '保留草稿消息',

@@ -36,11 +36,11 @@ describe('tool rendering classification', () => {
         expect(isExpandableTool('runtime.custom_tool:2')).toBe(true);
     });
 
-    test('keeps file changes, questions, subagents, plan mode and skills in the simplified transcript', () => {
-        for (const tool of ['edit', 'write', 'multiedit', 'apply_patch', 'patch', 'create', 'file_write', 'notebookedit', 'task', 'subagent', 'question', 'plan_enter', 'plan_exit', 'skill', 'Skill', 'Edit', 'runtime.write:1']) {
+    test('keeps edits, task changes, questions, subagents, plan mode and skills in the simplified transcript', () => {
+        for (const tool of ['edit', 'write', 'multiedit', 'apply_patch', 'patch', 'create', 'file_write', 'notebookedit', 'task', 'subagent', 'question', 'plan_enter', 'plan_exit', 'skill', 'Skill', 'Edit', 'runtime.write:1', 'TaskCreate', 'TaskUpdate', 'TaskStop', 'runtime.taskupdate:2']) {
             expect(showsWithFileChangesOnly(finished(tool))).toBe(true);
         }
-        for (const tool of ['bash', 'shell', 'Read', 'read', 'Grep', 'grep', 'Glob', 'glob', 'todowrite', 'webfetch', 'websearch', 'linear_list_issues', 'mcp__linear__list_issues', 'unknown']) {
+        for (const tool of ['bash', 'shell', 'Read', 'read', 'Grep', 'grep', 'Glob', 'glob', 'TaskGet', 'TaskList', 'TaskOutput', 'todowrite', 'webfetch', 'websearch', 'linear_list_issues', 'mcp__linear__list_issues', 'unknown']) {
             expect(showsWithFileChangesOnly(finished(tool))).toBe(false);
         }
     });
@@ -82,12 +82,61 @@ describe('tool rendering classification', () => {
     test('keeps a command once its CLI recorded the files it changed', () => {
         expect(showsWithFileChangesOnly(finished('bash', recorded({ withoutDiff: [], unnamed: 0 }, [aDiff])))).toBe(true);
         expect(showsWithFileChangesOnly(finished('bash', recorded({ withoutDiff: ['/work/project/Big.cs'], unnamed: 0 })))).toBe(true);
-        // No record, a record that names nothing, or a running command stays out.
         expect(showsWithFileChangesOnly(finished('bash', { output: 'done', exit: 0 }))).toBe(false);
         expect(showsWithFileChangesOnly(finished('bash', recorded({ withoutDiff: [], unnamed: 0 })))).toBe(false);
         expect(showsWithFileChangesOnly({ tool: 'bash', state: { status: 'running', input: { command: 'ls' }, time: { start: 1 } } })).toBe(false);
         // Only a command's record counts.
         expect(showsWithFileChangesOnly(finished('grep', recorded({ withoutDiff: ['/work/project/Big.cs'], unnamed: 0 })))).toBe(false);
+    });
+
+    test('keeps shell edits in another worktree when the CLI omitted the change record', () => {
+        const visible = (command: string) => showsWithFileChangesOnly({
+            tool: 'bash',
+            state: { status: 'completed', input: { command }, output: '', time: { start: 1, end: 2 } },
+        });
+        for (const command of [
+            "cd '../work trees/feature' && sed -i 's/old/new/' src/app.ts",
+            "grep -rl old packages | xargs sed -i.bak 's/old/new/'",
+            "grep -rlZ old src | xargs -0 -I '{}' sed -i 's/old/new/' '{}'",
+            "cd ../feature && cat > src/app.ts <<'EOF'\nexport const value = 1;\nEOF",
+            'cd ../feature && cat > tests/fixtures/expected.log',
+            "cd ../feature && python3 -I - <<'PY'\np = 'app.py'\nopen(p, 'w', encoding='utf-8').write(s)\nPY",
+            "python3 - <<'PY'\ntext = '''// browser's settings\nexport default {}'''\nopen(p,'w').write(text)\nPY",
+            "python3 - <<'PY'\nwith open(\n    Path('app.py'),\n    mode='w'\n) as dest:\n    dest.write(data)\nPY",
+            "python -c \"Path('../feature/notes.md').write_text(text)\"",
+            "node -e \"require('fs').writeFileSync('../feature/app.ts', contents)\"",
+            'git -C /worktrees/feature apply change.patch',
+            'printf %s new >> "../feature/file name.txt"',
+            'apply_patch <<PATCH\n*** Begin Patch\n*** End Patch\nPATCH',
+            'mv src/old.ts ../feature/src/new.ts',
+        ]) {
+            expect(visible(command)).toBe(true);
+        }
+        for (const command of [
+            "cd ../feature && grep -n -i 'writeFileSync' app.ts",
+            "rg 'sed -i|apply_patch|> file' ../feature",
+            'grep -n foo\\>bar app.txt',
+            "cat <<'EOF'\nsed -i 's/a/b/' src/app.ts\nEOF",
+            "python3 - <<'PY'\nprint(open('app.py').read())\nPY",
+            "python3 - <<'PY'\n# open(p, 'w')\nprint(Path('app.py').read_text().count('write_text('))\nPY",
+            "sed -n '1,20p' ../feature/src/app.ts",
+            "git -C ../feature diff --stat && git status --short",
+            'git apply --check change.patch',
+            'npm test >/dev/null 2>&1 | tail -20',
+            'npm run test > /tmp/build.log 2>&1; tail /tmp/build.log',
+            'git status | tee -a /tmp/verify.log',
+            'cat docs.md | grep -i write 2>/dev/null',
+            "echo \"open(p, 'w').write(s)\"",
+        ]) {
+            expect(visible(command)).toBe(false);
+        }
+    });
+
+    test('keeps the failure of a compound edit even when a later step failed', () => {
+        const input = { command: 'cd ../feature && sed -i s/old/new/ x.ts && npm test' };
+        const time = { start: 1, end: 2 };
+        expect(showsWithFileChangesOnly({ tool: 'runtime.shell:2', state: { status: 'error', input, error: 'Test failed', time } })).toBe(true);
+        expect(showsWithFileChangesOnly({ tool: 'grep', state: { status: 'completed', input, output: '', time } })).toBe(false);
     });
 
     test('shows a routine call while the live turn runs it, and hides it once it ends', () => {
