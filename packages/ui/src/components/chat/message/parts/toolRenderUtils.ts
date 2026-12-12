@@ -1,12 +1,16 @@
 import type { Metadata, ToolPart } from '@/lib/opencode/model';
-import { OPENCODE_TOOLS, isNavigationTool, normalizeToolName, recordedFileChanges, type ToolName } from '@/lib/opencode/tools';
+import { OPENCODE_TOOLS, isChecklistTool, isNavigationTool, isTodoWriteTool, normalizeToolName, recordedFileChanges, type ToolName } from '@/lib/opencode/tools';
 import { hasShellEdit } from './shellEdits';
+import { hasMutatingShellCommand } from './shellCommands';
+import { isManageTaskTool, isMutatingManageTask } from './toolRow/taskAndChecklistModel';
+import { isCoordinationTool } from './toolRow/coordinationToolModel';
 
 const STANDALONE_TOOL_NAMES = new Set<string>([OPENCODE_TOOLS.subagent]);
 
 const FILE_CHANGES_ONLY_TOOL_NAMES = new Set<string>([
     'edit', 'multiedit', 'write', 'apply_patch', 'patch', 'create', 'file_write', 'notebookedit',
     'task', 'subagent', 'question', 'plan_enter', 'plan_exit', 'skill',
+    'generate_image', 'openchamber_image',
 ]);
 
 const TASK_CHANGES = new Set(['taskcreate', 'taskupdate', 'taskstop', 'task_create', 'task_update', 'task_stop']);
@@ -20,8 +24,8 @@ export const isStandaloneTool = (toolName: ToolName, metadata?: Metadata): boole
     return metadata?.openchamberToolSource !== 'mcp' && STANDALONE_TOOL_NAMES.has(normalizeToolName(toolName));
 };
 
-
 export const isStaticTool = (toolName: ToolName, metadata?: Metadata): boolean => {
+    if (metadata?.nativeImageView === true) return false;
     return metadata?.openchamberToolSource !== 'mcp' && isNavigationTool(toolName);
 };
 
@@ -30,6 +34,22 @@ export const showsWithFileChangesOnly = (part: Pick<ToolPart, 'tool' | 'state'>)
     const metadata = part.state.status === 'pending' ? undefined : part.state.metadata;
     if (metadata?.openchamberToolSource === 'mcp') return true;
     const tool = normalizeToolName(part.tool);
-    if (FILE_CHANGES_ONLY_TOOL_NAMES.has(tool) || isTaskChange(tool)) return true;
-    return tool === OPENCODE_TOOLS.shell && (recordedFileChanges(tool, metadata) !== null || hasShellEdit(part.state.input));
+    if (
+        FILE_CHANGES_ONLY_TOOL_NAMES.has(tool)
+        || isTaskChange(tool)
+        || isChecklistTool(tool)
+        || isTodoWriteTool(tool)
+        || isCoordinationTool(tool)
+    ) {
+        return true;
+    }
+    if (isManageTaskTool(tool)) {
+        return isMutatingManageTask(part.state.input);
+    }
+    if (tool === OPENCODE_TOOLS.shell) {
+        return recordedFileChanges(tool, metadata) !== null
+            || hasShellEdit(part.state.input)
+            || hasMutatingShellCommand(part.state.input);
+    }
+    return false;
 };

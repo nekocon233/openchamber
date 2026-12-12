@@ -401,7 +401,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       crypto,
       validateDirectoryPath,
       buildOpenCodeUrl,
-      getOpenCodeAuthHeaders,
+      getOpenCodeAuthHeaders, nativeAgentsRuntime: nativeAgentsRuntime ?? undefined,
     });
 
     registerConfigEntityRoutes(app, {

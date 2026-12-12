@@ -1,12 +1,26 @@
+import React from 'react';
 import { cn } from '@/lib/utils';
 import { Text } from '@/components/ui/text';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { TOOL_ROW_DESCRIPTION_CLASS } from './toolRowStyles';
 
-export const renderShellFileLabel = (label: string, path: string) => (
-    <span key={path} className="flex min-w-0 items-baseline">
-        {label ? <span className="shrink-0 whitespace-pre">{label} </span> : null}
-        {renderAnimatedPathWithIcon(path, false, false, false)}
+export const renderShellFileLabel = (label: string, path: string, from?: string, destructive = false) => (
+    <span key={`${from ?? ''}:${path}`} className="flex min-w-0 items-baseline">
+        {label ? (
+            <span
+                className="shrink-0 whitespace-pre"
+                style={destructive ? { color: 'var(--status-error)' } : undefined}
+            >
+                {`${label} `}
+            </span>
+        ) : null}
+        {from ? (
+            <span dir="ltr" className="flex min-w-0 items-baseline overflow-hidden">
+                {renderAnimatedPathWithIcon(from, false, false, false)}
+                <span aria-hidden="true" className="shrink-0 whitespace-pre text-muted-foreground">{' → '}</span>
+                {renderAnimatedPathWithIcon(path, false, false, false)}
+            </span>
+        ) : renderAnimatedPathWithIcon(path, false, false, false)}
     </span>
 );
 

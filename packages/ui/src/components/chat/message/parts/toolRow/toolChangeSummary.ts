@@ -5,6 +5,12 @@ import type { useI18n } from '@/lib/i18n';
 import { shellEditTargets, type ShellEdit } from '../shellEdits';
 import { getRelativePath } from './toolPaths';
 
+const actionLabel = (action: ShellEdit['action'], t: ReturnType<typeof useI18n>['t']): string => {
+    if (action === 'move') return t('chat.toolVis.file.moveAction');
+    if (action === 'copy') return t('chat.toolVis.file.copyAction');
+    return t(`chat.toolPart.shell.${action}`);
+};
+
 export const shellFileSummary = (
     input: ToolInput, metadata: Metadata | undefined, recorded: RecordedFileChanges | null,
     directory: string, t: ReturnType<typeof useI18n>['t'],
@@ -15,24 +21,41 @@ export const shellFileSummary = (
             : file.type === 'delete' || file.status === 'deleted' ? 'delete' : 'edit',
     })) : shellEditTargets(input);
     if (!edits.length && !recorded) return null;
-    const files = edits.flatMap(({ path, action, preview }) => path ? [{
+    const files = edits.flatMap(({ path, from, action, recursive, preview }) => path ? [{
         path: getRelativePath(path, directory),
-        label: t(`chat.toolPart.shell.${action}`),
+        rawPath: path,
+        from: from ? getRelativePath(from, directory) : undefined,
+        action,
+        recursive,
+        label: actionLabel(action, t),
         preview,
     }] : []);
     const count = files.length + (recorded ? recorded.withoutDiff.length + recorded.unnamed : 0);
     const single = count !== 1 ? undefined
-        : recorded?.withoutDiff.length === 1 ? { path: getRelativePath(recorded.withoutDiff[0], directory), label: '' }
-        : edits.length === 1 ? files[0] : undefined;
+        : recorded?.withoutDiff.length === 1
+            ? { path: getRelativePath(recorded.withoutDiff[0], directory), rawPath: recorded.withoutDiff[0], from: undefined, action: undefined, recursive: false, label: '' }
+            : edits.length === 1 ? files[0] : undefined;
     const action = single && !edits[0]?.patch ? edits[0]?.action : undefined;
     const tool = !count ? undefined
         : action === 'create' || action === 'write' ? 'write'
-        : action === 'edit' ? 'edit' : 'patch';
+        : action === 'edit' ? 'edit'
+        : action === 'delete' ? 'delete'
+        : action === 'move' ? 'move'
+        : action === 'copy' ? 'copy' : 'patch';
     const deleted = action === 'delete';
-    const summary = single ? (deleted ? `${single.label} ${single.path}` : single.path)
-        : count && count === files.length && edits.length === count ? files.map((file) => file.path).join(', ')
-        : recorded ? t('chat.toolPart.filesCount', { count }) : undefined;
-    return { tool, files, single, deleted, summary };
+    const transfer = action === 'move' || action === 'copy';
+    const singleSummary = single
+        ? transfer && single.from
+            ? `${single.from} → ${single.path}`
+            : deleted && single.recursive
+                ? `${single.path} · ${t('chat.toolVis.file.recursiveDelete')}`
+                : single.path
+        : undefined;
+    const summary = singleSummary
+        ?? (count && count === files.length && edits.length === count
+            ? files.map((file) => (file.from ? `${file.from} → ${file.path}` : file.path)).join(', ')
+            : recorded ? t('chat.toolPart.filesCount', { count }) : undefined);
+    return { tool, files, single, deleted, transfer, summary };
 };
 
 export const parseDiffStats = (metadata?: Metadata): { added: number; removed: number } | null => {

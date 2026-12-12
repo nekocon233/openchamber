@@ -157,4 +157,44 @@ describe('file changes Claude Code recorded for a Bash command', () => {
     expect(slimToolResult(commandResult({ files: [], moreFiles: 0, skipped: true }))).toBeNull();
     expect(slimToolResult({ stdout: 'done', stderr: '', interrupted: false, isImage: false })).toBeNull();
   });
+
+  it('preserves lightweight metadata for TaskCreate, TaskUpdate and TaskStop across history slimming', () => {
+    const createRaw = { task: { id: '41', subject: 'Implement parser' }, extra: 'drop-me' };
+    const createSlim = slimToolResult(createRaw);
+    expect(createSlim).toEqual({ task: { id: '41', subject: 'Implement parser' } });
+    expect(mapClaudeToolResult('TaskCreate', 'Created #41', createSlim).metadata).toEqual({
+      taskCreate: { taskId: '41', subject: 'Implement parser' },
+    });
+
+    const updateRaw = {
+      taskId: '41',
+      statusChange: { from: 'in_progress', to: 'completed' },
+      updatedFields: ['status', 'description'],
+      noise: 123,
+    };
+    const updateSlim = slimToolResult(updateRaw);
+    expect(updateSlim).toEqual({
+      taskId: '41',
+      statusChange: { from: 'in_progress', to: 'completed' },
+      updatedFields: ['status', 'description'],
+    });
+    expect(mapClaudeToolResult('TaskUpdate', 'Updated #41', updateSlim).metadata).toEqual({
+      taskUpdate: {
+        taskId: '41',
+        statusChange: { from: 'in_progress', to: 'completed' },
+        updatedFields: ['status', 'description'],
+      },
+    });
+
+    const stopRaw = {
+      task_id: 'bg-7',
+      task_type: 'local_bash',
+      command: 'bun run dev --port 3100',
+    };
+    const stopSlim = slimToolResult(stopRaw);
+    expect(stopSlim).toEqual(stopRaw);
+    expect(mapClaudeToolResult('TaskStop', JSON.stringify(stopRaw), stopSlim).metadata).toEqual({
+      taskStop: { taskId: 'bg-7', taskType: 'local_bash', command: 'bun run dev --port 3100' },
+    });
+  });
 });

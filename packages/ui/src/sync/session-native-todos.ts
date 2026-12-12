@@ -49,6 +49,13 @@ type Entry = {
 type Read = { api: NativeAgentsAPI; controller: AbortController; promise: Promise<NativeTodosSnapshot> };
 const entries = new Map<string, Entry>();
 const reads = new Map<string, Read>();
+const passiveListeners = new Map<string, Set<() => void>>();
+
+const notifyPassive = (key: string): void => {
+  const listeners = passiveListeners.get(key);
+  if (!listeners) return;
+  for (const listener of listeners) listener();
+};
 
 const keyOf = (runtimeKey: string, directory: string, sessionId: string) => JSON.stringify([runtimeKey, directory, sessionId]);
 const snapshotOf = (state: NativeTodosState): Todos | null => ('snapshot' in state ? state.snapshot : null);
@@ -71,17 +78,20 @@ const entryFor = (sessionId: string, directory: string, runtimeKey = getRuntimeK
   return entry;
 };
 
+const hasPassiveListeners = (key: string): boolean => (passiveListeners.get(key)?.size ?? 0) > 0;
+
 // Release only after the render/commit task. Acquisition never evicts a mounting
 // consumer, and Strict Mode can reacquire before this cleanup observes it.
 const release = (entry: Entry): void => {
-  if (entry.releaseTimer || entry.consumers > 0 || entry.listeners.size > 0) return;
+  if (entry.releaseTimer || entry.consumers > 0 || entry.listeners.size > 0 || hasPassiveListeners(entry.key)) return;
   entry.releaseTimer = setTimeout(() => {
     entry.releaseTimer = null;
-    if (entry.consumers > 0 || entry.listeners.size > 0 || entries.get(entry.key) !== entry) return;
+    if (entry.consumers > 0 || entry.listeners.size > 0 || hasPassiveListeners(entry.key) || entries.get(entry.key) !== entry) return;
     entry.deleted = true;
     entry.mutation += 1;
     entry.pending = null;
     entries.delete(entry.key);
+    notifyPassive(entry.key);
     reads.get(entry.key)?.controller.abort();
     reads.delete(entry.key);
   }, 0);
@@ -91,6 +101,7 @@ const publish = (entry: Entry, state: NativeTodosState): void => {
   if (entry.state === state) return;
   entry.state = state;
   for (const listener of entry.listeners) listener();
+  notifyPassive(entry.key);
 };
 
 const commit = (entry: Entry, snapshot: NativeTodosSnapshot): void => {
@@ -171,7 +182,9 @@ const load = (entry: Entry, api: NativeAgentsAPI | undefined): Promise<NativeTod
  */
 export const applySessionNativeTodosEvent = (sessionId: string, directory: string, snapshot: NativeTodosSnapshot, runtimeKey: string): void => {
   if (runtimeKey !== getRuntimeKey() || !normalizePath(directory) || directory === 'global') return;
-  const entry = entries.get(keyOf(runtimeKey, normalizePath(directory) ?? directory, sessionId));
+  const normalized = normalizePath(directory) ?? directory;
+  const key = keyOf(runtimeKey, normalized, sessionId);
+  const entry = entries.get(key) ?? (hasPassiveListeners(key) ? entryFor(sessionId, normalized, runtimeKey, getRuntimeEndpointGeneration()) : undefined);
   if (entry) commit(entry, snapshot);
 };
 
@@ -211,6 +224,40 @@ export const useSessionNativeTodos = (
   }, [entry, nativeAgents, enabled, visible]);
   if (entry && (!nativeAgents.supported || nativeSessionBackend(entry.sessionId, entry.directory) !== 'codex')) return UNSUPPORTED;
   return state;
+};
+
+export const useCachedSessionNativeTodos = (
+  sessionId: string | null | undefined,
+  directory: string | null | undefined,
+  enabled = true,
+): NativeTodosState => {
+  const generation = useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeEndpointGeneration, getRuntimeEndpointGeneration);
+  const runtimeKey = getRuntimeKey();
+  const normalized = directory ? (normalizePath(directory) ?? directory) : null;
+  const key = enabled && sessionId && normalized ? keyOf(runtimeKey, normalized, sessionId) : null;
+  const subscribe = useMemo(() => (listener: () => void) => {
+    if (!key) return () => undefined;
+    const listeners = passiveListeners.get(key) ?? new Set<() => void>();
+    listeners.add(listener);
+    passiveListeners.set(key, listeners);
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size === 0) {
+        passiveListeners.delete(key);
+        const entry = entries.get(key);
+        if (entry) release(entry);
+      }
+    };
+  }, [key]);
+  return useSyncExternalStore(
+    subscribe,
+    () => {
+      if (!key) return IDLE;
+      const entry = entries.get(key);
+      return entry && entry.generation === generation && !entry.deleted ? entry.state : IDLE;
+    },
+    () => IDLE,
+  );
 };
 
 export const clearSessionNativeTodos = (sessionId: string, directory: string, runtimeKey: string): void => {

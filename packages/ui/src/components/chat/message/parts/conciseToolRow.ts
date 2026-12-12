@@ -16,6 +16,9 @@ const CONCISE_TOOL_NAMES = new Map<string, string>([
     ['read', 'Read'],
     ['write', 'Write'],
     ['edit', 'Edit'],
+    ['move', 'Move'],
+    ['copy', 'Copy'],
+    ['delete', 'Delete'],
     ['multiedit', 'MultiEdit'],
     ['apply_patch', 'Patch'],
     ['grep', 'Grep'],
@@ -36,10 +39,14 @@ const CONCISE_TOOL_NAMES = new Map<string, string>([
 
 // File tools report what they changed. Their output is a status sentence, so
 // without diff numbers they show no result line rather than "1 line".
-const FILE_CHANGE_TOOLS = new Set(['write', 'edit', 'multiedit', 'apply_patch', 'patch']);
+const FILE_CHANGE_TOOLS = new Set(['write', 'edit', 'multiedit', 'apply_patch', 'patch', 'move', 'copy', 'delete']);
 
 // Tools whose own row or body already says what happened.
-const TOOLS_WITHOUT_RESULT_LINE = new Set(['question', 'todowrite', 'todoread', 'plan_enter', 'plan_exit', 'skill']);
+const TOOLS_WITHOUT_RESULT_LINE = new Set([
+    'question', 'todowrite', 'todoread', 'plan_enter', 'plan_exit', 'skill',
+    'monitor', 'schedule', 'manage_task', 'sendmessage', 'send_message', 'pushnotification', 'push_notification',
+    'generate_image',
+]);
 
 /** @param normalizedTool lowercase name without a namespace; @param calledAs the name the call used */
 export const getConciseToolName = (normalizedTool: string, calledAs: string): string => (
@@ -74,6 +81,7 @@ export type ConciseToolCall = {
     output: string | undefined;
     diffStats: { added: number; removed: number } | null;
     showsFileChanges: boolean;
+    suppressLineCount?: boolean;
     /** Lines a write puts in its file. */
     writeLines: number | null;
     /** Calls a subagent has made so far. */
@@ -90,11 +98,11 @@ export const getConciseToolResult = (call: ConciseToolCall): ConciseToolResult |
         return call.subagentToolCalls > 0 ? { kind: 'toolCalls', count: call.subagentToolCalls } : null;
     }
     if (call.phase === 'running') {
-        return (call.tool === 'bash' || call.tool === 'shell') ? { kind: 'running' } : null;
+        return (call.tool === 'bash' || call.tool === 'shell' || call.tool === 'monitor') ? { kind: 'running' } : null;
     }
     if (call.diffStats) return call.diffStats.added || call.diffStats.removed ? { kind: 'diff', ...call.diffStats } : null;
     if (call.writeLines !== null) return { kind: 'added', lines: call.writeLines };
-    if (FILE_CHANGE_TOOLS.has(call.tool) || call.showsFileChanges || TOOLS_WITHOUT_RESULT_LINE.has(call.tool) || isChecklistTool(call.tool) || isTaskChange(call.tool) || call.output === undefined) return null;
+    if (FILE_CHANGE_TOOLS.has(call.tool) || call.showsFileChanges || call.suppressLineCount || TOOLS_WITHOUT_RESULT_LINE.has(call.tool) || isChecklistTool(call.tool) || isTaskChange(call.tool) || call.output === undefined) return null;
     const count = countOutputLines(call.output);
     return count === 0 ? { kind: 'noOutput' } : { kind: 'lines', count };
 };

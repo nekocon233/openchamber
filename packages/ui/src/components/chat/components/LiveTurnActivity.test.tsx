@@ -425,4 +425,48 @@ describe('live Activity with the real message body', () => {
         expect(container.textContent).toContain('file-4.ts');
         expect(container.querySelectorAll('button[aria-label^="Open src/file-"]')).toHaveLength(0);
     });
+
+    test('toggles a compact changed-files drawer on the activity fold without expanding the full activity stream', async () => {
+        const edit: Part = {
+            type: 'tool', tool: 'edit', id: 'edit-1', callID: 'edit-1', sessionID: 'session', messageID: 'progress',
+            state: {
+                status: 'completed',
+                input: { filePath: '/project/src/app.ts' },
+                output: '',
+                metadata: { diff: '@@ -1,1 +1,2 @@\n-old\n+new\n+added' },
+                time: { start: 1, end: 2 },
+            },
+        };
+        const bashEdit: Part = {
+            type: 'tool', tool: 'bash', id: 'bash-1', callID: 'bash-1', sessionID: 'session', messageID: 'progress',
+            state: {
+                status: 'completed',
+                input: { command: 'cd /opt/openchamber-worktrees/fix-9 && sed -i "s/a/b/" src/extra.ts' },
+                output: '',
+                metadata: {},
+                time: { start: 2, end: 3 },
+            },
+        };
+        await act(async () => root.render(<Harness record={turn([
+            assistant('progress', [edit, bashEdit], 'tool-calls'),
+            assistant('final', [text('answer', 'Done')], 'stop'),
+        ])} />));
+
+        const drawerToggle = container.querySelector<HTMLButtonElement>('button[aria-label="Toggle changed files list"]');
+        expect(drawerToggle).not.toBeNull();
+        expect(container.querySelector('[data-turn-changed-files-drawer]')).toBeNull();
+
+        await act(async () => drawerToggle?.click());
+        const drawer = container.querySelector('[data-turn-changed-files-drawer]');
+        expect(drawer).not.toBeNull();
+        expect(drawer?.textContent).toContain('src/app.ts');
+        expect(drawer?.textContent).toContain('src/extra.ts');
+        expect(drawer?.textContent).toContain('worktree fix-9');
+        expect(drawer?.textContent).toContain('from command');
+        // Activity fold itself remains collapsed.
+        expect(container.querySelector('button[aria-controls]')?.getAttribute('aria-expanded')).toBe('false');
+
+        await act(async () => drawerToggle?.click());
+        expect(container.querySelector('[data-turn-changed-files-drawer]')).toBeNull();
+    });
 });

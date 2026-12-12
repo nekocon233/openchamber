@@ -50,6 +50,13 @@ const entries = new Map<string, Entry>();
 // Only server-confirmed list identities may share reads and updates.
 const lists = new Map<string, Set<Entry>>();
 const reads = new Map<string, Read>();
+const passiveListeners = new Map<string, Set<() => void>>();
+
+const notifyPassive = (key: string): void => {
+  const listeners = passiveListeners.get(key);
+  if (!listeners) return;
+  for (const listener of listeners) listener();
+};
 
 const keyOf = (runtimeKey: string, directory: string, sessionId: string) => JSON.stringify([runtimeKey, directory, sessionId]);
 const listKey = (entry: Entry, identity: string) => JSON.stringify([entry.runtimeKey, identity]);
@@ -72,13 +79,15 @@ const entryFor = (sessionId: string, directory: string, runtimeKey = getRuntimeK
   return entry;
 };
 
+const hasPassiveListeners = (key: string): boolean => (passiveListeners.get(key)?.size ?? 0) > 0;
+
 // Release only after the render/commit task. Acquisition never evicts a mounting
 // consumer, and Strict Mode can reacquire before this cleanup observes it.
 const release = (entry: Entry): void => {
-  if (entry.releaseTimer || entry.consumers > 0 || entry.listeners.size > 0) return;
+  if (entry.releaseTimer || entry.consumers > 0 || entry.listeners.size > 0 || hasPassiveListeners(entry.key)) return;
   entry.releaseTimer = setTimeout(() => {
     entry.releaseTimer = null;
-    if (entry.consumers > 0 || entry.listeners.size > 0 || entries.get(entry.key) !== entry) return;
+    if (entry.consumers > 0 || entry.listeners.size > 0 || hasPassiveListeners(entry.key) || entries.get(entry.key) !== entry) return;
     const readKey = entry.identity ? listKey(entry, entry.identity) : entry.key;
     entry.deleted = true;
     entry.mutation += 1;
@@ -86,6 +95,7 @@ const release = (entry: Entry): void => {
     stopTimer(entry);
     setIdentity(entry, null);
     entries.delete(entry.key);
+    notifyPassive(entry.key);
     if (![...lists.get(readKey) ?? []].some((member) => member.pending)) {
       reads.get(readKey)?.controller.abort();
       reads.delete(readKey);
@@ -98,6 +108,7 @@ const publish = (entry: Entry, state: NativeChecklistState): void => {
   entry.state = state;
   if (state.status === 'unsupported') stopTimer(entry);
   for (const listener of entry.listeners) listener();
+  notifyPassive(entry.key);
 };
 
 const setIdentity = (entry: Entry, identity: string | null): void => {
@@ -308,6 +319,40 @@ export const useSessionNativeChecklist = (
   }, [entry, nativeAgents, enabled, visible]);
   if (entry && (!nativeAgents.supported || !supportsChecklist(nativeSessionBackend(entry.sessionId, entry.directory)))) return UNSUPPORTED;
   return state;
+};
+
+export const useCachedSessionNativeChecklist = (
+  sessionId: string | null | undefined,
+  directory: string | null | undefined,
+  enabled = true,
+): NativeChecklistState => {
+  const generation = useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeEndpointGeneration, getRuntimeEndpointGeneration);
+  const runtimeKey = getRuntimeKey();
+  const normalized = directory ? (normalizePath(directory) ?? directory) : null;
+  const key = enabled && sessionId && normalized ? keyOf(runtimeKey, normalized, sessionId) : null;
+  const subscribe = useMemo(() => (listener: () => void) => {
+    if (!key) return () => undefined;
+    const listeners = passiveListeners.get(key) ?? new Set<() => void>();
+    listeners.add(listener);
+    passiveListeners.set(key, listeners);
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size === 0) {
+        passiveListeners.delete(key);
+        const entry = entries.get(key);
+        if (entry) release(entry);
+      }
+    };
+  }, [key]);
+  return useSyncExternalStore(
+    subscribe,
+    () => {
+      if (!key) return IDLE;
+      const entry = entries.get(key);
+      return entry && entry.generation === generation && !entry.deleted ? entry.state : IDLE;
+    },
+    () => IDLE,
+  );
 };
 
 export const clearSessionNativeChecklist = (sessionId: string, directory: string, runtimeKey: string): void => {

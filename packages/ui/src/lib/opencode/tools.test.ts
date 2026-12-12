@@ -39,9 +39,11 @@ import {
 } from "./tools"
 
 describe("tool identity", () => {
-  test("recognizes only the application checklist tool", () => {
+  test("recognizes the application checklist tool and native update_steps", () => {
     expect(isChecklistTool('openchamber_checklist_update_checklist')).toBe(true)
     expect(isChecklistTool('runtime.openchamber_checklist_update_checklist:2')).toBe(true)
+    expect(isChecklistTool('update_steps')).toBe(true)
+    expect(isChecklistTool('runtime.update_steps:1')).toBe(true)
     for (const tool of ['update_checklist', 'other_update_checklist', 'todowrite', undefined]) {
       expect(isChecklistTool(tool)).toBe(false)
     }
@@ -770,5 +772,42 @@ describe("soleDirectCall", () => {
     expect(soleDirectCall({ toolCalls: [{ status: "completed" }] })).toBeUndefined()
     expect(soleDirectCall({})).toBeUndefined()
     expect(soleDirectCall(undefined)).toBeUndefined()
+  })
+})
+
+describe("native update_steps and generate_image", () => {
+  test("parses AGY update_steps arrays and JSON strings including skipped and failed statuses", () => {
+    const steps = [
+      { title: "Inspect", status: "done" },
+      { title: "Build", status: "in_progress" },
+      { title: "Optional", status: "skipped" },
+      { title: "Broken", status: "failed" },
+    ]
+    const expected = [
+      { id: "step-1", content: "Inspect", status: "completed" },
+      { id: "step-2", content: "Build", status: "in_progress" },
+      { id: "step-3", content: "Optional", status: "skipped" },
+      { id: "step-4", content: "Broken", status: "failed" },
+    ]
+    expect(checklistToolItems({ steps })).toEqual(expected)
+    expect(checklistToolItems({ steps: JSON.stringify(steps) })).toEqual(expected)
+    expect(checklistToolItems({ steps: "not-json" })).toBeNull()
+  })
+
+  test("extracts AGY generate_image output paths and marks completed calls shown in place", () => {
+    const completed: ToolState = {
+      status: "completed",
+      input: { ImageName: "poster", Prompt: "Minimal geometric icon\nExtra line" },
+      output: "Created At: now\nGenerated image is saved at /tmp/poster.png.\nGenerated image is saved at /tmp/second image.jpg",
+      metadata: {},
+      time: { start: 1, end: 2 },
+    }
+    expect(generatedImagePaths("generate_image", completed)).toEqual(["/tmp/poster.png", "/tmp/second image.jpg"])
+    expect(isShownInPlace("generate_image", completed)).toBe(true)
+    expect(toolDescription("generate_image", completed.input, {})).toEqual({
+      kind: "text",
+      value: "poster · Minimal geometric icon",
+    })
+    expect(generatedImagePaths("generate_image", { status: "running", input: {}, time: { start: 1 } })).toEqual([])
   })
 })

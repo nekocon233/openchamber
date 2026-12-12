@@ -216,19 +216,20 @@ test('the concise transcript shows a call as Name(argument) over one result line
     for (const [command, expected] of [
       ['touch "src/new file.ts"', 'Write(src/new file.ts)'],
       ["cd ../feature && sed -i 's/red/green/' src/style.css", 'Edit(../feature/src/style.css)'],
-      ['git -C ../feature rm -- obsolete.ts', 'Patch(Delete ../feature/obsolete.ts)'],
+      ['git -C ../feature rm -- obsolete.ts', 'Delete(../feature/obsolete.ts)'],
       ['printf %s value > config.json', 'Write(config.json)'],
-      ['cp -r results ../report 2>&1', 'Write(../report)'],
-      ['rm old.log 2>/dev/null', 'Patch(Delete old.log)'],
+      ['cp -r results ../report 2>&1', 'Copy(results → ../report)'],
+      ['mv src/old.ts dst/new.ts', 'Move(src/old.ts → dst/new.ts)'],
+      ['rm old.log 2>/dev/null', 'Delete(old.log)'],
       ['touch path\\ with\\ spaces.ts', 'Write(path with spaces.ts)'],
       ['sed -i -e "s/red/blue/" app.ts 2>&1', 'Edit(app.ts)'],
       ["sed -i '' 's/a/b/' app.ts", 'Edit(app.ts)'],
       ["python3 - <<'PY' | sort\nopen('data.txt', 'x').write(text)\nPY", 'Write(data.txt)'],
-      ['mv src/a.ts src/b.ts archive/', 'Bash(mv src/a.ts src/b.ts archive/)'],
+      ['mv src/a.ts src/b.ts archive/', 'Patch(src/a.ts → archive/a.ts, src/b.ts → archive/b.ts)'],
       ['S=/tmp/claude-0/s/abc123/scratchpad; gh run view 42 --log > $S/inspect.log; cd ../feature && sed -i s/a/b/ src/app.ts', 'Edit(../feature/src/app.ts)'],
       ["node -e \"fs.writeFileSync('app.ts', data)\"", 'Write(app.ts)'],
       ["python3 - <<'PY'\np = 'src/app.py'\nopen(p, 'w').write(data)\nPY", 'Write(src/app.py)'],
-      ["python -c \"Path('obsolete.txt').unlink()\"", 'Patch(Delete obsolete.txt)'],
+      ["python -c \"Path('obsolete.txt').unlink()\"", 'Delete(obsolete.txt)'],
       ["apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: demo.ts\n+value\n*** End Patch\nEOF", 'Patch(demo.ts)'],
     ]) {
       await render(toolPart('shell-edit', 'bash', { ...completed, input: { command } }));
@@ -307,7 +308,7 @@ test('the concise transcript shows a call as Name(argument) over one result line
     await render(toolPart('shell-error', 'bash', {
       status: 'error', time: completed.time, input: { command: 'rm old.ts' }, error: 'Permission denied',
     }));
-    expect(row()?.textContent).toBe('Patch(Delete old.ts)Permission denied');
+    expect(row()?.textContent).toBe('Delete(old.ts)Permission denied');
 
     await render(edit);
     expect(row()?.textContent).toContain('Edit(hello.txt)');
@@ -452,10 +453,15 @@ test('the concise transcript shows a call as Name(argument) over one result line
         metadata: { files, recordedFileChanges: { withoutDiff: [], unnamed: 0 } },
       }));
       expect(container.textContent).not.toContain('unrelated.ts');
-      if (files.length === 2) expect(row()?.textContent).toBe('Patch(new.ts, old.ts)+1-1');
-      else if (files.includes(recordedFiles[0])) expect(row()?.textContent).toBe('Write(new.ts)+1');
-      else expect(container.querySelector('[aria-label="Open file"]')).toBeNull();
-      if (files.includes(recordedFiles[1])) expect(container.textContent).toContain('Delete old.ts');
+      if (files.length === 2) {
+        expect(row()?.textContent).toBe('Patch(new.ts, old.ts)+1-1');
+        expect(container.textContent).toContain('Delete old.ts');
+      } else if (files.includes(recordedFiles[0])) {
+        expect(row()?.textContent).toBe('Write(new.ts)+1');
+      } else {
+        expect(row()?.textContent).toBe('Delete(old.ts)-1');
+        expect(container.querySelector('[aria-label="Open file"]')).toBeNull();
+      }
     }
     await render(toolPart('empty-files', 'bash', {
       ...completed, input: { command: 'python3 generate.py' },

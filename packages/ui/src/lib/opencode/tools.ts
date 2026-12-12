@@ -2,10 +2,11 @@
 import { z } from "zod"
 
 import type { JsonValue, Metadata, ToolInput, ToolState } from "./model"
+import { agyGeneratedImagePaths, checklistToolItems, describeGenerateImageInput, isChecklistTool, type ChecklistToolItem, type ChecklistToolItemStatus } from "./nativeToolHelpers"
 import { opencodeNamespaceTool } from "./opencode-namespace-tools"
 import { normalizeToolName as normalizeRawToolName, type ToolName } from "./tool-name"
 
-export { opencodeNamespaceTool, type ToolName }
+export { checklistToolItems, isChecklistTool, opencodeNamespaceTool, type ChecklistToolItem, type ChecklistToolItemStatus, type ToolName }
 
 export const OPENCODE_TOOLS = {
   edit: "edit",
@@ -53,26 +54,6 @@ export const isEditTool = is(OPENCODE_TOOLS.edit)
 export const isWriteTool = is(OPENCODE_TOOLS.write)
 export const isPatchTool = is(OPENCODE_TOOLS.patch)
 export const isTodoWriteTool = is(OPENCODE_TOOLS.todowrite)
-
-export const isChecklistTool = (toolName: ToolName): boolean =>
-  normalizeToolName(toolName) === 'openchamber_checklist_update_checklist'
-
-const checklistToolItemSchema = z.object({
-  id: z.string().min(1),
-  content: z.string().refine((value) => value.trim().length > 0),
-  status: z.enum(['pending', 'in_progress', 'completed']),
-})
-const checklistToolInputSchema = z.object({
-  todos: z.array(checklistToolItemSchema).max(2000)
-    .refine((items) => new Set(items.map((item) => item.id)).size === items.length),
-})
-
-export type ChecklistToolItem = z.infer<typeof checklistToolItemSchema>
-
-export function checklistToolItems(input: ToolInput | undefined): ChecklistToolItem[] | null {
-  const parsed = checklistToolInputSchema.safeParse(input)
-  return parsed.success ? parsed.data.todos : null
-}
 const NAVIGATION_TOOLS = new Set<string>([OPENCODE_TOOLS.read, OPENCODE_TOOLS.skill])
 export const isNavigationTool = (toolName: ToolName): boolean => NAVIGATION_TOOLS.has(normalizeToolName(toolName))
 
@@ -677,7 +658,9 @@ const generatedImagesResultSchema = z.object({
 })
 
 export function generatedImagePaths(toolName: ToolName, state: ToolState): string[] {
-  if (toolName !== OPENCHAMBER_IMAGE_TOOL || state.status !== "completed") return []
+  if (state.status !== "completed") return []
+  if (normalizeToolName(toolName) === "generate_image") return agyGeneratedImagePaths(state.output)
+  if (toolName !== OPENCHAMBER_IMAGE_TOOL) return []
   let parsed: unknown
   try {
     parsed = JSON.parse(state.output)
@@ -926,6 +909,7 @@ export function toolDescription(
     }
 
     default:
+      if (name === "generate_image") return text(describeGenerateImageInput(input))
       if (OPENCHAMBER_TOOLS.has(name)) return describeOpenChamberTool(parsed, input)
       if (opencodeNamespaceTool(toolName)) return describeOpencodeNamespaceTool(parsed)
       return text(parsed.description) ?? asPath(parsed.path ?? parsed.filePath ?? parsed.file_path)

@@ -334,7 +334,7 @@ export const partsForCodexItem = (rawItem: CodexRawItem, context: CodexItemConte
       input: { filePath: imageView.data.path },
       title: imageView.data.path,
       start,
-      metadata: {},
+      metadata: { nativeImageView: true },
       result: toolResult('completed', '', end),
     })];
   }

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import type { Metadata, ToolPart } from '@/lib/opencode/model';
+import { hasShellEdit, shellEditTargets } from './shellEdits';
 import { isExpandableTool, isStandaloneTool, isStaticTool, showsWithFileChangesOnly } from './toolRenderUtils';
 
 const finished = (tool: string, metadata: Metadata = {}): Pick<ToolPart, 'tool' | 'state'> => ({
@@ -11,11 +12,13 @@ const recorded = (record: Metadata['recordedFileChanges'], files: Metadata['file
 const aDiff = { filePath: '/work/project/a.cs', type: 'update', diff: '--- /work/project/a.cs\n+++ /work/project/a.cs\n@@ -1 +1 @@\n-a\n+b\n', additions: 1, deletions: 1 };
 
 describe('tool rendering classification', () => {
-    test('keeps navigation tools compact', () => {
+    test('keeps navigation tools compact except native image views', () => {
         expect(isStaticTool('read')).toBe(true);
         expect(isStaticTool('skill')).toBe(true);
         expect(isExpandableTool('read')).toBe(false);
         expect(isExpandableTool('skill')).toBe(false);
+        expect(isStaticTool('read', { nativeImageView: true })).toBe(false);
+        expect(isExpandableTool('read', { nativeImageView: true })).toBe(true);
     });
 
     test('expands built-in tools without direct navigation', () => {
@@ -36,13 +39,24 @@ describe('tool rendering classification', () => {
         expect(isExpandableTool('runtime.custom_tool:2')).toBe(true);
     });
 
-    test('keeps edits, task changes, questions, subagents, plan mode and skills in the simplified transcript', () => {
-        for (const tool of ['edit', 'write', 'multiedit', 'apply_patch', 'patch', 'create', 'file_write', 'notebookedit', 'task', 'subagent', 'question', 'plan_enter', 'plan_exit', 'skill', 'Skill', 'Edit', 'runtime.write:1', 'TaskCreate', 'TaskUpdate', 'TaskStop', 'runtime.taskupdate:2']) {
+    test('keeps edits, task changes, checklists, coordination tools, media, questions, subagents, plan mode and skills in the simplified transcript', () => {
+        for (const tool of [
+            'edit', 'write', 'multiedit', 'apply_patch', 'patch', 'create', 'file_write', 'notebookedit',
+            'task', 'subagent', 'question', 'plan_enter', 'plan_exit', 'skill', 'Skill', 'Edit', 'runtime.write:1',
+            'TaskCreate', 'TaskUpdate', 'TaskStop', 'runtime.taskupdate:2',
+            'todowrite', 'update_steps', 'openchamber_checklist_update_checklist',
+            'Monitor', 'schedule', 'SendMessage', 'send_message', 'PushNotification',
+            'generate_image', 'openchamber_image',
+        ]) {
             expect(showsWithFileChangesOnly(finished(tool))).toBe(true);
         }
-        for (const tool of ['bash', 'shell', 'Read', 'read', 'Grep', 'grep', 'Glob', 'glob', 'TaskGet', 'TaskList', 'TaskOutput', 'todowrite', 'webfetch', 'websearch', 'linear_list_issues', 'mcp__linear__list_issues', 'unknown']) {
+        for (const tool of ['bash', 'shell', 'Read', 'read', 'Grep', 'grep', 'Glob', 'glob', 'TaskGet', 'TaskList', 'TaskOutput', 'webfetch', 'websearch', 'linear_list_issues', 'mcp__linear__list_issues', 'unknown']) {
             expect(showsWithFileChangesOnly(finished(tool))).toBe(false);
         }
+        expect(showsWithFileChangesOnly({ tool: 'manage_task', state: { status: 'completed', input: { Action: 'kill', TaskId: 't-1' }, output: '', time: { start: 1, end: 2 } } })).toBe(true);
+        expect(showsWithFileChangesOnly({ tool: 'manage_task', state: { status: 'completed', input: { Action: 'send_input', TaskId: 't-1', Input: 'y' }, output: '', time: { start: 1, end: 2 } } })).toBe(true);
+        expect(showsWithFileChangesOnly({ tool: 'manage_task', state: { status: 'completed', input: { Action: 'list' }, output: '', time: { start: 1, end: 2 } } })).toBe(false);
+        expect(showsWithFileChangesOnly({ tool: 'manage_task', state: { status: 'completed', input: { Action: 'status', TaskId: 't-1' }, output: '', time: { start: 1, end: 2 } } })).toBe(false);
     });
 
     test('keeps explicitly marked MCP calls in every execution state, not unmarked namesakes', () => {
@@ -156,9 +170,62 @@ describe('tool rendering classification', () => {
             `S=${scratch}; cat > "$S/probe.py" <<'PY'\nprint(open('/work/feature/README.md').read())\nPY\npython "$S/probe.py"`,
             'cat docs.md | grep -i write 2>/dev/null',
             "echo \"open(p, 'w').write(s)\"",
-            'git commit -m "Document the CLI\n\nExample <user@example.org>" && git status --short',
+            'echo "Document the CLI\n\nExample <user@example.org>" && git status --short',
             'printf "%s" "first line\nrm -f example.txt"',
             'grep "file" notes.md 2>&1',
+        ]) {
+            expect(visible(command)).toBe(false);
+        }
+        // Quoted email angle brackets in a git commit message do not count as a shell file edit,
+        // while the git commit itself still survives as a state-changing milestone.
+        const quotedCommit = 'git commit -m "Document the CLI\n\nExample <user@example.org>" && git status --short';
+        expect(hasShellEdit({ command: quotedCommit })).toBe(false);
+        expect(visible(quotedCommit)).toBe(true);
+    });
+
+    test('keeps state-changing shell milestones while hiding routine checks and read-only queries', () => {
+        const visible = (command: string) => showsWithFileChangesOnly({
+            tool: 'bash',
+            state: { status: 'completed', input: { command }, output: '', time: { start: 1, end: 2 } },
+        });
+        for (const command of [
+            'git commit -m "feat: add panel"',
+            'git push origin HEAD:main',
+            'git merge feat/demo',
+            'git worktree add /tmp/wt -b feat/demo origin/main',
+            'git tag v1.2.3',
+            'gh pr create --title "Fix crash" --body "Details"',
+            'gh pr merge 42 --squash',
+            'gh workflow run deploy.yml --ref main',
+            'gh issue edit 18 --add-label bug',
+            'gh secret set API_KEY --body top-secret',
+            'glab mr create --title "Update docs"',
+            'bun native-cli.mjs memory save --scope project --title "Note" --body-file note.md',
+            'ssh prod-1 "sudo systemctl restart openchamber"',
+            'systemctl restart nginx',
+            'docker compose up -d',
+            'psql -c "UPDATE users SET active = true WHERE id = 1"',
+            'lark-cli docs +update --doc doccn123 --markdown "# Hi"',
+        ]) {
+            expect(visible(command)).toBe(true);
+        }
+        for (const command of [
+            'bun test src/app.test.ts',
+            'npx vitest run',
+            'pytest tests/test_api.py',
+            'bun run check:changed',
+            'bun run type-check',
+            'bun run build:web',
+            'git status --short',
+            'git diff --stat',
+            'git commit --dry-run -m "check"',
+            'gh pr view 42',
+            'gh run list --limit 10',
+            'gh api repos/org/repo/pulls',
+            'bun native-cli.mjs memory read --title "Note" --json',
+            'ssh prod-1 "systemctl status nginx"',
+            'psql -c "SELECT count(*) FROM users"',
+            'lark-cli docs +fetch --doc doccn123',
         ]) {
             expect(visible(command)).toBe(false);
         }
@@ -186,5 +253,23 @@ describe('tool rendering classification', () => {
             expect(showsWithFileChangesOnly({ tool: 'bash', state: { ...state, input: { command: 'rm ../feature/old.ts' } } })).toBe(true);
         }
         expect(showsWithFileChangesOnly({ tool: 'bash', state: { status: 'error', input: {}, error: 'Interrupted', time: { start: 1, end: 2 } } })).toBe(false);
+    });
+
+    test('parses ln -s, mv --target-directory=, dot destinations, Windows basenames and wrapped rm', () => {
+        expect(shellEditTargets({ command: 'ln -s target.txt link.txt' })).toEqual([
+            { action: 'write', path: 'link.txt' },
+        ]);
+        expect(shellEditTargets({ command: 'mv --target-directory=archive/ a.ts b.ts' })).toEqual([
+            { action: 'move' },
+        ]);
+        expect(shellEditTargets({ command: 'mv ../other/foo.ts .' })).toEqual([
+            { action: 'move', from: '../other/foo.ts', path: './foo.ts' },
+        ]);
+        expect(shellEditTargets({ command: 'cp C:\\dir\\a.ts archive/' })).toEqual([
+            { action: 'copy', from: 'C:\\dir\\a.ts', path: 'archive/a.ts' },
+        ]);
+        expect(shellEditTargets({ command: 'sudo -u app rm -rf cache/' })).toEqual([
+            { action: 'delete', path: 'cache/', recursive: true },
+        ]);
     });
 });

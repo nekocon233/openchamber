@@ -7,6 +7,10 @@ import { readPlanQuestion, readPlanPart } from "../../planPart";
 import { cn } from "@/lib/utils";
 import { ChecklistToolContent } from "../ChecklistToolContent";
 import { ChangedFilesWithoutDiff } from "../ChangedFilesWithoutDiff";
+import type { ShellCommandInsight } from '../shellCommands';
+import { NativeImageViewExpanded, StructuredToolExpandedBody } from './StructuredToolExpandedBody';
+import { hasStructuredExpandedBody } from './useStructuredToolRow';
+import { ShellInsightExpandedSummary } from './ShellInsightViews';
 import React from 'react';
 import { useMobileAppActions } from '@/apps/mobileAppContext';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
@@ -68,6 +72,8 @@ interface ToolExpandedContentProps {
     headerActionsSlot: HTMLElement | null;
     checklistItems: ChecklistToolItem[] | null;
     shellName?: string;
+    shellInsight?: ShellCommandInsight | null;
+    resolvedTaskSubject?: string;
 }
 
 export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.memo(({
@@ -80,6 +86,8 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
     headerActionsSlot,
     checklistItems,
     shellName,
+    shellInsight,
+    resolvedTaskSubject,
 }) => {
     const { t } = useI18n();
     const runtime = React.useContext(RuntimeAPIContext);
@@ -612,6 +620,8 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
     const shouldRenderResult = (state.status === 'completed' && 'output' in state)
         || (isShellTool(part.tool) && hasVisibleOutput);
 
+    const showStructuredBody = !presentation && hasStructuredExpandedBody(part.tool);
+
     return (
         <div
             className={cn(
@@ -620,6 +630,17 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
         >
             {checklistItems !== null ? (
                 renderScrollableBlock(<ChecklistToolContent items={checklistItems} />, { maxHeightClass: 'max-h-60' })
+            ) : showStructuredBody ? (
+                <StructuredToolExpandedBody
+                    tool={part.tool}
+                    input={input}
+                    metadata={metadata}
+                    output={outputString}
+                    rawOutput={rawOutputString}
+                    error={state.status === 'error' && 'error' in state ? coerceToText(state.error) : undefined}
+                    resolvedTaskSubject={resolvedTaskSubject}
+                    onShowPopup={onShowPopup}
+                />
             ) : plan ? (
                 renderScrollableBlock(<div className="space-y-2">
                     <FormMarkdown content={plan.text} size="meta" className="text-foreground" />
@@ -627,8 +648,19 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
                 </div>, { maxHeightClass: 'max-h-[40vh]' })
             ) : isQuestionTool(part.tool) ? (
                 renderResultContent()
+            ) : metadata?.nativeImageView === true && state.status === 'completed' ? (
+                <NativeImageViewExpanded
+                    part={part}
+                    input={input}
+                    metadata={metadata}
+                    completed
+                    onShowPopup={onShowPopup}
+                />
             ) : (
                 <>
+                    {shellInsight ? (
+                        <ShellInsightExpandedSummary insight={shellInsight} directory={currentDirectory} isMobile={isMobile} />
+                    ) : null}
                     {isExecute ? (
                         <div className="space-y-2">
                             {executeCode ? renderScrollableBlock(

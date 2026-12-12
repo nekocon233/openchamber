@@ -1,14 +1,19 @@
 import { z } from 'zod';
 import { getRelativeFilePath, normalizeFilePath, toAbsoluteFilePath } from '@/lib/path-utils';
 import {
+    checklistToolItems,
+    isChecklistTool,
     isExplorationTool,
     isFileChangeTool,
     isPatchTool,
     isShellTool,
     isSubagentTool,
+    isTodoWriteTool,
     isWebTool,
     recordedFileChanges,
+    todoWriteItems,
 } from '@/lib/opencode/tools';
+import { shellEditTargets } from '../../message/parts/shellEdits';
 import type { ChatMessageEntry } from './types';
 
 const patchTextSchema = z.string().regex(/\S/);
@@ -46,6 +51,7 @@ interface TurnFileChange {
     path: string;
     additions?: number;
     deletions?: number;
+    inferred?: boolean;
 }
 
 export interface LiveActivitySummary {
@@ -58,6 +64,7 @@ export interface LiveActivitySummary {
     commands: number;
     researched: boolean;
     subagents: number;
+    steps?: { done: number; total: number };
 }
 
 function countPatch(patch: string | undefined): { additions: number; deletions: number } | undefined {
@@ -98,6 +105,7 @@ interface FileChangeRecord {
     additions: number;
     deletions: number;
     complete: boolean;
+    inferred?: boolean;
 }
 
 export function summarizeLiveActivity(messages: readonly ChatMessageEntry[]): LiveActivitySummary {
@@ -143,10 +151,56 @@ export function summarizeLiveActivity(messages: readonly ChatMessageEntry[]): Li
                 const childSession = metadata?.sessionID ?? metadata?.sessionId;
                 if (childSession) subagents.add(childSession);
             }
-            // A command changed files when its CLI recorded that it did; it
-            // names them only in that record.
+            if (isChecklistTool(tool)) {
+                const items = checklistToolItems(state.input);
+                if (items && items.length > 0) {
+                    summary.steps = {
+                        done: items.filter((item) => item.status === 'completed').length,
+                        total: items.length,
+                    };
+                }
+            } else if (isTodoWriteTool(tool)) {
+                const items = todoWriteItems(state.input);
+                if (items && items.length > 0) {
+                    const active = items.filter((item) => item.status !== 'cancelled');
+                    if (active.length > 0) {
+                        summary.steps = {
+                            done: active.filter((item) => item.status === 'completed').length,
+                            total: active.length,
+                        };
+                    }
+                }
+            }
+            // A command changed files when its CLI recorded that it did, or when
+            // explicit shell file operations name target paths (e.g. another worktree).
             const recorded = recordedFileChanges(tool, state.metadata);
-            if (!isFileChangeTool(tool) && !recorded) continue;
+            if (!isFileChangeTool(tool) && !recorded) {
+                if (isShellTool(tool)) {
+                    const inferredEdits = shellEditTargets(state.input);
+                    let addedInferred = false;
+                    for (const edit of inferredEdits) {
+                        if (!edit.path) continue;
+                        const canonical = canonicalPath(edit.path);
+                        const key = keyOf(canonical);
+                        if (!changedFiles.has(key)) {
+                            changedFiles.set(key, {
+                                path: getRelativeFilePath(canonical, root),
+                                additions: 0,
+                                deletions: 0,
+                                complete: false,
+                                inferred: true,
+                            });
+                            addedInferred = true;
+                        } else {
+                            const existing = changedFiles.get(key);
+                            if (existing) existing.complete = false;
+                            addedInferred = true;
+                        }
+                    }
+                    if (addedInferred) summary.hasCompleteDiff = false;
+                }
+                continue;
+            }
 
             const input = inputSchema.safeParse(state.input).data;
             if (metadata?.files?.some((file) => file === null)) summary.hasCompleteDiff = false;
@@ -250,7 +304,9 @@ export function summarizeLiveActivity(messages: readonly ChatMessageEntry[]): Li
     summary.files = changedFiles.size;
     summary.changedFiles = Array.from(changedFiles.values(), (record) => record.complete
         ? { path: record.path, additions: record.additions, deletions: record.deletions }
-        : { path: record.path });
+        : record.inferred
+            ? { path: record.path, inferred: true }
+            : { path: record.path });
     summary.subagents = subagents.size;
     return summary;
 }

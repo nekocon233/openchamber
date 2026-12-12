@@ -66,4 +66,50 @@ describe('Antigravity tool presentation', () => {
     expect(mapAgyTool({ name: 'multi_replace_file_content', args: { TargetFile: '/repo/file.txt', ReplacementChunks: [] } })).toMatchObject({ tool: 'edit', input: { filePath: '/repo/file.txt', ReplacementChunks: [] } });
     expect(mapAgyTool({ name: 'manage_task', args: { Action: 'status', TaskId: 'native/task-2' } })).toMatchObject({ tool: 'manage_task', input: { Action: 'status', TaskId: 'native/task-2' } });
   });
+
+  it('normalizes update_steps JSON text and extracts clean titles for coordination and image tools', () => {
+    const stepsCall = mapAgyTool({
+      name: 'update_steps',
+      args: {
+        steps: JSON.stringify([
+          { title: 'Inspect', status: 'done' },
+          { title: 'Verify', status: 'in_progress' },
+        ]),
+      },
+    });
+    expect(stepsCall).toEqual({
+      tool: 'update_steps',
+      title: 'Update steps',
+      input: {
+        steps: [
+          { title: 'Inspect', status: 'done' },
+          { title: 'Verify', status: 'in_progress' },
+        ],
+      },
+    });
+
+    expect(mapAgyTool({
+      name: 'schedule',
+      argumentsEncoded: false,
+      args: { DurationSeconds: 60, Prompt: 'Check build status\nSecond line' },
+    })).toMatchObject({ tool: 'schedule', title: 'Check build status' });
+
+    expect(mapAgyTool({
+      name: 'manage_task',
+      argumentsEncoded: false,
+      args: { Action: 'kill', TaskId: 'task-42' },
+    })).toMatchObject({ tool: 'manage_task', title: 'kill task-42' });
+
+    expect(mapAgyTool({
+      name: 'send_message',
+      argumentsEncoded: false,
+      args: { Recipient: 'reviewer-1', Message: 'Diff review ready\nDetails below' },
+    })).toMatchObject({ tool: 'send_message', title: 'Diff review ready' });
+
+    expect(mapAgyTool({
+      name: 'generate_image',
+      argumentsEncoded: false,
+      args: { ImageName: 'hero_banner', Prompt: 'Minimal illustration' },
+    })).toMatchObject({ tool: 'generate_image', title: 'hero_banner' });
+  });
 });

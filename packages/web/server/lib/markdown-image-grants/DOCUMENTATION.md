@@ -36,6 +36,15 @@ the UI is on a different machine.
   (`generatedImagePaths` in `../openchamber-control/generate-image.js`). The
   chat draws them in place of the call's row
   (`packages/ui/src/components/chat/message/parts/GeneratedImages.tsx`).
+- Native agent sessions (`isNativeSessionId`, including unified `ncv_*`
+  conversations) read assistant messages through `nativeAgentsRuntime.loadMessages`
+  instead of OpenCode's session endpoint, paging up to 10 pages to locate the
+  message. In addition to Markdown images and `openchamber_render` /
+  `openchamber_image` references, completed Antigravity `generate_image` outputs
+  (`Generated image is saved at <path>`) and completed Codex `imageView` calls
+  (`read` carrying `metadata.nativeImageView: true` with `input.filePath`) are
+  authorized through the same `inspectLocalImage` and `mintOutsideFileGrant`
+  checks. Plain `read` calls without `nativeImageView` remain unauthorized.
 - The screenshot a finished `browser.capture` call saved is referenced too
   (`capturedScreenshotPaths` in `../openchamber-control/screenshots.js`), from
   an `openchamber_web` call or from the `execute` script that made it behind

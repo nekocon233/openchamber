@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { registerMarkdownImageGrantRoutes } from './routes.js';
+import { invalidRequestError, sessionNotFoundError } from '../native-agents/errors.js';
 
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==',
@@ -18,7 +19,7 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => fs.rm(root, { recursive: true, force: true })));
 });
 
-const createFixture = async ({ sources, markdown } = {}) => {
+const createFixture = async ({ sources, markdown, nativeAgentsRuntime } = {}) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-session-assets-'));
   roots.push(root);
   const outsideRoot = path.join(root, 'generated-images');
@@ -56,6 +57,7 @@ const createFixture = async ({ sources, markdown } = {}) => {
       : { ok: false, error: 'Invalid directory' },
     buildOpenCodeUrl: (route) => `http://opencode.test${route}`,
     getOpenCodeAuthHeaders: () => ({ authorization: 'Basic test' }),
+    nativeAgentsRuntime,
   });
   return {
     app,
@@ -479,5 +481,126 @@ describe('session image assets', () => {
       { source: 'invalid.png', status: 'error' },
       { source: 'linked.png', status: 'error' },
     ]);
+  });
+
+  it('authorizes AGY generate_image, Codex imageView and markdown images for native sessions across pages, and rejects unauthorized paths', async () => {
+    const loadMessages = vi.fn();
+    const fixture = await createFixture({ sources: [], nativeAgentsRuntime: { loadMessages } });
+    const generatedOutside = path.join(fixture.outsideRoot, 'hero.png');
+    const generatedWorkspace = path.join(fixture.directory, 'inside.png');
+    const viewedShot = path.join(fixture.outsideRoot, 'codex-shot.png');
+    const plainReadImg = path.join(fixture.outsideRoot, 'plain-read.png');
+    const runningImg = path.join(fixture.outsideRoot, 'running.png');
+    const unreferencedImg = path.join(fixture.outsideRoot, 'secret.png');
+    await Promise.all([
+      generatedOutside, generatedWorkspace, viewedShot, plainReadImg, runningImg, unreferencedImg,
+    ].map((file) => fs.writeFile(file, PNG)));
+
+    const nativeSessionId = 'nag_11111111-1111-4111-8111-111111111111';
+    const messageId = 'nag_a_target';
+    loadMessages
+      .mockResolvedValueOnce({
+        records: [{ info: { id: 'nag_a_newer', role: 'assistant' }, parts: [] }],
+        cursor: 'page-2',
+        complete: false,
+      })
+      .mockResolvedValueOnce({
+        records: [{
+          info: { id: messageId, role: 'assistant' },
+          parts: [
+            {
+              id: 'p1', callID: 'c1', type: 'tool', tool: 'generate_image',
+              state: {
+                status: 'completed',
+                input: { ImageName: 'hero' },
+                output: `Created At: now\nGenerated image is saved at ${generatedOutside}.\nGenerated image is saved at ${generatedWorkspace}`,
+                metadata: {},
+              },
+            },
+            {
+              id: 'p2', callID: 'c2', type: 'tool', tool: 'generate_image',
+              state: {
+                status: 'running',
+                input: { ImageName: 'pending' },
+                metadata: {},
+              },
+            },
+            {
+              id: 'p3', callID: 'c3', type: 'tool', tool: 'read',
+              state: {
+                status: 'completed',
+                input: { filePath: viewedShot },
+                output: '',
+                metadata: { nativeImageView: true },
+              },
+            },
+            {
+              id: 'p4', callID: 'c4', type: 'tool', tool: 'read',
+              state: {
+                status: 'completed',
+                input: { filePath: plainReadImg },
+                output: 'binary',
+                metadata: {},
+              },
+            },
+          ],
+        }],
+        cursor: null,
+        complete: true,
+      });
+
+    const response = await request(fixture.app)
+      .post(`/api/openchamber/sessions/${nativeSessionId}/markdown-image-grants`)
+      .send({
+        directory: fixture.directory,
+        messageId,
+        sources: [generatedOutside, generatedWorkspace, viewedShot, plainReadImg, runningImg, unreferencedImg],
+      })
+      .expect(200);
+
+    expect(fixture.fetchMock).not.toHaveBeenCalled();
+    expect(loadMessages).toHaveBeenCalledTimes(2);
+    expect(loadMessages).toHaveBeenNthCalledWith(1, nativeSessionId, fixture.directory, { limit: 200 });
+    expect(loadMessages).toHaveBeenNthCalledWith(2, nativeSessionId, fixture.directory, { limit: 200, before: 'page-2' });
+
+    const canonicalOutside = await fs.realpath(generatedOutside);
+    const canonicalViewed = await fs.realpath(viewedShot);
+    expect(response.body.results).toEqual([
+      expect.objectContaining({ source: generatedOutside, status: 'ready', path: canonicalOutside, outsideFileGrant: expect.any(String) }),
+      { source: generatedWorkspace, status: 'ready', path: generatedWorkspace },
+      expect.objectContaining({ source: viewedShot, status: 'ready', path: canonicalViewed, outsideFileGrant: expect.any(String) }),
+      { source: plainReadImg, status: 'error' },
+      { source: runningImg, status: 'error' },
+      { source: unreferencedImg, status: 'error' },
+    ]);
+
+    loadMessages.mockRejectedValueOnce(sessionNotFoundError(nativeSessionId));
+    await request(fixture.app)
+      .post(`/api/openchamber/sessions/${nativeSessionId}/markdown-image-grants`)
+      .send({ directory: fixture.directory, messageId: 'missing', sources: [generatedWorkspace] })
+      .expect(404);
+  });
+
+  it('rejects cross-directory Codex sessions with 404 and malformed native session IDs with 400', async () => {
+    const getSession = vi.fn();
+    const loadMessages = vi.fn();
+    const fixture = await createFixture({ sources: [], nativeAgentsRuntime: { getSession, loadMessages } });
+    const otherWorkspace = path.join(fixture.root, 'other-workspace');
+    await fs.mkdir(otherWorkspace, { recursive: true });
+    const viewedShot = path.join(fixture.outsideRoot, 'cross-dir-shot.png');
+    await fs.writeFile(viewedShot, PNG);
+
+    getSession.mockResolvedValueOnce({ directory: otherWorkspace });
+    await request(fixture.app)
+      .post('/api/openchamber/sessions/ncx_11111111-1111-4111-8111-111111111111/markdown-image-grants')
+      .send({ directory: fixture.directory, messageId: 'ncx_a_1', sources: [viewedShot] })
+      .expect(404);
+    expect(loadMessages).not.toHaveBeenCalled();
+
+    getSession.mockRejectedValueOnce(invalidRequestError('Invalid native session ID'));
+    await request(fixture.app)
+      .post('/api/openchamber/sessions/nag_bad/markdown-image-grants')
+      .send({ directory: fixture.directory, messageId: 'nag_a_1', sources: [viewedShot] })
+      .expect(400);
   });
 });

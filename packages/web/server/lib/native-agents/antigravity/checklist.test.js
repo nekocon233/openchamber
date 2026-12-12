@@ -53,6 +53,30 @@ describe('Antigravity transcript-owned checklist', () => {
     ] });
   });
 
+  it('accepts skipped, failed and JSON-encoded native update_steps entries without discarding the list', () => {
+    const records = project(input());
+    records[1].parts.push({ type: 'tool', tool: 'update_steps', callID: 'nag_t_fixture_9', state: {
+      status: 'completed', output: 'Updated steps', input: {
+        steps: JSON.stringify([
+          { title: 'Build UI', status: 'done' },
+          { title: 'Optional check', status: 'skipped' },
+          { title: 'Broken step', status: 'failed' },
+          { title: 'Final polish', status: 'pending' },
+        ]),
+      }, metadata: { nativeBackend: 'antigravity' },
+    } });
+    expect(snapshot(records)).toMatchObject({
+      state: 'ready',
+      revision: 10,
+      items: [
+        { subject: 'Build UI', status: 'completed' },
+        { subject: 'Optional check', status: 'completed' },
+        { subject: 'Broken step', status: 'pending' },
+        { subject: 'Final polish', status: 'pending' },
+      ],
+    });
+  });
+
   it('recovers the real CLI wrapper and receipt from JSON-encoded preview logs', () => {
     const args = Object.fromEntries(Object.entries(call(input()).args).map(([key, value]) => [key, JSON.stringify(value)]));
     const entries = parseAgyTranscript([

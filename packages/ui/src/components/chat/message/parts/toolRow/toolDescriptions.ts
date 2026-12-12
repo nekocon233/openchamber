@@ -68,9 +68,42 @@ const describeTool = (described: ToolDescription | null, currentDirectory: strin
     }
 };
 
-export const toolDisplayName = (toolName: string, t: DescriptionTranslate): string => (
-    isTodoWriteTool(toolName) ? t('chat.workStatus.section.tasks') : getToolMetadata(toolName).displayName
-);
+export const toolDisplayName = (toolName: string, t: DescriptionTranslate): string => {
+    if (isTodoWriteTool(toolName)) return t('chat.workStatus.section.tasks');
+    switch (toolName.toLowerCase()) {
+        case 'move':
+            return t('chat.toolVis.file.moveTitle');
+        case 'copy':
+            return t('chat.toolVis.file.copyTitle');
+        case 'delete':
+            return t('chat.toolVis.file.deleteTitle');
+        case 'taskcreate':
+        case 'task_create':
+            return t('chat.toolVis.task.createTitle');
+        case 'taskupdate':
+        case 'task_update':
+            return t('chat.toolVis.task.updateTitle');
+        case 'taskstop':
+        case 'task_stop':
+            return t('chat.toolVis.task.stopTitle');
+        case 'manage_task':
+            return t('chat.toolVis.task.manageTitle');
+        case 'monitor':
+            return t('chat.toolVis.monitor.title');
+        case 'schedule':
+            return t('chat.toolVis.schedule.title');
+        case 'sendmessage':
+        case 'send_message':
+            return t('chat.toolVis.message.title');
+        case 'pushnotification':
+        case 'push_notification':
+            return t('chat.toolVis.notify.title');
+        case 'generate_image':
+            return t('chat.toolVis.media.generateImage');
+        default:
+            return getToolMetadata(toolName).displayName;
+    }
+};
 
 export const getToolDescription = (part: ToolPartType, state: ToolStateUnion, currentDirectory: string, t: DescriptionTranslate, namespace?: string): string => {
     const stateWithData = state as ToolStateWithMetadata;

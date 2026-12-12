@@ -714,4 +714,38 @@ describe('Claude subagent tool outcomes', () => {
     expect(history.records[1].parts[0].state).toMatchObject({ status: 'completed', output: 'notes.txt' });
     expect(state.imports).toBe(0);
   });
+
+  it('imports raw transcripts to recover structured metadata for TaskCreate, TaskUpdate and TaskStop', async () => {
+    const taskAnswer = {
+      ...answer,
+      uuid: 'child-task-tools',
+      message: {
+        ...answer.message,
+        content: [
+          { type: 'tool_use', id: 'tc-1', name: 'TaskCreate', input: { subject: 'Ship review fixes' } },
+          { type: 'tool_use', id: 'tu-1', name: 'TaskUpdate', input: { taskId: '7', status: 'completed' } },
+        ],
+      },
+    };
+    const { state, store } = fixture({
+      entries: [
+        prompt,
+        taskAnswer,
+        result('res-tc-1', 'tc-1', 'Task #7 created'),
+        result('res-tu-1', 'tu-1', 'Updated'),
+      ],
+      raw: [
+        { uuid: 'res-tc-1', toolUseResult: { task: { id: '7', subject: 'Ship review fixes' } } },
+        { uuid: 'res-tu-1', toolUseResult: { taskId: '7', statusChange: { from: 'in_progress', to: 'completed' }, updatedFields: ['status'] } },
+      ],
+    });
+    const history = await store.loadHistory(childId, DIRECTORY);
+    expect(state.imports).toBe(1);
+    expect(history.records[1].parts[0].state.metadata).toMatchObject({
+      taskCreate: { taskId: '7', subject: 'Ship review fixes' },
+    });
+    expect(history.records[1].parts[1].state.metadata).toMatchObject({
+      taskUpdate: { taskId: '7', statusChange: { from: 'in_progress', to: 'completed' }, updatedFields: ['status'] },
+    });
+  });
 });

@@ -13,6 +13,12 @@ import { getConciseToolName, getConciseToolResult } from "../conciseToolRow";
 import { isTaskChange } from '../toolRenderUtils';
 import { shellPreviewFiles } from '../shellInputPreview';
 import { ChangedFilesWithoutDiff } from "../ChangedFilesWithoutDiff";
+import { ConciseChecklistPreview, TaskCreateInlinePreview } from './TaskAndChecklistViews';
+import { isMonitorTool } from './coordinationToolModel';
+import { ConciseVerificationFailurePreview, ShellInsightQuickLink } from './ShellInsightViews';
+import { shellInsightIconName, shellInsightTitle } from './shellInsightModel';
+import { useStructuredToolRow } from './useStructuredToolRow';
+import { FileContextBadges } from './FileContextBadges';
 import React from 'react';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { cn } from '@/lib/utils';
@@ -213,12 +219,11 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
             : [];
     }, [conciseTranscript, currentDirectory, metadata, normalizedPartTool, recordedChanges, shellFiles, status, writtenInput]);
     const fileTool = shellFiles?.tool;
-    const shellName = fileTool ? getConciseToolName(normalizedPartTool, part.tool) : undefined;
+    const stateOutput = typeof stateWithData.output === 'string' ? stateWithData.output : undefined;
+    const commandOutput = stateOutput ?? stateWithData.error;
     const isMultiFileApplyPatch = (isPatchTool(normalizedPartTool) || (fileTool === 'patch' && recordedChanges?.complete && !recordedChanges.shared && status === 'completed'))
         && Array.isArray(metadata?.files) && metadata.files.length > 1;
     const normalizedPart = normalizedPartTool !== part.tool ? ({ ...part, tool: normalizedPartTool } as ToolPartType) : part;
-    const descriptionPath = shellFiles?.single?.path ?? getToolDescriptionPath(normalizedPart, state, currentDirectory);
-    const stateOutput = typeof stateWithData.output === 'string' ? stateWithData.output : undefined;
     const scriptNamespace = isExecuteTool(part.tool) ? executeNamespace(metadata) : undefined;
     const plainDescription = getToolDescription(normalizedPart, state, currentDirectory, t, scriptNamespace);
     const builtInDescription = describeOpenChamberRow(normalizedPart, input, stateOutput, t)
@@ -231,17 +236,62 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
     const checklistItems = !presentation && status === 'completed' && metadata?.nativeInputTruncated !== true && isChecklistTool(part.tool)
         ? checklistToolItems(input)
         : null;
+    const rowPhase: 'running' | 'done' | 'failed' = isError ? 'failed' : isFinalized ? 'done' : 'running';
+    const {
+        shellInsight,
+        primaryShellInsight,
+        secondaryShellMilestone,
+        rawFilePath,
+        fileLocationMeta,
+        inlineChecklistItems,
+        parsedTaskCreate,
+        resolvedTaskSubject,
+        structuredDescription,
+        suppressLineCount,
+    } = useStructuredToolRow({
+        partTool: part.tool,
+        normalizedPartTool,
+        sessionId: part.sessionID,
+        currentDirectory,
+        status,
+        rowPhase,
+        hasPresentation: Boolean(presentation),
+        input,
+        metadata,
+        stateOutput: commandOutput,
+        shellInput,
+        hasFileTool: Boolean(fileTool),
+        hasRecordedChanges: Boolean(recordedChanges),
+        shellSingleRawPath: shellFiles?.single?.rawPath,
+        checklistItems,
+        t,
+    });
+    const shellName = fileTool || primaryShellInsight ? getConciseToolName(normalizedPartTool, part.tool) : undefined;
+    const baseDescriptionPath = shellFiles?.single?.path ?? getToolDescriptionPath(normalizedPart, state, currentDirectory);
+    const descriptionPath = fileLocationMeta?.location && baseDescriptionPath
+        ? fileLocationMeta.displayPath
+        : baseDescriptionPath;
+
     const description = guestHeader?.subtitle ?? shellFiles?.summary ?? (checklistItems !== null
         ? t('chat.nativeTasks.summary.checklist', { completed: checklistItems.filter((item) => item.status === 'completed').length, total: checklistItems.length })
-        : builtInDescription);
+        : (structuredDescription || builtInDescription));
     const rowTool = fileTool ?? scriptNamespace ?? (normalizedPartTool || part.tool);
-    const displayName = guestHeader?.title ?? (isChecklistTool(part.tool) ? t('chat.toolPart.checklist.title') : toolDisplayName(rowTool, t));
+    const isNativeImageView = metadata?.nativeImageView === true;
+    const displayName = guestHeader?.title
+        ?? (primaryShellInsight ? shellInsightTitle(primaryShellInsight, t)
+            : isNativeImageView ? t('chat.toolVis.media.viewImage')
+                : isChecklistTool(part.tool) ? t('chat.toolPart.checklist.title') : toolDisplayName(rowTool, t));
+    const rowIcon = primaryShellInsight
+        ? <Icon name={shellInsightIconName(primaryShellInsight)} className="h-3.5 w-3.5 flex-shrink-0" />
+        : isNativeImageView
+            ? <Icon name="image" className="h-3.5 w-3.5 flex-shrink-0" />
+            : getToolIcon(rowTool, presentation);
 
     const failureDetail = isError && !isExpanded ? failureReason : undefined;
 
     const guestSubtitle = guestHeader?.subtitle ?? null;
     const justificationText = React.useMemo(() => {
-        if (guestSubtitle) {
+        if (guestSubtitle || structuredDescription) {
             return null;
         }
         if (conciseTranscript && isTaskChange(normalizedPartTool)) {
@@ -264,7 +314,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
             return inputDesc;
         }
         return null;
-    }, [descriptionPath, guestSubtitle, normalizedPartTool, input, conciseTranscript, shellFiles, t]);
+    }, [descriptionPath, guestSubtitle, structuredDescription, normalizedPartTool, input, conciseTranscript, shellFiles, t]);
     const runtime = React.useContext(RuntimeAPIContext);
     const { openApplyPatchFile, handleMainClick, handleMainRowClick, handleMainKeyDown, quickOpenTarget, handleQuickOpen } = useToolRowOpenActions({
         part,
@@ -291,7 +341,11 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         shouldRenderExpandedContent || (presentation !== null && guestToolHeaderReadsOutput(presentation)),
         storeDirectory ?? undefined,
     );
-    const showsDuration = (isShellTool(normalizedPartTool) && (!fileTool || !isFinalized)) || isTaskTool || part.tool === 'openchamber_image';
+    const showsDuration = (isShellTool(normalizedPartTool) && (!fileTool || !isFinalized))
+        || isTaskTool
+        || isMonitorTool(normalizedPartTool)
+        || part.tool === 'openchamber_image'
+        || normalizedPartTool === 'generate_image';
     const commandPreview = previewFiles.length > 0 ? <ConciseDiff files={previewFiles} alwaysNameFiles={!shellFiles?.single} /> : null;
 
     if (!shouldTreatAsFinalized && !isActive && !isTaskTool) {
@@ -351,6 +405,8 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                                 headerActionsSlot={headerActionsSlot}
                                 checklistItems={checklistItems}
                                 shellName={shellName}
+                                shellInsight={shellInsight}
+                                resolvedTaskSubject={resolvedTaskSubject}
                             />
                         ) : contentCompletion.status === 'loading' ? (
                             contentCompletion.showProgress ? (
@@ -369,30 +425,69 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
             </div>
     ) : null;
 
+    const showsFileBadges = Boolean(
+        rawFilePath
+        && (isFileChangeTool(rowTool) || rowTool === 'move' || rowTool === 'copy' || rowTool === 'delete'),
+    );
+    const fileBadges = showsFileBadges ? <FileContextBadges rawPath={rawFilePath} currentDirectory={currentDirectory} /> : null;
+    const secondaryMilestoneTag = secondaryShellMilestone ? (
+        <span className="oc-tile-inset inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 typography-micro text-muted-foreground">
+            <Icon name={shellInsightIconName(secondaryShellMilestone)} className="size-3 shrink-0" />
+            <span>{shellInsightTitle(secondaryShellMilestone, t)}</span>
+        </span>
+    ) : null;
+    const insightQuickLink = primaryShellInsight
+        ? <ShellInsightQuickLink insight={primaryShellInsight} />
+        : secondaryShellMilestone
+            ? <ShellInsightQuickLink insight={secondaryShellMilestone} />
+            : null;
+    const conciseActions = (fileBadges || secondaryMilestoneTag || insightQuickLink || quickOpenButton) ? (
+        <span className="inline-flex shrink-0 items-center gap-1">
+            {fileBadges}
+            {secondaryMilestoneTag}
+            {insightQuickLink}
+            {quickOpenButton}
+        </span>
+    ) : null;
+
     if (conciseTranscript) {
         const conciseStatus: ConciseToolStatus = isError
             ? 'failed'
             : !isFinalized ? 'running' : status === 'completed' ? 'completed' : 'stopped';
         const argument = justificationText || description;
-        const argumentDisplay = shellFiles?.single && shellFiles.deleted
-            ? renderShellFileLabel(shellFiles.single.label, shellFiles.single.path)
-            : descriptionPath && !justificationText && !guestHeader?.subtitle && isFileChangeTool(rowTool)
-                ? <span className="flex min-w-0 max-w-full">{renderAnimatedPathWithIcon(descriptionPath, false, true, false)}</span>
-                : argument;
+        const tooltipArgument = fileLocationMeta?.location && rawFilePath ? rawFilePath : argument;
+        const singleDisplayPath = descriptionPath ?? shellFiles?.single?.path ?? '';
+        const argumentDisplay = shellFiles?.single && shellFiles.transfer && shellFiles.single.from
+            ? renderShellFileLabel('', shellFiles.single.path, shellFiles.single.from)
+            : shellFiles?.single && shellFiles.deleted
+                ? (shellFiles.single.recursive
+                    ? <span className="flex min-w-0 max-w-full items-baseline gap-1">{renderAnimatedPathWithIcon(singleDisplayPath, false, false, false)}<span className="shrink-0 text-muted-foreground">· {t('chat.toolVis.file.recursiveDelete')}</span></span>
+                    : <span className="flex min-w-0 max-w-full">{renderAnimatedPathWithIcon(singleDisplayPath, false, true, false)}</span>)
+                : descriptionPath && !justificationText && !guestHeader?.subtitle && isFileChangeTool(rowTool)
+                    ? <span className="flex min-w-0 max-w-full">{renderAnimatedPathWithIcon(descriptionPath, false, true, false)}</span>
+                    : argument;
+        const conciseToolName = guestHeader?.title
+            ?? (primaryShellInsight ? shellInsightTitle(primaryShellInsight, t)
+                : isNativeImageView ? displayName
+                    : isChecklistTool(part.tool) ? displayName
+                        : getConciseToolName(normalizedPartTool, fileTool ?? part.tool));
         return (
             <div>
                 <ConciseToolHeader
-                    name={guestHeader?.title ?? (isChecklistTool(part.tool) ? displayName : getConciseToolName(normalizedPartTool, fileTool ?? part.tool))}
+                    name={conciseToolName}
                     argument={argumentDisplay}
-                    argumentTitle={shellName ? `${shellName} · ${argument}` : argument}
+                    argumentTitle={shellName ? `${shellName} · ${tooltipArgument}` : tooltipArgument}
                     status={conciseStatus}
                     result={getConciseToolResult({
                         tool: normalizedPartTool,
-                        phase: isError ? 'failed' : isFinalized ? 'done' : 'running',
-                        error: stateWithData.error,
+                        phase: rowPhase,
+                        error: !isExpanded && primaryShellInsight?.category === 'verification' && primaryShellInsight.failureLines.length > 0
+                            ? undefined
+                            : stateWithData.error,
                         output: stateOutput,
                         diffStats,
                         showsFileChanges: recordedChanges !== null || shellFiles !== null,
+                        suppressLineCount,
                         writeLines: writeLineCount,
                         subagentToolCalls: metadataTaskSummaryEntries.length,
                     })}
@@ -404,13 +499,22 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                         onToggle: () => onToggle(part.id),
                         onActivate: isMultiFileApplyPatch ? () => onToggle(part.id) : handleMainClick,
                     }}
-                    actions={quickOpenButton}
+                    actions={conciseActions}
                 />
+                {!isExpanded && inlineChecklistItems ? (
+                    <ConciseChecklistPreview items={inlineChecklistItems} onExpand={() => onToggle(part.id)} />
+                ) : null}
+                {!isExpanded && parsedTaskCreate ? (
+                    <TaskCreateInlinePreview description={parsedTaskCreate.description} subject={parsedTaskCreate.subject} />
+                ) : null}
+                {!isExpanded && primaryShellInsight?.category === 'verification' ? (
+                    <ConciseVerificationFailurePreview insight={primaryShellInsight} />
+                ) : null}
                 {!isExpanded && conciseDiffFiles.length > 0 ? <ConciseDiff files={conciseDiffFiles} alwaysNameFiles={recordedChanges !== null && !shellFiles?.single} showLineNumbers={!isReplacementPreview(metadata)} /> : null}
                 {commandPreview}
                 {!isExpanded && !recordedChanges && !commandPreview && shellFiles && !shellFiles.single && shellFiles.files.length > 0 ? (
                     <div className="ms-5 typography-meta text-muted-foreground">
-                        {shellFiles.files.slice(0, COLLAPSED_CHANGED_FILE_NAMES).map((file) => renderShellFileLabel(file.label, file.path))}
+                        {shellFiles.files.slice(0, COLLAPSED_CHANGED_FILE_NAMES).map((file) => renderShellFileLabel(file.label, file.path, file.from, file.action === 'delete'))}
                     </div>
                 ) : null}
                 {!isExpanded && recordedChanges ? (
@@ -454,7 +558,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                                         'absolute inset-0 flex items-center justify-center transition-opacity',
                                         isExpanded ? 'opacity-0' : 'group-hover/tool:opacity-0',
                                     )} style={iconStyle}>
-                                        {getToolIcon(rowTool, presentation)}
+                                        {rowIcon}
                                     </span>
                                     <Icon
                                         name={isExpanded ? 'arrow-down-s' : 'arrow-right-s'}
@@ -497,7 +601,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                                     )}
                                     style={iconStyle}
                                 >
-                                    {getToolIcon(rowTool, presentation)}
+                                    {rowIcon}
                                 </div>
                                 <div
                                     className={cn(
@@ -589,6 +693,9 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                             {writeLineCount && (
                                 <DiffCount added={writeLineCount} removed={0} hideZero className="typography-meta" />
                             )}
+                            {fileBadges}
+                            {secondaryMilestoneTag}
+                            {insightQuickLink}
                         </div>
                         {header?.stop ? (
                             <HoverTooltip label={header.stop.ariaLabel}>

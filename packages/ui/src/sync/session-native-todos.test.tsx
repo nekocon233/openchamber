@@ -14,7 +14,7 @@ import type { NativeTodosState } from './session-native-todos';
 // Install the event target before the owner's runtime-lifecycle subscription.
 const dom = installHookTestDom();
 const {
-  applySessionNativeTodosEvent, clearSessionNativeTodos, useSessionNativeTodos,
+  applySessionNativeTodosEvent, clearSessionNativeTodos, useCachedSessionNativeTodos, useSessionNativeTodos,
 } = await import('./session-native-todos');
 
 const SESSION = 'ncx_todos';
@@ -134,5 +134,31 @@ describe('native Codex todos owner', () => {
     await act(() => pause());
     expect(held(SESSION).status).toBe('idle');
     expect(heldSnapshot(OTHER)).toMatchObject({ state: 'active' });
+  });
+
+  test('passive cached reader receives live events when Work Status is closed and retains snapshot after Work Status unmounts', async () => {
+    let passiveState: NativeTodosState = { status: 'idle' };
+    const readPassive = (): NativeTodosState => passiveState;
+    const PassiveProbe = () => {
+      passiveState = useCachedSessionNativeTodos(SESSION, DIRECTORY, true);
+      return null;
+    };
+
+    // Work Status never opened: live SSE event still populates passive reader.
+    await render(<PassiveProbe />);
+    await event(steps('active', 1, 'query-1', [{ id: '1', content: 'Run checks', status: 'in_progress' }]));
+    const first = readPassive();
+    expect(first.status).toBe('ready');
+    expect(first.status === 'ready' ? first.snapshot.todos : null).toEqual([{ id: '1', content: 'Run checks', status: 'in_progress' }]);
+
+    // Mount Work Status then close it: passive reader retains snapshot instead of losing it.
+    await render(<><Probe visible /><PassiveProbe /></>);
+    await act(() => pause());
+    await event(steps('active', 2, 'query-1', [{ id: '1', content: 'Run checks', status: 'completed' }]));
+    await render(<PassiveProbe />);
+    await act(() => pause());
+    const afterClose = readPassive();
+    expect(afterClose.status).toBe('ready');
+    expect(afterClose.status === 'ready' ? afterClose.snapshot.revision : null).toBe(2);
   });
 });

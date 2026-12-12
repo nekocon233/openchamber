@@ -7,16 +7,33 @@ import { z } from 'zod';
 export const AGY_CHECKLIST_PART_TOOL = `${AGY_CHECKLIST_SERVER}_${AGY_CHECKLIST_TOOL}`;
 export const AGY_NATIVE_STEPS_TOOL = 'update_steps';
 
-const nativeSteps = z.object({ steps: z.array(z.object({
+const nativeStepItem = z.object({
   title: z.string().min(1),
-  status: z.enum(['pending', 'in_progress', 'done']),
-})).max(2000) });
+  status: z.enum(['pending', 'in_progress', 'done', 'skipped', 'failed']),
+});
+const nativeStepsArray = z.array(nativeStepItem).max(2000);
+const nativeStepsField = z.union([
+  nativeStepsArray,
+  z.string().transform((text, context) => {
+    try {
+      return JSON.parse(text);
+    } catch {
+      context.addIssue({ code: 'custom', message: 'Invalid steps JSON' });
+      return z.NEVER;
+    }
+  }).pipe(nativeStepsArray),
+]);
+const nativeSteps = z.object({ steps: nativeStepsField });
+
+const mapNativeStepStatus = (status: z.infer<typeof nativeStepItem>['status']): AgyChecklistStatus => (
+  status === 'done' || status === 'skipped' ? 'completed' : status === 'in_progress' ? 'in_progress' : 'pending'
+);
 
 const nativeChecklist = (input: JsonValue | undefined): AgyChecklistInput | null => {
   const parsed = nativeSteps.safeParse(input);
   if (!parsed.success) return null;
   return { todos: parsed.data.steps.map(({ title, status }, index) => ({
-    id: `step-${index + 1}`, content: title, status: status === 'done' ? 'completed' : status,
+    id: `step-${index + 1}`, content: title, status: mapNativeStepStatus(status),
   })) };
 };
 

@@ -44,6 +44,36 @@ export const getToolIcon = (toolName: string, presentation?: GuestToolRule | nul
     if (tool === 'write' || tool === 'create' || tool === 'file_write') {
         return <Icon name="file-edit" className={iconClass} />;
     }
+    if (tool === 'delete') {
+        return <Icon name="delete-bin" className={iconClass} style={{ color: 'var(--status-error)' }} />;
+    }
+    if (tool === 'move') {
+        return <Icon name="drag-move-2" className={iconClass} />;
+    }
+    if (tool === 'copy') {
+        return <Icon name="file-copy-2" className={iconClass} />;
+    }
+    if (tool === 'taskcreate' || tool === 'task_create' || tool === 'taskupdate' || tool === 'task_update') {
+        return <Icon name="list-check-2" className={iconClass} />;
+    }
+    if (tool === 'taskstop' || tool === 'task_stop' || tool === 'manage_task') {
+        return <Icon name="stop" className={iconClass} />;
+    }
+    if (tool === 'monitor') {
+        return <Icon name="pulse" className={iconClass} />;
+    }
+    if (tool === 'schedule') {
+        return <Icon name="timer" className={iconClass} />;
+    }
+    if (tool === 'sendmessage' || tool === 'send_message') {
+        return <Icon name="send-plane-2" className={iconClass} />;
+    }
+    if (tool === 'pushnotification' || tool === 'push_notification') {
+        return <Icon name="notification-3" className={iconClass} />;
+    }
+    if (tool === 'generate_image') {
+        return <Icon name="image" className={iconClass} />;
+    }
     if (tool === 'read' || tool === 'view' || tool === 'file_read' || tool === 'cat') {
         return <Icon name="file-text" className={iconClass} />;
     }

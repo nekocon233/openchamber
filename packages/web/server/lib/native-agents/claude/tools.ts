@@ -47,7 +47,7 @@ const anyInput = z.record(z.string(), opaqueJson.optional());
 
 const TODO_STATUSES = new Set(['pending', 'in_progress', 'completed', 'cancelled']);
 
-const TITLE_FIELDS = ['subject', 'description', 'query', 'pattern', 'url', 'file_path', 'path', 'name', 'command', 'prompt', 'title'] as const;
+const TITLE_FIELDS = ['subject', 'description', 'query', 'pattern', 'url', 'file_path', 'path', 'name', 'command', 'prompt', 'title', 'summary', 'message'] as const;
 const TITLE_MAX_LENGTH = 120;
 const titleText = z.string().trim().min(1);
 
@@ -242,6 +242,30 @@ const bashEditDiff = z.object({
 
 const bashResult = z.object({ bashEditDiff });
 
+const taskCreateResult = z.object({
+  task: z.object({
+    id: z.string().min(1),
+    subject: z.string().optional(),
+  }),
+});
+
+const taskUpdateResult = z.object({
+  taskId: z.string().min(1),
+  updatedFields: z.array(z.string()).optional(),
+  statusChange: z.object({
+    from: z.string(),
+    to: z.string(),
+  }).optional(),
+});
+
+const taskStopResult = z.object({
+  task_id: z.string().min(1),
+  task_type: z.string().optional(),
+  command: z.string().optional(),
+});
+
+const TASK_STOP_MAX_COMMAND = 2000;
+
 type BashEditDiffRecord = z.infer<typeof bashEditDiff>;
 
 const recordsAChange = (record: BashEditDiffRecord): boolean => record.skipped !== true
@@ -272,9 +296,28 @@ export type SlimFileToolResult = {
   content?: string;
 };
 
+export type SlimTaskCreateResult = {
+  task: { id: string; subject?: string };
+};
+
+export type SlimTaskUpdateResult = {
+  taskId: string;
+  updatedFields?: string[];
+  statusChange?: { from: string; to: string };
+};
+
+export type SlimTaskStopResult = {
+  task_id: string;
+  task_type?: string;
+  command?: string;
+};
+
 export type SlimClaudeToolResult =
   | { questions: z.infer<typeof questionInput>['questions']; answers: Record<string, string>; response: string | undefined }
   | { bashEditDiff: BashEditDiffRecord }
+  | SlimTaskCreateResult
+  | SlimTaskUpdateResult
+  | SlimTaskStopResult
   | SlimFileToolResult;
 
 export const slimToolResult = (toolUseResult?: JsonValue): SlimClaudeToolResult | null => {
@@ -282,6 +325,26 @@ export const slimToolResult = (toolUseResult?: JsonValue): SlimClaudeToolResult 
   if (question.success) return { questions: question.data.questions, answers: question.data.answers, response: question.data.response };
   const command = bashResult.safeParse(toolUseResult);
   if (command.success) return recordsAChange(command.data.bashEditDiff) ? { bashEditDiff: command.data.bashEditDiff } : null;
+  const created = taskCreateResult.safeParse(toolUseResult);
+  if (created.success) {
+    const task: SlimTaskCreateResult['task'] = { id: created.data.task.id };
+    if (created.data.task.subject !== undefined) task.subject = created.data.task.subject;
+    return { task };
+  }
+  const updated = taskUpdateResult.safeParse(toolUseResult);
+  if (updated.success) {
+    const slim: SlimTaskUpdateResult = { taskId: updated.data.taskId };
+    if (updated.data.updatedFields !== undefined) slim.updatedFields = updated.data.updatedFields;
+    if (updated.data.statusChange !== undefined) slim.statusChange = updated.data.statusChange;
+    return slim;
+  }
+  const stopped = taskStopResult.safeParse(toolUseResult);
+  if (stopped.success) {
+    const slim: SlimTaskStopResult = { task_id: stopped.data.task_id };
+    if (stopped.data.task_type !== undefined) slim.task_type = stopped.data.task_type;
+    if (stopped.data.command !== undefined) slim.command = stopped.data.command.slice(0, TASK_STOP_MAX_COMMAND);
+    return slim;
+  }
   const parsed = fileResult.safeParse(toolUseResult);
   if (!parsed.success) return null;
   const { filePath, type, structuredPatch, content } = parsed.data;
@@ -304,6 +367,32 @@ export const mapClaudeToolResult = (tool: string, content?: JsonValue, toolUseRe
     const parsed = bashResult.safeParse(toolUseResult);
     const changes = parsed.success ? bashFileChanges(parsed.data.bashEditDiff) : null;
     if (changes) metadata = changes;
+  }
+  if (tool === 'TaskCreate') {
+    const parsed = taskCreateResult.safeParse(toolUseResult);
+    if (parsed.success) {
+      const taskCreate: JsonObject = { taskId: parsed.data.task.id };
+      if (parsed.data.task.subject !== undefined) taskCreate.subject = parsed.data.task.subject;
+      metadata.taskCreate = taskCreate;
+    }
+  }
+  if (tool === 'TaskUpdate') {
+    const parsed = taskUpdateResult.safeParse(toolUseResult);
+    if (parsed.success) {
+      const taskUpdate: JsonObject = { taskId: parsed.data.taskId };
+      if (parsed.data.updatedFields !== undefined) taskUpdate.updatedFields = parsed.data.updatedFields;
+      if (parsed.data.statusChange !== undefined) taskUpdate.statusChange = parsed.data.statusChange;
+      metadata.taskUpdate = taskUpdate;
+    }
+  }
+  if (tool === 'TaskStop') {
+    const parsed = taskStopResult.safeParse(toolUseResult);
+    if (parsed.success) {
+      const taskStop: JsonObject = { taskId: parsed.data.task_id };
+      if (parsed.data.task_type !== undefined) taskStop.taskType = parsed.data.task_type;
+      if (parsed.data.command !== undefined) taskStop.command = parsed.data.command;
+      metadata.taskStop = taskStop;
+    }
   }
   if (tool === 'question') {
     const parsed = questionResult.safeParse(toolUseResult);

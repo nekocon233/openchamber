@@ -1,7 +1,12 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
+import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { useI18n } from '@/lib/i18n';
+import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
+import { useMobileAppActions } from '@/apps/mobileAppContext';
+import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
+import { toAbsoluteFilePath } from '@/lib/path-utils';
 import { useUIStore } from '@/stores/useUIStore';
 import {
     ActivityRowSkipContext,
@@ -11,21 +16,105 @@ import {
 } from '../lib/turns/activityRows';
 import type { ChatMessageEntry, TurnRecord } from '../lib/turns/types';
 import { getLiveFinalMessage, getShownPages } from '../lib/turns/liveActivity';
-import { summarizeLiveActivity } from '../lib/turns/liveActivitySummary';
+import { summarizeLiveActivity, type LiveActivitySummary } from '../lib/turns/liveActivitySummary';
 import { LiveActivityCollapse } from './LiveActivityCollapse';
 import { LiveFinalActivityContext, LiveTurnHoistedPagesContext, LiveTurnHoistedPlanContext } from './liveActivityContext';
 import { FinalPlanCard } from '../message/parts/PlanToolPart';
 import { ShownPartCard } from '../message/parts/ShownToolCard';
+import { FileContextBadges } from '../message/parts/toolRow/FileContextBadges';
+import { renderPathLikeGitChanges } from '../message/parts/toolRow/toolPathRendering';
+import { analyzeFileLocation } from '../message/parts/toolRow/fileLocationMeta';
+import { getRelativePath } from '../message/parts/toolRow/toolPaths';
 import { TurnMessageWindow } from './TurnMessageWindow';
 import { useActivityRowGlide, useLiveRowsFloor } from './useActivityRowGlide';
 import { foldContentId, finalActivityContentId, useTurnFold } from './useTurnFold';
 import { dispatchRowExpand } from '../lib/scroll/timelineScrollIntent';
 import { TurnMessageWindowContext, isReaderAtTimelineEnd, openedFoldMessageWindow } from '../lib/turns/turnMessageWindow';
 import { renderedPage } from '@/lib/opencode/tools';
+import { useCachedSessionNativeTodos } from '@/sync/session-native-todos';
 import type { ShownPart } from '../lib/turns/liveActivity';
 import { DiffCount } from '@/components/ui/diff-count';
 
 const NO_MESSAGES: ChatMessageEntry[] = [];
+
+const useTurnNativeSteps = (
+    turn: TurnRecord,
+    hasLaterAssistant: boolean,
+    summarySteps: LiveActivitySummary['steps'],
+): LiveActivitySummary['steps'] => {
+    const currentDirectory = useEffectiveDirectory() ?? '';
+    const sessionId = turn.assistantMessages[0]?.info.sessionID ?? turn.userMessage?.info.sessionID ?? null;
+    const todosState = useCachedSessionNativeTodos(sessionId, currentDirectory || null, !hasLaterAssistant && !summarySteps);
+    if (summarySteps) return summarySteps;
+    if (hasLaterAssistant || !('snapshot' in todosState) || !todosState.snapshot) return undefined;
+    if (todosState.snapshot.state !== 'active') return undefined;
+    const todos = todosState.snapshot.todos;
+    if (todos.length === 0) return undefined;
+    return {
+        done: todos.filter((step) => step.status === 'completed').length,
+        total: todos.length,
+    };
+};
+
+function TurnChangedFilesDrawer({
+    files,
+    open,
+}: {
+    files: LiveActivitySummary['changedFiles'];
+    open: boolean;
+}) {
+    const { t } = useI18n();
+    const currentDirectory = useEffectiveDirectory() ?? '';
+    const runtime = React.useContext(RuntimeAPIContext);
+    const mobileActions = useMobileAppActions();
+    if (!open || files.length === 0) return null;
+
+    const openFile = (rawPath: string) => {
+        const absolutePath = toAbsoluteFilePath(currentDirectory, rawPath);
+        if (runtime?.editor && runtime.runtime.isVSCode) {
+            void runtime.editor.openFile(absolutePath);
+            return;
+        }
+        useUIStore.getState().openContextFile(currentDirectory, absolutePath);
+        mobileActions?.openFiles();
+    };
+
+    return (
+        <div className="chat-message-column" data-turn-changed-files-drawer="">
+            <div className="oc-tile mt-1 mb-1 rounded-lg px-2 py-1.5 space-y-0.5">
+                {files.map((file) => {
+                    const locationMeta = analyzeFileLocation(file.path, currentDirectory);
+                    const displayPath = locationMeta.location ? locationMeta.displayPath : getRelativePath(file.path, currentDirectory);
+                    return (
+                        <button
+                            key={file.path}
+                            type="button"
+                            className="flex w-full min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-start typography-meta hover:bg-interactive-hover"
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                openFile(file.path);
+                            }}
+                            title={file.path}
+                        >
+                            <FileTypeIcon filePath={file.path} className="size-3.5 shrink-0" />
+                            <span className="min-w-0 flex-1 overflow-hidden">
+                                {renderPathLikeGitChanges(displayPath)}
+                            </span>
+                            <FileContextBadges rawPath={file.path} currentDirectory={currentDirectory} />
+                            {file.additions !== undefined && file.deletions !== undefined ? (
+                                <DiffCount added={file.additions} removed={file.deletions} className="shrink-0 typography-meta" />
+                            ) : file.inferred ? (
+                                <span className="shrink-0 typography-micro text-muted-foreground">
+                                    {t('chat.toolVis.turnFiles.inferred')}
+                                </span>
+                            ) : null}
+                        </button>
+                    );
+                })}
+            </div>
+        </div>
+    );
+}
 
 function useActivityTrim(messages: ChatMessageEntry[], expanded: boolean, excluded: ReadonlySet<string> | undefined) {
     const showReasoning = useUIStore((state) => state.showReasoningTraces);
@@ -81,15 +170,18 @@ export function LiveTurnActivity({ turn, hasLaterAssistant, expanded, onToggle, 
     } : null, [finalMessage, isExpanded, finalContentId, animateFinalCollapse, pages]);
     const summary = React.useMemo(() => settled ? summarizeLiveActivity(turn.assistantMessages) : null,
         [settled, turn.assistantMessages]);
+    const activeSteps = useTurnNativeSteps(turn, hasLaterAssistant, summary?.steps);
+    const [filesDrawerOpen, setFilesDrawerOpen] = React.useState(false);
     const fileLabel = summary && summary.files > 0
         ? t(summary.files === 1 ? 'chat.liveActivity.changedFile' : 'chat.liveActivity.changedFiles', { count: summary.files })
         : null;
-    const details = summary ? [
-        summary.explored ? t('chat.liveActivity.explored') : null,
-        summary.commands > 0 ? t(summary.commands === 1 ? 'chat.liveActivity.ranCommand' : 'chat.liveActivity.ranCommands', { count: summary.commands }) : null,
-        summary.researched ? t('chat.liveActivity.researched') : null,
-        summary.subagents > 0 ? t(summary.subagents === 1 ? 'chat.liveActivity.usedSubagent' : 'chat.liveActivity.usedSubagents', { count: summary.subagents }) : null,
-    ].filter(Boolean).join(' · ') : '';
+    const details = [
+        activeSteps ? t('chat.toolVis.steps.activeProgress', { done: activeSteps.done, total: activeSteps.total }) : null,
+        summary?.explored ? t('chat.liveActivity.explored') : null,
+        summary && summary.commands > 0 ? t(summary.commands === 1 ? 'chat.liveActivity.ranCommand' : 'chat.liveActivity.ranCommands', { count: summary.commands }) : null,
+        summary?.researched ? t('chat.liveActivity.researched') : null,
+        summary && summary.subagents > 0 ? t(summary.subagents === 1 ? 'chat.liveActivity.usedSubagent' : 'chat.liveActivity.usedSubagents', { count: summary.subagents }) : null,
+    ].filter(Boolean).join(' · ');
     const label = (
         <>
             <Icon name="stack" className="size-3.5 shrink-0 text-[var(--tools-icon)]" />
@@ -99,11 +191,7 @@ export function LiveTurnActivity({ turn, hasLaterAssistant, expanded, onToggle, 
                 <span className="flex min-w-0 items-center gap-1 typography-meta @min-[560px]:shrink-0">
                     <span className="truncate">{fileLabel}</span>
                     {summary?.hasCompleteDiff && (summary.additions > 0 || summary.deletions > 0) ? (
-                        <span className="shrink-0 tabular-nums">
-                            <span className="text-[var(--status-success)]">+{summary.additions}</span>
-                            <span aria-hidden="true">/</span>
-                            <span className="text-[var(--status-error)]">-{summary.deletions}</span>
-                        </span>
+                        <DiffCount added={summary.additions} removed={summary.deletions} />
                     ) : null}
                 </span>
             ) : null}
@@ -120,19 +208,35 @@ export function LiveTurnActivity({ turn, hasLaterAssistant, expanded, onToggle, 
         }
         onToggle();
     }, [activityMessages.length, expanded, onToggle, turn.turnId, windowStore]);
-    const headerClass = 'w-full justify-start normal-case !ps-px !pe-2 text-[var(--tools-description)] hover:!bg-transparent active:!bg-transparent';
+    const headerClass = 'min-w-0 flex-1 justify-start normal-case !ps-px !pe-2 text-[var(--tools-description)] hover:!bg-transparent active:!bg-transparent';
     return (
         <LiveTurnHoistedPagesContext.Provider value={hoistedPages}>
           <LiveTurnHoistedPlanContext.Provider value={planParts}>
             <div className="relative z-0" data-live-turn-activity={turn.turnId}>
                 <div className="chat-message-column @container">
-                    <div className="mt-1">
+                    <div className="mt-1 flex min-w-0 items-center gap-1">
                         <Button variant="ghost" size="sm" className={headerClass} onClick={handleToggle}
                             aria-expanded={expanded} aria-controls={finalMessage ? `${contentId} ${finalContentId}` : contentId}>
                             {label}
                         </Button>
+                        {summary && summary.changedFiles.length > 0 && !expanded ? (
+                            <Button
+                                variant="ghost"
+                                size="xs"
+                                className="shrink-0 text-muted-foreground hover:text-foreground"
+                                aria-pressed={filesDrawerOpen}
+                                aria-label={t('chat.toolVis.turnFiles.toggle')}
+                                onClick={(event) => {
+                                    event.stopPropagation();
+                                    setFilesDrawerOpen((open) => !open);
+                                }}
+                            >
+                                <Icon name="file-list-2" className="size-3.5" />
+                            </Button>
+                        ) : null}
                     </div>
                 </div>
+                {summary && !expanded ? <TurnChangedFilesDrawer files={summary.changedFiles} open={filesDrawerOpen} /> : null}
                 <LiveActivityCollapse expanded={isExpanded} id={contentId}>
                     <div ref={rowsRef}>
                         <ActivityRowSkipContext.Provider value={rowSkip}>
@@ -192,15 +296,18 @@ export function TurnFold({ turn, hasLaterAssistant, expanded, finalMessageId, on
     }, [activityMessages, lastPageMessageId, shownMessages]);
     const summary = React.useMemo(() => settled ? summarizeLiveActivity(turn.assistantMessages) : null,
         [settled, turn.assistantMessages]);
+    const activeSteps = useTurnNativeSteps(turn, hasLaterAssistant, summary?.steps);
+    const [filesDrawerOpen, setFilesDrawerOpen] = React.useState(false);
     const fileLabel = summary && summary.files > 0
         ? t(summary.files === 1 ? 'chat.liveActivity.changedFile' : 'chat.liveActivity.changedFiles', { count: summary.files })
         : null;
-    const details = summary ? [
-        summary.explored ? t('chat.liveActivity.explored') : null,
-        summary.commands > 0 ? t(summary.commands === 1 ? 'chat.liveActivity.ranCommand' : 'chat.liveActivity.ranCommands', { count: summary.commands }) : null,
-        summary.researched ? t('chat.liveActivity.researched') : null,
-        summary.subagents > 0 ? t(summary.subagents === 1 ? 'chat.liveActivity.usedSubagent' : 'chat.liveActivity.usedSubagents', { count: summary.subagents }) : null,
-    ].filter(Boolean).join(' · ') : '';
+    const details = [
+        activeSteps ? t('chat.toolVis.steps.activeProgress', { done: activeSteps.done, total: activeSteps.total }) : null,
+        summary?.explored ? t('chat.liveActivity.explored') : null,
+        summary && summary.commands > 0 ? t(summary.commands === 1 ? 'chat.liveActivity.ranCommand' : 'chat.liveActivity.ranCommands', { count: summary.commands }) : null,
+        summary?.researched ? t('chat.liveActivity.researched') : null,
+        summary && summary.subagents > 0 ? t(summary.subagents === 1 ? 'chat.liveActivity.usedSubagent' : 'chat.liveActivity.usedSubagents', { count: summary.subagents }) : null,
+    ].filter(Boolean).join(' · ');
     const label = (
         <>
             <Icon name="stack" className="size-3.5 shrink-0 text-[var(--tools-icon)]" />
@@ -224,18 +331,34 @@ export function TurnFold({ turn, hasLaterAssistant, expanded, finalMessageId, on
         if (!expanded) dispatchRowExpand(event.currentTarget);
         onToggle();
     }, [expanded, onToggle]);
-    const headerClass = 'w-full justify-start normal-case !ps-px !pe-2 text-[var(--tools-description)] hover:!bg-transparent active:!bg-transparent';
+    const headerClass = 'min-w-0 flex-1 justify-start normal-case !ps-px !pe-2 text-[var(--tools-description)] hover:!bg-transparent active:!bg-transparent';
     const contentId = foldContentId(turn.turnId);
     return (
         <div className="relative z-0" data-live-turn-activity={turn.turnId}>
             <div className="chat-message-column @container">
-                <div className="mt-1">
+                <div className="mt-1 flex min-w-0 items-center gap-1">
                     <Button variant="ghost" size="sm" className={headerClass} onClick={handleToggle}
                         aria-expanded={expanded} aria-controls={finalMessage ? `${contentId} ${finalActivityContentId(turn.turnId)}` : contentId}>
                         {label}
                     </Button>
+                    {summary && summary.changedFiles.length > 0 && !expanded ? (
+                        <Button
+                            variant="ghost"
+                            size="xs"
+                            className="shrink-0 text-muted-foreground hover:text-foreground"
+                            aria-pressed={filesDrawerOpen}
+                            aria-label={t('chat.toolVis.turnFiles.toggle')}
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                setFilesDrawerOpen((open) => !open);
+                            }}
+                        >
+                            <Icon name="file-list-2" className="size-3.5" />
+                        </Button>
+                    ) : null}
                 </div>
             </div>
+            {summary && !expanded ? <TurnChangedFilesDrawer files={summary.changedFiles} open={filesDrawerOpen} /> : null}
             {expanded ? null : (
                 <div ref={previewFloorRef}>
                     <div ref={previewRef}>

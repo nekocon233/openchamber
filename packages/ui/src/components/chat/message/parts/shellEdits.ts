@@ -1,19 +1,21 @@
 import { z } from 'zod';
 import type { ToolInput } from '@/lib/opencode/model';
 import { isAbsoluteFilePath, toAbsoluteFilePath } from '@/lib/path-utils';
+import { advanceShellWrapper, type ShellWrapperState } from './shellLexer';
 import { isToolDiffPreviewOversized } from './toolDiffPreview';
 import { literalOutput, literalWrite, patchInput, replacementPairs, sedReplacement, writesReplacementPairs, type ShellInputChange } from './shellInputPreview';
 
 export type ShellEdit = {
-    action: 'create' | 'write' | 'edit' | 'delete';
+    action: 'create' | 'write' | 'edit' | 'delete' | 'move' | 'copy';
     path?: string;
+    from?: string;
+    recursive?: boolean;
     patch?: boolean;
     preview?: () => ShellInputChange[];
 };
 
 const commandText = z.string().catch('');
 const writers = new Set(['cp', 'mv', 'rm', 'unlink', 'touch', 'truncate', 'ln', 'chmod', 'chown', 'tee']);
-const wrappers = new Set(['command', 'env', 'sudo', 'exec', 'then', 'do', 'else']);
 const interpreter = /^(?:python(?:\d+(?:\.\d+)?)?|node|nodejs|bun|deno)$/;
 const streamTarget = /^(?:\/dev\/(?:null|stdout|stderr|tty|fd\/\d+)|nul|&\d+|\/(?:private\/|var\/)?tmp\/.*\.log)$/i;
 const scratchpad = /^\/(?:private\/|var\/)?tmp\/claude-\d+\/s\/[^/]+\/scratchpad(?:\/|$)/;
@@ -110,6 +112,56 @@ function* targets(action: ShellEdit['action'], paths: string[]): Generator<Shell
     for (const path of paths) yield { action, path };
 }
 
+const baseNameOf = (filePath: string): string => {
+    const trimmed = filePath.replace(/[\\/]+$/, '');
+    const slash = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+    return slash >= 0 ? trimmed.slice(slash + 1) : trimmed;
+};
+
+const hasRecursiveFlag = (args: string[]): boolean => (
+    args.some((arg) => /^-[a-zA-Z]*[rR]|^--recursive$/.test(arg))
+);
+
+const hasTargetDirectoryFlag = (args: string[]): boolean => (
+    args.some((arg) => arg === '-t' || arg === '--target-directory' || arg.startsWith('--target-directory=') || /^-t.+/.test(arg))
+);
+
+const isDirectoryTarget = (destination: string): boolean => (
+    destination.endsWith('/')
+    || destination.endsWith('\\')
+    || destination === '.'
+    || destination === '..'
+    || destination.endsWith('/.')
+    || destination.endsWith('/..')
+);
+
+const joinDirectoryTarget = (directory: string, name: string): string => {
+    if (!name) return directory;
+    return directory.endsWith('/') || directory.endsWith('\\') ? `${directory}${name}` : `${directory}/${name}`;
+};
+
+function* transferEdits(action: 'move' | 'copy', args: string[], paths: string[]): Generator<ShellEdit> {
+    if (hasTargetDirectoryFlag(args) || paths.length < 2) {
+        yield { action };
+        return;
+    }
+    const destination = paths[paths.length - 1];
+    const sources = paths.slice(0, -1);
+    const destIsDir = isDirectoryTarget(destination);
+    if (sources.length === 1 && !destIsDir) {
+        yield { action, from: sources[0], path: destination };
+        return;
+    }
+    if (destIsDir) {
+        for (const source of sources) {
+            const name = baseNameOf(source);
+            yield { action, from: source, path: joinDirectoryTarget(destination, name) };
+        }
+        return;
+    }
+    yield { action };
+}
+
 function* commandEdits(words: string[], directory: string, scripts: ReadonlyMap<string, string>): Generator<ShellEdit> {
     const [program, ...args] = words;
     if (!program || args.includes('--help') || args.includes('--version')) return;
@@ -119,15 +171,25 @@ function* commandEdits(words: string[], directory: string, scripts: ReadonlyMap<
     }
     if (!args.length) return;
     if (writers.has(program)) {
-        const paths = operands(args, program === 'touch' ? ['-t', '-d', '-r', '--reference', '--date'] : ['-s', '--size']);
+        const valueFlags = program === 'touch'
+            ? ['-t', '-d', '-r', '--reference', '--date']
+            : program === 'truncate'
+                ? ['-s', '--size']
+                : [];
+        const paths = operands(args, valueFlags);
         if (program === 'tee') {
             for (const path of paths) if (!streamTarget.test(path)) yield { action: 'write', path };
         } else if (program === 'rm' || program === 'unlink') {
-            yield* targets('delete', operands(args));
+            const recursive = program === 'rm' && hasRecursiveFlag(args);
+            for (const edit of targets('delete', operands(args))) yield recursive ? { ...edit, recursive: true } : edit;
         } else if (program === 'touch') {
             yield* targets(args.includes('-c') || args.includes('--no-create') ? 'edit' : 'create', paths);
-        } else if (program === 'cp' || program === 'mv' || program === 'ln') {
-            const literalDestination = program === 'cp' && paths.length === 2 && !args.includes('-t') && !paths[1].endsWith('/');
+        } else if (program === 'cp') {
+            yield* transferEdits('copy', args, paths);
+        } else if (program === 'mv') {
+            yield* transferEdits('move', args, paths);
+        } else if (program === 'ln') {
+            const literalDestination = paths.length === 2 && !hasTargetDirectoryFlag(args) && !isDirectoryTarget(paths[1]);
             yield { action: 'write', path: literalDestination ? paths[1] : undefined };
         } else {
             yield* targets('edit', program === 'truncate' ? paths : operands(args).slice(1));
@@ -154,9 +216,18 @@ function* commandEdits(words: string[], directory: string, scripts: ReadonlyMap<
         if (action === 'apply' && !args.some((arg) => ['--check', '--stat', '--numstat', '--summary'].includes(arg))) {
             yield { action: 'edit' };
         } else if (action === 'restore' || action === 'mv' || action === 'rm' || (action === 'checkout' && args.includes('--'))) {
-            const names = operands(args.slice(args.includes('--') ? args.indexOf('--') + 1 : offset + 1), ['--source', '-s']);
-            for (const edit of targets(action === 'rm' ? 'delete' : 'edit', action === 'mv' ? names.slice(-1) : names)) {
-                yield offset ? inDirectory(edit, args[1]) : edit;
+            const tail = args.slice(args.includes('--') ? args.indexOf('--') + 1 : offset + 1);
+            const names = operands(tail, ['--source', '-s']);
+            if (action === 'mv') {
+                for (const edit of transferEdits('move', tail, names)) {
+                    yield offset ? inDirectory(edit, args[1]) : edit;
+                }
+            } else {
+                const recursive = action === 'rm' && hasRecursiveFlag(tail);
+                for (const edit of targets(action === 'rm' ? 'delete' : 'edit', names)) {
+                    const tagged = recursive ? { ...edit, recursive: true } : edit;
+                    yield offset ? inDirectory(tagged, args[1]) : tagged;
+                }
             }
         }
     } else if (interpreter.test(program)) {
@@ -177,8 +248,14 @@ const resolvePath = (path: string, directory: string): string => {
     return directory.replace(/\/$/, '') + '/' + path.replace(/^\.\//, '');
 };
 
-const inDirectory = (edit: ShellEdit, directory: string): ShellEdit =>
-    edit.path && directory ? { ...edit, path: resolvePath(edit.path, directory) } : edit;
+const inDirectory = (edit: ShellEdit, directory: string): ShellEdit => {
+    if (!directory) return edit;
+    const nextPath = edit.path ? resolvePath(edit.path, directory) : edit.path;
+    const nextFrom = edit.from ? resolvePath(edit.from, directory) : edit.from;
+    return nextPath !== edit.path || nextFrom !== edit.from
+        ? { ...edit, path: nextPath, from: nextFrom }
+        : edit;
+};
 
 function* patchEdits(lines: string[]): Generator<ShellEdit> {
     let found = false;
@@ -220,6 +297,7 @@ function* requestedEdits(input: ToolInput): Generator<ShellEdit> {
     let outputPath = '';
     let hereDoc: { end: string; program: string; quoted: boolean; stripTabs: boolean; target?: string } | undefined;
     let redirect = '';
+    let activeWrapper: ShellWrapperState | null = null;
     for (let match = tokens.exec(command); match; match = tokens.exec(command)) {
         const [raw, delimiter] = match;
         const token = raw.startsWith("'") ? raw : raw.replace(/\\\r?\n/g, '');
@@ -294,6 +372,7 @@ function* requestedEdits(input: ToolInput): Generator<ShellEdit> {
             outputPath = '';
             words.length = 0;
             redirect = '';
+            activeWrapper = null;
             continue;
         }
         const assignment = !redirect && (!words.length || words[0] === 'export') && /^([A-Za-z_]\w*)=([\s\S]*)$/.exec(token);
@@ -313,7 +392,11 @@ function* requestedEdits(input: ToolInput): Generator<ShellEdit> {
         }
         if (words[0] === 'xargs' && !word.startsWith('-') && !xargsOptions.has(words[words.length - 1])) words.length = 0;
         if (words.length) words.push(word);
-        else if (!wrappers.has(word)) words.push(word.slice(word.lastIndexOf('/') + 1));
+        else {
+            const step = advanceShellWrapper(word, activeWrapper);
+            activeWrapper = step.next;
+            if (!step.consumed) words.push(word.slice(word.lastIndexOf('/') + 1));
+        }
     }
 }
 

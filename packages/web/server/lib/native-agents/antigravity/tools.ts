@@ -79,6 +79,44 @@ const chunks = z.object({
   edits: input.ReplacementChunks.map((chunk) => ({ oldString: chunk.TargetContent, newString: chunk.ReplacementContent })),
 }));
 const readRange = z.object({ StartLine: z.number().int().positive(), EndLine: z.number().int().positive().optional() });
+const agyStepItem = z.object({
+  title: z.string(),
+  status: z.string(),
+}).catchall(z.json());
+const agyStepsValue = z.union([
+  z.array(agyStepItem),
+  z.string().transform((text, context) => {
+    try {
+      return JSON.parse(text);
+    } catch {
+      context.addIssue({ code: 'custom', message: 'Invalid JSON steps' });
+      return z.NEVER;
+    }
+  }).pipe(z.array(agyStepItem)),
+]);
+const agyStepsInput = z.object({ steps: agyStepsValue }).passthrough();
+const agyScheduleInput = z.object({
+  Prompt: z.string().optional(),
+  DurationSeconds: z.union([z.number(), z.string()]).optional(),
+  CronExpression: z.string().optional(),
+}).passthrough();
+const agyManageTaskInput = z.object({
+  Action: z.string().optional(),
+  TaskId: z.string().optional(),
+}).passthrough();
+const agySendMessageInput = z.object({
+  Recipient: z.string().optional(),
+  Message: z.string().optional(),
+}).passthrough();
+const agyGenerateImageInput = z.object({
+  ImageName: z.string().optional(),
+  Prompt: z.string().optional(),
+}).passthrough();
+const firstLine = (value: string | undefined, max = 120): string | undefined => {
+  const trimmed = value?.trim();
+  if (!trimmed) return undefined;
+  return (trimmed.split(/\r?\n/)[0] ?? trimmed).slice(0, max);
+};
 const aliases = new Map<string, string>([
   ['run_command', 'bash'],
   ['read_file', 'read'],
@@ -106,6 +144,60 @@ export const mapAgyTool = (call: AgyToolCallInput): AgyMappedTool => {
     }
   }
   const tool = aliases.get(call.name) ?? call.name;
+  if (call.name === 'update_steps') {
+    const parsed = agyStepsInput.safeParse(parameters);
+    if (parsed.success) {
+      return {
+        tool: 'update_steps',
+        input: { ...parameters, steps: parsed.data.steps },
+        title: title ?? 'Update steps',
+      };
+    }
+  }
+  if (call.name === 'schedule') {
+    const parsed = agyScheduleInput.safeParse(parameters);
+    if (parsed.success) {
+      const promptTitle = firstLine(parsed.data.Prompt);
+      return {
+        tool: 'schedule',
+        input: parameters,
+        title: title ?? promptTitle ?? call.name,
+      };
+    }
+  }
+  if (call.name === 'manage_task') {
+    const parsed = agyManageTaskInput.safeParse(parameters);
+    if (parsed.success) {
+      const actionTitle = [parsed.data.Action, parsed.data.TaskId].filter(Boolean).join(' ');
+      return {
+        tool: 'manage_task',
+        input: parameters,
+        title: title ?? (actionTitle || call.name),
+      };
+    }
+  }
+  if (call.name === 'send_message') {
+    const parsed = agySendMessageInput.safeParse(parameters);
+    if (parsed.success) {
+      const msgTitle = firstLine(parsed.data.Message) ?? parsed.data.Recipient;
+      return {
+        tool: 'send_message',
+        input: parameters,
+        title: title ?? msgTitle ?? call.name,
+      };
+    }
+  }
+  if (call.name === 'generate_image') {
+    const parsed = agyGenerateImageInput.safeParse(parameters);
+    if (parsed.success) {
+      const imageTitle = firstLine(parsed.data.ImageName) ?? firstLine(parsed.data.Prompt);
+      return {
+        tool: 'generate_image',
+        input: parameters,
+        title: title ?? imageTitle ?? call.name,
+      };
+    }
+  }
   if (call.name === 'run_command') {
     const parsed = command.safeParse(parameters);
     if (parsed.success) {

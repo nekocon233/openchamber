@@ -71,7 +71,7 @@ const contentBlockSchema = z.object({
   content: opaqueJson.optional(),
 }).passthrough();
 
-const SUPPLEMENTED_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'AskUserQuestion']);
+const SUPPLEMENTED_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'AskUserQuestion', 'TaskCreate', 'TaskUpdate', 'TaskStop']);
 const STRUCTURED_RESULT_TOOLS = new Set([...SUPPLEMENTED_TOOLS, 'Bash']);
 
 const assistantToolUsesSchema = z.object({

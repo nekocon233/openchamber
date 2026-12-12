@@ -329,6 +329,25 @@ describe('Codex compaction projection', () => {
     const compaction = records.find((record) => record.parts.some((part) => part.type === 'compaction'));
     expect(compaction.parts).toEqual([expect.objectContaining({ type: 'compaction', auto: true })]);
   });
+
+  it('marks Codex imageView items with nativeImageView metadata while preserving the read tool name', () => {
+    const records = project([
+      { id: 'turn-img', status: 'completed', startedAt: 10, completedAt: 11, items: [
+        { type: 'userMessage', id: 'item-1', clientId: CLIENT_MESSAGE_ID, content: [{ type: 'text', text: 'Check screenshot' }] },
+        { type: 'imageView', id: 'item-img', path: '/tmp/shots/mobile.png' },
+        { type: 'agentMessage', id: 'item-2', text: 'Looks good.' },
+      ] },
+    ]);
+    const imagePart = records[1].parts.find((part) => part.type === 'tool');
+    expect(imagePart).toMatchObject({
+      tool: 'read',
+      state: {
+        status: 'completed',
+        input: { filePath: '/tmp/shots/mobile.png' },
+        metadata: { nativeImageView: true },
+      },
+    });
+  });
 });
 
 describe('Codex feature instructions', () => {
