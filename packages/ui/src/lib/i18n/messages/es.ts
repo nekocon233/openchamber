@@ -3062,6 +3062,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.toolPart.shell.write": "Escribir",
   "chat.toolPart.shell.edit": "Editar",
   "chat.toolPart.shell.delete": "Eliminar",
+  "chat.toolPart.shell.preview": "Vista previa del comando. No se registraron las diferencias del archivo.",
   "chat.toolPart.concise.outputLinesOne": "1 línea",
   "chat.toolPart.concise.outputLinesMany": "{count} líneas",
   "chat.toolPart.concise.moreLinesOne": "Mostrar 1 línea más",

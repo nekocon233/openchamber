@@ -4206,6 +4206,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.toolPart.shell.write': 'كتابة',
   'chat.toolPart.shell.edit': 'تعديل',
   'chat.toolPart.shell.delete': 'حذف',
+  'chat.toolPart.shell.preview': 'معاينة من الأمر. لم تُسجَّل فروق الملف.',
   'chat.toolPart.concise.outputLinesOne': '1 line',
   'chat.toolPart.concise.toolCallsMany': '{count} tool calls',
   'chat.toolPart.concise.toolCallsOne': '1 tool call',

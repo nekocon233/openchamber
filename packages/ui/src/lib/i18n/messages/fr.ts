@@ -2768,6 +2768,7 @@ export const dict = {
   'chat.toolPart.shell.write': 'Écrire',
   'chat.toolPart.shell.edit': 'Modifier',
   'chat.toolPart.shell.delete': 'Supprimer',
+  'chat.toolPart.shell.preview': 'Aperçu tiré de la commande. Aucune différence de fichier enregistrée.',
   'chat.toolPart.concise.outputLinesOne': '1 ligne',
   'chat.toolPart.concise.outputLinesMany': '{count} lignes',
   'chat.toolPart.concise.moreLinesOne': 'Afficher 1 ligne de plus',

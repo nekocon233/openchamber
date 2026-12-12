@@ -13,6 +13,7 @@ import { getRelativePath } from './toolPaths';
 export const useToolRowOpenActions = ({
     part,
     normalizedPartTool,
+    recordedShellFile,
     input,
     metadata,
     currentDirectory,
@@ -21,6 +22,7 @@ export const useToolRowOpenActions = ({
 }: {
     part: ToolPartType;
     normalizedPartTool: string;
+    recordedShellFile: boolean;
     input: ToolInput | undefined;
     metadata: Metadata | undefined;
     currentDirectory: string;
@@ -105,7 +107,7 @@ export const useToolRowOpenActions = ({
 
     const quickOpenTarget = React.useMemo<{ absolutePath: string; line?: number; toolDiff?: string; toolName: string } | null>(() => {
         if (isTaskTool) return null;
-        const toolName = normalizedPartTool || part.tool;
+        const toolName = recordedShellFile ? 'patch' : normalizedPartTool || part.tool;
         const target = resolveToolQuickOpenTarget(toolName, input, metadata);
         if (!target) return null;
         return {
@@ -114,7 +116,7 @@ export const useToolRowOpenActions = ({
             toolDiff: target.patch,
             toolName,
         };
-    }, [isTaskTool, normalizedPartTool, part.tool, input, metadata, currentDirectory]);
+    }, [isTaskTool, recordedShellFile, normalizedPartTool, part.tool, input, metadata, currentDirectory]);
 
     const openQuickTarget = () => {
         if (!quickOpenTarget) return;

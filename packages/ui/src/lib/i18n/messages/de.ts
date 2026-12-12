@@ -2815,6 +2815,7 @@ export const dict = {
   'chat.toolPart.shell.write': 'Schreiben',
   'chat.toolPart.shell.edit': 'Bearbeiten',
   'chat.toolPart.shell.delete': 'Löschen',
+  'chat.toolPart.shell.preview': 'Vorschau aus dem Befehl. Es wurde kein Datei-Diff aufgezeichnet.',
   'chat.toolPart.concise.outputLinesOne': '1 Zeile',
   'chat.toolPart.concise.outputLinesMany': '{count} Zeilen',
   'chat.toolPart.concise.moreLinesOne': 'Noch 1 Zeile anzeigen',

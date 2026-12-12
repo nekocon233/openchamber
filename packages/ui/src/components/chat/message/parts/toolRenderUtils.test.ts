@@ -111,6 +111,7 @@ describe('tool rendering classification', () => {
             'printf %s new >> "../feature/file name.txt"',
             'apply_patch <<PATCH\n*** Begin Patch\n*** End Patch\nPATCH',
             'mv src/old.ts ../feature/src/new.ts',
+            "S=/tmp/claude-0/s/abc/scratchpad; cat - > \"$S/edit.py\" <<'PY'\nopen('out.txt', 'w').write('done')\nPY\ncd ../feature && python \"$S/edit.py\"",
             'cd /tmp/feature && touch src/app.ts',
             'cat > docs/scratchpad/check.mts',
             `cd ${scratch} && gh run view 42 --log > inspect.log && sed -i s/old/new/ /work/other/src/app.ts`,

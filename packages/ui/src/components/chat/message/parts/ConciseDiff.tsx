@@ -1,7 +1,8 @@
 import React from 'react';
 
 import { useI18n } from '@/lib/i18n';
-import { parseConciseDiffRows, type ConciseDiffRow } from './conciseDiffRows';
+import { parseConciseDiffRows, shellInputRows, type ConciseDiffRow } from './conciseDiffRows';
+import type { ShellInputChange } from './shellInputPreview';
 import { renderShellFileLabel } from './toolRow/toolPathRendering';
 
 // Rows shown before the rest folds away: enough for a typical edit.
@@ -21,7 +22,9 @@ const SIGN_COLOR = {
     context: 'var(--tools-edit-line-number)',
 } satisfies Record<'added' | 'removed' | 'context', string>;
 
-export type ConciseDiffFile = { id: string; title: string; patch: string; operation?: string };
+export type ConciseDiffFile = { id: string; title: string; operation?: string } & (
+    { patch: string } | { commandPreview: ShellInputChange[] }
+);
 
 const DiffRow: React.FC<{ row: ConciseDiffRow; showLineNumbers: boolean }> = ({ row, showLineNumbers }) => {
     if (row.kind === 'gap') {
@@ -48,8 +51,12 @@ const DiffRow: React.FC<{ row: ConciseDiffRow; showLineNumbers: boolean }> = ({ 
 export const ConciseDiff: React.FC<{ files: ConciseDiffFile[]; alwaysNameFiles?: boolean; showLineNumbers?: boolean }> = ({ files, alwaysNameFiles = false, showLineNumbers = true }) => {
     const { t } = useI18n();
     const [unfolded, setUnfolded] = React.useState(false);
+    const fromCommand = files.some((file) => 'commandPreview' in file);
     const parsed = React.useMemo(
-        () => files.map((file) => ({ ...file, rows: parseConciseDiffRows(file.patch, !showLineNumbers) })).filter((file) => file.rows.length > 0 || file.operation),
+        () => files.map((file) => ({
+            ...file,
+            rows: 'commandPreview' in file ? shellInputRows(file.commandPreview) : parseConciseDiffRows(file.patch, !showLineNumbers),
+        })).filter((file) => file.rows.length > 0 || file.operation),
         [files, showLineNumbers],
     );
     const totalRows = parsed.reduce((sum, file) => sum + file.rows.length, 0);
@@ -69,7 +76,11 @@ export const ConciseDiff: React.FC<{ files: ConciseDiffFile[]; alwaysNameFiles?:
             className="mt-0.5 mb-1 ms-5 overflow-hidden rounded-md typography-code !text-[length:var(--text-meta)]"
             style={{ backgroundColor: 'var(--syntax-background)', color: 'var(--syntax-foreground)' }}
         >
-            {!showLineNumbers ? <div className="px-2 py-1 typography-meta text-muted-foreground">{t('chat.toolPart.replacementPreview')}</div> : null}
+            {fromCommand || !showLineNumbers ? (
+                <div className="px-2 py-1 typography-meta text-muted-foreground">
+                    {t(fromCommand ? 'chat.toolPart.shell.preview' : 'chat.toolPart.replacementPreview')}
+                </div>
+            ) : null}
             {shown.map((file) => (
                 <div key={file.id}>
                     {namesFiles ? (
@@ -81,7 +92,7 @@ export const ConciseDiff: React.FC<{ files: ConciseDiffFile[]; alwaysNameFiles?:
                             )}
                         </div>
                     ) : null}
-                    {file.rows.map((row, index) => <DiffRow key={index} row={row} showLineNumbers={showLineNumbers} />)}
+                    {file.rows.map((row, index) => <DiffRow key={index} row={row} showLineNumbers={showLineNumbers && !fromCommand} />)}
                 </div>
             ))}
             {hiddenRows > 0 || unfolded ? (

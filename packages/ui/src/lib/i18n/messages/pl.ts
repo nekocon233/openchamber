@@ -1976,6 +1976,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.toolPart.shell.write': 'Zapisz',
   'chat.toolPart.shell.edit': 'Edytuj',
   'chat.toolPart.shell.delete': 'Usuń',
+  'chat.toolPart.shell.preview': 'Podgląd na podstawie polecenia. Nie zarejestrowano różnic w pliku.',
   'chat.toolPart.concise.outputLinesOne': '1 wiersz',
   'chat.toolPart.concise.outputLinesMany': 'Wiersze: {count}',
   'chat.toolPart.concise.moreLinesOne': 'Pokaż jeszcze 1 wiersz',

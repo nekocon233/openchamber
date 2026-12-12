@@ -4200,6 +4200,7 @@ export const dict = {
   'chat.toolPart.shell.write': 'כתיבה',
   'chat.toolPart.shell.edit': 'עריכה',
   'chat.toolPart.shell.delete': 'מחיקה',
+  'chat.toolPart.shell.preview': 'תצוגה מקדימה מהפקודה. השינויים בקובץ לא תועדו.',
   'chat.toolPart.concise.outputLinesOne': '1 line',
   'chat.toolPart.concise.toolCallsMany': '{count} tool calls',
   'chat.toolPart.concise.toolCallsOne': '1 tool call',

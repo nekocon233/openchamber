@@ -61,6 +61,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - A subsession in a folder outside every project (a removed worktree, a folder outside the projects) shows under its parent and opens through the parent's folder; its own folder is never registered. A root session there stays hidden.
 - The agent's sidebar row shows no running/finished count of its `ownWork` sessions: they keep the row working and sit in its subtree.
 - Hide routine commands, reads and searches from the start when the routine-tool filter is on. Keep task creation, updates, stops and recognizable file operations visible throughout, including commands in other worktrees where the CLI can omit the diff.
+- Show recognizable shell file changes like Edit, Write and Patch. Keep the original shell command available on expansion and distinguish previews of the command input from recorded file diffs.
 - Between sessions, an idle session has answered: nothing an agent asked another session for waits on that session's subagents, workflow agents or `ownWork` sessions. Signals for the user and for review keep waiting on them, because the parent wakes again on each result: the "ready" notification, the extensions' `turn-finished` event and automatic review.
 
 ## Agent tools

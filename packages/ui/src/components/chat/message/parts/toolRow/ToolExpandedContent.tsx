@@ -67,6 +67,7 @@ interface ToolExpandedContentProps {
     presentation: GuestToolRule | null;
     headerActionsSlot: HTMLElement | null;
     checklistItems: ChecklistToolItem[] | null;
+    shellName?: string;
 }
 
 export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.memo(({
@@ -78,6 +79,7 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
     presentation,
     headerActionsSlot,
     checklistItems,
+    shellName,
 }) => {
     const { t } = useI18n();
     const runtime = React.useContext(RuntimeAPIContext);
@@ -671,6 +673,31 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
                         </div>
                     ) : null}
 
+                    {recordedChanges ? (
+                        <div>
+                            {hasVisualDiffEntry ? (
+                                <div className="mb-1 flex items-center justify-end gap-2">
+                                    <DiffViewToggle
+                                        mode={diffViewMode}
+                                        onModeChange={setDiffViewMode}
+                                        className="h-5 w-5 p-0"
+                                    />
+                                </div>
+                            ) : null}
+                            {diffEntries.length > 0 ? renderScrollableBlock(
+                                <div className="space-y-3">
+                                    {diffEntries.map(renderDiffEntry)}
+                                </div>,
+                                { className: 'p-1' },
+                            ) : null}
+                            <ChangedFilesWithoutDiff
+                                changes={recordedChanges}
+                                paths={recordedPaths}
+                                className="mt-1 max-h-60 overflow-y-auto"
+                            />
+                        </div>
+                    ) : null}
+                    {shellName && hasInputText ? <div className="typography-meta font-medium text-muted-foreground">{shellName}</div> : null}
                     {hasInputText ? renderScrollableBlock(
                         isWriteLikeTool && writeLikeInputPatch ? (
                             <DiffPreview
@@ -706,31 +733,6 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
                             ) : null}
                         </div>
                     )}
-
-                    {recordedChanges ? (
-                        <div>
-                            {hasVisualDiffEntry ? (
-                                <div className="mb-1 flex items-center justify-end gap-2">
-                                    <DiffViewToggle
-                                        mode={diffViewMode}
-                                        onModeChange={setDiffViewMode}
-                                        className="h-5 w-5 p-0"
-                                    />
-                                </div>
-                            ) : null}
-                            {diffEntries.length > 0 ? renderScrollableBlock(
-                                <div className="space-y-3">
-                                    {diffEntries.map(renderDiffEntry)}
-                                </div>,
-                                { className: 'p-1' },
-                            ) : null}
-                            <ChangedFilesWithoutDiff
-                                changes={recordedChanges}
-                                paths={recordedPaths}
-                                className="mt-1 max-h-60 overflow-y-auto"
-                            />
-                        </div>
-                    ) : null}
 
                     {state.status === 'error' && 'error' in state && (
                         <div>

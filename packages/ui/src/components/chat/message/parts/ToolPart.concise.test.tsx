@@ -153,6 +153,7 @@ test('the concise transcript shows a call as Name(argument) over one result line
     cancelAnimationFrame: happyWindow.cancelAnimationFrame.bind(happyWindow),
     getComputedStyle: happyWindow.getComputedStyle.bind(happyWindow),
     MutationObserver: happyWindow.MutationObserver,
+    ResizeObserver: happyWindow.ResizeObserver,
     IS_REACT_ACT_ENVIRONMENT: true,
   };
   const previous = Object.keys(globals).map(
@@ -207,29 +208,31 @@ test('the concise transcript shows a call as Name(argument) over one result line
     const script = "cd ../branch && python3 - <<'PY'\nopen('notes.md', 'w').write('new')\nPY";
     const external = toolPart('cross-worktree', 'bash', { ...completed, input: { command: script, description: 'Update notes.md' } });
     await render(external);
-    expect(row()?.textContent).toBe('Bash(Write ../branch/notes.md)');
+    expect(row()?.textContent).toBe('Write(../branch/notes.md)');
+    expect(container.textContent).toContain('+new');
     await render(external, true);
+    expect(container.textContent).toContain('Bash');
     expect(container.textContent).toContain("open('notes.md', 'w')");
     for (const [command, expected] of [
-      ['touch "src/new file.ts"', 'Create src/new file.ts'],
-      ["cd ../feature && sed -i 's/red/green/' src/style.css", 'Edit ../feature/src/style.css'],
-      ['git -C ../feature rm -- obsolete.ts', 'Delete ../feature/obsolete.ts'],
-      ['printf %s value > config.json', 'Write config.json'],
-      ['cp -r results ../report 2>&1', 'Write ../report'],
-      ['rm old.log 2>/dev/null', 'Delete old.log'],
-      ['touch path\\ with\\ spaces.ts', 'Create path with spaces.ts'],
-      ['sed -i -e "s/red/blue/" app.ts 2>&1', 'Edit app.ts'],
-      ["sed -i '' 's/a/b/' app.ts", 'Edit app.ts'],
-      ["python3 - <<'PY' | sort\nopen('data.txt', 'x').write(text)\nPY", 'Create data.txt'],
-      ['mv src/a.ts src/b.ts archive/', 'mv src/a.ts src/b.ts archive/'],
-      ['S=/tmp/claude-0/s/abc123/scratchpad; gh run view 42 --log > $S/inspect.log; cd ../feature && sed -i s/a/b/ src/app.ts', 'Edit ../feature/src/app.ts'],
-      ["node -e \"fs.writeFileSync('app.ts', data)\"", 'Write app.ts'],
-      ["python3 - <<'PY'\np = 'src/app.py'\nopen(p, 'w').write(data)\nPY", 'Write src/app.py'],
-      ["python -c \"Path('obsolete.txt').unlink()\"", 'Delete obsolete.txt'],
-      ["apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: demo.ts\n+value\n*** End Patch\nEOF", 'Create demo.ts'],
+      ['touch "src/new file.ts"', 'Write(src/new file.ts)'],
+      ["cd ../feature && sed -i 's/red/green/' src/style.css", 'Edit(../feature/src/style.css)'],
+      ['git -C ../feature rm -- obsolete.ts', 'Patch(Delete ../feature/obsolete.ts)'],
+      ['printf %s value > config.json', 'Write(config.json)'],
+      ['cp -r results ../report 2>&1', 'Write(../report)'],
+      ['rm old.log 2>/dev/null', 'Patch(Delete old.log)'],
+      ['touch path\\ with\\ spaces.ts', 'Write(path with spaces.ts)'],
+      ['sed -i -e "s/red/blue/" app.ts 2>&1', 'Edit(app.ts)'],
+      ["sed -i '' 's/a/b/' app.ts", 'Edit(app.ts)'],
+      ["python3 - <<'PY' | sort\nopen('data.txt', 'x').write(text)\nPY", 'Write(data.txt)'],
+      ['mv src/a.ts src/b.ts archive/', 'Bash(mv src/a.ts src/b.ts archive/)'],
+      ['S=/tmp/claude-0/s/abc123/scratchpad; gh run view 42 --log > $S/inspect.log; cd ../feature && sed -i s/a/b/ src/app.ts', 'Edit(../feature/src/app.ts)'],
+      ["node -e \"fs.writeFileSync('app.ts', data)\"", 'Write(app.ts)'],
+      ["python3 - <<'PY'\np = 'src/app.py'\nopen(p, 'w').write(data)\nPY", 'Write(src/app.py)'],
+      ["python -c \"Path('obsolete.txt').unlink()\"", 'Patch(Delete obsolete.txt)'],
+      ["apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: demo.ts\n+value\n*** End Patch\nEOF", 'Patch(demo.ts)'],
     ]) {
       await render(toolPart('shell-edit', 'bash', { ...completed, input: { command } }));
-      expect(row()?.textContent).toBe(`Bash(${expected})`);
+      expect(row()?.textContent).toBe(expected);
     }
     await render(toolPart('shell-many', 'bash', { ...completed, input: { command: 'rm old.ts test.ts && touch new.ts' } }));
     expect(container.textContent).toContain('Delete old.ts');
@@ -237,14 +240,74 @@ test('the concise transcript shows a call as Name(argument) over one result line
     expect(container.textContent).toContain('Create new.ts');
     const batch = "cd ../feature && python3 - <<'PY'\ndef edit(path, pairs):\n    text = open(path).read()\n    open(path, 'w').write(text)\nedit('src/one.ts', [])\nedit('src/two.ts', [])\nprint('not a path')\nPY";
     await render(toolPart('shell-batch', 'bash', { ...completed, input: { command: batch } }));
-    expect(row()?.textContent).toBe('Bash(Files: 2)');
+    expect(row()?.textContent).toBe('Patch(../feature/src/one.ts, ../feature/src/two.ts)');
     expect(container.textContent).toContain('Edit ../feature/src/one.ts');
     expect(container.textContent).toContain('Edit ../feature/src/two.ts');
     expect(container.textContent).not.toContain('not a path');
+    const source = "cd ../feature && cat > src/style.css <<'EOF'\n.main { color: green; }\nEOF";
+    const inputWrite = toolPart('shell-source', 'bash', { ...completed, input: { command: source } });
+    await render(inputWrite);
+    expect(row()?.textContent).toBe('Write(../feature/src/style.css)');
+    expect(container.textContent).toContain('Command preview');
+    expect(container.textContent).toContain('+.main { color: green; }');
+    expect(container.textContent).not.toContain('1+.main');
+    expect(container.querySelector('[aria-label="Open file"]')).toBeNull();
+    await render(inputWrite, true);
+    expect(container.textContent).toContain('cat > src/style.css');
+    expect(container.textContent).toContain('OK');
+    for (const command of ["printf '%s\\n' 'hello' > greeting.txt", "echo hello > greeting.txt", "node -e \"fs.writeFileSync('greeting.txt', 'hello')\""]) {
+      await render(toolPart('shell-literal', 'bash', { ...completed, input: { command } }));
+      expect(row()?.textContent).toBe('Write(greeting.txt)');
+      expect(container.textContent).toContain('+hello');
+    }
+    await render(toolPart('scoped-write', 'bash', { ...completed, input: { command: "cat > message.txt <<'EOF'\nfirst\\\nsecond\nEOF", workdir: '/other/tree' } }));
+    expect(row()?.textContent).toBe('Write(/other/tree/message.txt)');
+    expect(container.textContent).toContain('+first\\+second');
+    await render(toolPart('partial-batch', 'bash', { ...completed, input: { command: 'rm old.ts "$target"', description: 'Remove generated files' } }));
+    expect(row()?.textContent).toContain('Remove generated files');
+    expect(row()?.textContent).not.toContain('Files: 1');
+    await render(toolPart('move-and-patch', 'bash', { ...completed, input: { command: "apply_patch <<'PATCH'\n*** Begin Patch\n*** Update File: old.ts\n*** Move to: new.ts\n@@\n-before\n+after\n+\n*** End Patch\nPATCH" } }));
+    expect(row()?.textContent).toBe('Patch(new.ts)');
+    expect(container.textContent).toContain('-before+after+');
+    const pairs = "python3 - <<'PY'\ndef edit(path, pairs):\n    s = open(path).read()\n    for old,new in pairs:\n        s = s.replace(old,new,1)\n    open(path,'w').write(s)\nedit('a.ts', [('''before''', '''after''')])\nedit('b.ts', [('old', 'new')])\nPY";
+    await render(toolPart('shell-pairs', 'bash', { ...completed, input: { command: pairs } }));
+    expect(row()?.textContent).toBe('Patch(a.ts, b.ts)');
+    expect(container.textContent).toContain('-before+after');
+    expect(container.textContent).toContain('-old+new');
+    const countedPairs = pairs.replace('old,new in pairs', 'old,new,*counts in pairs').replace("'old', 'new'", "'old', 'new', 2");
+    await render(toolPart('shell-counted-pairs', 'bash', { ...completed, input: { command: countedPairs } }));
+    expect(container.textContent).toContain('-old+new');
+    expect(row()?.textContent).not.toContain('+2');
+    for (const command of ["sed -i 's/before/after/g' a.ts", "apply_patch <<'PATCH'\n*** Begin Patch\n*** Update File: a.ts\n@@\n-before\n+after\n*** End Patch\nPATCH"]) {
+      await render(toolPart('shell-change', 'bash', { ...completed, input: { command } }));
+      expect(container.textContent).toContain('-before+after');
+      expect(container.textContent).not.toContain('1-before');
+    }
+    for (const command of [
+      "cat > dynamic <<EOF\n$var\nEOF", "cat > truncated <<'EOF'\nnot finished",
+      'echo "$value" > dynamic', "printf '%s' \"$value\" > dynamic",
+      "cat <<'EOF' 2>errors.txt\nbody\nEOF", "cat <<'EOF' > a.txt >/dev/null\nbody\nEOF",
+      "cat <<'EOF' | sort > sorted.txt\nbody\nEOF",
+      "python - <<PY\nopen('target','w').write('$VALUE')\nPY",
+      "apply_patch <<PATCH\n*** Begin Patch\n*** Add File: demo.ts\n+$VALUE\n*** End Patch\nPATCH",
+      "sed -i 's/^start.*/end/' dynamic", "sed -Ei 's/a+b/c/g' file", "sed -i -e s/a/b/ -e s/c/d/ file",
+      'sed -i "s/old/\x60hostname\x60/" file', "python -c \"open('target', 'w').write(getData())\"",
+      "python - <<'PY'\nopen('a', 'w').write('" + '\\n'.repeat(2100) + "')\nPY",
+    ]) {
+      await render(toolPart('shell-dynamic', 'bash', { ...completed, input: { command } }));
+      expect(container.textContent).not.toContain('Command preview');
+    }
+    await render(toolPart('shell-truncated', 'bash', { ...completed, input: { command: source }, metadata: { nativeInputTruncated: true } }));
+    expect(container.textContent).not.toContain('.main');
+    await render(toolPart('shell-running', 'bash', { status: 'running', time: { start: 1 }, input: { command: source } }));
+    expect(container.textContent).not.toContain('.main');
+    await render(toolPart('shell-failed', 'bash', { status: 'error', time: completed.time, error: 'Denied', input: { command: source } }));
+    expect(row()?.textContent).toContain('Denied');
+    expect(container.textContent).not.toContain('.main');
     await render(toolPart('shell-error', 'bash', {
       status: 'error', time: completed.time, input: { command: 'rm old.ts' }, error: 'Permission denied',
     }));
-    expect(row()?.textContent).toBe('Bash(Delete old.ts)Permission denied');
+    expect(row()?.textContent).toBe('Patch(Delete old.ts)Permission denied');
 
     await render(edit);
     expect(row()?.textContent).toContain('Edit(hello.txt)');
@@ -346,6 +409,15 @@ test('the concise transcript shows a call as Name(argument) over one result line
     // Standard headers also keep native paths when records repeat a file or
     // include a malformed sibling, rather than switching to an empty chip row.
     await act(async () => { useUIStore.setState({ conciseTranscript: false }); });
+    await render(commandWithDiff);
+    expect(container.textContent).toContain('Edit File');
+    expect(container.textContent).toContain('/p/src/a.cs');
+    expect(container.textContent).not.toContain('Shell Command');
+    await render(inputWrite);
+    expect(container.textContent).toContain('Write File');
+    expect(container.textContent).toContain('../feature/src/style.css');
+    await render(bash);
+    expect(container.textContent).toContain('Shell Command');
     for (const files of [nativePatchFiles, [nativePatchFiles[0], nativePatchFiles[0]], [nativePatchFiles[0], null],
       [{ ...nativePatchFiles[0], file: '' }, nativePatchFiles[1]]]) {
       await render(toolPart('prt_native_standard', 'apply_patch', {
@@ -360,10 +432,15 @@ test('the concise transcript shows a call as Name(argument) over one result line
 
     // A command shows what it changed, the file named even when it is the only one.
     await render(commandWithDiff);
-    expect(row()?.textContent).toBe('Bash(Edit /p/src/a.cs)+1-1');
+    expect(row()?.textContent).toBe('Edit(/p/src/a.cs)+1-1');
+    expect(container.querySelector('[aria-label="Open file"]')).not.toBeNull();
     expect(container.textContent?.split('/p/src/a.cs')).toHaveLength(2);
     expect(container.textContent).toContain('1-old line');
     expect(container.textContent).toContain('1+new line');
+    expect(container.textContent).not.toContain('Command preview');
+    await render(commandWithDiff, true);
+    expect(container.textContent).toContain('python3 edit.py');
+    expect(container.textContent).toContain('done');
 
     const recordedFiles = [
       { filePath: 'new.ts', type: 'add', diff: '--- /dev/null\n+++ new.ts\n@@ -0,0 +1 @@\n+new\n', additions: 1, deletions: 0 },
@@ -375,7 +452,9 @@ test('the concise transcript shows a call as Name(argument) over one result line
         metadata: { files, recordedFileChanges: { withoutDiff: [], unnamed: 0 } },
       }));
       expect(container.textContent).not.toContain('unrelated.ts');
-      if (files.includes(recordedFiles[0])) expect(container.textContent).toContain('Create new.ts');
+      if (files.length === 2) expect(row()?.textContent).toBe('Patch(new.ts, old.ts)+1-1');
+      else if (files.includes(recordedFiles[0])) expect(row()?.textContent).toBe('Write(new.ts)+1');
+      else expect(container.querySelector('[aria-label="Open file"]')).toBeNull();
       if (files.includes(recordedFiles[1])) expect(container.textContent).toContain('Delete old.ts');
     }
     await render(toolPart('empty-files', 'bash', {
@@ -390,7 +469,7 @@ test('the concise transcript shows a call as Name(argument) over one result line
 
     // A file without a diff shows by name, and the row gives no partial total.
     await render(commandNamesOnly);
-    expect(row()?.textContent).toBe('Bash(/p/src/Big.cs)');
+    expect(row()?.textContent).toBe('Patch(/p/src/Big.cs)');
     expect(container.textContent).toContain('Changed without a diff to show: binary, mode only or too large');
     expect(container.textContent?.split('/p/src/Big.cs')).toHaveLength(2);
 

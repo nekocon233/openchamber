@@ -2915,6 +2915,7 @@ export const dict = {
   'chat.toolPart.shell.write': 'Yaz',
   'chat.toolPart.shell.edit': 'Düzenle',
   'chat.toolPart.shell.delete': 'Sil',
+  'chat.toolPart.shell.preview': 'Komut önizlemesi. Dosya farkları kaydedilmedi.',
   'chat.toolPart.concise.outputLinesOne': '1 satır',
   'chat.toolPart.concise.outputLinesMany': '{count} satır',
   'chat.toolPart.concise.moreLinesOne': '1 satır daha göster',

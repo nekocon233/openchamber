@@ -3062,6 +3062,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.toolPart.shell.write": "Записати",
   "chat.toolPart.shell.edit": "Редагувати",
   "chat.toolPart.shell.delete": "Видалити",
+  "chat.toolPart.shell.preview": "Попередній перегляд на основі команди. Зміни у файлі не записано.",
   "chat.toolPart.concise.outputLinesOne": "1 рядок",
   "chat.toolPart.concise.outputLinesMany": "Рядків: {count}",
   "chat.toolPart.concise.moreLinesOne": "Показати ще 1 рядок",

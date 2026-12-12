@@ -3105,6 +3105,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.toolPart.shell.write': '書き込み',
   'chat.toolPart.shell.edit': '編集',
   'chat.toolPart.shell.delete': '削除',
+  'chat.toolPart.shell.preview': 'コマンドの内容から作成したプレビューです。実際のファイルの差分は記録されていません。',
   'chat.toolPart.concise.outputLinesOne': '1 行',
   'chat.toolPart.concise.outputLinesMany': '{count} 行',
   'chat.toolPart.concise.moreLinesOne': 'さらに 1 行を表示',

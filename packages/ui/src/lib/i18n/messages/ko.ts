@@ -3106,6 +3106,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.toolPart.shell.write': '쓰기',
   'chat.toolPart.shell.edit': '편집',
   'chat.toolPart.shell.delete': '삭제',
+  'chat.toolPart.shell.preview': '명령에서 가져온 미리보기입니다. 실제 파일 변경 내역은 기록되지 않았습니다.',
   'chat.toolPart.concise.outputLinesOne': '1줄',
   'chat.toolPart.concise.outputLinesMany': '{count}줄',
   'chat.toolPart.concise.moreLinesOne': '1줄 더 보기',

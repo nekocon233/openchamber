@@ -4203,6 +4203,7 @@ export const dict = {
   'chat.toolPart.shell.write': 'Schrijven',
   'chat.toolPart.shell.edit': 'Bewerken',
   'chat.toolPart.shell.delete': 'Verwijderen',
+  'chat.toolPart.shell.preview': 'Voorbeeld uit de opdracht. Er zijn geen bestandsverschillen vastgelegd.',
   'chat.toolPart.concise.outputLinesOne': '1 line',
   'chat.toolPart.concise.toolCallsMany': '{count} tool calls',
   'chat.toolPart.concise.toolCallsOne': '1 tool call',

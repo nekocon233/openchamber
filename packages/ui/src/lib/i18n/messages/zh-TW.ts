@@ -3082,6 +3082,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.toolPart.shell.write': '寫入',
   'chat.toolPart.shell.edit': '編輯',
   'chat.toolPart.shell.delete': '刪除',
+  'chat.toolPart.shell.preview': '以下內容來自指令，未記錄實際檔案差異。',
   'chat.toolPart.concise.outputLinesOne': '1 行',
   'chat.toolPart.concise.outputLinesMany': '{count} 行',
   'chat.toolPart.concise.moreLinesOne': '再顯示 1 行',

@@ -11,6 +11,7 @@ import { TaskToolSummary } from "./TaskToolSummary";
 import { type ConciseToolStatus, ConciseToolHeader } from "../ConciseToolHeader";
 import { getConciseToolName, getConciseToolResult } from "../conciseToolRow";
 import { isTaskChange } from '../toolRenderUtils';
+import { shellPreviewFiles } from '../shellInputPreview';
 import { ChangedFilesWithoutDiff } from "../ChangedFilesWithoutDiff";
 import React from 'react';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
@@ -170,6 +171,9 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
     const shellFiles = React.useMemo(() => shellInput
         ? shellFileSummary(shellInput, fileMetadata, recordedChanges, currentDirectory, t)
         : null, [shellInput, fileMetadata, recordedChanges, currentDirectory, t]);
+    const showCommandPreview = (conciseTranscript || isExpanded) && status === 'completed' && !recordedChanges && metadata?.nativeInputTruncated !== true;
+    const previewFiles = React.useMemo(() => showCommandPreview && shellFiles?.tool ? shellPreviewFiles(shellFiles.files) : [],
+        [shellFiles, showCommandPreview]);
     const recordedPaths = React.useMemo(
         () => recordedChanges?.withoutDiff.map((path) => getRelativePath(path, currentDirectory)) ?? [],
         [currentDirectory, recordedChanges],
@@ -208,9 +212,12 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
             ? [{ id: 'write', title: writtenInput.filePath ?? '', patch: addedFilePatch(writtenInput.content) }]
             : [];
     }, [conciseTranscript, currentDirectory, metadata, normalizedPartTool, recordedChanges, shellFiles, status, writtenInput]);
-    const isMultiFileApplyPatch = isPatchTool(normalizedPartTool) && Array.isArray(metadata?.files) && metadata.files.length > 1;
+    const fileTool = shellFiles?.tool;
+    const shellName = fileTool ? getConciseToolName(normalizedPartTool, part.tool) : undefined;
+    const isMultiFileApplyPatch = (isPatchTool(normalizedPartTool) || (fileTool === 'patch' && recordedChanges?.complete && !recordedChanges.shared && status === 'completed'))
+        && Array.isArray(metadata?.files) && metadata.files.length > 1;
     const normalizedPart = normalizedPartTool !== part.tool ? ({ ...part, tool: normalizedPartTool } as ToolPartType) : part;
-    const descriptionPath = getToolDescriptionPath(normalizedPart, state, currentDirectory);
+    const descriptionPath = shellFiles?.single?.path ?? getToolDescriptionPath(normalizedPart, state, currentDirectory);
     const stateOutput = typeof stateWithData.output === 'string' ? stateWithData.output : undefined;
     const scriptNamespace = isExecuteTool(part.tool) ? executeNamespace(metadata) : undefined;
     const plainDescription = getToolDescription(normalizedPart, state, currentDirectory, t, scriptNamespace);
@@ -224,10 +231,10 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
     const checklistItems = !presentation && status === 'completed' && metadata?.nativeInputTruncated !== true && isChecklistTool(part.tool)
         ? checklistToolItems(input)
         : null;
-    const description = guestHeader?.subtitle ?? (checklistItems !== null
+    const description = guestHeader?.subtitle ?? shellFiles?.summary ?? (checklistItems !== null
         ? t('chat.nativeTasks.summary.checklist', { completed: checklistItems.filter((item) => item.status === 'completed').length, total: checklistItems.length })
         : builtInDescription);
-    const rowTool = scriptNamespace ?? (normalizedPartTool || part.tool);
+    const rowTool = fileTool ?? scriptNamespace ?? (normalizedPartTool || part.tool);
     const displayName = guestHeader?.title ?? (isChecklistTool(part.tool) ? t('chat.toolPart.checklist.title') : toolDisplayName(rowTool, t));
 
     const failureDetail = isError && !isExpanded ? failureReason : undefined;
@@ -241,8 +248,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
             return describeTaskChange(input, t);
         }
         if (isShellTool(normalizedPartTool)) {
-            if (!shellFiles || (!conciseTranscript && !shellFiles.single)) return null;
-            if (shellFiles.summary) return shellFiles.summary;
+            if (!shellFiles || shellFiles.summary || !conciseTranscript) return null;
         }
         if (isPatchTool(normalizedPartTool)) {
             return null;
@@ -263,6 +269,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
     const { openApplyPatchFile, handleMainClick, handleMainRowClick, handleMainKeyDown, quickOpenTarget, handleQuickOpen } = useToolRowOpenActions({
         part,
         normalizedPartTool,
+        recordedShellFile: Boolean(shellFiles?.single && recordedChanges?.hasDiffs && !recordedChanges.shared && status === 'completed'),
         input,
         metadata,
         currentDirectory,
@@ -284,7 +291,8 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         shouldRenderExpandedContent || (presentation !== null && guestToolHeaderReadsOutput(presentation)),
         storeDirectory ?? undefined,
     );
-    const showsDuration = isShellTool(normalizedPartTool) || isTaskTool || part.tool === 'openchamber_image';
+    const showsDuration = (isShellTool(normalizedPartTool) && (!fileTool || !isFinalized)) || isTaskTool || part.tool === 'openchamber_image';
+    const commandPreview = previewFiles.length > 0 ? <ConciseDiff files={previewFiles} alwaysNameFiles={!shellFiles?.single} /> : null;
 
     if (!shouldTreatAsFinalized && !isActive && !isTaskTool) {
         return null;
@@ -342,6 +350,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                                 presentation={presentation}
                                 headerActionsSlot={headerActionsSlot}
                                 checklistItems={checklistItems}
+                                shellName={shellName}
                             />
                         ) : contentCompletion.status === 'loading' ? (
                             contentCompletion.showProgress ? (
@@ -365,17 +374,17 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
             ? 'failed'
             : !isFinalized ? 'running' : status === 'completed' ? 'completed' : 'stopped';
         const argument = justificationText || description;
-        const argumentDisplay = shellFiles?.single
+        const argumentDisplay = shellFiles?.single && shellFiles.deleted
             ? renderShellFileLabel(shellFiles.single.label, shellFiles.single.path)
-            : descriptionPath && !justificationText && !guestHeader?.subtitle && isFileChangeTool(normalizedPartTool)
+            : descriptionPath && !justificationText && !guestHeader?.subtitle && isFileChangeTool(rowTool)
                 ? <span className="flex min-w-0 max-w-full">{renderAnimatedPathWithIcon(descriptionPath, false, true, false)}</span>
                 : argument;
         return (
             <div>
                 <ConciseToolHeader
-                    name={guestHeader?.title ?? (isChecklistTool(part.tool) ? displayName : getConciseToolName(normalizedPartTool, part.tool))}
+                    name={guestHeader?.title ?? (isChecklistTool(part.tool) ? displayName : getConciseToolName(normalizedPartTool, fileTool ?? part.tool))}
                     argument={argumentDisplay}
-                    argumentTitle={argument}
+                    argumentTitle={shellName ? `${shellName} · ${argument}` : argument}
                     status={conciseStatus}
                     result={getConciseToolResult({
                         tool: normalizedPartTool,
@@ -398,7 +407,8 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                     actions={quickOpenButton}
                 />
                 {!isExpanded && conciseDiffFiles.length > 0 ? <ConciseDiff files={conciseDiffFiles} alwaysNameFiles={recordedChanges !== null && !shellFiles?.single} showLineNumbers={!isReplacementPreview(metadata)} /> : null}
-                {!isExpanded && !recordedChanges && shellFiles && !shellFiles.single && shellFiles.files.length > 0 ? (
+                {commandPreview}
+                {!isExpanded && !recordedChanges && !commandPreview && shellFiles && !shellFiles.single && shellFiles.files.length > 0 ? (
                     <div className="ms-5 typography-meta text-muted-foreground">
                         {shellFiles.files.slice(0, COLLAPSED_CHANGED_FILE_NAMES).map((file) => renderShellFileLabel(file.label, file.path))}
                     </div>
@@ -505,7 +515,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                                     minDurationMs={300}
                                     className={cn(TOOL_ROW_TITLE_CLASS, 'flex-shrink-0')}
                                     style={titleStyle}
-                                    title={displayName}
+                                    title={shellName ?? displayName}
                                 >
                                     {displayName}
                                 </MinDurationShineText>
@@ -605,6 +615,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
 
             {taskDetails}
 
+            {commandPreview}
             {isExpanded && nativeDetails?.nativeOutputTruncated ? (
                 <p role="status" className="typography-meta text-muted-foreground">{t('chat.toolPart.nativeOutputTruncated')}</p>
             ) : null}

@@ -15,18 +15,24 @@ export const shellFileSummary = (
             : file.type === 'delete' || file.status === 'deleted' ? 'delete' : 'edit',
     })) : shellEditTargets(input);
     if (!edits.length && !recorded) return null;
-    const files = edits.flatMap(({ path, action }) => path ? [{
+    const files = edits.flatMap(({ path, action, preview }) => path ? [{
         path: getRelativePath(path, directory),
         label: t(`chat.toolPart.shell.${action}`),
+        preview,
     }] : []);
     const count = files.length + (recorded ? recorded.withoutDiff.length + recorded.unnamed : 0);
     const single = count !== 1 ? undefined
         : recorded?.withoutDiff.length === 1 ? { path: getRelativePath(recorded.withoutDiff[0], directory), label: '' }
         : edits.length === 1 ? files[0] : undefined;
-    const summary = single ? [single.label, single.path].filter(Boolean).join(' ')
-        : count > 0 && files.length === edits.length ? t('chat.toolPart.filesCount', { count })
-        : undefined;
-    return { files, single, summary };
+    const action = single && !edits[0]?.patch ? edits[0]?.action : undefined;
+    const tool = !count ? undefined
+        : action === 'create' || action === 'write' ? 'write'
+        : action === 'edit' ? 'edit' : 'patch';
+    const deleted = action === 'delete';
+    const summary = single ? (deleted ? `${single.label} ${single.path}` : single.path)
+        : count && count === files.length && edits.length === count ? files.map((file) => file.path).join(', ')
+        : recorded ? t('chat.toolPart.filesCount', { count }) : undefined;
+    return { tool, files, single, deleted, summary };
 };
 
 export const parseDiffStats = (metadata?: Metadata): { added: number; removed: number } | null => {
