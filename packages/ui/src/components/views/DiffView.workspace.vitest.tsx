@@ -52,6 +52,7 @@ test('the workspace list reveals retained details without reading hidden file pa
   let patchReads = 0;
   let detailsVisible = false;
   let listVisible = true;
+  let isZoneOpen = true;
   const base = createWebAPIs();
   const apis = { ...base, git: { ...base.git,
     checkIsGitRepository: async () => true,
@@ -73,7 +74,7 @@ test('the workspace list reveals retained details without reading hidden file pa
     root.render(<I18nProvider><RuntimeAPIContext.Provider value={apis}>
       <SyncProvider sdk={opencodeClient.getSdkClient()} directory={directory}>
         <DiffView visible={detailsVisible} diffScope="working" stackedDefaultCollapsedAll
-          fileListHost={{ host: listHost, headerSlot, isZoneOpen: true, visible: listVisible, onSelect }} />
+          fileListHost={{ host: listHost, headerSlot, isZoneOpen, visible: listVisible, onSelect }} />
       </SyncProvider>
     </RuntimeAPIContext.Provider></I18nProvider>);
   });
@@ -82,6 +83,9 @@ test('the workspace list reveals retained details without reading hidden file pa
     expect(statusReads).toBe(1);
     expect(patchReads).toBe(0);
     expect(listHost.textContent).toContain('test.bin');
+    expect(listHost.querySelector('[data-tree-disclosure-path="test.bin"] button')?.getAttribute('aria-current')).toBe('true');
+    expect(container.querySelectorAll('[data-tree-disclosure-path]').length).toBe(0);
+    expect(container.querySelector('[role="separator"]')).toBeNull();
     expect(headerSlot.querySelector('[data-diff-file-filter]')).not.toBeNull();
     expect(headerSlot.querySelector('[data-context-panel-toolbar]')).toBeNull();
     expect(listHost.querySelector('[data-diff-file-filter]')).toBeNull();
@@ -92,6 +96,8 @@ test('the workspace list reveals retained details without reading hidden file pa
     await render();
     expect(patchReads).toBe(1);
     expect(container.textContent).toContain('Content of this file cannot be viewed.');
+    expect(container.querySelectorAll('[data-tree-disclosure-path]').length).toBe(0);
+    expect(container.querySelector('[role="separator"]')).toBeNull();
     expect(listHost.textContent).not.toContain('Content of this file cannot be viewed.');
     const content = container.querySelector('[data-diff-virtual-content]');
     detailsVisible = false;
@@ -103,7 +109,22 @@ test('the workspace list reveals retained details without reading hidden file pa
     await render();
     expect(listHost.querySelector('[data-editor-diff-list]')?.classList.contains('hidden')).toBe(true);
     expect(headerSlot.querySelector('[data-diff-file-filter]')).toBeNull();
+    expect(container.querySelectorAll('[data-tree-disclosure-path]').length).toBe(0);
+    expect(container.querySelector('[role="separator"]')).toBeNull();
+    expect(container.querySelectorAll('[data-diff-file-filter]').length).toBe(0);
     expect(container.querySelector('[data-diff-virtual-content]')).toBe(content);
+    isZoneOpen = false;
+    await render();
+    expect(container.querySelector('[data-tree-disclosure-path="test.bin"]')).not.toBeNull();
+    expect(container.querySelector('[role="separator"]')).not.toBeNull();
+    expect(container.querySelector('[data-diff-file-filter]')).not.toBeNull();
+    expect(container.querySelector('[data-diff-virtual-content]')).toBe(content);
+    isZoneOpen = true;
+    listVisible = true;
+    await render();
+    expect(container.querySelectorAll('[data-tree-disclosure-path]').length).toBe(0);
+    expect(container.querySelector('[role="separator"]')).toBeNull();
+    expect(listHost.querySelector('[data-tree-disclosure-path="test.bin"] button')?.getAttribute('aria-current')).toBe('true');
     expect(patchReads).toBe(1);
     expect(statusReads).toBe(1);
   } finally {

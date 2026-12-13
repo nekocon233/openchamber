@@ -86,7 +86,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
     const {
         gitDirectory: nestedGitDirectory, rootIsGitRepo, repositoryOptions, repositoriesKnown,
         unreadable,
-    } = useNestedGitDirectory(rootDirectory ?? null, { enabled: visible, recheckOnOpen: true });
+    } = useNestedGitDirectory(rootDirectory ?? null, { enabled: dataVisible, recheckOnOpen: true });
     const effectiveDirectory = nestedGitDirectory ?? rootDirectory;
     const binding = useRepositoryBinding(effectiveDirectory, sourceControl);
     const openContextSurface = useUIStore((state) => state.openContextSurface);
@@ -198,7 +198,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
         visible, diffScrollRef, fileSectionRefs, expandedFiles, lastScrollAnchorRef, changedFiles,
         diffFileLayout, diffLayoutPreference, screenWidth, cancelPendingScrollAlignment,
     });
-    useDiffViewRefresh({ visible, effectiveDirectory, setActiveDirectory, ensureStatus, git, runtimeKey, pendingScrollAnchorRestoreRef, captureScrollAnchor, lastScrollAnchorRef, clearDiffCache, setFileDiffRefreshNonce, setWorkingTreeRevision, fetchStatus, diffScrollRef, fileSectionRefs, fileDiffRefreshNonce });
+    useDiffViewRefresh({ visible: dataVisible, effectiveDirectory, setActiveDirectory, ensureStatus, git, runtimeKey, pendingScrollAnchorRestoreRef, captureScrollAnchor, lastScrollAnchorRef, clearDiffCache, setFileDiffRefreshNonce, setWorkingTreeRevision, fetchStatus, diffScrollRef, fileSectionRefs, fileDiffRefreshNonce });
     useDiffViewNavigation({ visible, activeDiffScope, pendingDiffScope,
         pendingDiffFile, setActiveDiffScope, setDisplayFile, setDisplayFileStaged, pendingDiffStaged, setPendingDiffFile,
         shouldPinAfterAlignRef, pendingScrollTargetRef, expandStackedFile, setScrollRequestNonce, targetFilePath,
@@ -230,7 +230,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
     const treeReviewState = activeDiffScope === 'pr' ? fileReviewState : undefined;
     const reviewTarget = editorPrComparison && selectedPr?.sourceRepo && pullRequestContext?.provider === 'github' && !pullRequestContext.linked
         ? { context: pullRequestContext, sourceRepo: selectedPr.sourceRepo, number: selectedPr.number } : null;
-    const hasHostedPrFileTree = isTreeMode && activeDiffScope === 'pr' && Boolean(fileListHost?.isZoneOpen && fileListHost.host);
+    const hasHostedFileTree = isTreeMode && Boolean(fileListHost?.isZoneOpen && fileListHost.host);
     const { stackedEntryCount, stackedEntriesPending } = useDiffViewStackedEntries({
         isTreeMode, effectiveDirectory, activeDiffScope, changedFiles, scrollRequestNonce,
     });
@@ -314,7 +314,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
         };
         return (
             <div ref={fileTreeLayoutRef} className={cn('flex min-w-0 flex-1 min-h-0 h-full', flushContent ? 'gap-0' : 'gap-3 px-3 pb-3 pt-2')}>
-                {isTreeMode && !hasHostedPrFileTree && (
+                {isTreeMode && !hasHostedFileTree && (
                     <>
                         <section className="flex max-w-[50%] flex-shrink-0 flex-col" style={{ width: `${fileTreeWidth}px` }}>
                             <FileTree changedFiles={changedFiles} selectedFile={treeSelectedFile?.path ?? null}
@@ -481,7 +481,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
             </div>;
         }
         if (fileListOnly) {
-            const selectedFile = hasHostedPrFileTree ? treeSelectedFile?.path ?? null : displayFile;
+            const selectedFile = hasHostedFileTree ? treeSelectedFile?.path ?? null : displayFile;
             const list = { changedFiles, selectedFile, onSelectFile: selectFromList };
             return isTreeMode ? <FileTree {...list} reviewState={treeReviewState} /> : <FileList {...list} />;
         }
@@ -695,7 +695,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
                             <TooltipContent side="bottom" sideOffset={6}>{t('contextTooltips.diff.walkthrough')}</TooltipContent>
                         </Tooltip>
                     )}
-                    {!fileListHost?.visible && !hasHostedPrFileTree && !inPanelHeader ? renderFileNavigation() : null}
+                    {!fileListHost?.visible && !hasHostedFileTree && !inPanelHeader ? renderFileNavigation() : null}
                 </DiffViewToolbar>
                 <ReviewFlowDialog
                     open={reviewDialogOpen}

@@ -85,6 +85,8 @@ test('file type filtering follows project ownership and hides details without ch
     expect(secondFile).toBeDefined();
     await act(async () => secondFile?.click());
     expect(container.querySelector('[data-diff-virtual-content]')?.textContent).toContain('hidden.bin');
+    expect(container.querySelectorAll('[data-tree-disclosure-path]').length).toBe(0);
+    expect(listHost.querySelector('[data-tree-disclosure-path="hidden.bin"] button')?.getAttribute('aria-current')).toBe('true');
     await act(async () => useDiffFileFilterStore.getState().setExcludedTypes(diffFileFilterKey(runtime, '/project-a'), []));
     expect(container.querySelector('[data-diff-virtual-content]')?.textContent).toContain('hidden.bin');
     detailsVisible = false;

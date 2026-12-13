@@ -581,10 +581,12 @@ detail shortcuts run only while details are visible. Closing either host does
 not close the other or remount the shared comparison. Classic and mobile
 callers omit `fileListHost` and keep the combined view.
 
-In PR tree mode, the Changes document gives the selected diff its full width
-while the tool zone is open, including when another tool is selected there.
+In tree mode, the open tool zone hosts the file tree and highlights the
+selected file, while the Changes document gives the selected diff its full
+width across all scopes, including when another tool is selected in that zone.
 This keeps the document's layout steady across tool switches. Closing the zone
-restores the file tree and its navigation controls with the same selection.
+restores the file tree and its navigation controls inside the Changes document
+with the same selection.
 
 A Changes tab opened without a scope (the context rail, multirun) stores
 `diffScope: null`, and `DiffView` opens it on Branch whenever the Branch scope
