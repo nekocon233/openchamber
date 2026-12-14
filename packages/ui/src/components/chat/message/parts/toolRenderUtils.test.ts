@@ -297,4 +297,27 @@ describe('tool rendering classification', () => {
             { action: 'edit', path: '../feature/src/app.ts' },
         ]);
     });
+
+    test('hides single-step file operations when hideFileOperations is on while keeping tasks, milestones and MCP', () => {
+        const opts = { hideFileOperations: true };
+        for (const tool of ['edit', 'multiedit', 'write', 'apply_patch', 'patch', 'create', 'file_write', 'notebookedit']) {
+            expect(showsWithFileChangesOnly(finished(tool), opts)).toBe(false);
+        }
+        expect(showsWithFileChangesOnly(finished('bash', recorded({ withoutDiff: ['/work/a.ts'], unnamed: 0 })), opts)).toBe(false);
+        expect(showsWithFileChangesOnly({
+            tool: 'bash',
+            state: { status: 'completed', input: { command: "sed -i 's/a/b/' src/app.ts" }, output: '', metadata: {}, time: { start: 1, end: 2 } },
+        }, opts)).toBe(false);
+
+        // Compound command that edits a file and commits still survives via the git milestone.
+        expect(showsWithFileChangesOnly({
+            tool: 'bash',
+            state: { status: 'completed', input: { command: "sed -i 's/a/b/' src/app.ts && git commit -m 'fix'" }, output: '', metadata: {}, time: { start: 1, end: 2 } },
+        }, opts)).toBe(true);
+        // Non-file milestones, tasks, skills, media, and MCP calls remain visible.
+        for (const tool of ['TaskCreate', 'TaskUpdate', 'TaskStop', 'update_steps', 'todowrite', 'Monitor', 'schedule', 'SendMessage', 'task', 'question', 'plan_enter', 'skill', 'generate_image']) {
+            expect(showsWithFileChangesOnly(finished(tool), opts)).toBe(true);
+        }
+        expect(showsWithFileChangesOnly(finished('write', { openchamberToolSource: 'mcp' }), opts)).toBe(true);
+    });
 });

@@ -13,6 +13,7 @@ import type { ChangeRequestTerm, SourceControlProviderDescriptor } from '@/lib/s
 import type { SettingsPageSlug, SettingsRuntimeContext } from './metadata';
 import { getSettingsPageMeta } from './metadata';
 import { OPENCHAMBER_TOOLS_SEARCH_ITEMS } from './search-openchamber-tools';
+import { TRANSCRIPT_SEARCH_ITEMS } from './search-transcript';
 import { WORKSPACE_PANEL_SEARCH_ITEMS } from './search-workspace-panels';
 
 type SettingsSearchTitle =
@@ -101,19 +102,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     titleKey: 'settings.openchamber.visual.section.activityDefault',
     keywords: ['activity', 'collapsed', 'expanded', 'live', 'tools', 'history'],
   },
-  {
-    id: 'chat.concise-transcript',
-    page: 'chat',
-    titleKey: 'settings.openchamber.visual.field.conciseTranscript',
-    keywords: ['claude code', 'compact', 'concise', 'tool calls', 'terminal', 'transcript'],
-  },
-  {
-    id: 'chat.transcript-file-changes-only',
-    page: 'chat',
-    titleKey: 'settings.openchamber.visual.field.transcriptFileChangesOnly',
-    descriptionKey: 'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo',
-    keywords: ['diff', 'edits', 'bash', 'commands', 'hide tools', 'transcript', 'skills', 'mcp'],
-  },
+  ...TRANSCRIPT_SEARCH_ITEMS,
   {
     id: 'appearance.language',
     page: 'appearance',

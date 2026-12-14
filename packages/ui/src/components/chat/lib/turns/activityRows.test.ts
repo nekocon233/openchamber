@@ -33,6 +33,29 @@ describe('activityRowParts', () => {
         ];
         expect(activityRowParts(parts, true).map((part) => part.id)).toEqual(['emoji', 'persian']);
     });
+
+    test('filters single-step file operations out of activity rows when hideFileOperations is enabled', () => {
+        const done = (input: ToolPart['state']['input'] = {}): ToolPart['state'] => ({
+            status: 'completed',
+            input,
+            output: '',
+            metadata: {},
+            time: { start: 1, end: 2 },
+        });
+        const parts: Part[] = [
+            { ...tool('edit-1', done()), tool: 'edit' },
+            { ...tool('bash-edit', done({ command: "sed -i 's/a/b/' a.ts" })), tool: 'bash' },
+            { ...tool('bash-commit', done({ command: 'git commit -m "ok"' })), tool: 'bash' },
+            { ...tool('task-1', done()), tool: 'TaskUpdate' },
+            { ...tool('skill-1', done()), tool: 'skill' },
+        ];
+        expect(activityRowParts(parts, false, undefined, true, false).map((part) => part.id)).toEqual([
+            'edit-1', 'bash-edit', 'bash-commit', 'task-1', 'skill-1',
+        ]);
+        expect(activityRowParts(parts, false, undefined, true, true).map((part) => part.id)).toEqual([
+            'bash-commit', 'task-1', 'skill-1',
+        ]);
+    });
 });
 
 describe('planActivityTrim', () => {

@@ -70,6 +70,7 @@ export const useAssistantRenderedParts = ({
     const slice = React.useContext(MessageSliceContext);
     const hoistedPlan = React.useContext(LiveTurnHoistedPlanContext);
     const fileChangesOnly = useUIStore((state) => state.conciseTranscript && state.transcriptFileChangesOnly);
+    const hideFileOperations = useUIStore((state) => state.conciseTranscript && state.transcriptFileChangesOnly && state.transcriptHideFileOperations);
 
     return React.useMemo(() => {
         const finalPlanPartID = turnGroupingContext ? turnGroupingContext.finalPlanPartID
@@ -85,7 +86,7 @@ export const useAssistantRenderedParts = ({
                 return false;
             }
             if (activity.part.type === 'tool') {
-                return !hoistedPlan?.has(activity.part.id) && isActivityRowPart(activity.part, fileChangesOnly);
+                return !hoistedPlan?.has(activity.part.id) && isActivityRowPart(activity.part, fileChangesOnly, hideFileOperations);
             }
             return showReasoningTraces && !isEmptyTextPart(activity.part);
         }));
@@ -104,7 +105,7 @@ export const useAssistantRenderedParts = ({
                 }
             }
             if (slice?.to && (slice.to.offset === 0 ? part.id === slice.to.partId : visibleParts[i - 1]?.id === slice.to.partId)) break;
-            if (rowsToSkip > 0 && !hoistedPlan?.has(part.id) && isActivityRowPart(part, fileChangesOnly)) {
+            if (rowsToSkip > 0 && !hoistedPlan?.has(part.id) && isActivityRowPart(part, fileChangesOnly, hideFileOperations)) {
                 rowsToSkip -= 1;
                 i += 1;
                 continue;
@@ -233,7 +234,7 @@ export const useAssistantRenderedParts = ({
                     continue;
                 }
 
-                if (fileChangesOnly && !showsWithFileChangesOnly(toolPart)) {
+                if (fileChangesOnly && !showsWithFileChangesOnly(toolPart, { hideFileOperations })) {
                     i++;
                     continue;
                 }
@@ -310,6 +311,7 @@ export const useAssistantRenderedParts = ({
         hoistedPages,
         hoistedPlan,
         fileChangesOnly,
+        hideFileOperations,
         collapsibleThinkingBlocks,
         expandedTools,
         isMobile,

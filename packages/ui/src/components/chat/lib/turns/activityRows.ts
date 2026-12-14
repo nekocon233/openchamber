@@ -20,9 +20,9 @@ export const isToolRowShown = (toolPart: ToolPart): boolean => {
     return state.time.end >= state.time.start;
 };
 
-export const isActivityRowPart = (part: Part, fileChangesOnly: boolean): boolean => {
+export const isActivityRowPart = (part: Part, fileChangesOnly: boolean, hideFileOperations = false): boolean => {
     if (part.type === 'tool') {
-        return isToolRowShown(part) && (!fileChangesOnly || showsWithFileChangesOnly(part)
+        return isToolRowShown(part) && (!fileChangesOnly || showsWithFileChangesOnly(part, { hideFileOperations })
             || isShownInPlace(part.tool, part.state) || Boolean(readSessionNoticePart(part)));
     }
     if (part.type === 'text') return !isEmptyTextPart(part);
@@ -30,8 +30,16 @@ export const isActivityRowPart = (part: Part, fileChangesOnly: boolean): boolean
 };
 
 
-export const activityRowParts = (parts: Part[], showReasoning: boolean, excluded?: ReadonlySet<string>, fileChangesOnly = false): Part[] => (
-    filterVisibleParts(parts, { includeReasoning: showReasoning }).filter((part) => !excluded?.has(part.id) && isActivityRowPart(part, fileChangesOnly))
+export const activityRowParts = (
+    parts: Part[],
+    showReasoning: boolean,
+    excluded?: ReadonlySet<string>,
+    fileChangesOnly = false,
+    hideFileOperations = false,
+): Part[] => (
+    filterVisibleParts(parts, { includeReasoning: showReasoning }).filter(
+        (part) => !excluded?.has(part.id) && isActivityRowPart(part, fileChangesOnly, hideFileOperations),
+    )
 );
 
 interface ActivityTrim {

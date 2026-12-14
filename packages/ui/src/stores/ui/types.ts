@@ -131,8 +131,10 @@ export interface UIStore {
   agentCombinationOrder: string[];
   conciseTranscript: boolean;
   transcriptFileChangesOnly: boolean;
+  transcriptHideFileOperations: boolean;
   setConciseTranscript: (value: boolean) => void;
   setTranscriptFileChangesOnly: (value: boolean) => void;
+  setTranscriptHideFileOperations: (value: boolean) => void;
   setEditorDiffTabState: (directory: string, value: EditorDiffTabState) => void;
   setEditorDesktopTabState: (directory: string, value: EditorDesktopTabState) => void;
   openRemoteDesktopUrl: (directory: string, url?: string) => boolean;

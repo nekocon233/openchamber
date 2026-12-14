@@ -330,6 +330,7 @@ export const uiStorePersistOptions: PersistOptions<UIStore, unknown> = {
     diffFileLayout: state.diffFileLayout,
     conciseTranscript: state.conciseTranscript,
     transcriptFileChangesOnly: state.transcriptFileChangesOnly,
+    transcriptHideFileOperations: state.transcriptHideFileOperations,
     theme: state.theme,
     isSidebarOpen: state.isSidebarOpen,
     sidebarFoldedForExpandedZone: state.sidebarFoldedForExpandedZone,

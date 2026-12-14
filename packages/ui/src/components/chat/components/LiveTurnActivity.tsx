@@ -119,10 +119,11 @@ function TurnChangedFilesDrawer({
 function useActivityTrim(messages: ChatMessageEntry[], expanded: boolean, excluded: ReadonlySet<string> | undefined) {
     const showReasoning = useUIStore((state) => state.showReasoningTraces);
     const fileChangesOnly = useUIStore((state) => state.conciseTranscript && state.transcriptFileChangesOnly);
+    const hideFileOperations = useUIStore((state) => state.conciseTranscript && state.transcriptFileChangesOnly && state.transcriptHideFileOperations);
     return React.useMemo(() => expanded ? null : planActivityTrim(
-        messages.map((message) => activityRowParts(message.parts, showReasoning, excluded, fileChangesOnly).length),
+        messages.map((message) => activityRowParts(message.parts, showReasoning, excluded, fileChangesOnly, hideFileOperations).length),
         LIVE_ACTIVITY_VISIBLE_ROWS,
-    ), [messages, expanded, excluded, showReasoning, fileChangesOnly]);
+    ), [messages, expanded, excluded, showReasoning, fileChangesOnly, hideFileOperations]);
 }
 
 interface LiveTurnActivityProps {

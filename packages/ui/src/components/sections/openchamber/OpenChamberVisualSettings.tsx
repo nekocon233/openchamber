@@ -130,7 +130,7 @@ const WEEK_START_OPTIONS: Option<'auto' | 'monday' | 'sunday'>[] = [
     },
 ];
 
-type VisibleSetting = 'theme' | 'windowControlsPosition' | 'pwaInstallName' | 'pwaOrientation' | 'mobileKeyboardMode' | 'timeFormat' | 'weekStart' | 'fontSize' | 'terminalFontSize' | 'editorFontSize' | 'spacing' | 'scrollbars' | 'inputBarOffset' | 'animatedActivityIndicators' | 'workspaceLayout' | 'conciseTranscript' | 'transcriptFileChangesOnly';
+type VisibleSetting = 'theme' | 'windowControlsPosition' | 'pwaInstallName' | 'pwaOrientation' | 'mobileKeyboardMode' | 'timeFormat' | 'weekStart' | 'fontSize' | 'terminalFontSize' | 'editorFontSize' | 'spacing' | 'scrollbars' | 'inputBarOffset' | 'animatedActivityIndicators' | 'workspaceLayout';
 
 const UI_FONT_WEIGHT_LABEL_KEYS = {
     regular: 'settings.openchamber.visual.option.uiFontWeight.regular',
@@ -197,10 +197,6 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
     const setDesktopWindowControlsStyle = useUIStore((state) => state.setDesktopWindowControlsStyle);
     const workspaceLayout = useUIStore((state) => state.workspaceLayout);
     const setWorkspaceLayout = useUIStore((state) => state.setWorkspaceLayout);
-    const conciseTranscript = useUIStore((state) => state.conciseTranscript);
-    const setConciseTranscript = useUIStore((state) => state.setConciseTranscript);
-    const transcriptFileChangesOnly = useUIStore((state) => state.transcriptFileChangesOnly);
-    const setTranscriptFileChangesOnly = useUIStore((state) => state.setTranscriptFileChangesOnly);
 
     const handleLocaleChange = React.useCallback((value: string) => {
         const next = locales.find((candidate) => candidate === value);
@@ -229,16 +225,6 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
         setWeekStartPreference(value);
         void updateDesktopSettings({ weekStartPreference: value });
     }, [setWeekStartPreference]);
-
-    const handleConciseTranscriptChange = React.useCallback((enabled: boolean) => {
-        setConciseTranscript(enabled);
-        void updateDesktopSettings({ conciseTranscript: enabled });
-    }, [setConciseTranscript]);
-
-    const handleTranscriptFileChangesOnlyChange = React.useCallback((enabled: boolean) => {
-        setTranscriptFileChangesOnly(enabled);
-        void updateDesktopSettings({ transcriptFileChangesOnly: enabled });
-    }, [setTranscriptFileChangesOnly]);
 
     const shouldShow = (setting: VisibleSetting): boolean => {
         if (!visibleSettings) return true;
@@ -972,32 +958,6 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
                                 aria-label={t('settings.openchamber.visual.field.workspaceLayout')}
                             />
                         </SettingsFieldRow>
-                    </SettingsSection>
-                )}
-
-                {(shouldShow('conciseTranscript') || shouldShow('transcriptFileChangesOnly')) && (
-                    <SettingsSection contentClassName={SETTINGS_OPTION_STACK_CLASS}>
-                        {shouldShow('conciseTranscript') && (
-                            <SettingsCheckboxRow
-                                checked={conciseTranscript}
-                                onChange={handleConciseTranscriptChange}
-                                label={t('settings.openchamber.visual.field.conciseTranscript')}
-                                ariaLabel={t('settings.openchamber.visual.field.conciseTranscriptAria')}
-                                info={t('settings.openchamber.visual.field.conciseTranscriptInfo')}
-                                settingsItem="chat.concise-transcript"
-                            />
-                        )}
-                        {shouldShow('transcriptFileChangesOnly') && (
-                            <SettingsCheckboxRow
-                                checked={transcriptFileChangesOnly}
-                                onChange={handleTranscriptFileChangesOnlyChange}
-                                disabled={!conciseTranscript}
-                                label={t('settings.openchamber.visual.field.transcriptFileChangesOnly')}
-                                ariaLabel={t('settings.openchamber.visual.field.transcriptFileChangesOnlyAria')}
-                                info={t('settings.openchamber.visual.field.transcriptFileChangesOnlyInfo')}
-                                settingsItem="chat.transcript-file-changes-only"
-                            />
-                        )}
                     </SettingsSection>
                 )}
         </>

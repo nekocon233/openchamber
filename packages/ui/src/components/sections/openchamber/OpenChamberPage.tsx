@@ -1,5 +1,6 @@
 import React from 'react';
 import { OpenChamberVisualSettings } from './OpenChamberVisualSettings';
+import { TranscriptDisplaySettings } from './TranscriptDisplaySettings';
 import { SessionRetentionSettings } from './SessionRetentionSettings';
 import { FinishedWorktreesSettings } from './FinishedWorktreesSettings';
 import { SessionWorkSettings } from './SessionWorkSettings';
@@ -159,7 +160,7 @@ const VisualSectionContent: React.FC = () => {
 const ChatSectionContent: React.FC = () => (
     <>
         <ChatSettings />
-        <OpenChamberVisualSettings visibleSettings={['conciseTranscript', 'transcriptFileChangesOnly']} />
+        <TranscriptDisplaySettings />
     </>
 );
 

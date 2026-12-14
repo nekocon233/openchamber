@@ -282,4 +282,11 @@ describe('settings search', () => {
     });
     expect(results.some((result) => result.id === 'integrations.guests')).toBe(false);
   });
+
+  test('finds hide file operations under chat on every shared Settings surface', () => {
+    for (const context of [runtimeCtx, { ...runtimeCtx, isDesktop: true }, { ...runtimeCtx, isMobile: true }, { ...runtimeCtx, isVSCode: true }]) {
+      const results = buildSettingsSearchResults({ query: 'file operations', runtimeCtx: context, t, getPageTitle: (page) => page });
+      expect(results.find((result) => result.id === 'chat.transcript-hide-file-operations')?.page).toBe('chat');
+    }
+  });
 });

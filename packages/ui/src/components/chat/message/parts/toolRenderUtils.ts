@@ -7,8 +7,11 @@ import { isCoordinationTool } from './toolRow/coordinationToolModel';
 
 const STANDALONE_TOOL_NAMES = new Set<string>([OPENCODE_TOOLS.subagent]);
 
-const FILE_CHANGES_ONLY_TOOL_NAMES = new Set<string>([
+const FILE_OPERATION_TOOL_NAMES = new Set<string>([
     'edit', 'multiedit', 'write', 'apply_patch', 'patch', 'create', 'file_write', 'notebookedit',
+]);
+
+const NON_FILE_MILESTONE_TOOL_NAMES = new Set<string>([
     'task', 'subagent', 'question', 'plan_enter', 'plan_exit', 'skill',
     'generate_image', 'openchamber_image',
 ]);
@@ -29,13 +32,24 @@ export const isStaticTool = (toolName: ToolName, metadata?: Metadata): boolean =
     return metadata?.openchamberToolSource !== 'mcp' && isNavigationTool(toolName);
 };
 
+type FileChangesOnlyFilterOptions = {
+    hideFileOperations?: boolean;
+};
+
 /** Whether a tool call survives the simplified transcript's routine-tool filter. */
-export const showsWithFileChangesOnly = (part: Pick<ToolPart, 'tool' | 'state'>): boolean => {
+export const showsWithFileChangesOnly = (
+    part: Pick<ToolPart, 'tool' | 'state'>,
+    options?: FileChangesOnlyFilterOptions,
+): boolean => {
     const metadata = part.state.status === 'pending' ? undefined : part.state.metadata;
     if (metadata?.openchamberToolSource === 'mcp') return true;
+    const hideFileOperations = options?.hideFileOperations === true;
     const tool = normalizeToolName(part.tool);
+    if (FILE_OPERATION_TOOL_NAMES.has(tool)) {
+        return !hideFileOperations;
+    }
     if (
-        FILE_CHANGES_ONLY_TOOL_NAMES.has(tool)
+        NON_FILE_MILESTONE_TOOL_NAMES.has(tool)
         || isTaskChange(tool)
         || isChecklistTool(tool)
         || isTodoWriteTool(tool)
@@ -47,6 +61,9 @@ export const showsWithFileChangesOnly = (part: Pick<ToolPart, 'tool' | 'state'>)
         return isMutatingManageTask(part.state.input);
     }
     if (tool === OPENCODE_TOOLS.shell) {
+        if (hideFileOperations) {
+            return hasMutatingShellCommand(part.state.input);
+        }
         return recordedFileChanges(tool, metadata) !== null
             || hasShellEdit(part.state.input)
             || hasMutatingShellCommand(part.state.input);

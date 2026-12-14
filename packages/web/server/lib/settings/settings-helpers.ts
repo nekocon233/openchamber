@@ -1019,23 +1019,18 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
       const version = candidate.openCodeUpdateToastDismissedVersion.trim();
       result.openCodeUpdateToastDismissedVersion = version.slice(0, VERSION_STRING_MAX_LENGTH);
     }
-    if (isBoolean(candidate.showToolFileIcons)) {
-      result.showToolFileIcons = candidate.showToolFileIcons;
-    }
-    if (isBoolean(candidate.showTurnChangedFiles)) {
-      result.showTurnChangedFiles = candidate.showTurnChangedFiles;
-    }
-    if (isBoolean(candidate.showExpandedBashTools)) {
-      result.showExpandedBashTools = candidate.showExpandedBashTools;
-    }
-    if (isBoolean(candidate.showExpandedEditTools)) {
-      result.showExpandedEditTools = candidate.showExpandedEditTools;
-    }
-    if (isBoolean(candidate.conciseTranscript)) {
-      result.conciseTranscript = candidate.conciseTranscript;
-    }
-    if (isBoolean(candidate.transcriptFileChangesOnly)) {
-      result.transcriptFileChangesOnly = candidate.transcriptFileChangesOnly;
+    for (const key of [
+      'showToolFileIcons',
+      'showTurnChangedFiles',
+      'showExpandedBashTools',
+      'showExpandedEditTools',
+      'conciseTranscript',
+      'transcriptFileChangesOnly',
+      'transcriptHideFileOperations',
+    ] as const) {
+      if (isBoolean(candidate[key])) {
+        result[key] = candidate[key];
+      }
     }
     if (isString(candidate.timeFormatPreference)) {
       const mode = candidate.timeFormatPreference.trim();

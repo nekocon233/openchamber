@@ -505,6 +505,9 @@
     "transcriptFileChangesOnly": {
       "scope": "profile"
     },
+    "transcriptHideFileOperations": {
+      "scope": "profile"
+    },
     "toolJsonViewMode": {
       "scope": "profile"
     },

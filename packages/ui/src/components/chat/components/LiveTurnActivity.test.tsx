@@ -165,7 +165,13 @@ describe('live Activity with the real message body', () => {
         container = document.createElement('div');
         document.body.append(container);
         root = createRoot(container);
-        useUIStore.setState({ collapsibleThinkingBlocks: false, showSplitAssistantMessageActions: false });
+        useUIStore.setState({
+            collapsibleThinkingBlocks: false,
+            showSplitAssistantMessageActions: false,
+            conciseTranscript: true,
+            transcriptFileChangesOnly: true,
+            transcriptHideFileOperations: false,
+        });
         useDirectoryStore.setState({ currentDirectory: '/project' });
         useI18nStore.getState().setLocale('en');
         MessageBody = (await import('../message/MessageBody')).default;
@@ -468,5 +474,83 @@ describe('live Activity with the real message body', () => {
 
         await act(async () => drawerToggle?.click());
         expect(container.querySelector('[data-turn-changed-files-drawer]')).toBeNull();
+    });
+
+    test('hides single-step file operations when transcriptHideFileOperations is on while keeping milestones and changed-files summary', async () => {
+        const edit: Part = {
+            type: 'tool', tool: 'edit', id: 'edit-hide-1', callID: 'edit-hide-1', sessionID: 'session', messageID: 'progress',
+            state: {
+                status: 'completed',
+                input: { filePath: '/project/src/hidden-edit.ts' },
+                output: '',
+                metadata: { diff: '@@ -1,1 +1,2 @@\n-old\n+new\n+added' },
+                time: { start: 1, end: 2 },
+            },
+        };
+        const bashEdit: Part = {
+            type: 'tool', tool: 'bash', id: 'bash-hide-1', callID: 'bash-hide-1', sessionID: 'session', messageID: 'progress',
+            state: {
+                status: 'completed',
+                input: { command: 'sed -i "s/a/b/" src/hidden-shell.ts' },
+                output: '',
+                metadata: {},
+                time: { start: 2, end: 3 },
+            },
+        };
+        const taskCreate: Part = {
+            type: 'tool', tool: 'taskcreate', id: 'task-keep-1', callID: 'task-keep-1', sessionID: 'session', messageID: 'progress',
+            state: {
+                status: 'completed',
+                input: { subject: 'Verify settings toggle' },
+                output: '{"taskId":"1"}',
+                metadata: {},
+                time: { start: 3, end: 4 },
+            },
+        };
+        const gitCommit: Part = {
+            type: 'tool', tool: 'bash', id: 'git-keep-1', callID: 'git-keep-1', sessionID: 'session', messageID: 'progress',
+            state: {
+                status: 'completed',
+                input: { command: 'git commit -m "ship toggle"' },
+                output: '[main 1234567] ship toggle',
+                metadata: {},
+                time: { start: 4, end: 5 },
+            },
+        };
+
+        useUIStore.setState({
+            conciseTranscript: true,
+            transcriptFileChangesOnly: true,
+            transcriptHideFileOperations: false,
+        });
+
+        await act(async () => root.render(<Harness record={turn([
+            assistant('progress', [readPart, edit, bashEdit, taskCreate, gitCommit], 'tool-calls'),
+            assistant('final', [text('answer', 'Done')], 'stop'),
+        ])} />));
+
+        const foldToggle = container.querySelector<HTMLButtonElement>('button[aria-controls]');
+        await act(async () => foldToggle?.click());
+        expect(container.textContent).toContain('hidden-edit.ts');
+        expect(container.textContent).toContain('hidden-shell.ts');
+        expect(container.textContent).toContain('Verify settings toggle');
+        expect(container.textContent).toContain('ship toggle');
+
+        await act(async () => {
+            useUIStore.setState({ transcriptHideFileOperations: true });
+        });
+        expect(container.textContent).not.toContain('hidden-edit.ts');
+        expect(container.textContent).not.toContain('hidden-shell.ts');
+        expect(container.textContent).toContain('Verify settings toggle');
+        expect(container.textContent).toContain('ship toggle');
+        expect(foldToggle?.textContent).toContain('Changed 2 files');
+
+        await act(async () => foldToggle?.click());
+        const drawerToggle = container.querySelector<HTMLButtonElement>('button[aria-label="Toggle changed files list"]');
+        expect(drawerToggle).not.toBeNull();
+        await act(async () => drawerToggle?.click());
+        const drawer = container.querySelector('[data-turn-changed-files-drawer]');
+        expect(drawer?.textContent).toContain('src/hidden-edit.ts');
+        expect(drawer?.textContent).toContain('src/hidden-shell.ts');
     });
 });

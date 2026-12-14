@@ -21,6 +21,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'persistChatDraft'
   | 'conciseTranscript'
   | 'transcriptFileChangesOnly'
+  | 'transcriptHideFileOperations'
   | 'theme'
   | 'runOverviewKey'
   | 'parallelComposerRequest'
@@ -257,6 +258,7 @@ export const createInitialUIState = (): Pick<UIStore,
   persistChatDraft: true,
   conciseTranscript: true,
   transcriptFileChangesOnly: true,
+  transcriptHideFileOperations: false,
   theme: 'system',
   runOverviewKey: null,
   parallelComposerRequest: null,

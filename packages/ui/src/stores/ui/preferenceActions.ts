@@ -8,6 +8,7 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setPersistChatDraft'
   | 'setConciseTranscript'
   | 'setTranscriptFileChangesOnly'
+  | 'setTranscriptHideFileOperations'
   | 'setTerminalShell'
   | 'setTerminalLoginShells'
   | 'setTerminalCloseOnExit'
@@ -111,6 +112,9 @@ export const createPreferenceActions: UIStoreSlice<
   },
   setTranscriptFileChangesOnly: (value) => {
     set({ transcriptFileChangesOnly: value });
+  },
+  setTranscriptHideFileOperations: (value) => {
+    set({ transcriptHideFileOperations: value });
   },
   setTerminalShell: (shell) => {
     set({ terminalShell: shell });

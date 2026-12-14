@@ -121,7 +121,7 @@ export const customProviderLogosSchema = z.record(
 );
 
 type BooleanSettingsKey =
-  | 'showExpandedBashTools' | 'showExpandedEditTools' | 'conciseTranscript' | 'transcriptFileChangesOnly'
+  | 'showExpandedBashTools' | 'showExpandedEditTools' | 'conciseTranscript' | 'transcriptFileChangesOnly' | 'transcriptHideFileOperations'
   | 'useSystemTheme' | 'workStatusPanelEnabled' | 'workStatusHiddenSectionsExplicit' | 'workStatusSectionOrderExplicit'
   | 'desktopLanAccessEnabled' | 'desktopKeepAwakeEnabled' | 'desktopMinimizeToTrayEnabled' | 'desktopMacMenuBarEnabled'
   | 'desktopLinuxNativeFrame' | 'messageSearchEnabled' | 'messageSearchReasoningEnabled'
