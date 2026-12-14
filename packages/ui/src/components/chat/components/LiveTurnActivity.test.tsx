@@ -517,6 +517,26 @@ describe('live Activity with the real message body', () => {
                 time: { start: 4, end: 5 },
             },
         };
+        const compoundPatchAndPush: Part = {
+            type: 'tool', tool: 'bash', id: 'compound-push-1', callID: 'compound-push-1', sessionID: 'session', messageID: 'progress',
+            state: {
+                status: 'completed',
+                input: { command: 'sed -i "s/a/b/" src/compound-one.ts && sed -i "s/c/d/" src/compound-two.ts && git push origin main' },
+                output: 'To github.com:org/repo.git\n   1111111..2222222  main -> main',
+                metadata: {},
+                time: { start: 5, end: 6 },
+            },
+        };
+        const editAndEphemeralDockerTest: Part = {
+            type: 'tool', tool: 'bash', id: 'docker-rm-test-1', callID: 'docker-rm-test-1', sessionID: 'session', messageID: 'progress',
+            state: {
+                status: 'completed',
+                input: { command: 'sed -i "s/x/y/" src/docker-one.ts && sed -i "s/p/q/" src/docker-two.ts && docker run --rm --network none -v /project:/src app:latest python -m unittest' },
+                output: 'Ran 5 tests\nOK',
+                metadata: {},
+                time: { start: 6, end: 7 },
+            },
+        };
 
         useUIStore.setState({
             conciseTranscript: true,
@@ -525,7 +545,7 @@ describe('live Activity with the real message body', () => {
         });
 
         await act(async () => root.render(<Harness record={turn([
-            assistant('progress', [readPart, edit, bashEdit, taskCreate, gitCommit], 'tool-calls'),
+            assistant('progress', [readPart, edit, bashEdit, taskCreate, gitCommit, compoundPatchAndPush, editAndEphemeralDockerTest], 'tool-calls'),
             assistant('final', [text('answer', 'Done')], 'stop'),
         ])} />));
 
@@ -533,6 +553,8 @@ describe('live Activity with the real message body', () => {
         await act(async () => foldToggle?.click());
         expect(container.textContent).toContain('hidden-edit.ts');
         expect(container.textContent).toContain('hidden-shell.ts');
+        expect(container.textContent).toContain('compound-one.ts');
+        expect(container.textContent).toContain('docker-one.ts');
         expect(container.textContent).toContain('Verify settings toggle');
         expect(container.textContent).toContain('ship toggle');
 
@@ -541,9 +563,15 @@ describe('live Activity with the real message body', () => {
         });
         expect(container.textContent).not.toContain('hidden-edit.ts');
         expect(container.textContent).not.toContain('hidden-shell.ts');
+        expect(container.textContent).not.toContain('compound-one.ts');
+        expect(container.textContent).not.toContain('compound-two.ts');
+        expect(container.textContent).not.toContain('docker-one.ts');
+        expect(container.textContent).not.toContain('Patch(');
         expect(container.textContent).toContain('Verify settings toggle');
         expect(container.textContent).toContain('ship toggle');
-        expect(foldToggle?.textContent).toContain('Changed 2 files');
+        expect(container.textContent).toContain('Git Push');
+        expect(container.textContent).toContain('origin main');
+        expect(foldToggle?.textContent).toContain('Changed 6 files');
 
         await act(async () => foldToggle?.click());
         const drawerToggle = container.querySelector<HTMLButtonElement>('button[aria-label="Toggle changed files list"]');
@@ -552,5 +580,7 @@ describe('live Activity with the real message body', () => {
         const drawer = container.querySelector('[data-turn-changed-files-drawer]');
         expect(drawer?.textContent).toContain('src/hidden-edit.ts');
         expect(drawer?.textContent).toContain('src/hidden-shell.ts');
+        expect(drawer?.textContent).toContain('src/compound-one.ts');
+        expect(drawer?.textContent).toContain('src/docker-one.ts');
     });
 });

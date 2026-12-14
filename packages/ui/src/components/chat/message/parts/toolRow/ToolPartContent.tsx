@@ -11,6 +11,7 @@ import { TaskToolSummary } from "./TaskToolSummary";
 import { type ConciseToolStatus, ConciseToolHeader } from "../ConciseToolHeader";
 import { getConciseToolName, getConciseToolResult } from "../conciseToolRow";
 import { isTaskChange } from '../toolRenderUtils';
+import { hasMutatingShellCommand } from '../shellCommands';
 import { shellPreviewFiles } from '../shellInputPreview';
 import { ChangedFilesWithoutDiff } from "../ChangedFilesWithoutDiff";
 import { ConciseChecklistPreview, TaskCreateInlinePreview } from './TaskAndChecklistViews';
@@ -171,12 +172,20 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         : undefined, [metadata, antigravityPart]);
 
     // The file changes a command's CLI recorded; null for every other call.
-    const recordedChanges = React.useMemo(() => recordedFileChanges(part.tool, metadata), [metadata, part.tool]);
+    const hideFileOperations = useUIStore((store) => store.conciseTranscript && store.transcriptFileChangesOnly && store.transcriptHideFileOperations);
     const shellInput = isShellTool(normalizedPartTool) && !presentation && metadata?.openchamberToolSource !== 'mcp' ? input : null;
+    const suppressShellFileView = React.useMemo(
+        () => hideFileOperations && shellInput !== null && hasMutatingShellCommand(shellInput),
+        [hideFileOperations, shellInput],
+    );
+    const recordedChanges = React.useMemo(
+        () => (suppressShellFileView ? null : recordedFileChanges(part.tool, metadata)),
+        [metadata, part.tool, suppressShellFileView],
+    );
     const fileMetadata = recordedChanges ? metadata : undefined;
-    const shellFiles = React.useMemo(() => shellInput
+    const shellFiles = React.useMemo(() => shellInput && !suppressShellFileView
         ? shellFileSummary(shellInput, fileMetadata, recordedChanges, currentDirectory, t)
-        : null, [shellInput, fileMetadata, recordedChanges, currentDirectory, t]);
+        : null, [shellInput, suppressShellFileView, fileMetadata, recordedChanges, currentDirectory, t]);
     const showCommandPreview = (conciseTranscript || isExpanded) && status === 'completed' && !recordedChanges && metadata?.nativeInputTruncated !== true;
     const previewFiles = React.useMemo(() => showCommandPreview && shellFiles?.tool ? shellPreviewFiles(shellFiles.files) : [],
         [shellFiles, showCommandPreview]);

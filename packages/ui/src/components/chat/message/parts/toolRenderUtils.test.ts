@@ -314,6 +314,17 @@ describe('tool rendering classification', () => {
             tool: 'bash',
             state: { status: 'completed', input: { command: "sed -i 's/a/b/' src/app.ts && git commit -m 'fix'" }, output: '', metadata: {}, time: { start: 1, end: 2 } },
         }, opts)).toBe(true);
+        // Edit + ephemeral foreground `docker run --rm` test run is hidden when hideFileOperations is on.
+        expect(showsWithFileChangesOnly({
+            tool: 'bash',
+            state: {
+                status: 'completed',
+                input: { command: "sed -i 's/a/b/' src/a.ts && sed -i 's/c/d/' src/b.ts && docker run --rm --network none -v /repo:/src app:latest python -B -m unittest" },
+                output: '',
+                metadata: {},
+                time: { start: 1, end: 2 },
+            },
+        }, opts)).toBe(false);
         // Non-file milestones, tasks, skills, media, and MCP calls remain visible.
         for (const tool of ['TaskCreate', 'TaskUpdate', 'TaskStop', 'update_steps', 'todowrite', 'Monitor', 'schedule', 'SendMessage', 'task', 'question', 'plan_enter', 'skill', 'generate_image']) {
             expect(showsWithFileChangesOnly(finished(tool), opts)).toBe(true);

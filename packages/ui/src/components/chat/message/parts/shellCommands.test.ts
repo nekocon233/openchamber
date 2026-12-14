@@ -283,9 +283,37 @@ describe('shell command intent classification', () => {
         });
 
         // docker run --env must not leak secret into target
-        const dockerEnv = classifyShellCommand({ command: 'docker run --rm --env API_KEY=super-secret-value node:20 node app.js' });
+        const dockerEnv = classifyShellCommand({ command: 'docker run -d --rm --env API_KEY=super-secret-value node:20 node app.js' });
         expect(dockerEnv).toMatchObject({ category: 'remoteOps', mutatesState: true, kind: 'container', target: 'run node:20' });
         expect(JSON.stringify(dockerEnv)).not.toContain('super-secret-value');
+
+        const dockerPersistent = classifyShellCommand({ command: 'docker run --env API_KEY=super-secret-value node:20 node app.js' });
+        expect(dockerPersistent).toMatchObject({ category: 'remoteOps', mutatesState: true, kind: 'container', target: 'run node:20' });
+        expect(JSON.stringify(dockerPersistent)).not.toContain('super-secret-value');
+
+        // Combined short flag ending in -e must consume the env value and never expose secrets
+        const dockerCombinedEnv = classifyShellCommand({ command: 'docker run --rm -de API_KEY=super-secret-value node:20 node app.js' });
+        expect(dockerCombinedEnv).toMatchObject({ category: 'remoteOps', mutatesState: true, kind: 'container', target: 'run node:20' });
+        expect(JSON.stringify(dockerCombinedEnv)).not.toContain('super-secret-value');
+
+        // Foreground ephemeral docker run --rm is a one-shot sandbox/test run, not a persistent container mutation
+        for (const ephemeralDocker of [
+            'docker run --rm --network none -v /opt/ai-draw:/src -w /src ai-draw-backend:latest python -B -m unittest discover -s tests',
+            'docker run --rm -v /opt/app:/app -w /app node:22-alpine sh -c "npm test && npm run build"',
+            'docker run --rm -v /etc/nginx/nginx.conf:/etc/nginx/nginx.conf:ro nginx:1.27-alpine nginx -t -d',
+            'docker run --rm -wbuild node:20 npm test',
+            'docker run --rm -uadmin alpine id',
+            'docker run --rm -lprod app:latest pytest',
+        ]) {
+            expect(classifyShellCommand({ command: ephemeralDocker })).toBeNull();
+            expect(hasMutatingShellCommand({ command: ephemeralDocker })).toBe(false);
+        }
+
+        // Ephemeral docker run --rm executing a SQL write still surfaces as a database write
+        const dockerRmSql = classifyShellCommand({
+            command: 'docker run --rm -i postgres:16-bookworm psql -c "UPDATE users SET active = true"',
+        });
+        expect(dockerRmSql).toMatchObject({ category: 'remoteOps', mutatesState: true, kind: 'database' });
 
         // gh secret with -a flag must skip flag value
         const ghAppSecret = classifyShellCommand({ command: 'gh secret set -a actions DEPLOY_KEY --body ultra-secret-val' });

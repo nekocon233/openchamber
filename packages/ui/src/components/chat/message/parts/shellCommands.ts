@@ -440,12 +440,13 @@ const REMOTE_SYSTEM_MUTATORS = new Set(['chmod', 'chown', 'chgrp', 'mkdir', 'rmd
 const PKG_MANAGERS = new Set(['apt', 'apt-get', 'yum', 'dnf', 'apk', 'brew']);
 const PKG_WRITE_SUBS = new Set(['install', 'remove', 'purge', 'upgrade', 'dist-upgrade', 'autoremove', 'uninstall', 'reinstall']);
 const DOCKER_RUN_VALUE_FLAGS = [
-    '-p', '--publish', '-e', '--env', '--env-file', '-v', '--volume', '--mount',
-    '-l', '--label', '-u', '--user', '--name', '--network', '--restart',
-    '-w', '--workdir', '--entrypoint', '--platform', '-m', '--memory', '--cpus',
-    '-h', '--hostname', '--add-host', '--cap-add', '--cap-drop', '--device',
-    '--dns', '--log-driver', '--log-opt', '--pull', '--tmpfs', '--ulimit',
+    '-a', '--attach', '-c', '--cpu-shares', '-p', '--publish', '-e', '--env', '--env-file', '-v', '--volume', '--mount',
+    '-l', '--label', '--label-file', '-u', '--user', '--name', '--network', '--restart',
+    '-w', '--workdir', '--entrypoint', '--platform', '-m', '--memory', '--cpus', '--gpus',
+    '-h', '--hostname', '--add-host', '--cap-add', '--cap-drop', '--device', '--cidfile',
+    '--dns', '--ipc', '--pid', '--uts', '--log-driver', '--log-opt', '--pull', '--security-opt', '--shm-size', '--tmpfs', '--ulimit',
 ];
+const DOCKER_RUN_SHORT_VALUE_FLAGS = new Set(['a', 'c', 'e', 'h', 'l', 'm', 'p', 'u', 'v', 'w']);
 
 function isMutatingRemoteCommand(remoteCmd: string): boolean {
     if (hasShellEdit({ command: remoteCmd })) return true;
@@ -540,7 +541,70 @@ function classifyRemoteOps(stmt: ShellStatement, nested = false): RemoteOpsInsig
             }
             return null;
         }
-        if (sub === 'run' || sub === 'stop' || sub === 'rm' || sub === 'restart') {
+        if (sub === 'run') {
+            let hasRm = false;
+            let hasDetach = false;
+            let imageIndex = -1;
+            for (let i = 0; i < rest.length; i++) {
+                const arg = rest[i];
+                if (arg === '--') {
+                    imageIndex = i + 1;
+                    break;
+                }
+                if (arg === '--rm' || arg === '--rm=true') {
+                    hasRm = true;
+                    continue;
+                }
+                if (arg === '--detach' || arg === '--detach=true') {
+                    hasDetach = true;
+                    continue;
+                }
+                if (arg.startsWith('--')) {
+                    if (DOCKER_RUN_VALUE_FLAGS.includes(arg)) i++;
+                    continue;
+                }
+                if (arg.startsWith('-') && arg.length > 1) {
+                    for (let k = 1; k < arg.length; k++) {
+                        const ch = arg[k];
+                        if (DOCKER_RUN_SHORT_VALUE_FLAGS.has(ch)) {
+                            if (k === arg.length - 1) i++;
+                            break;
+                        }
+                        if (ch === 'd') hasDetach = true;
+                    }
+                    continue;
+                }
+                imageIndex = i;
+                break;
+            }
+            if (hasRm && !hasDetach) {
+                const innerCmd = imageIndex >= 0 ? rest.slice(imageIndex + 1).join(' ') : '';
+                if (innerCmd && /\b(?:psql|mysql|sqlite3)\b/.test(innerCmd) && SQL_WRITE_RE.test(innerCmd)) {
+                    const sqlMatch = SQL_WRITE_RE.exec(innerCmd);
+                    const rawImage = imageIndex >= 0 ? rest[imageIndex] : undefined;
+                    const safeImage = rawImage && !rawImage.includes('=') ? rawImage : undefined;
+                    return {
+                        category: 'remoteOps',
+                        mutatesState: true,
+                        kind: 'database',
+                        target: flagValue(rest.slice(0, imageIndex), ['--name']) ?? safeImage ?? 'database',
+                        summary: sqlMatch ? firstNonEmptyLine(innerCmd.slice(sqlMatch.index), 64) : undefined,
+                    };
+                }
+                return null;
+            }
+            const preImage = imageIndex >= 0 ? rest.slice(0, imageIndex) : rest;
+            const rawImage = imageIndex >= 0 ? rest[imageIndex] : undefined;
+            const safeImage = rawImage && !rawImage.includes('=') ? rawImage : undefined;
+            const candidate = flagValue(preImage, ['--name']) ?? safeImage;
+            return {
+                category: 'remoteOps',
+                mutatesState: true,
+                kind: 'container',
+                target: ['run', candidate].filter(Boolean).join(' '),
+            };
+        }
+        if (sub === 'stop' || sub === 'rm' || sub === 'restart') {
             const candidate = flagValue(rest, ['--name']) ?? positionalArgs(rest, DOCKER_RUN_VALUE_FLAGS).find((arg) => !arg.includes('='));
             return {
                 category: 'remoteOps',

@@ -77,7 +77,7 @@ describe('TranscriptDisplaySettings', () => {
     }
   });
 
-  test('nests hide file operations under hide routine tool calls and follows parent disable state', async () => {
+  test('places hide file operations flush under hide routine tool calls and follows parent disable state', async () => {
     await act(async () => root.render(
       <ThemeSystemProvider>
         <I18nProvider>
@@ -88,7 +88,7 @@ describe('TranscriptDisplaySettings', () => {
 
     const hideFileRow = host.querySelector<HTMLElement>('[data-settings-item="chat.transcript-hide-file-operations"]');
     expect(hideFileRow).not.toBeNull();
-    expect(hideFileRow?.className).toContain('ps-6');
+    expect(hideFileRow?.className).not.toContain('ps-6');
     expect(hideFileRow?.getAttribute('aria-pressed')).toBe('false');
     expect(hideFileRow?.getAttribute('aria-disabled')).toBeNull();
 

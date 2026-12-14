@@ -55,7 +55,6 @@ export const TranscriptDisplaySettings: React.FC = () => {
                 checked={transcriptHideFileOperations}
                 onChange={handleTranscriptHideFileOperationsChange}
                 disabled={!conciseTranscript || !transcriptFileChangesOnly}
-                className="ps-6"
                 label={t('settings.openchamber.visual.field.transcriptHideFileOperations')}
                 ariaLabel={t('settings.openchamber.visual.field.transcriptHideFileOperationsAria')}
                 info={t('settings.openchamber.visual.field.transcriptHideFileOperationsInfo')}
