@@ -146,36 +146,190 @@ export const literalOutput = ([program, first, second, extra]: string[]): string
     return text && !/[$\x60\\*?{}[\]~]/.test(text) ? text : undefined;
 };
 
-export const writesReplacementPairs = (body: string): boolean => {
-    const parameter = /^\s*,\s*(\w+)\s*\)\s*:/.exec(body);
-    const loop = /\bfor\s+(\w+)\s*,\s*(\w+)(?:\s*,\s*\*\w+)?\s+in\s+(\w+)\s*:/.exec(body);
-    const replace = /\.replace\(\s*(\w+)\s*,\s*(\w+)\s*[,)]/.exec(body);
-    return Boolean(parameter && loop && replace && parameter[1] === loop[3] && loop[1] === replace[1] && loop[2] === replace[2]);
-};
+const EMPTY_VARS: ReadonlyMap<string, string> = new Map();
 
-export const replacementPairs = (call: string): ShellInputChange[] => {
-    const path = literal(call);
-    if (!path || !/^\s*,\s*\[/.test(path.rest)) return [];
-    let source = path.rest.replace(/^\s*,\s*\[/, '');
-    const changes: ShellInputChange[] = [];
-    while (/^\s*\(/.test(source)) {
-        const before = literal(source.replace(/^\s*\(/, ''));
-        if (!before || !/^\s*,/.test(before.rest)) return [];
-        const after = literal(before.rest.replace(/^\s*,/, ''));
-        const end = after && /^\s*(?:,\s*\d+\s*)?,?\s*\)\s*(?:,|(?=\]))/.exec(after.rest);
-        if (!after || !end) return [];
-        if (before.value !== after.value) changes.push({ before: before.value, after: after.value });
-        source = after.rest.slice(end[0].length);
+export type ReplacementHelperKind = 'pairs' | 'single';
+
+const UNSAFE_HELPER_BODY = /(?:^|;)[ \t]*(?:if|elif|else|while|try|except|finally)\b|\b(?:re\.(?:sub|compile|search|match)|json\.)/m;
+
+export const classifyReplacementHelper = (body: string): ReplacementHelperKind | null => {
+    if (UNSAFE_HELPER_BODY.test(body)) return null;
+    const pairsParam = /^\s*,\s*(\w+)\s*(?:,[^)\n]*)?\)\s*:/.exec(body);
+    if (pairsParam) {
+        const loop = /\bfor\s+(\w+)\s*,\s*(\w+)(?:\s*,\s*\*?\w+)?\s+in\s+(\w+)\s*:/.exec(body);
+        const replace = /\.replace\(\s*(\w+)\s*,\s*(\w+)\s*[,)]/.exec(body);
+        if (loop && replace && pairsParam[1] === loop[3] && loop[1] === replace[1] && loop[2] === replace[2]) {
+            return 'pairs';
+        }
     }
-    return /^\s*\]\s*\)/.test(source) ? changes : [];
+    const singleParams = /^\s*,\s*(\w+)\s*,\s*(\w+)(?:\s*,[^)\n]*)?\)\s*:/.exec(body);
+    if (singleParams && !/\bfor\b/.test(body)) {
+        const replace = /\.replace\(\s*(\w+)\s*,\s*(\w+)\s*(?:,\s*(?:\w+|[1-9]\d*)\s*)?\)/.exec(body);
+        if (replace && singleParams[1] === replace[1] && singleParams[2] === replace[2]) {
+            return 'single';
+        }
+    }
+    return null;
 };
 
-export const sedReplacement = (expression: string): ShellInputChange[] => {
-    if (!/^s[|/#:]/.test(expression)) return [];
-    const [, before, after, flags, extra] = expression.split(expression[1]);
-    if (!before || flags === undefined || extra !== undefined || !/^g?$/.test(flags)) return [];
-    if (/[\\.^$*[\]\x60]/.test(before.replace(/\\[.^$*[\]]/g, '')) || /[\\&$\x60]/.test(after)) return [];
-    return [{ before: before.replace(/\\([.^$*[\]])/g, '$1'), after }];
+const skipFirstCallArg = (call: string): string | null => {
+    const lit = literal(call);
+    if (lit) return /^\s*,/.test(lit.rest) ? lit.rest.replace(/^\s*,/, '') : null;
+    const ident = /^\s*[a-zA-Z_]\w*\s*,/.exec(call);
+    return ident ? call.slice(ident[0].length) : null;
+};
+
+export const parseReplacementPairList = (
+    source: string,
+    vars: ReadonlyMap<string, string> = EMPTY_VARS,
+): { changes: ShellInputChange[]; rest: string } | null => {
+    const open = /^\s*([[(])/.exec(source);
+    if (!open) return null;
+    const closeBracket = open[1] === '[' ? ']' : ')';
+    let rest = source.slice(open[0].length);
+    const changes: ShellInputChange[] = [];
+    while (/^\s*\(/.test(rest)) {
+        const before = literalStringExpr(rest.replace(/^\s*\(/, ''), vars);
+        if (!before || !/^\s*,/.test(before.rest)) return null;
+        const after = literalStringExpr(before.rest.replace(/^\s*,/, ''), vars);
+        if (!after) return null;
+        const end = /^\s*(?:,\s*(\d+)\s*)?,?\s*\)\s*(?:,|(?=\]|\)))/.exec(after.rest);
+        if (!end) return null;
+        const count = end[1] !== undefined ? Number(end[1]) : undefined;
+        const isLineEndingNormalization = before.value === '\r\n' && after.value === '\n';
+        if (count !== 0 && !isLineEndingNormalization && before.value !== after.value) {
+            changes.push({ before: before.value, after: after.value });
+        }
+        rest = after.rest.slice(end[0].length);
+    }
+    const closeMatch = new RegExp(`^\\s*\\${closeBracket}`).exec(rest);
+    if (!closeMatch) return null;
+    return { changes, rest: rest.slice(closeMatch[0].length) };
+};
+
+export const replacementPairs = (call: string, vars: ReadonlyMap<string, string> = EMPTY_VARS): ShellInputChange[] => {
+    const secondArg = skipFirstCallArg(call);
+    if (!secondArg) return [];
+    const parsed = parseReplacementPairList(secondArg, vars);
+    return parsed && /^\s*(?:,[^)\n]*)?\)/.test(parsed.rest) ? parsed.changes : [];
+};
+
+export const singleReplacementArgs = (call: string, vars: ReadonlyMap<string, string> = EMPTY_VARS): ShellInputChange[] => {
+    const secondArg = skipFirstCallArg(call);
+    if (!secondArg) return [];
+    return parseReplaceCallArgs(secondArg, vars) ?? [];
+};
+
+const parseSedSubstitution = (
+    expression: string,
+    start: number,
+    singleQuoted: boolean,
+): { change: ShellInputChange; next: number } | null => {
+    let index = start;
+    while (index < expression.length && /\s/.test(expression[index])) index++;
+    const addr = /^\d+(?:,\d+)?/.exec(expression.slice(index));
+    if (addr) index += addr[0].length;
+    if (expression[index] !== 's') return null;
+    const delim = expression[index + 1];
+    if (!delim || !'|/#:'.includes(delim)) return null;
+    index += 2;
+
+    let before = '';
+    const beforeStart = index;
+    let closedBefore = false;
+    while (index < expression.length) {
+        const char = expression[index];
+        if (char === delim) {
+            closedBefore = true;
+            index++;
+            break;
+        }
+        if (char === '\\') {
+            const next = expression[index + 1];
+            if (next === undefined) return null;
+            if (next === delim || '.^$*[]\\/'.includes(next)) {
+                before += next;
+                index += 2;
+                continue;
+            }
+            return null;
+        }
+        if (char === '^' && index === beforeStart) {
+            index++;
+            continue;
+        }
+        if (char === '$' && expression[index + 1] === delim) {
+            index++;
+            continue;
+        }
+        if ('.*[]'.includes(char)) return null;
+        if (!singleQuoted && (char === '$' || char === '`')) return null;
+        before += char;
+        index++;
+    }
+    if (!closedBefore || !before) return null;
+
+    let after = '';
+    let closedAfter = false;
+    while (index < expression.length) {
+        const char = expression[index];
+        if (char === delim) {
+            closedAfter = true;
+            index++;
+            break;
+        }
+        if (char === '\\') {
+            const next = expression[index + 1];
+            if (next === undefined) return null;
+            if (next === delim || next === '\\' || next === '&' || next === '/') {
+                after += next;
+                index += 2;
+                continue;
+            }
+            if (next === 'n') {
+                after += '\n';
+                index += 2;
+                continue;
+            }
+            if (next === 't') {
+                after += '\t';
+                index += 2;
+                continue;
+            }
+            return null;
+        }
+        if (char === '&') return null;
+        if (!singleQuoted && (char === '$' || char === '`')) return null;
+        after += char;
+        index++;
+    }
+    if (!closedAfter) return null;
+
+    const flagsMatch = /^([a-zA-Z0-9]*)/.exec(expression.slice(index));
+    const flags = flagsMatch?.[1] ?? '';
+    if (!/^g?$/.test(flags)) return null;
+    index += flags.length;
+
+    return { change: { before, after }, next: index };
+};
+
+export const sedReplacement = (expression: string, singleQuoted = false): ShellInputChange[] => {
+    const changes: ShellInputChange[] = [];
+    let index = 0;
+    while (index < expression.length) {
+        while (index < expression.length && /[\s;]/.test(expression[index])) index++;
+        if (index >= expression.length) break;
+        const parsed = parseSedSubstitution(expression, index, singleQuoted);
+        if (!parsed) return [];
+        if (parsed.change.before !== parsed.change.after) changes.push(parsed.change);
+        index = parsed.next;
+        while (index < expression.length && /\s/.test(expression[index])) index++;
+        if (index < expression.length) {
+            if (expression[index] !== ';') return [];
+            index++;
+        }
+    }
+    return changes;
 };
 
 export const patchInput = (lines: string[], start: number): ShellInputChange[] => {

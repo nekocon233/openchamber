@@ -357,6 +357,107 @@ test('the concise transcript shows a call as Name(argument) over one result line
     expect(row()?.textContent).toBe('Write(src/edge.ts)');
     expect(container.textContent).toContain('-foo\\\\+bar');
     expect(container.textContent).toContain('-w1+w2');
+    const pyHelperGaps = [
+      "python3 - <<'EOF'",
+      'from pathlib import Path',
+      'def edit3(path, old, new):',
+      '    s = open(path, encoding="utf-8").read()',
+      '    assert s.count(old) == 1',
+      '    open(path, "w", encoding="utf-8").write(s.replace(old, new))',
+      'def edit_cnt(p, pairs):',
+      '    s = open(p).read()',
+      '    for old, new, cnt in pairs:',
+      '        assert s.count(old) == cnt',
+      '        s = s.replace(old, new)',
+      '    open(p, "w").write(s)',
+      'def patch_path(name, pairs):',
+      '    p = Path(name); s = p.read_text()',
+      '    for old, new in pairs:',
+      '        assert s.count(old) == 1',
+      '        s = s.replace(old, new)',
+      '    p.write_text(s)',
+      'def patch_direct(name, old, new):',
+      '    s = Path(name).read_text()',
+      '    Path(name).write_text(s.replace(old, new))',
+      "p = 'src/a.ts'",
+      "edit3(p, 'old3', 'new3')",
+      "edit_cnt('src/b.ts', [('oldCnt', 'newCnt', 1)])",
+      "patch_path('src/c.ts', [('oldPath', 'newPath')])",
+      "patch_direct('src/d.ts', 'oldDirect', 'newDirect')",
+      "q = 'src/e.ts'",
+      's = Path(q).read_text()',
+      "Path(q).write_text(s.replace('oldTop', 'newTop'))",
+      'EOF',
+    ].join('\n');
+    await render(toolPart('shell-py-helper-gaps', 'bash', { ...completed, input: { command: pyHelperGaps } }));
+    expect(row()?.textContent).toBe('Patch(src/a.ts, src/b.ts, src/c.ts, src/d.ts, src/e.ts)');
+    expect(container.textContent).toContain('-old3+new3');
+    expect(container.textContent).toContain('-oldCnt+newCnt');
+    expect(container.textContent).toContain('-oldPath+newPath');
+    expect(container.textContent).toContain('-oldDirect+newDirect');
+    expect(container.textContent).toContain('-oldTop+newTop');
+    const pyTopLevelPairs = [
+      "python3 - <<'EOF'",
+      "p = 'src/pairs.ts'",
+      "s = open(p, encoding='utf-8').read()",
+      'pairs = [',
+      "    ('firstOld', 'firstNew'),",
+      "    ('secondOld', 'secondNew'),",
+      ']',
+      'for old, new in pairs:',
+      '    assert s.count(old) == 1',
+      '    s = s.replace(old, new)',
+      "open(p, 'w', encoding='utf-8').write(s)",
+      'EOF',
+    ].join('\n');
+    await render(toolPart('shell-py-pairs-loop', 'bash', { ...completed, input: { command: pyTopLevelPairs } }));
+    expect(row()?.textContent).toBe('Write(src/pairs.ts)');
+    expect(container.textContent).toContain('-firstOld+firstNew');
+    expect(container.textContent).toContain('-secondOld+secondNew');
+    const pyMergeSameFile = [
+      "python3 - <<'EOF'",
+      'def edit(path, pairs):',
+      '    s = open(path).read()',
+      '    for old, new in pairs:',
+      '        s = s.replace(old, new)',
+      '    open(path, "w").write(s)',
+      "edit('src/svc.ts', [('keepBefore', 'keepAfter')])",
+      "s = open('src/svc.ts').read()",
+      'head, tail = s.split("marker", 1)',
+      "open('src/svc.ts', 'w').write(head + tail)",
+      'EOF',
+    ].join('\n');
+    await render(toolPart('shell-merge-same-file', 'bash', { ...completed, input: { command: pyMergeSameFile } }));
+    expect(row()?.textContent).toBe('Edit(src/svc.ts)');
+    expect(container.textContent).toContain('-keepBefore+keepAfter');
+    await render(toolPart('shell-sed-multi-same', 'bash', {
+      ...completed,
+      input: { command: "sed -i 's/one/two/' a.ts && sed -i 's/three/four/' a.ts" },
+    }));
+    expect(container.textContent).toContain('-one+two');
+    expect(container.textContent).toContain('-three+four');
+    await render(toolPart('shell-sed-advanced', 'bash', {
+      ...completed,
+      input: {
+        command: [
+          `sed -i '3s/"0\\.40\\.0"/"0.41.0"/' package.json`,
+          `sed -i 's/^| \`a\\/b\` |$/| \`a\\/c\` |/' docs.md`,
+          `sed -i 's|^location ^~ /\${id}/ {$|location ^~ /\${next}/ {|; s|^  rewrite ^ /a last;$|  rewrite ^ /b last;|' nginx.conf`,
+          `sed -i '3s/  foo,/  foo,\\n  bar,/' app.ts`,
+        ].join(' && '),
+      },
+    }));
+    expect(container.textContent).toContain('-"0.40.0"+"0.41.0"');
+    expect(container.textContent).toContain('-| `a/b` |+| `a/c` |');
+    expect(container.textContent).toContain('-location ^~ /${id}/ {+location ^~ /${next}/ {');
+    expect(container.textContent).toContain('-  rewrite ^ /a last;+  rewrite ^ /b last;');
+    expect(container.textContent).toContain('+  bar,');
+    await render(toolPart('shell-edit-then-delete', 'bash', {
+      ...completed,
+      input: { command: "sed -i 's/a/b/' gone.ts && rm gone.ts" },
+    }));
+    expect(row()?.textContent).toBe('Delete(gone.ts)');
+    expect(container.textContent).not.toContain('Command preview');
     for (const command of ["sed -i 's/before/after/g' a.ts", "apply_patch <<'PATCH'\n*** Begin Patch\n*** Update File: a.ts\n@@\n-before\n+after\n*** End Patch\nPATCH"]) {
       await render(toolPart('shell-change', 'bash', { ...completed, input: { command } }));
       expect(container.textContent).toContain('-before+after');
@@ -383,9 +484,17 @@ test('the concise transcript shows a call as Name(argument) over one result line
       "python3 - <<'PY'\np='a.ts'\ns=open(p).read()\ns=s.replace('a','b')\nwith open(p,'w') as fh:\n    if flag:\n        fh.write(s)\nPY",
       "python3 - <<'PY'\np='a.ts'\ns=open(p).read()\ns=s.replace('a','b')\nwith open(p,'w') as fh:\n    fh.write(s)\n    fh.writelines(extra)\nPY",
       "python3 - <<'PY'\np='a.ts'\ns=open(p).read()\ns=s.replace('a','b',0)\nopen(p,'w').write(s)\nPY",
+      "python3 - <<'PY'\ndef edit(path, old, new):\n    s = open(path).read()\n    if old not in s:\n        return\n    open(path, 'w').write(s.replace(old, new))\nedit('a.ts', 'x', 'y')\nPY",
+      "python3 - <<'PY'\np='a.ts'\ns=open(p).read()\npairs=[('a','b')]\npairs.append(('c','d'))\nfor old, new in pairs:\n    s=s.replace(old,new)\nopen(p,'w').write(s)\nPY",
+      "python3 - <<'PY'\np='a.ts'\ns=open(p).read()\npairs=[('a','b')]\nfor old, new in pairs:\n    if flag:\n        s=s.replace(old,new)\nopen(p,'w').write(s)\nPY",
       "python3 - <<'PY'\ns=open('other.ts').read()\ns=s.replace('a','b')\nopen('target.ts','w').write(s)\nPY",
       "apply_patch <<PATCH\n*** Begin Patch\n*** Add File: demo.ts\n+$VALUE\n*** End Patch\nPATCH",
       "sed -i 's/^start.*/end/' dynamic", "sed -Ei 's/a+b/c/g' file", "sed -i -e s/a/b/ -e s/c/d/ file",
+      'sed -i "s/old/$VAR/" file', "sed -i 's/old/x&y/' file", "sed -i 's/\\(a\\)/\\1/' file", "sed -i 's/a\\|b/c/' file",
+      'sed -i \'s/old/new/\' a.ts && echo "$BODY" > a.ts',
+      "sed -i 's/old/new/' a.ts && cat > a.ts <<EOF\n$BODY\nEOF",
+      "echo 'initial' > a.ts && node gen.mjs > a.ts",
+      "python3 - <<'PY'\nopen('a.ts', 'w').write('initial')\nopen('a.ts', 'w').write(build_new())\nPY",
       'sed -i "s/old/\x60hostname\x60/" file', "python -c \"open('target', 'w').write(getData())\"",
       "python - <<'PY'\nopen('a', 'w').write('" + '\\n'.repeat(2100) + "')\nPY",
     ]) {

@@ -278,10 +278,18 @@ describe('tool rendering classification', () => {
             'L=/tmp/claude-0/-tmp-magpie-claude-work-0/69265505-5c48-4690-b16c-dd73d5403774/scratchpad/promote.log; gh run view 1 > "$L" 2>"$L.err"',
             'S=/tmp/claude-0/-opt-perohub/adfdca26-b34a-4bce-87c3-0a57033a727a/scratchpad; D=$S/ui; rm -rf $D; mkdir -p $D',
             "S=/tmp/claude-0/-tmp-magpie-claude-work-0/3f38351f-2fa9-4fc1-af54-bf78fae48593/scratchpad; cat > \"$S/body.md\" <<'EOF'\nhello\nEOF",
+            'node scripts/check.mjs >/tmp/claude-0/pn.txt 2>&1',
+            'cp src/App.tsx /tmp/claude-0/App.tsx.keep',
+            'mkdir -p /tmp/claude-0/preflight && gh api repos/a/b > /tmp/claude-0/preflight/vars.json',
         ]) {
             expect(shellEditTargets({ command: scratchOnly })).toEqual([]);
             expect(showsWithFileChangesOnly({ tool: 'bash', state: { status: 'completed', input: { command: scratchOnly }, output: '', metadata: {}, time: { start: 1, end: 2 } } })).toBe(false);
         }
+
+        // Moving a workspace file into Claude's temp directory records the workspace removal without leaking the temp path.
+        expect(shellEditTargets({ command: 'mv src/old.ts /tmp/claude-0/old.ts.bak' })).toEqual([
+            { action: 'delete', path: 'src/old.ts' },
+        ]);
 
         // Real workspace edit alongside a project-slug scratchpad redirect keeps only the workspace edit.
         const mixed = 'S=/tmp/claude-0/-tmp-magpie-claude-work-0/abc/scratchpad; gh run view 42 > "$S/out.log"; cd ../feature && sed -i s/a/b/ src/app.ts';
