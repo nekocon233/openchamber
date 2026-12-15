@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { ToolInput } from '@/lib/opencode/model';
-import { isAbsoluteFilePath, toAbsoluteFilePath } from '@/lib/path-utils';
-import { advanceShellWrapper, type ShellWrapperState } from './shellLexer';
+import { isAbsoluteFilePath, isFilePathWithinDirectory, toAbsoluteFilePath } from '@/lib/path-utils';
+import { advanceShellWrapper, generatedTempDir, isBrowserRunDirectory, scanShellStatements, type ShellWrapperState } from './shellLexer';
 import { isToolDiffPreviewOversized } from './toolDiffPreview';
 import { literalOutput, patchInput, sedReplacement } from './shellInputPreview';
 import { scriptEdits, type ShellEdit } from './shellScriptEdits';
@@ -14,15 +14,15 @@ const interpreter = /^(?:python(?:\d+(?:\.\d+)?)?|node|nodejs|bun|deno)$/;
 const streamTarget = /^(?:\/dev\/(?:null|stdout|stderr|tty|fd\/\d+)|nul|&\d+|\/(?:private\/|var\/)?tmp\/.*\.log)$/i;
 const scratchpad = /^\/(?:private\/|var\/)?tmp\/claude-\d+(?:\/|$)/;
 const tempPath = /^\/(?:private\/|var\/)?tmp\//;
-const generatedTempDir = /^\/(?:private\/|var\/)?tmp\/[\w.-]+\.([a-zA-Z0-9]{6,12})$/;
 const reportVariable = /^(?:reports?|logs?)(?:_?dir)?$/i;
 const reportFile = /\.(?:jsonl?|log|txt|out|err)$/i;
-const mktemp = /^\$\(mktemp( -d)?(?: \/(?:private\/|var\/)?tmp\/[\w.-]*XXX)?\)$/;
+const mktemp = /^\$\(mktemp( -d)?(?: \/(?:private\/|var\/)?tmp\/(?:claude-\d+\/)?[\w.-]*XXX)?\)$/;
 const tempRootLog = /^\/(?:private\/|var\/)?tmp\/[^/]+\.log$/i;
 const xargsOptions = new Set(['-I', '-n', '-P', '-L', '-d', '-s', '-E', '--replace', '--max-args', '--max-procs']);
 
 type TempBinding = { path: string; generated?: 'file' | 'directory' };
 type ShellScope = {
+    workdir: string;
     directory: string;
     previous: string;
     tempPaths: Map<string, TempBinding>;
@@ -43,6 +43,69 @@ const isTempReport = (path: string, scope: ShellScope, redirectProgram?: string)
         if (binding.path === parent && reportVariable.test(name)) return true;
     }
     return false;
+};
+
+const readsLocalSession = (words: string[]) => words[0] === 'curl'
+    && words.some((arg) => /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\/api\/session\/?(?:\?|$)/.test(arg));
+
+const isVerificationOutput = (words: string[], target: string, scope: ShellScope, sessionPipe = false): boolean => {
+    if (!tempPath.test(target)) return false;
+    const slash = target.lastIndexOf('/');
+    const parent = target.slice(0, slash);
+    if (!isBrowserRunDirectory(parent)) return false;
+    const name = target.slice(slash + 1);
+    const [program, action] = words;
+    if (program === 'curl' || program === 'tee' || program === 'bun') {
+        if (isFilePathWithinDirectory(target, scope.workdir) || isFilePathWithinDirectory(target, scope.directory)) return false;
+        if (program === 'bun') return action === 'test' && name.endsWith('.out');
+        return name === 'session.json' && (program === 'tee' ? sessionPipe : readsLocalSession(words));
+    }
+    const device = /^(?:[\w.-]+-)?(mobile|desktop)\.log$/i.exec(name);
+    if (!device || !/^node(?:js)?$/.test(program)) return false;
+    const script = words.slice(1).find((arg) => !arg.startsWith('-'));
+    return Boolean(script && /^(?:\.\/)?(?:check|verify|test)\.[cm]?js$/.test(script) && words.includes(device[1]));
+};
+
+const conflictStages = ['', 'base', 'ours', 'theirs'];
+
+export const conflictCommand = (input: ToolInput): string | null => {
+    const command = commandText.parse(input.command);
+    return command.includes('<<<<<<<') && command.includes('re.finditer(') && !isToolDiffPreviewOversized(command)
+        ? command : null;
+};
+
+const conflictSource = (words: string[]) => {
+    if (words[0] !== 'git') return null;
+    const show = words[1] === '-C' ? 3 : 1;
+    if (words[show] !== 'show' || words.length !== show + 2) return null;
+    return /^:([123]):(.+)$/.exec(words[show + 1]);
+};
+
+const conflictSnapshots = (command: string, workdir: string) => {
+    if (!command.includes('show') || !/:[123]:/.test(command)) return null;
+    const groups = new Map<string, Map<string, string>>();
+    for (const { words, redirects, directory } of scanShellStatements(command, workdir)) {
+        const source = conflictSource(words);
+        if (!source) continue;
+        const root = words[1] === '-C' ? resolvePath(words[2], directory) : directory;
+        for (const { operator, target } of redirects) {
+            if ((operator !== '>' && operator !== '1>') || !tempPath.test(target) || /\/\.{1,2}\//.test(target)) continue;
+            if (isFilePathWithinDirectory(target, workdir) || isFilePathWithinDirectory(target, root)) continue;
+            const side = /([/_.-])(base|ours|theirs)(\.[\w.-]+)?$/i.exec(target);
+            if (!side || side[2].toLowerCase() !== conflictStages[Number(source[1])]) continue;
+            const template = target.slice(0, side.index + 1) + (side[3] ?? '');
+            const key = JSON.stringify([root, source[2], template]);
+            const group = groups.get(key) ?? new Map<string, string>();
+            group.set(source[1], target);
+            groups.set(key, group);
+        }
+    }
+    const snapshots = new Set<string>();
+    for (const group of groups.values()) {
+        if (group.size < 2) continue;
+        for (const target of group.values()) snapshots.add(target);
+    }
+    return snapshots;
 };
 
 const scriptKey = (path: string, scope: ShellScope) => path.startsWith('$') ? scope.tempPaths.get(path.slice(1)) ?? path : path;
@@ -206,11 +269,11 @@ function* commandEdits(
         }
     } else if (interpreter.test(program)) {
         const flag = args.findIndex((arg) => ['-c', '-e', '--eval', 'eval'].includes(arg));
-        if (flag >= 0) yield* scriptEdits(args[flag + 1] ?? '');
+        if (flag >= 0) yield* scriptEdits(args[flag + 1] ?? '', scope);
         else if (scripts.size) {
             const script = args.find((arg) => !arg.startsWith('-'));
             const source = script && scripts.get(scriptKey(resolvePath(script, scope.directory), scope));
-            if (source) yield* scriptEdits(source);
+            if (source) yield* scriptEdits(source, scope);
         }
     }
 }
@@ -268,13 +331,15 @@ const shellWord = (token: string, tempPaths: ReadonlyMap<string, TempBinding>) =
 
 function* requestedEdits(input: ToolInput, scope: ShellScope): Generator<ShellEdit> {
     const command = commandText.parse(input.command) + '\n';
-    const tokens = /#[^\n]*|<<-?[ \t]*['"]?([\w-]+)['"]?|\d*>>?&\d+|\d*>>?|[\n;|&()]|(?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\$\(mktemp(?: [\w./-]+)*\)|\\\r?\n|\\.|[^\s'"\\<>;|&()])+/g;
+    const tokens = /#[^\n]*|<<-?[ \t]*['"]?([\w-]+)['"]?|\d*>>?&\d+|\d*>>?|[\n;|&()]|(?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\$\((?:mktemp(?: [\w./-]+)*|basename (?:"\$\w+"|\$\w+))\)|\\\r?\n|\\.|[^\s'"\\<>;|&()])+/g;
     const words: string[] = [];
     const singleQuoted: boolean[] = [];
     const scopes: ShellScope[] = [];
     const assignments: RegExpExecArray[] = [];
     const captures = new Set<string>();
+    const snapshots = conflictSnapshots(command, scope.directory);
     const scripts = new Map<string | TempBinding, string>();
+    let sessionPipe = false;
     let outputPath = '';
     let hereDoc: { end: string; program: string; quoted: boolean; stripTabs: boolean; target?: string } | undefined;
     let redirect = '';
@@ -319,11 +384,13 @@ function* requestedEdits(input: ToolInput, scope: ShellScope): Generator<ShellEd
                 for (const edit of commandEdits(words, singleQuoted, scope, scripts)) {
                     const resolved = inDirectory(edit, scope.directory);
                     const copiesReport = resolved.action === 'copy' && resolved.from && isTempReport(resolved.from, scope);
-                    if ((program === 'tee' || copiesReport) && resolved.path && isTempReport(resolved.path, scope)) {
+                    if ((program === 'tee' || copiesReport) && resolved.path
+                        && (isTempReport(resolved.path, scope) || isVerificationOutput(words, resolved.path, scope, sessionPipe))) {
                         captures.add(resolved.path);
                         continue;
                     }
-                    if (resolved.action === 'delete' && resolved.path && captures.has(resolved.path) && isTempReport(resolved.path, scope, program)) continue;
+                    if (resolved.action === 'delete' && resolved.path && captures.has(resolved.path)
+                        && (snapshots?.has(resolved.path) || isTempReport(resolved.path, scope, program))) continue;
                     yield resolved;
                 }
                 if (outputPath && (program === 'echo' || program === 'printf')) {
@@ -355,7 +422,7 @@ function* requestedEdits(input: ToolInput, scope: ShellScope): Generator<ShellEd
                 const body = hereDoc.stripTabs ? source.replace(/^\t+/gm, '') : source;
                 const literal = hereDoc.quoted || !/[$\\\x60]/.test(body);
                 if (closed && (interpreter.test(hereDoc.program) || hereDoc.program === 'apply_patch')) {
-                    const edits = hereDoc.program === 'apply_patch' ? patchEdits(body.split(/\r?\n/)) : scriptEdits(body);
+                    const edits = hereDoc.program === 'apply_patch' ? patchEdits(body.split(/\r?\n/)) : scriptEdits(body, scope);
                     for (const edit of edits) {
                         if (!literal) delete edit.preview;
                         yield inDirectory(edit, scope.directory);
@@ -369,6 +436,7 @@ function* requestedEdits(input: ToolInput, scope: ShellScope): Generator<ShellEd
                 hereDoc = undefined;
             }
             outputPath = '';
+            sessionPipe = token === '|' && readsLocalSession(words);
             words.length = 0;
             singleQuoted.length = 0;
             redirect = '';
@@ -383,7 +451,8 @@ function* requestedEdits(input: ToolInput, scope: ShellScope): Generator<ShellEd
         const word = shellWord(token, scope.tempPaths);
         if (redirect) {
             const target = resolvePath(word, scope.directory);
-            const capture = isTempReport(target, scope, words[0]);
+            const capture = isTempReport(target, scope, words[0]) || isVerificationOutput(words, target, scope) || (snapshots?.has(target)
+                && (redirect === '>' || redirect === '1>') && conflictSource(words));
             if (capture) captures.add(target);
             const path = streamTarget.test(word) || capture ? '' : target;
             if (/^1?>/.test(redirect)) outputPath = path;
@@ -411,7 +480,8 @@ function* requestedEdits(input: ToolInput, scope: ShellScope): Generator<ShellEd
 }
 
 function* shellEdits(input: ToolInput): Generator<ShellEdit> {
-    const scope: ShellScope = { directory: commandText.parse(input.workdir ?? ''), previous: '', tempPaths: new Map() };
+    const workdir = commandText.parse(input.workdir ?? '');
+    const scope: ShellScope = { workdir, directory: workdir, previous: '', tempPaths: new Map() };
     for (const edit of requestedEdits(input, scope)) {
         const { path } = edit;
         if (path && isScratchPath(path, scope)) {

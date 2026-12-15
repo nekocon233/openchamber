@@ -1131,6 +1131,23 @@ back a preview the extension asked to hide.
 The terminal highlighter's ANSI mode drops escape sequences. An input preview
 keeps the selected text available for copying, including those characters.
 
+### Why conflict previews use the previous command
+
+Redirecting two or more Git index stages of one path to matching base, ours
+and theirs files outside the working directory in a system temp folder is
+inspection. Exclude those targets from inferred edits. Keep isolated writes,
+explicit CLI records and other changes in the same call. With routine
+filtering off the original command and its output remain available.
+
+A Python resolver can splice the two sides of a conflict without naming
+their contents. For a single successful edit, `ShellConflictPreview` can
+pair it with the preceding tool in the same turn when that tool printed
+both sides. Require matching absolute paths, markers, complete output and
+a recognized single-block replacement. Omit the preview on partial history,
+truncation, failure or ambiguous operations. The command preview describes
+the conflict block at edit time. It supplies no file line numbers or Git
+totals. The current checkout and temporary files may have changed since.
+
 ### Why a temporary directory alone cannot identify a report
 
 Worktrees also live under `/tmp`. Ignore direct report outputs outside the
@@ -1145,6 +1162,18 @@ Each `mktemp` assignment identifies a distinct temporary script, even when a
 subshell reuses its variable name. Only standalone assignments and exports
 carry over. A command's prefix assignment leaves its own redirections using
 the previous value.
+
+### Why browser checks can write files without an edit row
+
+A browser driver can declare a screenshot helper on every call. A direct
+write inside an unreferenced local helper is insufficient evidence of an
+edit. For browser artifacts check both the destination and the value being
+written. In generated verification directories, exclude browser screenshots,
+PID and debugger records, local session API captures, Bun test output and Node
+check logs matching the device being tested. Screen captures exported to
+`/mnt/data` remain available through the reply. A project screenshot, an ordinary
+image export and a source edit in the same script keep their file rows.
+The full transcript retains the command and its result.
 
 ### Why expanded-on-mount content renders synchronously and not deferred
 

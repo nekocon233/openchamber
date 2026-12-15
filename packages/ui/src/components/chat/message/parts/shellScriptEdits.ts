@@ -1,3 +1,5 @@
+import { isFilePathWithinDirectory } from '@/lib/path-utils';
+import { isBrowserRunDirectory } from './shellLexer';
 import {
     classifyReplacementHelper,
     consumeFailFastIfGuard,
@@ -44,12 +46,13 @@ const lineIndentAt = (code: string, index: number): number => {
 
 const CONTROL_PREFIX_RE = /(?:^|;)[ \t]*(?:if|elif|else|for|while|try|except|finally|with|def|class)\b/;
 
-const isUnconditionalTopLevel = (code: string, index: number, parenDepth: number): boolean => {
+const isUnconditionalTopLevel = (code: string, index: number, parenDepth: number, jsWrite = false): boolean => {
     if (parenDepth > 0 || lineIndentAt(code, index) > 0) return false;
     const lineStart = code.lastIndexOf('\n', index - 1) + 1;
     const prefix = code.slice(lineStart, index);
     if (!prefix.trim()) return true;
-    if (prefix.includes(':') || CONTROL_PREFIX_RE.test(prefix)) return false;
+    if (CONTROL_PREFIX_RE.test(prefix)) return false;
+    if (prefix.includes(':') && (!jsWrite || prefix.replace(/[{,]\s*\w+\s*:/g, '').includes(':'))) return false;
     return /;[ \t]*$/.test(prefix);
 };
 
@@ -311,7 +314,48 @@ const withBlockWriteArg = (rest: string, withIndent: number): string | null => {
     return joined.slice(firstWriteIdx).replace(startRe, '');
 };
 
-export function* scriptEdits(code: string): Generator<ShellEdit> {
+type ScriptDirectory = { workdir: string; directory: string };
+
+const writeHelper = (code: string, index: number) => {
+    const head = code.slice(Math.max(0, index - 256), index);
+    const declaration = /(?:^|[;\n])\s*const\s+([a-zA-Z_]\w*)\s*=\s*(?:async\s*)?(\w+|\([\w, \t]*\))\s*=>\s*(?:\{\s*)?(?:await\s+)?$/.exec(head)
+        ?? /(?:^|[;\n])\s*(?:async\s+)?function\s+([a-zA-Z_]\w*)\s*\(([\w, \t]*)\)\s*\{\s*(?:await\s+)?$/.exec(head);
+    if (!declaration) return null;
+    const name = declaration[1];
+    const references = /\/\/[^\n]*|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\$])*`|[a-zA-Z_$][\w$]*/g;
+    const start = index - head.length + declaration.index;
+    let used = false;
+    for (const match of code.matchAll(references)) {
+        if (match[0] !== name || (match.index >= start && match.index < index) || code.slice(0, match.index).trimEnd().endsWith('.')) continue;
+        used = true;
+        const call = /^\s*\(\s*(?:(\w+)\s*(?:\+\s*['"][\w.-]+['"])?|['"][\w.-]+['"])\s*\)/.exec(code.slice(match.index + name.length));
+        if (!call) return { used, parameter: undefined };
+        if (call[1] && new RegExp(`\\b${call[1]}\\s*=\\s*(?![=>])`).test(code)
+            && !new RegExp(`\\bconst\\s+${call[1]}\\s*=\\s*['"][\\w.-]+['"]\\s*(?:[;\\n]|$)`).test(code)) return { used, parameter: undefined };
+    }
+    return { used, parameter: declaration[2].replace(/[()]/g, '').trim() };
+};
+
+const browserOutput = (args: string, path: string | undefined, scope: ScriptDirectory, parameter?: string): boolean => {
+    const namedImage = !path && parameter && /^\s*(['"])(\/[^'"\\\n]+\/)\1\s*\+\s*(\w+)\s*\+\s*(['"])\.(?:png|jpe?g|webp)\4\s*,\s*/i.exec(args);
+    const target = path ?? (namedImage && namedImage[3] === parameter ? namedImage[2] : undefined);
+    if (!target?.startsWith('/') || /\/\.{1,2}\//.test(target)) return false;
+    const parent = target.slice(0, target.lastIndexOf('/'));
+    const temporary = isBrowserRunDirectory(parent);
+    if (!temporary && parent !== '/mnt/data') return false;
+    if (isFilePathWithinDirectory(target, scope.directory) || isFilePathWithinDirectory(target, scope.workdir)) return false;
+    const first = namedImage || /^\s*(?:'[^'\\\n]+'|"[^"\\\n]+"|\w+)\s*,\s*/.exec(args);
+    if (!first) return false;
+    const value = args.slice(first[0].length);
+    if (namedImage || /\.(?:png|jpe?g|webp)$/i.test(target)) {
+        return /^(?:Buffer\.from\(\s*)?\(?\s*await\s+[\w.]+\.(?:send\(\s*['"]Page\.captureScreenshot['"]|screenshot\()/.test(value);
+    }
+    if (!temporary) return false;
+    if (/\/(?:chrome|chromium|browser)\.pid$/.test(target)) return /^(?:String\(\s*)?\w+\.pid\s*\)/.test(value);
+    return /\/cdp(?:\.url)?$/.test(target) && /^\w+\.webSocketDebuggerUrl\s*\)/.test(value);
+};
+
+export function* scriptEdits(code: string, scope: ScriptDirectory): Generator<ShellEdit> {
     const bindings = new Map<string, string>();
     const stringLiterals = new Map<string, string>();
     const pairLists = new Map<string, { changes: ShellInputChange[]; assignedEnd: number }>();
@@ -508,12 +552,17 @@ export function* scriptEdits(code: string): Generator<ShellEdit> {
             }
             const method = call === 'write_text' || call === 'write_bytes' || (call === 'unlink' && receiver !== 'os' && receiver !== 'fs');
             const path = readPath(method ? receiver ?? '' : rest);
+            const jsWrite = /^(?:writeFile(?:Sync)?|Bun\.write)$/.test(call);
+            if (jsWrite) {
+                const writer = writeHelper(code, match.index);
+                if (writer?.used === false || browserOutput(rest, path, scope, writer?.parameter)) continue;
+            }
             const baseAction: ShellEdit['action'] = /^(?:unlink|os\.remove|rmSync)/.test(call) ? 'delete' : 'write';
             let snapshot: ShellInputChange[] = [];
-            if (isUnconditionalTopLevel(code, match.index, depthBefore)) {
+            if (isUnconditionalTopLevel(code, match.index, depthBefore, jsWrite)) {
                 if (call === 'write_text') {
                     snapshot = scriptWriteArgPreview(rest, path, stringLiterals, fileBuffers);
-                } else if (/^(?:writeFile(?:Sync)?|Bun\.write)$/.test(call)) {
+                } else if (jsWrite) {
                     const firstArg = literalPath.exec(rest) ?? /^\s*[a-zA-Z_]\w*\s*(?=,)/.exec(rest);
                     if (firstArg) {
                         const secondArg = rest.slice(firstArg[0].length).replace(/^\s*,/, '');

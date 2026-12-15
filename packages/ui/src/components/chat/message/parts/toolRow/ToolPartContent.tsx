@@ -11,6 +11,8 @@ import { getConciseToolName, getConciseToolResult } from "../conciseToolRow";
 import { isTaskChange } from '../toolRenderUtils';
 import { hasMutatingShellCommand } from '../shellCommands';
 import { shellPreviewFiles } from '../shellInputPreview';
+import { ShellConflictPreview } from '../ShellConflictPreview';
+import { conflictCommand } from '../shellEdits';
 import { ChangedFilesWithoutDiff } from "../ChangedFilesWithoutDiff";
 import { ConciseChecklistPreview, TaskCreateInlinePreview } from './TaskAndChecklistViews';
 import { isMonitorTool } from './coordinationToolModel';
@@ -359,7 +361,10 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         || isMonitorTool(normalizedPartTool)
         || part.tool === 'openchamber_image'
         || normalizedPartTool === 'generate_image';
-    const commandPreview = previewFiles.length > 0 ? <ConciseDiff files={previewFiles} alwaysNameFiles={!shellFiles?.single} /> : null;
+    const commandPreview = previewFiles.length > 0 ? <ConciseDiff files={previewFiles} alwaysNameFiles={!shellFiles?.single} />
+        : showCommandPreview && fileTool === 'edit' && shellFiles?.single && conflictCommand(part.state.input)
+            ? <ShellConflictPreview part={part} path={shellFiles.single.rawPath} directory={storeDirectory ?? undefined} />
+            : null;
 
     if (!shouldTreatAsFinalized && !isActive && !isTaskTool) {
         return null;
