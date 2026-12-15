@@ -103,6 +103,7 @@ export const MobileWalkthroughScreen: React.FC<{
             renderSideBySide={false}
             wrapLines
             commentOrigin={commentOrigin}
+            visible={visible}
           />
         ) : view ? (
           <WalkthroughToc

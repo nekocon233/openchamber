@@ -71,6 +71,7 @@ interface MultiFileDiffEntryProps {
     onFindWordRequest?: (path: string, request: DiffFindWordRequest) => void;
     onFullContextChange?: (path: string, full: boolean) => void;
     findReveal?: DiffFindReveal | null;
+    forceRevealLargeNonce?: number;
 }
 
 export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
@@ -103,6 +104,7 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
     onFindWordRequest,
     onFullContextChange,
     findReveal = null,
+    forceRevealLargeNonce,
 }) => {
     const { t } = useI18n();
     const { git } = useRuntimeAPIs();
@@ -145,8 +147,8 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
         return () => onFullContextChange(file.path, false);
     }, [file.path, loadFullFiles, onFullContextChange]);
     React.useEffect(() => {
-        if (findReveal?.key === file.path) setForceRenderLarge(true);
-    }, [file.path, findReveal]);
+        if (findReveal?.key === file.path || forceRevealLargeNonce !== undefined) setForceRenderLarge(true);
+    }, [file.path, findReveal, forceRevealLargeNonce]);
     React.useEffect(() => {
         if (!visible || !isExpanded || !isMounted || !contextExpansion || !loadFullComparisonDiff || !rangeComparisonDiff || rangeComparisonDiff.status !== 'ready') return;
         if (fullComparisonDiff?.source === rangeComparisonDiff) return;

@@ -43,6 +43,13 @@ comment anchoring, live in [the views documentation](../DOCUMENTATION.md).
   scroll its match sideways under the line numbers. Virtual scrolling refreshes
   its clamping geometry after expansion; `scrollToLine` returns false until a
   rendered row can be aligned, so callers retry on a later frame.
+- Scrollbar comment markers measure connected annotation hosts or rendered line
+  rows first, then fall back to `VirtualizedFileDiff.getLinePosition` so
+  off-screen virtualized comments appear before scrolling. Partial diffs skip
+  lines outside their hunks so walkthrough runs never emit markers for comments
+  belonging to another stop. Post-render layout notifications run only when a
+  viewer has comments and mounts or changes height, avoiding work during steady
+  scrolling.
 
 ## Decisions
 

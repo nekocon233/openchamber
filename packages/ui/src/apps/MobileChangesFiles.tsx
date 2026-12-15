@@ -6,6 +6,7 @@ import { buildDiffTreeRows } from '@/components/views/diffFileTree';
 import { ChangeStats } from '@/components/views/git/ChangeRow';
 import { ChangedPathLabel } from '@/components/views/git/ChangedPathLabel';
 import { PierreDiffViewer, type ContextExpansionRequest } from '@/components/views/PierreDiffViewer';
+import { DiffScrollbarMarkersContext, useDiffScrollbarMarkers } from '@/hooks/useDiffScrollbarMarkers';
 import { cn } from '@/lib/utils';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { type FileDiffMetadata } from '@pierre/diffs';
@@ -60,10 +61,16 @@ export const MobileDiffDetail: React.FC<{
   pendingContextExpansion?: ContextExpansionRequest | null;
   contextLoading?: boolean;
   commentOrigin?: DiffCommentOrigin;
-}> = ({ path, previousPath, subtitle, diff, staged = false, fileExists, unavailableReason = null, error = null, onBack, onRetry, onExpandContextRequest, pendingContextExpansion, contextLoading, commentOrigin }) => {
+  visible?: boolean;
+}> = ({ path, previousPath, subtitle, diff, staged = false, fileExists, unavailableReason = null, error = null, onBack, onRetry, onExpandContextRequest, pendingContextExpansion, contextLoading, commentOrigin, visible = true }) => {
   const { t } = useI18n();
   const language = React.useMemo(() => getLanguageFromExtension(path) || 'text', [path]);
   const wholeFileComment = useWholeFileComment({ fileLabel: path, origin: commentOrigin });
+  const diffScrollRef = React.useRef<HTMLElement | null>(null);
+  const { registry: scrollbarMarkersRegistry, source: scrollbarMarkersSource } = useDiffScrollbarMarkers(diffScrollRef, {
+    enabled: visible,
+    includeFilePath: false,
+  });
   const trimmedPath = path.replace(/\/$/, '');
   const lastSlash = trimmedPath.lastIndexOf('/');
   const fileName = trimmedPath.slice(lastSlash + 1);
@@ -127,24 +134,35 @@ export const MobileDiffDetail: React.FC<{
         ) : diff.isBinary ? (
           <MobileChangesState icon message={t('diffView.binary.unavailable')} />
         ) : isOfficePreviewFile(path) && isDocumentVersions(diff.original, diff.modified) ? (
-          <ScrollableOverlay outerClassName="h-full" className="p-3" disableHorizontal data-diff-virtual-root data-diff-virtual-content>
-            <OfficeDocumentDiff
-              filePath={path}
-              original={diff.original}
-              modified={diff.modified}
-              renderText={(text) => (
-                <PierreDiffViewer
-                  original={text.original}
-                  modified={text.modified}
-                  language="text"
-                  fileName={path}
-                  commentOrigin={commentOrigin}
-                  renderSideBySide={false}
-                  wrapLines={true}
-                  layout="inline"
-                />
-              )}
-            />
+          <ScrollableOverlay
+            key="office"
+            ref={diffScrollRef}
+            outerClassName="h-full"
+            className="p-3"
+            disableHorizontal
+            verticalMarkers={scrollbarMarkersSource}
+            data-diff-virtual-root
+            data-diff-virtual-content
+          >
+            <DiffScrollbarMarkersContext.Provider value={scrollbarMarkersRegistry}>
+              <OfficeDocumentDiff
+                filePath={path}
+                original={diff.original}
+                modified={diff.modified}
+                renderText={(text) => (
+                  <PierreDiffViewer
+                    original={text.original}
+                    modified={text.modified}
+                    language="text"
+                    fileName={path}
+                    commentOrigin={commentOrigin}
+                    renderSideBySide={false}
+                    wrapLines={true}
+                    layout="inline"
+                  />
+                )}
+              />
+            </DiffScrollbarMarkersContext.Provider>
           </ScrollableOverlay>
         ) : previousPath && (diff.fileDiff ? diff.fileDiff.hunks.length === 0 : diff.original === diff.modified) ? (
           <MobileChangesState icon message={t('diffView.change.renamedFrom', { from: previousPath })} />
@@ -152,28 +170,33 @@ export const MobileDiffDetail: React.FC<{
           <MobileChangesState icon message={t('mobile.changes.diffDetail.imageUnavailable')} />
         ) : (
           <ScrollableOverlay
+            key="diff"
+            ref={diffScrollRef}
             outerClassName="h-full"
             className="p-3"
             useScrollShadow
             disableHorizontal
+            verticalMarkers={scrollbarMarkersSource}
             data-diff-virtual-root
             data-diff-virtual-content
           >
-            <PierreDiffViewer
-              original={diff.original}
-              modified={diff.modified}
-              fileDiff={diff.fileDiff}
-              language={language}
-              fileName={path}
-              commentOrigin={commentOrigin}
-              renderSideBySide={false}
-              wrapLines={true}
-              layout="inline"
-              onExpandContextRequest={onExpandContextRequest}
-              pendingContextExpansion={pendingContextExpansion}
-              contextLoading={contextLoading}
-              reviewHeadSha={diff.reviewHeadSha}
-            />
+            <DiffScrollbarMarkersContext.Provider value={scrollbarMarkersRegistry}>
+              <PierreDiffViewer
+                original={diff.original}
+                modified={diff.modified}
+                fileDiff={diff.fileDiff}
+                language={language}
+                fileName={path}
+                commentOrigin={commentOrigin}
+                renderSideBySide={false}
+                wrapLines={true}
+                layout="inline"
+                onExpandContextRequest={onExpandContextRequest}
+                pendingContextExpansion={pendingContextExpansion}
+                contextLoading={contextLoading}
+                reviewHeadSha={diff.reviewHeadSha}
+              />
+            </DiffScrollbarMarkersContext.Provider>
           </ScrollableOverlay>
         )}
       </div>
