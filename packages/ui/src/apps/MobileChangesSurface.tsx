@@ -1142,7 +1142,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         unavailableReason={unavailablePath?.key === `${currentDirectory}\u0000${route.path}` ? unavailablePath.reason : null}
         error={diffLoadError}
         onBack={() => setRoute({ type: 'list' })}
-        onRetry={() => setDiffRetryNonce((value) => value + 1)}
+        onRetry={() => setDiffRetryNonce((value) => value + 1)} visible={visible}
       />
     );
   }
@@ -1154,7 +1154,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         subtitle={t('diffView.scope.lastTurn')}
         diff={turnDiffData.get(route.path) ?? null}
         fileExists={turnFiles.some((file) => file.path === route.path)}
-        onBack={() => setRoute(LIST_ROUTE)}
+        onBack={() => setRoute(LIST_ROUTE)} visible={visible}
       />
     );
   }
@@ -1184,7 +1184,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
       subtitle={[modeLabel, sourceLabel].filter(Boolean).join(' · ')}
       commentOrigin={commentOrigin}
       fileExists={!comparison.files || comparison.files.some((file) => file.path === activeComparisonPath)}
-      onBack={reviewContext ? undefined : () => setRoute(LIST_ROUTE)}
+      onBack={reviewContext ? undefined : () => setRoute(LIST_ROUTE)} visible={visible}
       {...comparisonDiff}
     />
   ) : null;

@@ -27,6 +27,7 @@ import { useEditorCodeMetrics } from '@/lib/editorCodeMetrics';
 import { HIDE_COLUMN_SCROLLBAR_CSS, HUNK_ACTION_OVERLAY_CSS, WEBKIT_SCROLL_FIX_CSS } from './pierreDiff/css';
 import { useContextExpansion } from './pierreDiff/useContextExpansion';
 import { useAnnotationRenderer, useLineAnnotations } from './pierreDiff/useDiffAnnotations';
+import { useDiffCommentMarkers } from './pierreDiff/useDiffCommentMarkers';
 import { useDiffComments } from './pierreDiff/useDiffComments';
 import { useDiffInstance } from './pierreDiff/useDiffInstance';
 import { useDiffScrollToLine } from './pierreDiff/useDiffScrollToLine';
@@ -215,6 +216,19 @@ const PierreDiffViewerBody: React.FC<
     sharedVirtualizerRef,
   });
 
+  const { notifyPostRender: notifyCommentMarkersPostRender } = useDiffCommentMarkers({
+    enableComments,
+    fileName,
+    fileDiff,
+    fileDrafts,
+    editingDraftId,
+    reviewItems,
+    diffInstanceRef,
+    diffContainerRef,
+    commentHostsRef,
+    scrollToLine,
+  });
+
   React.useImperativeHandle(handleRef, () => ({ scrollToLine, setFindHighlights }), [scrollToLine, setFindHighlights]);
   const expandOnDemand = Boolean(onExpandContextRequest) && fileDiff?.isPartial === true;
   const expandLoading = expandOnDemand && (contextLoading || incomingFileDiff !== fileDiff);
@@ -244,11 +258,12 @@ const PierreDiffViewerBody: React.FC<
     if (phase !== 'unmount') persistenceRef.current?.rendered(node, instance);
     if (hasHunkAnchors) captureHunkTargets(node, instance, phase);
     if (phase !== 'unmount' && findMatchesRef.current.length > 0) applyFindHighlights();
+    notifyCommentMarkersPostRender(node, instance, phase);
     if (phase === 'unmount') return;
     const typing = typingFieldRef.current;
     typingFieldRef.current = null;
     if (typing?.isConnected && document.activeElement === document.body) typing.focus({ preventScroll: true });
-  }, [applyFindHighlights, captureHunkTargets, findMatchesRef, hasHunkAnchors, typingFieldRef]);
+  }, [applyFindHighlights, captureHunkTargets, findMatchesRef, hasHunkAnchors, notifyCommentMarkersPostRender, typingFieldRef]);
 
   const options = useMemo<FileDiffOptions<DiffAnnotation, undefined>>(() => ({
     theme: {

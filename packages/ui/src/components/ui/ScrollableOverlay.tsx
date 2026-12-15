@@ -1,6 +1,8 @@
 import React from "react";
 import { cn } from "@/lib/utils";
 import { OverlayScrollbar } from "./OverlayScrollbar";
+import { OverlayScrollbarMarkers } from "./OverlayScrollbarMarkers";
+import type { ScrollbarMarkersSource } from "./scrollbarMarkers";
 import { ScrollShadow, ScrollShadowBands } from "./ScrollShadow";
 
 type ScrollableOverlayProps = React.HTMLAttributes<HTMLElement> & {
@@ -21,6 +23,7 @@ type ScrollableOverlayProps = React.HTMLAttributes<HTMLElement> & {
   hideBottomScrollShadow?: boolean;
   userIntentOnly?: boolean;
   verticalTrackStart?: number;
+  verticalMarkers?: ScrollbarMarkersSource;
   disabled?: boolean;
 };
 
@@ -46,11 +49,19 @@ export const ScrollableOverlay = React.forwardRef<HTMLElement, ScrollableOverlay
     hideBottomScrollShadow = false,
     userIntentOnly = false,
     verticalTrackStart,
+    verticalMarkers,
     ...rest
   }, ref) => {
     const containerRef = React.useRef<HTMLElement | null>(null);
-
-    React.useImperativeHandle(ref, () => containerRef.current as HTMLElement, []);
+    const setContainerRef = React.useCallback((node: HTMLElement | null) => {
+      containerRef.current = node;
+      if (!ref) return;
+      if ("current" in ref) {
+        ref.current = node;
+      } else {
+        ref(node);
+      }
+    }, [ref]);
 
     return (
       <div
@@ -64,7 +75,7 @@ export const ScrollableOverlay = React.forwardRef<HTMLElement, ScrollableOverlay
         {useScrollShadow ? (
           <ScrollShadow
             as={Component}
-            ref={containerRef as React.Ref<HTMLElement>}
+            ref={setContainerRef}
             size={scrollShadowSize}
             surface={scrollShadowSurface}
             hideTopShadow={hideTopScrollShadow}
@@ -84,7 +95,7 @@ export const ScrollableOverlay = React.forwardRef<HTMLElement, ScrollableOverlay
           </ScrollShadow>
         ) : (
           <Component
-            ref={containerRef as React.Ref<HTMLElement>}
+            ref={setContainerRef}
             className={cn(
               "overlay-scrollbar-target overlay-scrollbar-container",
               preventOverscroll && "overscroll-none",
@@ -111,6 +122,13 @@ export const ScrollableOverlay = React.forwardRef<HTMLElement, ScrollableOverlay
           userIntentOnly={userIntentOnly}
           verticalTrackStart={verticalTrackStart}
         />
+        {verticalMarkers ? (
+          <OverlayScrollbarMarkers
+            containerRef={containerRef}
+            source={verticalMarkers}
+            verticalTrackStart={verticalTrackStart}
+          />
+        ) : null}
       </div>
     );
   }

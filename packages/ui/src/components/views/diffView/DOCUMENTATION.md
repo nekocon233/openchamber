@@ -58,8 +58,24 @@ remain in their existing neighbouring modules.
   A nested repository reads its own status and exposes read-only file diffs.
 - The toolbar adds no DOM wrappers. The shared scroll root,
   sticky headers, header-slot placement and review provider keep their hierarchy.
+- Vertical scrollbar comment markers stay visible at rest whenever the diff
+  scrolls vertically and hide when the content fits in the viewport. They update
+  through an external store subscribed only by the marker rail leaf so
+  measurement never rerenders `DiffView` or collapsed file entries. Stacked-mode
+  fallback markers for collapsed, unmounted or large-gated files yield
+  atomically to mounted `PierreDiffViewer` registrations for the same file path
+  and expand/reveal the target file on click.
 
 ## Decisions
+
+### Why scrollbar comment markers sit after `.overlay-scrollbar` and not inside it
+
+`.overlay-scrollbar` fades to `opacity: 0` at rest when always-visible
+scrollbars are off. Placing `.overlay-scrollbar-markers` as a later sibling at
+the same z-index keeps comment positions visible immediately on open and
+clickable even when the translucent vertical thumb overlaps their Y position,
+while `pointer-events: none` on the marker rail keeps the rest of the thumb
+draggable.
 
 ### Why file rows reserve the comment mark's slot
 

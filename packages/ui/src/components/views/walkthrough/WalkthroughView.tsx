@@ -680,6 +680,7 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
                 uncoveredOpenRequest={findInWalkthrough.uncoveredOpenRequest}
                 registerFindViewerRef={findInWalkthrough.registerViewer}
                 onFindWordRequest={findInWalkthrough.openOnWord}
+                visible={visible}
               />
             </div>
           </>

@@ -66,6 +66,7 @@ import { mcpGridI18n } from './mcp-grid.i18n';
 import { pluginsGridI18n } from './plugins-grid.i18n';
 import { integrationsCatalogI18n } from './integrations-catalog.i18n';
 import { diffFindI18n } from './diff-find.i18n';
+import { diffScrollbarCommentsI18n } from './diff-scrollbar-comments.i18n';
 import { markdownOutlineI18n } from './markdown-outline.i18n';
 import { fileSymbolsI18n } from './file-symbols.i18n';
 import { markdownGithubI18n } from './markdown-github.i18n';
@@ -438,6 +439,7 @@ export const dict: Record<I18nKey, string> = {
   ...integrationsCatalogI18n['es'],
   ...unifiedConversationsI18n['es'],
   ...diffFindI18n['es'],
+  ...diffScrollbarCommentsI18n['es'],
   ...markdownOutlineI18n['es'],
   ...fileSymbolsI18n['es'],
   ...markdownGithubI18n['es'],

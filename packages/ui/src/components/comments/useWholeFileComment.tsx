@@ -2,6 +2,11 @@ import React from 'react';
 import type { DiffCommentOrigin } from '@/lib/diffCommentOrigin';
 import { ReviewDraftCard, ReviewThreadCard } from '@/components/review/ReviewCards';
 import { useChangeRequestReviewContext } from '@/components/review/useChangeRequestReview';
+import {
+  useDiffScrollbarMarkersRegistry,
+  useRegisterDiffScrollbarMarkers,
+  type DiffCommentMarkerSpec,
+} from '@/hooks/useDiffScrollbarMarkers';
 import { InlineCommentCard } from './InlineCommentCard';
 import { InlineCommentInput } from './InlineCommentInput';
 import { useInlineCommentController } from './useInlineCommentController';
@@ -30,8 +35,14 @@ export function useWholeFileComment({
   const { drafts, selection, setSelection, commentText, setCommentText, editingDraftId, saveComment, cancel, startEdit, deleteDraft } = controller;
   const fileDrafts = React.useMemo(() => drafts.filter(isWholeFileComment), [drafts]);
   const review = useChangeRequestReviewContext();
-  const reviewDrafts = (review?.state?.draft?.comments ?? []).filter((comment) => comment.path === fileLabel && comment.line === null);
-  const reviewThreads = (review?.state?.threads ?? []).filter((thread) => thread.path === fileLabel && thread.line === null);
+  const reviewDrafts = React.useMemo(
+    () => (review?.state?.draft?.comments ?? []).filter((comment) => comment.path === fileLabel && comment.line === null),
+    [fileLabel, review?.state],
+  );
+  const reviewThreads = React.useMemo(
+    () => (review?.state?.threads ?? []).filter((thread) => thread.path === fileLabel && thread.line === null),
+    [fileLabel, review?.state],
+  );
 
   React.useEffect(() => {
     cancel();
@@ -42,9 +53,71 @@ export function useWholeFileComment({
     else setSelection(WHOLE_FILE_RANGE);
   }, [selection, cancel, setSelection]);
 
-  const shownDrafts = fileDrafts.filter((draft) => draft.id !== editingDraftId);
-  const cards = shownDrafts.length + reviewDrafts.length + reviewThreads.length > 0 ? (
-    <div className="flex flex-col gap-2 px-3 py-2">
+  const shownDrafts = React.useMemo(
+    () => fileDrafts.filter((draft) => draft.id !== editingDraftId),
+    [editingDraftId, fileDrafts],
+  );
+
+  const cardsRef = React.useRef<HTMLDivElement | null>(null);
+  const markerRegistry = useDiffScrollbarMarkersRegistry();
+  const markerSourceId = React.useId();
+
+  const markerEntries = React.useMemo<DiffCommentMarkerSpec[]>(() => {
+    if (!markerRegistry) return [];
+    const total = shownDrafts.length + (review ? reviewDrafts.length + reviewThreads.length : 0);
+    if (total === 0) return [];
+
+    const measureTop = (scrollRoot: HTMLElement, scrollRootRect: DOMRect): number | null => {
+      const node = cardsRef.current;
+      if (!node || !node.isConnected) return null;
+      const rect = node.getBoundingClientRect();
+      if (rect.height <= 0 && rect.width <= 0) return null;
+      return rect.top - scrollRootRect.top + scrollRoot.scrollTop + Math.min(rect.height / 2, 24);
+    };
+    const jump = () => {
+      cardsRef.current?.scrollIntoView({ block: 'center', inline: 'nearest' });
+    };
+
+    const next: DiffCommentMarkerSpec[] = [];
+    for (const draft of shownDrafts) {
+      next.push({
+        id: `${markerSourceId}:draft:${draft.id}`,
+        kind: 'inline-draft',
+        lineNumber: null,
+        filePath: fileLabel,
+        measureTop,
+        jump,
+      });
+    }
+    if (review) {
+      for (const comment of reviewDrafts) {
+        next.push({
+          id: `${markerSourceId}:review-draft:${comment.id}`,
+          kind: 'review-draft',
+          lineNumber: null,
+          filePath: fileLabel,
+          measureTop,
+          jump,
+        });
+      }
+      for (const thread of reviewThreads) {
+        next.push({
+          id: `${markerSourceId}:thread:${thread.id}`,
+          kind: thread.resolved ? 'review-thread-resolved' : 'review-thread',
+          lineNumber: null,
+          filePath: fileLabel,
+          measureTop,
+          jump,
+        });
+      }
+    }
+    return next;
+  }, [fileLabel, markerRegistry, markerSourceId, review, reviewDrafts, reviewThreads, shownDrafts]);
+
+  useRegisterDiffScrollbarMarkers(markerRegistry, markerSourceId, markerEntries);
+
+  const cards = shownDrafts.length + (review ? reviewDrafts.length + reviewThreads.length : 0) > 0 ? (
+    <div ref={cardsRef} data-whole-file-comments="true" className="flex flex-col gap-2 px-3 py-2">
       {shownDrafts.map((draft) => (
         <InlineCommentCard
           key={draft.id}
