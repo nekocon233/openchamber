@@ -156,12 +156,15 @@ test('a status section without a project opens its panel under the chat, as the 
     expect(shown()).toEqual(['plugin:repro']);
     useChatCoverageStore.setState({ covered: false });
 
+    const previousLayout = useUIStore.getState().workspaceLayout;
+    useUIStore.setState({ workspaceLayout: 'classic' });
     useContextWindowStore.setState({ detached: true });
     await send({ channel: 'openchamber.sdk', v: 1, type: 'open-surface', id: 'detached-panel', payload: {
       surfaceId: 'plugin:repro', options: { item },
     } });
     expect(result('detached-panel')).toMatchObject({ ok: false, code: 'HOST_UNAVAILABLE' });
     useContextWindowStore.setState({ detached: false });
+    useUIStore.setState({ workspaceLayout: previousLayout });
 
     // A chat column opens only beside a chat, so alone it shows nothing.
     await send({ channel: 'openchamber.sdk', v: 1, type: 'open-surface', id: 'open-chat', payload: { surfaceId: 'chat' } });

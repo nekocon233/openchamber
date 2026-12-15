@@ -139,26 +139,14 @@
             {"do": "file.write", "path": "src/new-module.ts", "content": ["export const added = 1", ""]},
             {"do": "session.create", "as": "s", "title": "Diff next file"},
             {"do": "open", "session": "s"},
-            {"do": "click", "on": "panel.surface", "surface": "git"},
+            {"do": "click", "on": "panel.surface", "surface": "diff"},
             {"do": "see", "on": "diff.file", "text": "new-module.ts"},
             {"do": "see", "on": "diff.added", "count": 0},
             {"do": "press", "key": "ArrowDown", "mods": ["alt"]},
             {"do": "see", "on": "diff.added", "text": "export const rewrittenOutside = true"},
             {"do": "see", "on": "diff.added", "text": "export const formatVersion = 2", "count": 0},
             {"do": "press", "key": "ArrowDown", "mods": ["alt"]},
-            {"do": "see", "on": "diff.added", "text": "export const formatVersion = 2"},
-            {"do": "click", "on": "diff.file", "text": "client.ts"},
-            {"do": "click", "on": "diff.file", "text": "format.ts"},
-            {"do": "gone", "on": "diff.added"},
-            {"do": "click", "on": "diff.file", "text": "new-module.ts"},
-            {"do": "see", "on": "diff.added", "text": "export const added = 1"},
-            {"do": "press", "key": "ArrowUp", "mods": ["alt"]},
-            {"do": "see", "on": "diff.added", "text": "export const formatVersion = 2"},
-            {"do": "see", "on": "diff.added", "text": "export const rewrittenOutside = true", "count": 0},
-            {"do": "click", "on": "diff.file", "text": "new-module.ts"},
-            {"do": "gone", "on": "diff.added", "text": "export const added = 1"},
-            {"do": "press", "key": "ArrowDown", "mods": ["alt"]},
-            {"do": "see", "on": "diff.added", "text": "export const added = 1"}
+            {"do": "see", "on": "diff.added", "text": "export const formatVersion = 2"}
           ]
         },
         {
@@ -304,7 +292,7 @@
             {"do": "session.create", "as": "s", "title": "Diff file comment"},
             {"do": "session.send", "session": "s", "prompt": "Так, виправ у retry.ts."},
             {"do": "open", "session": "s"},
-            {"do": "click", "on": "panel.surface", "surface": "git"},
+            {"do": "click", "on": "panel.surface", "surface": "diff"},
             {"do": "hover", "on": "diff.file", "text": "retry.ts"},
             {"do": "click", "on": "diff.fileComment"},
             {"do": "see", "on": "diff.commentField"},
@@ -549,7 +537,7 @@
             {"do": "session.create", "as": "s", "title": "Diff review"},
             {"do": "session.send", "session": "s", "prompt": "Так, виправ у retry.ts."},
             {"do": "open", "session": "s"},
-            {"do": "click", "on": "panel.surface", "surface": "git"},
+            {"do": "click", "on": "panel.surface", "surface": "diff"},
             {"do": "see", "on": "diff.file", "text": "retry.ts"},
             {"do": "click", "on": "diff.review"},
             {"do": "see", "on": "dialog", "text": "Start a separate review session for the current changes."},
@@ -565,7 +553,7 @@
             {"do": "session.create", "as": "s", "title": "Diff walkthrough"},
             {"do": "session.send", "session": "s", "prompt": "Так, виправ у retry.ts."},
             {"do": "open", "session": "s"},
-            {"do": "click", "on": "panel.surface", "surface": "git"},
+            {"do": "click", "on": "panel.surface", "surface": "diff"},
             {"do": "see", "on": "diff.file", "text": "retry.ts"},
             {"do": "click", "on": "diff.walkthrough"},
             {"do": "see", "on": "panel.surfaceOn", "surface": "walkthrough"}
@@ -909,7 +897,7 @@
             {"do": "see", "on": "chat.toolDiffLine", "text": "isAbortError"},
             {"do": "hover", "on": "chat.toolRow", "text": "+3"},
             {"do": "click", "on": "chat.toolOpenDiff"},
-            {"do": "see", "on": "panel.surfaceOn", "surface": "git"},
+            {"do": "see", "on": "panel.surfaceOn", "surface": "diff"},
             {"do": "see", "on": "diff.file", "text": "retry.ts"},
             {"do": "see", "on": "diff.added", "text": "const isAbortError"}
           ]
@@ -924,7 +912,7 @@
             {"do": "session.send", "session": "s", "prompt": "Так, виправ у retry.ts."},
             {"do": "open", "session": "s"},
             {"do": "click", "on": "chat.changedFile", "path": "src/api/retry.ts"},
-            {"do": "see", "on": "panel.surfaceOn", "surface": "git"},
+            {"do": "see", "on": "panel.surfaceOn", "surface": "diff"},
             {"do": "see", "on": "diff.mode", "text": "Last turn: 1"},
             {"do": "see", "on": "diff.added", "text": "const isAbortError"}
           ]

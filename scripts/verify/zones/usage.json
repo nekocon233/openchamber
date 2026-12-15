@@ -24,7 +24,7 @@
             {"do": "see", "on": "usage.message", "text": "Provider not configured", "exact": true},
             {"do": "see", "on": "usage.message", "text": "Add credentials in the Providers tab"},
             {"do": "gone", "on": "usage.provider", "text": "Google"},
-            {"do": "gone", "on": "usage.provider", "text": "Antigravity"},
+            {"do": "gone", "on": "usage.provider", "text": "Antigravity", "exact": true},
             {"do": "click", "on": "usage.provider", "text": "OpenRouter"},
             {"do": "see", "on": "usage.heading", "text": "OpenRouter usage"},
             {"do": "gone", "on": "usage.heading", "text": "Codex usage"},

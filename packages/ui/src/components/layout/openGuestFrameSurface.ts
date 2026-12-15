@@ -13,6 +13,7 @@ import { pluginModeFromId, type ContextPanelMode } from '@/lib/surfaces/modes';
 import { zoneOfMode, type ContextZonePlacement } from '@/lib/workspace/zones';
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
 import { useChatCoverageStore } from './chatCoverage';
+import { useIsEditorWorkspaceLayout } from './workspaceLayout';
 
 type FrameSurfaceView = {
   visibleDirectory: string | undefined;
@@ -33,7 +34,9 @@ const viewRefusal = (mode: ContextPanelMode, directory: string | null, view: Fra
 
 export const useFrameSurfaceInView = (mode: ContextPanelMode, directory: string | null): boolean => {
   const visibleDirectory = useVisibleDirectory();
-  const detached = useContextWindowStore((state) => state.detached);
+  const rawDetached = useContextWindowStore((state) => state.detached);
+  const editorLayout = useIsEditorWorkspaceLayout();
+  const detached = rawDetached && !editorLayout;
   const chatCovered = useChatCoverageStore((state) => state.covered);
   const zones = useUIStore((state) => state.contextSurfaceZones);
   return viewRefusal(mode, directory, { visibleDirectory, detached, chatCovered, zones }) === null;
@@ -55,7 +58,7 @@ export const openGuestFrameSurface = (
       return { ok: false, code: 'UNSUPPORTED', message: 'This extension has no panel here.' };
     }
   }
-  const detached = useContextWindowStore.getState().detached;
+  const detached = useContextWindowStore.getState().detached && useUIStore.getState().workspaceLayout !== 'editor';
   const refusal = viewRefusal(mode, directory, {
     visibleDirectory: resolveEffectiveDirectory(),
     detached,

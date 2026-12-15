@@ -62,13 +62,9 @@ export const ScrollableOverlay = React.forwardRef<HTMLElement, ScrollableOverlay
     const attach = React.useCallback((node: HTMLElement | null) => {
       containerRef.current = node;
       memoryBind(node);
-      if (!ref) return;
-      if ("current" in ref) {
-        ref.current = node;
-      } else {
-        ref(node);
-      }
-    }, [memoryBind, ref]);
+    }, [memoryBind]);
+
+    React.useImperativeHandle(ref, () => containerRef.current as HTMLElement, [Component, useScrollShadow]);
 
     return (
       <div
