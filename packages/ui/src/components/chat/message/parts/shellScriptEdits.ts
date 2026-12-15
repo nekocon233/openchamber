@@ -3,6 +3,7 @@ import { isBrowserRunDirectory } from './shellLexer';
 import {
     classifyReplacementHelper,
     consumeFailFastIfGuard,
+    indexedReplacement,
     literalStringExpr,
     literalWrite,
     parseLiteralReplaceChain,
@@ -11,6 +12,7 @@ import {
     replacementPairs,
     singleReplacementArgs,
     type IndentedScriptLine,
+    type IndexedReplacement,
     type ReplacementHelperKind,
     type ShellInputChange,
 } from './shellInputPreview';
@@ -22,6 +24,7 @@ export type ShellEdit = {
     recursive?: boolean;
     patch?: boolean;
     preview?: () => ShellInputChange[];
+    indexed?: IndexedReplacement;
 };
 
 const scriptTokens = /#[^\n]*|\/\/[^\n]*|'''(?:\\[\s\S]|[^'\\]|'(?!''))*'''|"""(?:\\[\s\S]|[^"\\]|"(?!""))*"""|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|\b(?:((?:pathlib\.)?Path\(\s*(?:'[^'\n]+'|"[^"\n]+"|[a-zA-Z_]\w*)\s*\)|\w+)\.)?(open|write_text|write_bytes|writeFile(?:Sync)?|appendFile(?:Sync)?|createWriteStream|writeTextFile(?:Sync)?|Bun\.write|unlink(?:Sync)?|os\.remove|rmSync)\s*\(|\b([a-zA-Z_]\w*)[ \t]*([+\-*/%&|^]?=)(?!=)|^def[ \t]+(\w+)\([ \t]*(\w*)|^for[ \t]+([a-zA-Z_]\w*)[ \t]*,[ \t]*([a-zA-Z_]\w*)(?:[ \t]*,[ \t]*\*?[a-zA-Z_]\w*)?[ \t]+in[ \t]+([a-zA-Z_]\w*)[ \t]*:|\b([a-zA-Z_]\w*)\(|[(),]/gm;
@@ -33,6 +36,7 @@ type ScriptFileBuffer = {
     path: string;
     changes: ShellInputChange[];
     valid: boolean;
+    indexed?: IndexedReplacement;
 };
 
 const lineIndentAt = (code: string, index: number): number => {
@@ -505,9 +509,16 @@ export function* scriptEdits(code: string, scope: ScriptDirectory): Generator<Sh
                         ? parseLiteralReplaceChain(rest.slice(replaceTarget[0].length), stringLiterals)
                         : null;
                     fileBuffers.set(assignment, chain
-                        ? { path: sourceBuf.path, changes: [...sourceBuf.changes, ...chain.changes], valid: true }
+                        ? { ...sourceBuf, changes: [...sourceBuf.changes, ...chain.changes] }
                         : { path: sourceBuf.path, changes: [], valid: false });
                 } else {
+                    const current = fileBuffers.get(assignment);
+                    const indexed = current?.valid && !current.indexed
+                        ? indexedReplacement(code, match.index, assignment, rest, current.changes.length) : null;
+                    if (current && indexed) {
+                        fileBuffers.set(assignment, { ...current, indexed });
+                        continue;
+                    }
                     const litExpr = literalStringExpr(rest, stringLiterals);
                     if (litExpr && statementEndsCleanly(litExpr.rest)) {
                         stringLiterals.set(assignment, litExpr.value);
@@ -559,9 +570,13 @@ export function* scriptEdits(code: string, scope: ScriptDirectory): Generator<Sh
             }
             const baseAction: ShellEdit['action'] = /^(?:unlink|os\.remove|rmSync)/.test(call) ? 'delete' : 'write';
             let snapshot: ShellInputChange[] = [];
+            let indexed: IndexedReplacement | undefined;
             if (isUnconditionalTopLevel(code, match.index, depthBefore, jsWrite)) {
                 if (call === 'write_text') {
                     snapshot = scriptWriteArgPreview(rest, path, stringLiterals, fileBuffers);
+                    const variable = /^\s*(\w+)\s*\)[ \t]*(?=#|\r?\n|$)/.exec(rest);
+                    const buffer = variable && fileBuffers.get(variable[1]);
+                    if (buffer?.valid && buffer.path === path) indexed = buffer.indexed;
                 } else if (jsWrite) {
                     const firstArg = literalPath.exec(rest) ?? /^\s*[a-zA-Z_]\w*\s*(?=,)/.exec(rest);
                     if (firstArg) {
@@ -570,11 +585,11 @@ export function* scriptEdits(code: string, scope: ScriptDirectory): Generator<Sh
                     }
                 }
             }
-            const isWholeFileOverwrite = snapshot.length > 0 && snapshot.every((change) => change.before === '');
+            const isWholeFileOverwrite = !indexed && snapshot.length > 0 && snapshot.every((change) => change.before === '');
             const action: ShellEdit['action'] = baseAction === 'write' && !isWholeFileOverwrite && Boolean(path && readPaths.has(path))
                 ? 'edit'
                 : baseAction;
-            yield { action, path, preview: snapshot.length > 0 ? () => snapshot : undefined };
+            yield { action, path, indexed, preview: snapshot.length > 0 ? () => snapshot : undefined };
         } else if (openDepth && token === '(') openDepth++;
         else if (openDepth && token === ')') {
             openDepth--;

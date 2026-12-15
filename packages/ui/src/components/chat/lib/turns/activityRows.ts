@@ -7,7 +7,7 @@ import { isEmptyTextPart } from '../../message/partUtils';
 import { showsWithFileChangesOnly } from '../../message/parts/toolRenderUtils';
 
 
-const isToolRunning = (status: string | undefined): boolean => (
+export const isToolRunning = (status: string | undefined): boolean => (
     status === 'pending' || status === 'running' || status === 'started'
 );
 

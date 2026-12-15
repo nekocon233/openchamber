@@ -285,6 +285,35 @@ const resolvePath = (path: string, directory: string): string => {
     return directory.replace(/\/$/, '') + '/' + path.replace(/^\.\//, '');
 };
 
+export const shellFileExcerpt = (command: string, workdir: string | undefined, path: string, output: string): string | null => {
+    if (/[<>`&]|\$\(|\|\|/.test(command) || isToolDiffPreviewOversized(output)) return null;
+    let read: string | undefined;
+    const lines = output.replace(/\r\n/g, '\n').split('\n');
+    let first = 0;
+    let last = lines.length - (lines.at(-1) === '' ? 1 : 0);
+    const steps = scanShellStatements(command, workdir);
+    for (const [index, { words, directory }] of steps.entries()) {
+        const [program, arg, range, pathArg] = words;
+        if (!index && /^git status --short(?: --branch)?$/.test(words.join(' '))) {
+            while (first < last && /^(?:##|[ MADRCUT?!]{2}) /.test(lines[first])) first++;
+        } else if (!read && program === 'date' && (words.length === 1 || (arg === '-Is' && words.length === 2))) {
+            first++;
+        } else if (!read && program === 'tail' && arg === '-n' && /^\d+$/.test(range) && words.length === 4 && pathArg.endsWith('.log')) {
+            first += Number(range);
+        } else if (read && program === 'stat' && arg === '-c' && range === '%y' && words.length === 4) {
+            last--;
+        } else if (read && index === steps.length - 1 && words.join(' ') === 'git diff --check') {
+            break;
+        } else if (program === 'cat' && words.length === 2 && !read) {
+            read = resolvePath(arg, directory);
+        } else if (program === 'sed' && arg === '-n' && /^\d+(?:,\d+)?p$/.test(range)) {
+            if (words.length === 4 && !read) read = resolvePath(pathArg, directory);
+            else if (words.length !== 3 || steps[index - 1]?.words[0] !== 'cat') return null;
+        } else return null;
+    }
+    return read === path ? lines.slice(first, last).join('\n') : null;
+};
+
 const inDirectory = (edit: ShellEdit, directory: string): ShellEdit => {
     if (!directory) return edit;
     const nextPath = edit.path ? resolvePath(edit.path, directory) : edit.path;
@@ -424,7 +453,10 @@ function* requestedEdits(input: ToolInput, scope: ShellScope): Generator<ShellEd
                 if (closed && (interpreter.test(hereDoc.program) || hereDoc.program === 'apply_patch')) {
                     const edits = hereDoc.program === 'apply_patch' ? patchEdits(body.split(/\r?\n/)) : scriptEdits(body, scope);
                     for (const edit of edits) {
-                        if (!literal) delete edit.preview;
+                        if (!literal) {
+                            delete edit.preview;
+                            delete edit.indexed;
+                        }
                         yield inDirectory(edit, scope.directory);
                     }
                 } else if (closed && hereDoc.target) {
@@ -531,8 +563,11 @@ export const shellEditTargets = (input: ToolInput): ShellEdit[] => {
         }
     }
     const edits = [...targets.values()];
-    if (edits.some((edit) => edit.preview) && isToolDiffPreviewOversized(commandText.parse(input.command))) {
-        for (const edit of edits) delete edit.preview;
+    if (edits.some((edit) => edit.preview || edit.indexed) && isToolDiffPreviewOversized(commandText.parse(input.command))) {
+        for (const edit of edits) {
+            delete edit.preview;
+            delete edit.indexed;
+        }
     }
     return edits;
 };

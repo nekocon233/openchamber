@@ -12,6 +12,7 @@ import { isTaskChange } from '../toolRenderUtils';
 import { hasMutatingShellCommand } from '../shellCommands';
 import { shellPreviewFiles } from '../shellInputPreview';
 import { ShellConflictPreview } from '../ShellConflictPreview';
+import { ShellIndexedPreview } from '../ShellIndexedPreview';
 import { conflictCommand } from '../shellEdits';
 import { ChangedFilesWithoutDiff } from "../ChangedFilesWithoutDiff";
 import { ConciseChecklistPreview, TaskCreateInlinePreview } from './TaskAndChecklistViews';
@@ -361,9 +362,12 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         || isMonitorTool(normalizedPartTool)
         || part.tool === 'openchamber_image'
         || normalizedPartTool === 'generate_image';
-    const commandPreview = previewFiles.length > 0 ? <ConciseDiff files={previewFiles} alwaysNameFiles={!shellFiles?.single} />
-        : showCommandPreview && fileTool === 'edit' && shellFiles?.single && conflictCommand(part.state.input)
-            ? <ShellConflictPreview part={part} path={shellFiles.single.rawPath} directory={storeDirectory ?? undefined} />
+    const editedFile = showCommandPreview && fileTool === 'edit' && shellFiles?.single ? shellFiles.files[0] : undefined;
+    const commandPreview = editedFile?.indexed
+        ? <ShellIndexedPreview part={part} file={editedFile} replacement={editedFile.indexed} directory={storeDirectory ?? undefined} />
+        : previewFiles.length > 0 ? <ConciseDiff files={previewFiles} alwaysNameFiles={!shellFiles?.single} />
+        : editedFile && conflictCommand(part.state.input)
+            ? <ShellConflictPreview part={part} path={editedFile.rawPath} directory={storeDirectory ?? undefined} />
             : null;
 
     if (!shouldTreatAsFinalized && !isActive && !isTaskTool) {

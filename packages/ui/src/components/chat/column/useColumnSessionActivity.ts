@@ -61,7 +61,7 @@ export const useColumnSessionActivity = ({
             return true;
         }
 
-        if (sessionStatusForCurrent === IDLE_SESSION_STATUS && statusSnapshotReady) {
+        if (sessionStatusForCurrent !== IDLE_SESSION_STATUS || statusSnapshotReady) {
             return false;
         }
 

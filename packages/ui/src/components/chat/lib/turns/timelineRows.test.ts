@@ -182,6 +182,26 @@ describe('buildTimelineRows', () => {
             transcriptHideFileOperations: true,
         }, []);
         expect(hideFileOps.map((row) => row.key)).toEqual(['turn:user', 'step:step-skill', 'step:answer']);
+
+        const working: TimelineRowsOptions = { ...summary, working: true, chatTranscriptStyle: 'claude-code',
+            transcriptFileChangesOnly: true, transcriptHideFileOperations: true };
+        const parallel = assistant('parallel', [{ ...readPart, id: 'running', state: { status: 'running', input: {}, time: { start: 1 } } }]);
+        const steps = [assistant('old', [readPart], 'tool-calls'), parallel, assistant('latest', [editPart], 'tool-calls')];
+        const live = turnEntry(steps);
+        const shown = buildTimelineRows([live], working, []);
+        expect(shown.map((row) => row.key)).toEqual(['turn:user', 'step:parallel', 'step:latest']);
+        const next = assistant('next', [{ ...readPart, id: 'pending', state: { status: 'pending', input: {}, raw: '' } }]);
+        const pending = buildTimelineRows([turnEntry([...steps, next])], working, shown);
+        expect(pending.map((row) => row.key)).toEqual(['turn:user', 'step:parallel', 'step:next']);
+        const done = assistant('done', [textPart('answer', 'Done')], 'stop');
+        expect(buildTimelineRows([turnEntry([...steps, done])], working, pending).map((row) => row.key)).toEqual(['turn:user', 'step:done']);
+        expect(buildTimelineRows([live], { ...working, working: false }, shown).map((row) => row.key)).toEqual(['turn:user']);
+        const limited = turnEntry([assistant('limited', [readPart], 'length'), assistant('continue', [textPart('note', 'Continuing')])]);
+        expect(buildTimelineRows([limited], working, []).map((row) => row.key)).toContain('step:limited');
+        const interrupted = turnEntry([parallel]);
+        if (interrupted.kind !== 'turn') throw new Error('turn expected');
+        const old = { ...interrupted, key: 'turn:interrupted', isLastTurn: false };
+        expect(buildTimelineRows([old, turnEntry([])], working, []).map((row) => row.key)).not.toContain('step:parallel');
     });
 
     test('openchamber style keeps final plan rows pinned outside collapsed turn activity', () => {
