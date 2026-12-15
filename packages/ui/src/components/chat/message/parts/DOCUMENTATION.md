@@ -1017,6 +1017,23 @@ update, with the `shellID`, when the command starts.
 
 ## Decisions
 
+### Why conflict previews use the previous command
+
+Redirecting two or more Git index stages of one path to matching base, ours
+and theirs files outside the working directory in a system temp folder is
+inspection. Exclude those targets from inferred edits. Keep isolated writes,
+explicit CLI records and other changes in the same call. With routine
+filtering off the original command and its output remain available.
+
+A Python resolver can splice the two sides of a conflict without naming
+their contents. For a single successful edit, `ShellConflictPreview` can
+pair it with the preceding tool in the same turn when that tool printed
+both sides. Require matching absolute paths, markers, complete output and
+a recognized single-block replacement. Omit the preview on partial history,
+truncation, failure or ambiguous operations. The command preview describes
+the conflict block at edit time. It supplies no file line numbers or Git
+totals. The current checkout and temporary files may have changed since.
+
 ### Why a temporary directory alone cannot identify a report
 
 Worktrees also live under `/tmp`. Ignore direct report outputs outside the

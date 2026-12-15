@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { ToolInput } from '@/lib/opencode/model';
-import { isAbsoluteFilePath, toAbsoluteFilePath } from '@/lib/path-utils';
-import { advanceShellWrapper, type ShellWrapperState } from './shellLexer';
+import { isAbsoluteFilePath, isFilePathWithinDirectory, toAbsoluteFilePath } from '@/lib/path-utils';
+import { advanceShellWrapper, scanShellStatements, type ShellWrapperState } from './shellLexer';
 import { isToolDiffPreviewOversized } from './toolDiffPreview';
 import { literalOutput, patchInput, sedReplacement } from './shellInputPreview';
 import { scriptEdits, type ShellEdit } from './shellScriptEdits';
@@ -43,6 +43,48 @@ const isTempReport = (path: string, scope: ShellScope, redirectProgram?: string)
         if (binding.path === parent && reportVariable.test(name)) return true;
     }
     return false;
+};
+
+const conflictStages = ['', 'base', 'ours', 'theirs'];
+
+export const conflictCommand = (input: ToolInput): string | null => {
+    const command = commandText.parse(input.command);
+    return command.includes('<<<<<<<') && command.includes('re.finditer(') && !isToolDiffPreviewOversized(command)
+        ? command : null;
+};
+
+const conflictSource = (words: string[]) => {
+    if (words[0] !== 'git') return null;
+    const show = words[1] === '-C' ? 3 : 1;
+    if (words[show] !== 'show' || words.length !== show + 2) return null;
+    return /^:([123]):(.+)$/.exec(words[show + 1]);
+};
+
+const conflictSnapshots = (command: string, workdir: string) => {
+    if (!command.includes('show') || !/:[123]:/.test(command)) return null;
+    const groups = new Map<string, Map<string, string>>();
+    for (const { words, redirects, directory } of scanShellStatements(command, workdir)) {
+        const source = conflictSource(words);
+        if (!source) continue;
+        const root = words[1] === '-C' ? resolvePath(words[2], directory) : directory;
+        for (const { operator, target } of redirects) {
+            if ((operator !== '>' && operator !== '1>') || !tempPath.test(target) || /\/\.{1,2}\//.test(target)) continue;
+            if (isFilePathWithinDirectory(target, workdir) || isFilePathWithinDirectory(target, root)) continue;
+            const side = /([/_.-])(base|ours|theirs)(\.[\w.-]+)?$/i.exec(target);
+            if (!side || side[2].toLowerCase() !== conflictStages[Number(source[1])]) continue;
+            const template = target.slice(0, side.index + 1) + (side[3] ?? '');
+            const key = JSON.stringify([root, source[2], template]);
+            const group = groups.get(key) ?? new Map<string, string>();
+            group.set(source[1], target);
+            groups.set(key, group);
+        }
+    }
+    const snapshots = new Set<string>();
+    for (const group of groups.values()) {
+        if (group.size < 2) continue;
+        for (const target of group.values()) snapshots.add(target);
+    }
+    return snapshots;
 };
 
 const scriptKey = (path: string, scope: ShellScope) => path.startsWith('$') ? scope.tempPaths.get(path.slice(1)) ?? path : path;
@@ -274,6 +316,7 @@ function* requestedEdits(input: ToolInput, scope: ShellScope): Generator<ShellEd
     const scopes: ShellScope[] = [];
     const assignments: RegExpExecArray[] = [];
     const captures = new Set<string>();
+    const snapshots = conflictSnapshots(command, scope.directory);
     const scripts = new Map<string | TempBinding, string>();
     let outputPath = '';
     let hereDoc: { end: string; program: string; quoted: boolean; stripTabs: boolean; target?: string } | undefined;
@@ -323,7 +366,8 @@ function* requestedEdits(input: ToolInput, scope: ShellScope): Generator<ShellEd
                         captures.add(resolved.path);
                         continue;
                     }
-                    if (resolved.action === 'delete' && resolved.path && captures.has(resolved.path) && isTempReport(resolved.path, scope, program)) continue;
+                    if (resolved.action === 'delete' && resolved.path && captures.has(resolved.path)
+                        && (snapshots?.has(resolved.path) || isTempReport(resolved.path, scope, program))) continue;
                     yield resolved;
                 }
                 if (outputPath && (program === 'echo' || program === 'printf')) {
@@ -383,7 +427,8 @@ function* requestedEdits(input: ToolInput, scope: ShellScope): Generator<ShellEd
         const word = shellWord(token, scope.tempPaths);
         if (redirect) {
             const target = resolvePath(word, scope.directory);
-            const capture = isTempReport(target, scope, words[0]);
+            const capture = isTempReport(target, scope, words[0]) || (snapshots?.has(target)
+                && (redirect === '>' || redirect === '1>') && conflictSource(words));
             if (capture) captures.add(target);
             const path = streamTarget.test(word) || capture ? '' : target;
             if (/^1?>/.test(redirect)) outputPath = path;

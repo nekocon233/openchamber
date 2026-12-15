@@ -277,7 +277,11 @@ describe('tool rendering classification', () => {
 
     test('filters scratch outputs while keeping workspace edits in the same command', () => {
         const reports = 'export REPORTS=/tmp/check-42.X5cZK69f';
+        const snapshots = 'cd /work/merge && f=docs/README.md; git show :1:$f > /tmp/check/doc-base.md; git show :2:$f > /tmp/check/doc-ours.md; git show :3:$f > /tmp/check/doc-theirs.md';
         for (const scratchOnly of [
+            snapshots,
+            `${snapshots}; rm /tmp/check/doc-ours.md`,
+            'git show :2:src/app.ts > /private/tmp/merge/app.ours.ts; git show :3:src/app.ts > /private/tmp/merge/app.theirs.ts',
             `${reports}; gh api repos/org/repo/actions/runs > "$REPORTS/runs.json" 2>"$REPORTS/gh-hint"`,
             `${reports}; gh api jobs | tee "\${REPORTS}/jobs-$id.json"`,
             `${reports}; if gh api jobs > "$REPORTS/latest.json"; then cp "$REPORTS/latest.json" "$REPORTS/jobs-$id.json"; rm "$REPORTS/jobs-$id.json"; fi`,
@@ -313,10 +317,30 @@ describe('tool rendering classification', () => {
             { action: 'edit', path: '../feature/src/app.ts' },
         ]);
         const check = `${reports}; gh api jobs > "$REPORTS/jobs.json"`;
+        expect(hasShellEdit({ command: 'cd docs && git show :2:guide.md > ../ours.md', workdir: '/tmp/project' })).toBe(true);
+        expect(hasShellEdit({ command: 'cd /work && git show :2:a > /tmp/project/ours.md; git show :3:a > /tmp/project/theirs.md', workdir: '/tmp/project' })).toBe(true);
+        expect(hasShellEdit({ command: 'cd docs; git show :2:a > /tmp/./project/ours.md; git show :3:a > /tmp/./project/theirs.md', workdir: '/tmp/project' })).toBe(true);
+        expect(shellEditTargets({ command: `${snapshots}; sed -i s/one/two/ docs/README.md` }).map((edit) => edit.path))
+            .toEqual(['/work/merge/docs/README.md']);
+        expect(showsWithFileChangesOnly({ tool: 'bash', state: {
+            status: 'completed', input: { command: snapshots }, output: '', time: { start: 1, end: 2 },
+            metadata: recorded({ withoutDiff: ['/tmp/check/doc-base.md'], unnamed: 0 }),
+        } })).toBe(true);
         expect(shellEditTargets({ command: `${check}; sed -i s/a/b/ /tmp/feature/src/app.ts` }).map((edit) => edit.path))
             .toEqual(['/tmp/feature/src/app.ts']);
         for (const command of [
             `${reports}; REPORTS=./fixtures; gh api jobs > "$REPORTS/jobs.json"`,
+            'git show :2:src/app.ts > /tmp/feature/src/app.ts',
+            'git show :2:guide.md > /tmp/project/ours.md',
+            'git show :2:a > /tmp/project/ours.md; git show :3:b > /tmp/project/theirs.md',
+            'git show :2:a > /tmp/project/ours.md; git show :3:a > /tmp/other/theirs.md',
+            `${snapshots}; echo changed > /tmp/check/doc-ours.md`,
+            'git show :3:src/app.ts > /tmp/check/doc-ours.md',
+            'git show HEAD:src/app.ts > /tmp/check/doc-base.md',
+            'git show :2:src/app.ts > docs/ours.md',
+            'cd /tmp/feature && git show :2:docs/ours.md > docs/ours.md',
+            'git show :2:src/app.ts >> /tmp/check/doc-ours.md',
+            `${snapshots}; git restore --worktree -- "$f"`,
             `${reports}; echo changed > "$REPORTS/../feature/app.ts"`,
             `${reports}; cp "$REPORTS/jobs.json" fixtures/jobs.json`,
             'echo changed > /tmp/feature.X5cZK69f/src/app.ts',

@@ -7,6 +7,7 @@ import { Window } from 'happy-dom';
 import { OpenCode } from "@opencode/client"
 import { type ToolPart as ToolPartData } from "@/lib/opencode/model"
 import { SyncProvider } from '@/sync/sync-context';
+import { getSyncChildStores } from '@/sync/sync-refs';
 import { I18nProvider, useI18nStore } from '@/lib/i18n';
 import { ThemeSystemContext, type ThemeContextValue } from '@/contexts/theme-system-context';
 import { getDefaultTheme } from '@/lib/theme/themes';
@@ -256,6 +257,91 @@ test('the concise transcript shows a call as Name(argument) over one result line
     await render(inputWrite, true);
     expect(container.textContent).toContain('cat > src/style.css');
     expect(container.textContent).toContain('OK');
+    const pattern = String.raw`r"<<<<<<< HEAD\n(.*?)=======\n(.*?)>>>>>>> main\n"`;
+    const inspect = [
+      'git show :1:README.md > /tmp/check/doc-base.md',
+      "python3 -I - <<'PY'",
+      'import re',
+      'text=open("/repo/README.md").read()',
+      `for m in re.finditer(${pattern}, text, re.S):`,
+      "    print('---OURS---'); print(m.group(1)[:50]); print('---THEIRS---'); print(m.group(2)[:50])",
+      'PY',
+    ].join('\n');
+    const resolve = [
+      "python3 -I - <<'PY'",
+      'import re',
+      'path="/repo/README.md"',
+      'text=open(path).read()',
+      `blocks=list(re.finditer(${pattern}, text, re.S)); assert len(blocks)==1`,
+      "left=blocks[0].group(1).rstrip('\\n')+'\\n\\n'",
+      'text=text[:blocks[0].start()]+left+blocks[0].group(2)+text[blocks[0].end():]',
+      "assert '<<<<<<<' not in text",
+      "open(path,'w').write(text)",
+      "print('ok')",
+      'PY',
+      'git add README.md',
+    ].join('\n');
+    const observed = '---OURS---\nfirst\n\n---THEIRS---\nsecond\nShell cwd was reset to /workspace';
+    const inspection = { ...toolPart('inspect', 'bash', { ...completed, input: { command: inspect }, output: observed }), messageID: 'msg_read' };
+    const resolution = toolPart('resolve', 'bash', { ...completed, time: { start: 3, end: 4 }, input: { command: resolve }, output: 'ok\n0' });
+    const store = getSyncChildStores().ensureChild('/workspace', { bootstrap: false });
+    const message = { sessionID: 'ses_concise', role: 'assistant' as const, parentID: 'usr_1', agent: 'build', modelID: 'test', providerID: 'test' };
+    const showInspection = async (part: ToolPartData, parentID = 'usr_1') => {
+      await act(async () => {
+        store.setState({
+          message: { ses_concise: [
+            { ...message, id: 'msg_read', parentID, time: { created: 1 } },
+            { ...message, id: 'msg_concise', time: { created: 3 } },
+          ] },
+          part: { msg_read: [part], msg_concise: [resolution] },
+        });
+      });
+    };
+    await render(resolution);
+    expect(container.textContent).not.toContain('Command preview');
+    await showInspection(inspection);
+    expect(container.textContent).toContain('Command preview');
+    expect(container.textContent).toContain('-<<<<<<< HEAD');
+    expect(container.textContent).toContain('-=======');
+    expect(container.textContent).toContain('->>>>>>> main');
+    expect(container.textContent).toContain('first');
+    expect(container.textContent).toContain('second');
+    expect(container.textContent).not.toContain('Shell cwd');
+    const beforeRawOutput = container.textContent;
+    await showInspection({ ...inspection, state: { ...completed, input: { command: inspect },
+      output: '---OURS---\nfirst\n\n---THEIRS---\nsecond\n\n' } });
+    expect(container.textContent).toBe(beforeRawOutput);
+    await showInspection({ ...inspection, state: { ...completed, input: { command: inspect },
+      output: '---OURS---\nfirst\n\n---THEIRS---\n' + 'x'.repeat(48) + '\n\n' } });
+    expect(container.textContent).toContain('x'.repeat(48));
+    await showInspection(inspection);
+    await render(resolution, true);
+    expect(container.textContent).toContain('Command preview');
+    expect(container.textContent).toContain('git add README.md');
+    await render(resolution);
+    await showInspection(inspection, 'other-turn');
+    expect(container.textContent).not.toContain('Command preview');
+    for (const previous of [
+      { ...completed, input: { command: inspect.replace('README.md"', 'different.md"') }, output: observed },
+      { ...completed, input: { command: inspect }, output: observed.replace('second', 'x'.repeat(50)) },
+      { ...completed, input: { command: inspect }, output: observed, metadata: { nativeOutputTruncated: true } },
+      { ...completed, input: { command: inspect }, output: observed + '\n' + observed },
+      { ...completed, input: { command: inspect }, output: '' },
+    ]) {
+      await showInspection({ ...inspection, state: previous });
+      expect(container.textContent).not.toContain('Command preview');
+    }
+    await showInspection(inspection);
+    for (const command of [
+      resolve.replace('group(2)', 'group(2).upper()'),
+      resolve.replace('==1', '==2'),
+      resolve.replace('>>>>>>> main', '>>>>>>> other'),
+      resolve + '\nsed -i /second/d /repo/README.md',
+      resolve + '\ngit diff --output=/repo/README.md',
+    ]) {
+      await render({ ...resolution, state: { ...completed, time: { start: 3, end: 4 }, input: { command }, output: 'ok' } });
+      expect(container.textContent).not.toContain('Command preview');
+    }
     for (const command of ["printf '%s\\n' 'hello' > greeting.txt", "echo hello > greeting.txt", "node -e \"fs.writeFileSync('greeting.txt', 'hello')\""]) {
       await render(toolPart('shell-literal', 'bash', { ...completed, input: { command } }));
       expect(row()?.textContent).toBe('Write(greeting.txt)');
