@@ -288,14 +288,14 @@ test('the concise transcript shows a call as Name(argument) over one result line
     const resolution = toolPart('resolve', 'bash', { ...completed, time: { start: 3, end: 4 }, input: { command: resolve }, output: 'ok\n0' });
     const store = getSyncChildStores().ensureChild('/workspace', { bootstrap: false });
     const message = { sessionID: 'ses_concise', role: 'assistant' as const, parentID: 'usr_1', agent: 'build', modelID: 'test', providerID: 'test' };
-    const showInspection = async (part: ToolPartData, parentID = 'usr_1') => {
+    const showInspection = async (part: ToolPartData, parentID = 'usr_1', current = resolution) => {
       await act(async () => {
         store.setState({
           message: { ses_concise: [
             { ...message, id: 'msg_read', parentID, time: { created: 1 } },
             { ...message, id: 'msg_concise', time: { created: 3 } },
           ] },
-          part: { msg_read: [part], msg_concise: [resolution] },
+          part: { msg_read: [part], msg_concise: [current] },
         });
       });
     };
@@ -349,6 +349,68 @@ test('the concise transcript shows a call as Name(argument) over one result line
       expect(row()?.textContent).toBe('Write(greeting.txt)');
       expect(container.textContent).toContain('+hello');
     }
+    const slice = [
+      "python3 - <<'PY'",
+      'from pathlib import Path',
+      "p = Path('src/helpers.ts')",
+      's = p.read_text()',
+      "s = s.replace('beforeOne', 'afterOne')",
+      "start = s.index('const oldHelper')",
+      "end = s.index('export function', start)",
+      's = s[:start] + r"""const newHelper = () => true;',
+      '""" + s[end:]',
+      "s = s.replace('beforeTwo', 'afterTwo')",
+      'p.write_text(s)',
+      'PY',
+    ].join('\n');
+    const slicePart = toolPart('slice-edit', 'bash', {
+      ...completed, input: { command: slice, workdir: '/repo' }, time: { start: 3, end: 9 },
+    });
+    const previousRead = { ...completed, input: { command: "cat src/helpers.ts | sed -n '1,20p'", workdir: '/repo' },
+      output: 'const oldHelper = () => false;\nexport function main() {}\n' };
+    await showInspection({ ...inspection, state: previousRead }, 'usr_1', slicePart);
+    await render(slicePart);
+    expect(row()?.textContent).toBe('Edit(/repo/src/helpers.ts)');
+    expect(container.textContent).toContain('-beforeOne+afterOne');
+    expect(container.textContent).toContain('-const oldHelper = () => false;+const newHelper = () => true;');
+    expect(container.textContent).toContain('-beforeTwo+afterTwo');
+    for (const previous of [
+      { ...previousRead, input: { ...previousRead.input, workdir: '/another' } },
+      { ...previousRead, input: { ...previousRead.input, command: "cat src/helpers.ts | sed 's/true/false/'" } },
+      { ...previousRead, input: { ...previousRead.input, command: "cat src/helpers.ts >/dev/null; printf 'example'" } },
+      { ...previousRead, input: { ...previousRead.input, command: 'tail -n 2 /tmp/tool.log; cat src/helpers.ts' },
+        output: previousRead.output + 'unrelated\n' },
+      { ...previousRead, output: previousRead.output.replace('false', 'beforeOne') },
+      { ...previousRead, time: { start: 1, end: 4 } },
+      { ...previousRead, metadata: { nativeOutputTruncated: true } },
+      { ...previousRead, output: previousRead.output.repeat(2) },
+    ]) {
+      await showInspection({ ...inspection, state: previous }, 'usr_1', slicePart);
+      expect(container.textContent).not.toContain('oldHelper');
+      expect(container.textContent).not.toContain('newHelper');
+      expect(container.textContent).toContain('-beforeTwo+afterTwo');
+    }
+    await showInspection({ ...inspection, state: previousRead }, 'other-turn', slicePart);
+    expect(container.textContent).not.toContain('oldHelper');
+    expect(container.textContent).toContain('-beforeOne+afterOne');
+    await showInspection({ ...inspection, state: { ...previousRead,
+      input: { ...previousRead.input, command: "git status --short --branch; date -Is; tail -n 1 /tmp/check.log; cat src/helpers.ts | sed -n '1,20p'; stat -c '%y' index.html; git diff --check" },
+      output: '## main\n M other.ts\n2026-01-01T00:00:00+00:00\nconst oldHelper (log)\n' + previousRead.output + '2026-01-01 00:00:00.000000000 +0000\n',
+    } }, 'usr_1', slicePart);
+    expect(container.textContent).toContain('-const oldHelper = () => false;');
+    expect(container.textContent).not.toContain('(log)');
+    const readInTurn = toolPart('inspect-in-turn', 'bash', { ...previousRead, time: { start: 3, end: 9 } });
+    const intervening = toolPart('rewrite', 'bash', { ...completed, input: {}, metadata: {
+      files: [{ filePath: '/repo/other.ts', diff: '@@ -1 +1 @@\n-a\n+b' }],
+      recordedFileChanges: { withoutDiff: ['/repo/src/helpers.ts'], unnamed: 0 },
+    } });
+    await act(async () => { store.setState({
+      message: { ses_concise: [{ ...message, id: 'msg_concise', time: { created: 4, completed: 9 }, providerID: 'codex-native' }] },
+      part: { msg_concise: [readInTurn, slicePart] },
+    }); });
+    expect(container.textContent).toContain('-const oldHelper');
+    await act(async () => { store.setState({ part: { msg_concise: [readInTurn, intervening, slicePart] } }); });
+    expect(container.textContent).not.toContain('oldHelper');
     await render(toolPart('scoped-write', 'bash', { ...completed, input: { command: "cat > message.txt <<'EOF'\nfirst\\\nsecond\nEOF", workdir: '/other/tree' } }));
     expect(row()?.textContent).toBe('Write(/other/tree/message.txt)');
     expect(container.textContent).toContain('+first\\+second');

@@ -28,6 +28,7 @@ import { formatMinutesOrHours } from '@/lib/timeFormat';
 
 export type AssistantMessageInput = {
     slice?: MessageSlice | null;
+    latestToolId?: string;
     message: ChatMessageEntry;
     nextMessage?: ChatMessageEntry;
     turnGroupingContext?: TurnGroupingContext;

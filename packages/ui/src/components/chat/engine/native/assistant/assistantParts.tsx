@@ -29,6 +29,7 @@ import { createPartMotions } from './partMotion';
 
 type PartsInput = {
     slice?: MessageSlice | null;
+    latestToolId?: string;
     parts: readonly Part[];
     messageId: string;
     sessionId: string;
@@ -251,7 +252,7 @@ export function createAssistantParts(content: HTMLDivElement, end: Comment, onSh
                 const fileChangesOnly = isClaudeCodeStyle && context.settings?.transcriptFileChangesOnly === true;
                 const hideFileOperations = fileChangesOnly && context.settings?.transcriptHideFileOperations === true;
                 if (isClaudeCodeStyle) {
-                    if (!isClaudeCodePartShown(part, fileChangesOnly, hideFileOperations)) continue;
+                    if (!isClaudeCodePartShown(part, fileChangesOnly, hideFileOperations, input.latestToolId)) continue;
                     if (isShownInPlace(part.tool, part.state)) {
                         island(`shown-tool:${part.id}`, part, () => <ShownToolCard part={part} onShowPopup={onShowPopup} />);
                         continue;

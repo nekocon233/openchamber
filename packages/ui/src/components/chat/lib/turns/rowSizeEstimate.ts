@@ -89,7 +89,7 @@ const rowParts = (message: ChatMessageEntry, row: Extract<TimelineRow, { kind: '
     const fileChangesOnly = isClaudeCode && metrics.transcriptFileChangesOnly === true;
     const hideFileOperations = fileChangesOnly && metrics.transcriptHideFileOperations === true;
     const parts = isClaudeCode
-        ? baseParts.filter((part) => isClaudeCodePartShown(part, fileChangesOnly, hideFileOperations))
+        ? baseParts.filter((part) => isClaudeCodePartShown(part, fileChangesOnly, hideFileOperations, row.latestToolId))
         : baseParts;
     if (row.slice?.from === AFTER_LAST_PART) return [];
     const start = row.slice?.from ? parts.findIndex((part) => part.id === row.slice?.from?.partId) : 0;

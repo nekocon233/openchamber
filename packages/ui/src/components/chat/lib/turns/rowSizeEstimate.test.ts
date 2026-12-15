@@ -51,6 +51,22 @@ test('reasoning shown and each tool add a line', () => {
     expect(estimateTimelineRowSize(messageRow(rows, 'step'), metrics)).toBe(108);
 });
 
+test('the Claude Code row measures only running calls and the latest call until work stops', () => {
+    const settings = { ...metrics, chatTranscriptStyle: 'claude-code' as const, transcriptFileChangesOnly: true };
+    const step = assistant('step', [tool('earlier', 'read'),
+        { ...tool('running', 'bash'), state: { status: 'running', input: {}, time: { start: 1 } } },
+        tool('latest', 'read'), text('progress', 'Checking')]);
+    if (step.info.role !== 'assistant') throw new Error('assistant expected');
+    step.info.finish = 'tool-calls';
+    const entry = rowsOf([step])[0].entry;
+    const options = { ...settings, expandedTurns: new Map<string, boolean>() };
+    const idle = buildTimelineRows([entry], options, []);
+    const busy = buildTimelineRows([entry], { ...options, working: true }, idle);
+    const height = (rows: TimelineRow[]) => estimateTimelineRowSize(messageRow(rows, 'step'), settings)!;
+    expect(height(busy) - height(idle)).toBe(2 * metrics.lineHeight);
+    expect(height(buildTimelineRows([entry], options, busy))).toBe(height(idle));
+});
+
 test('a patch across many files grows with the rows of files it lists', () => {
     const files = (count: number) => ({ files: Array.from({ length: count }, (_, index) => ({ filePath: `/f${index}.ts` })) });
     const rows = rowsOf([

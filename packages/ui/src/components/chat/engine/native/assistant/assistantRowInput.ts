@@ -25,6 +25,7 @@ export function assistantRowInput(row: RenderRow, entry: RenderEntry, env: Timel
         const isInActiveTurn = message.info.id === activeId;
         return {
             message, nextMessage, isInActiveTurn, activeStreamingPhase: isInActiveTurn ? phase : null,
+            latestToolId: row.kind === 'ungrouped' ? row.latestToolId : undefined,
             reviewTransferDirection: env.reviewTransferDirection,
         };
     }
@@ -43,5 +44,6 @@ export function assistantRowInput(row: RenderRow, entry: RenderEntry, env: Timel
         }),
         reviewTransferDirection: env.reviewTransferDirection,
         slice: row.slice,
+        latestToolId: row.latestToolId,
     };
 }

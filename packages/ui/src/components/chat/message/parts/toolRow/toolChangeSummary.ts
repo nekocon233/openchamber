@@ -21,7 +21,7 @@ export const shellFileSummary = (
             : file.type === 'delete' || file.status === 'deleted' ? 'delete' : 'edit',
     })) : shellEditTargets(input);
     if (!edits.length && !recorded) return null;
-    const files = edits.flatMap(({ path, from, action, recursive, preview }) => path ? [{
+    const files = edits.flatMap(({ path, from, action, recursive, preview, indexed }) => path ? [{
         path: getRelativePath(path, directory),
         rawPath: path,
         from: from ? getRelativePath(from, directory) : undefined,
@@ -29,6 +29,7 @@ export const shellFileSummary = (
         recursive,
         label: actionLabel(action, t),
         preview,
+        indexed,
     }] : []);
     const count = files.length + (recorded ? recorded.withoutDiff.length + recorded.unnamed : 0);
     const single = count !== 1 ? undefined

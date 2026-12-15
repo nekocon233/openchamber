@@ -7,6 +7,7 @@ import type { AssistantMessage, Message, Part, ToolPart, UserMessage } from '@/l
 import type { SpaceEntry } from '@/lib/spaces/spaces-api';
 import { useSpacesStore } from '@/lib/spaces/spaces-store';
 import { SyncProvider } from '@/sync/sync-context';
+import { getSyncChildStores } from '@/sync/sync-refs';
 import type { useSync } from '@/sync/use-sync';
 import { useColumnSessionActivity } from './useColumnSessionActivity';
 
@@ -148,17 +149,36 @@ const Harness = ({
   sessionMessages?: Array<{ info: Message; parts: Part[] }>;
   sync: ReturnType<typeof useSync>;
 }) => {
-  useColumnSessionActivity({
+  const { sessionIsWorking } = useColumnSessionActivity({
     active,
     currentSessionId,
     effectiveSessionDirectory,
     sessionMessages,
     sync,
   });
-  return null;
+  return sessionIsWorking ? 'working' : 'idle';
 };
 
 describe('useColumnSessionActivity form reconciliation', () => {
+  test('an idle status retires unfinished tool history even before the first full snapshot', async () => {
+    const container = document.createElement('div');
+    const view = createRoot(container);
+    try {
+      await act(async () => view.render(
+        <SyncProvider directory={DIRECTORY} sdk={stubSdk}>
+          <Harness currentSessionId={SESSION_A} sessionMessages={runningPlanExit(SESSION_A)} sync={makeSync(async () => true)} />
+        </SyncProvider>,
+      ));
+      const store = getSyncChildStores().ensureChild(DIRECTORY, { bootstrap: false });
+      await act(async () => store.setState({ sessionStatusReady: false, session_status: { [SESSION_A]: { type: 'busy' } } }));
+      expect(container.textContent).toBe('working');
+      await act(async () => store.setState({ session_status: { [SESSION_A]: { type: 'idle' } } }));
+      expect(container.textContent).toBe('idle');
+    } finally {
+      await act(async () => view.unmount());
+    }
+  });
+
   test('reconciles pending forms once on each cached session visit and skips duplicate calls for active plan_exit tools', async () => {
     const calls: Array<{ sessionId: string; directory?: string }> = [];
     const sync = makeSync(async (sessionId, directory) => {

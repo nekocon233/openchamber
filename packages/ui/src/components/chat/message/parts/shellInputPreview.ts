@@ -1,6 +1,7 @@
 import { isToolDiffPreviewOversized, TOOL_DIFF_PREVIEW_MAX_CHARS, TOOL_DIFF_PREVIEW_MAX_LINES } from './toolDiffPreview';
 
 export type ShellInputChange = { before: string; after: string };
+export type IndexedReplacement = { start: string; end: string; after: string; position: number };
 
 export const shellPreviewFiles = (files: { path: string; label: string; preview?: () => ShellInputChange[] }[]) => {
     if (files.length > TOOL_DIFF_PREVIEW_MAX_LINES) return [];
@@ -49,6 +50,26 @@ const literal = (source: string): { value: string; rest: string } | null => {
         }
     }
     return null;
+};
+
+export const indexedReplacement = (code: string, index: number, variable: string, rest: string, position: number): IndexedReplacement | null => {
+    const prefix = /^\s*(\w+)\[\s*:\s*(\w+)\s*\]\s*\+/.exec(rest);
+    if (!prefix || prefix[1] !== variable) return null;
+    const value = literal(rest.slice(prefix[0].length));
+    const suffix = value && /^\s*\+\s*(\w+)\[\s*(\w+)\s*:\s*\][ \t]*(?=\r?\n|#|$)/.exec(value.rest);
+    if (!value || !suffix || suffix[1] !== variable) return null;
+    const startVar = prefix[2];
+    const endVar = suffix[2];
+    if (startVar === endVar || startVar === variable || endVar === variable) return null;
+    const last = code.lastIndexOf('\n', index - 1);
+    const middle = code.lastIndexOf('\n', last - 1);
+    if (middle < 0) return null;
+    const anchor = /^(\w+)\s*=\s*(\w+)\.index\(\s*(['"])([^'"\\\r\n]+)\3\s*(?:,\s*(\w+)\s*)?\)\s*$/;
+    const start = anchor.exec(code.slice(code.lastIndexOf('\n', middle - 1) + 1, middle));
+    const end = anchor.exec(code.slice(middle + 1, last));
+    if (!start || !end || start[1] !== startVar || end[1] !== endVar || start[2] !== variable || end[2] !== variable
+        || start[5] || (end[5] && end[5] !== startVar) || start[4] === end[4]) return null;
+    return { start: start[4], end: end[4], after: value.value, position };
 };
 
 const literalStringAtom = (

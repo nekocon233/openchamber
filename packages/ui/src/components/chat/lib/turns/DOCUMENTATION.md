@@ -39,6 +39,11 @@ height estimates.
   lookup skips trailing compaction, synthetic, skill and shell records and
   uses assistant completion, because intermediate summary text is not proof
   that the turn finishes.
+- Claude Code style keeps the latest tool and all pending or running calls
+  visible while the session works. The latest call follows transcript order
+  across assistant steps. A notice or a queued prompt cannot replace it.
+  The row carries the latest call ID so the cut, height estimate and native
+  renderer apply the same filter. Idle and terminal replies clear it.
 - A busy/retry status or explicit retry notice suppresses only the latest
   same-session assistant error with OpenCode `retry` evidence when its completed
   time, or retry time when completion is absent, is newer than that session's
@@ -52,7 +57,7 @@ height estimates.
   text containing a UI block remain visible in chronological order; the final
   answer's text remains the answer. An `openui-lang literal` fence stays a code
   sample.
-- A turn's work is drawn one way (`unifiedRows` in `timelineRows.ts`): its
+- In OpenChamber style, `unifiedRows` in `timelineRows.ts` draws the turn's
   parts in order, with runs of calls of one phase (`activityGroups.ts`) behind
   one line. Text, notices, subagents, questions, background commands, what is
   shown in place and the turn's final plan (`turn.finalPlan`, both of its
