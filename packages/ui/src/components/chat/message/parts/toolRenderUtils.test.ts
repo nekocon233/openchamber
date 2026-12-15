@@ -275,8 +275,22 @@ describe('tool rendering classification', () => {
         ]);
     });
 
-    test('filters Claude project-slug scratchpad paths, suffix redirects and chained scratchpad variables', () => {
+    test('filters scratch outputs while keeping workspace edits in the same command', () => {
+        const reports = 'export REPORTS=/tmp/check-42.X5cZK69f';
         for (const scratchOnly of [
+            `${reports}; gh api repos/org/repo/actions/runs > "$REPORTS/runs.json" 2>"$REPORTS/gh-hint"`,
+            `${reports}; gh api jobs | tee "\${REPORTS}/jobs-$id.json"`,
+            `${reports}; if gh api jobs > "$REPORTS/latest.json"; then cp "$REPORTS/latest.json" "$REPORTS/jobs-$id.json"; rm "$REPORTS/jobs-$id.json"; fi`,
+            `${reports}; node --test >"$REPORTS/workflows.log" 2>&1`,
+            'gh run view 42 > /private/tmp/check-42.X5cZK69f/status.json',
+            'note=$(mktemp); echo done > "$note"; rm "$note"',
+            'D=$(mktemp -d); gh run view 42 > "$D/status.json"; rm -rf "$D"',
+            `${reports}; cat > "$REPORTS/body.md" <<'EOF'\nnotes\nEOF`,
+            'D="$(mktemp -d)"; gh run view 42 > "$D/run.json"',
+            'D=$(mktemp -d); bun test > "$D/test.log"',
+            'D=$(mktemp -d); pnpm test > "$D/check.json"',
+            'D=$(mktemp -d); gh api jobs > "$D/jobs.json"; rm "$D/jobs.json"',
+            'D=$(mktemp -d /var/tmp/check.XXXXXX); gh api jobs | tee "$D/jobs.json"',
             'L=/tmp/claude-0/-tmp-magpie-claude-work-0/69265505-5c48-4690-b16c-dd73d5403774/scratchpad/promote.log; gh run view 1 > "$L" 2>"$L.err"',
             'S=/tmp/claude-0/-opt-perohub/adfdca26-b34a-4bce-87c3-0a57033a727a/scratchpad; D=$S/ui; rm -rf $D; mkdir -p $D',
             "S=/tmp/claude-0/-tmp-magpie-claude-work-0/3f38351f-2fa9-4fc1-af54-bf78fae48593/scratchpad; cat > \"$S/body.md\" <<'EOF'\nhello\nEOF",
@@ -298,6 +312,59 @@ describe('tool rendering classification', () => {
         expect(shellEditTargets({ command: mixed }).map((e) => ({ action: e.action, path: e.path }))).toEqual([
             { action: 'edit', path: '../feature/src/app.ts' },
         ]);
+        const check = `${reports}; gh api jobs > "$REPORTS/jobs.json"`;
+        expect(shellEditTargets({ command: `${check}; sed -i s/a/b/ /tmp/feature/src/app.ts` }).map((edit) => edit.path))
+            .toEqual(['/tmp/feature/src/app.ts']);
+        for (const command of [
+            `${reports}; REPORTS=./fixtures; gh api jobs > "$REPORTS/jobs.json"`,
+            `${reports}; echo changed > "$REPORTS/../feature/app.ts"`,
+            `${reports}; cp "$REPORTS/jobs.json" fixtures/jobs.json`,
+            'echo changed > /tmp/feature.X5cZK69f/src/app.ts',
+            'echo changed > /tmp/feature.X5cZK69f/package.json',
+            'D=$(mktemp -d); printf hello > "$D/app.ts"',
+            'D=$(mktemp -d); cd "$D"; git show HEAD:main.ts > main.ts',
+            'git show HEAD:src/main.ts > /tmp/project.release/main.ts',
+            'jq . defaults.json > /tmp/project.release/config.json',
+            'note=$(mktemp); printf hello > \'$note\'',
+            'REPORTS=/opt/project; REPORTS=/tmp/check-42.X5cZK69f cat template.md > "$REPORTS/README.md"',
+            "echo contents > '$(mktemp)'",
+            `${reports}; cat > "$REPORTS/edit.py" <<'PY'\nopen("app.ts","w").write("ok")\nPY\npython "$REPORTS/edit.py"`,
+            'D=$(mktemp -d); gh api jobs > "$D/jobs.json"; git restore --worktree -- "${snapshots[@]}"',
+            'note=$(mktemp); note=./notes.md; printf hello > "$note"',
+            'note=$(mktemp ./local.XXXXXX); printf hello > "$note"',
+            'D=$(mktemp -d); gh api jobs > "$D/jobs.json"; D=fixtures; rm "$D/jobs.json"',
+            'sed -i s/a/b/ /tmp/feature.X5cZK69f/state.json',
+            'gh api jobs > "$REPORTS/jobs.json"',
+            'D=$(mktemp -d); echo changed > "$D/../feature/app.ts"',
+        ]) expect(hasShellEdit({ command })).toBe(true);
+
+        const scripts = `A=$(mktemp); B=$(mktemp)
+cat > "$A" <<'PY'
+open('out.txt', 'w').write('done')
+PY
+cat > "$B" <<'PY'
+print('hello')
+PY`;
+        expect(shellEditTargets({ command: `${scripts}\npython "$A"` }).map((edit) => edit.path)).toEqual(['out.txt']);
+        expect(hasShellEdit({ command: `${scripts}\npython "$B"` })).toBe(false);
+        const nested = `${scripts}\n(A=$(mktemp); cat > "$A" <<'PY'\nprint('other')\nPY\n)\npython "$A"`;
+        expect(shellEditTargets({ command: nested }).map((edit) => edit.path)).toEqual(['out.txt']);
+        const workdir = '/tmp/feature.X5cZK69f';
+        for (const command of ['jq . defaults.json > config.json', 'printf "{}" | tee config.json', 'cp defaults.json config.json']) {
+            expect(hasShellEdit({ command, workdir })).toBe(true);
+            expect(hasShellEdit({ command: `cd ${workdir}; ${command}` })).toBe(true);
+            const external = command.replace(/\w+\.json/g, (file) => `${workdir}/${file}`);
+            expect(hasShellEdit({ command: external, workdir: '/opt/project' })).toBe(true);
+        }
+
+        for (const status of ['pending', 'running', 'error'] as const) {
+            const state = { status, input: { command: check }, raw: '', error: 'Interrupted', time: { start: 1, end: 2 } };
+            expect(showsWithFileChangesOnly({ tool: 'bash', state })).toBe(false);
+        }
+        expect(showsWithFileChangesOnly({ tool: 'bash', state: {
+            status: 'completed', input: { command: check }, output: '', time: { start: 1, end: 2 },
+            metadata: recorded({ withoutDiff: ['/tmp/check-42.X5cZK69f/jobs.json'], unnamed: 0 }),
+        } })).toBe(true);
     });
 
     test('hides single-step file operations when hideFileOperations is on while keeping tasks, milestones and MCP', () => {

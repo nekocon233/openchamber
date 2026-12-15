@@ -88,6 +88,16 @@ describe('shell command intent classification', () => {
             url: 'https://github.com/org/repo/actions/runs/99887766',
         });
 
+        for (const command of [
+            'gh pr ready 42',
+            'gh pr ready --undo 42',
+            'gh api --method PATCH repos/org/repo/pulls/42 -F body=@"$REPORTS/body.md"',
+            'gh api -XPATCH repos/org/repo/pulls/42 > "$REPORTS/pr.json"',
+            'gh api --hostname github.example.test -X PATCH repos/org/repo/pulls/42',
+        ]) {
+            expect(classifyShellCommand({ command })).toMatchObject({ category: 'forge', action: 'prEdit', target: '#42' });
+        }
+
         const secretSet = classifyShellCommand(
             { command: 'gh secret set PROD_TOKEN --body s3cr3t-value-do-not-leak' },
             'Set Actions secret PROD_TOKEN',
@@ -123,6 +133,8 @@ describe('shell command intent classification', () => {
             'gh run view 99887766 --log',
             'gh issue list',
             'gh api repos/org/repo/pulls',
+            'gh api repos/org/repo/pulls/42',
+            'gh pr ready --help',
             'gh secret list',
             'glab mr view 14',
         ]) {
@@ -213,6 +225,12 @@ describe('shell command intent classification', () => {
             body: 'Prefer dark mode.',
         });
         expect(hasMutatingShellCommand({ command: 'bun native-cli.mjs memory read --title "Release rule"' })).toBe(false);
+        const note = 'note=$(mktemp); openchamber memory --port 3000 read --title Notes > "$note"';
+        expect(hasMutatingShellCommand({ command: note })).toBe(false);
+        expect(hasMutatingShellCommand({ command: 'openchamber memory save --help' })).toBe(false);
+        expect(hasMutatingShellCommand({ command: 'openchamber memory --title save read' })).toBe(false);
+        expect(classifyShellCommand({ command: `${note}; openchamber memory --port 3000 save --scope project --title Notes --body-file "$note"` }))
+            .toMatchObject({ category: 'memory', action: 'save', title: 'Notes' });
     });
 
     test('distinguishes mutating remote/service/container/database commands from read-only inspections', () => {
