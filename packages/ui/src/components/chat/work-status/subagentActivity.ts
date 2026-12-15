@@ -1,11 +1,12 @@
 import { getLastConversationMessage, type Message, type Part, type SessionStatus, type ToolPart } from '@/lib/opencode/model';
 import { structuredErrorText } from '@/lib/opencode/projection';
-import { isShellTool, toolDescription, type ToolDescription } from '@/lib/opencode/tools';
+import { commandPreview, PANEL_COMMAND_LENGTH } from '@/lib/opencode/toolRowPreview';
+import { isExecuteTool, isShellTool, toolDescription, type ToolDescription } from '@/lib/opencode/tools';
 import { getToolMetadata } from '@/lib/toolHelpers';
 
 export const SUBAGENT_SILENCE_MS = 90_000;
 
-type ToolCall = { tool: string | null; detail: string | null };
+export type ToolCall = { tool: string | null; detail: string | null };
 
 export type SubagentActivity =
   | { kind: 'retry'; attempt: number | null; at: number | null; error: string | null }
@@ -38,11 +39,15 @@ const describeDetail = (description: ToolDescription | null): string | null => {
 
 const callsByPart = new WeakMap<ToolPart, ToolCall>();
 
-const describeTool = (part: ToolPart): ToolCall => {
+export const describeTool = (part: ToolPart): ToolCall => {
   const cached = callsByPart.get(part);
   if (cached) return cached;
   const metadata = 'metadata' in part.state ? part.state.metadata : undefined;
-  const detail = describeDetail(toolDescription(part.tool, part.state.input, metadata));
+  const description = toolDescription(part.tool, part.state.input, metadata);
+  const isCommand = isShellTool(part.tool) || isExecuteTool(part.tool);
+  const detail = description?.kind === 'text' && isCommand
+    ? commandPreview(description.value, PANEL_COMMAND_LENGTH)
+    : describeDetail(description);
   const call = isShellTool(part.tool) && detail ? { tool: null, detail } : { tool: getToolMetadata(part.tool).displayName, detail };
   callsByPart.set(part, call);
   return call;

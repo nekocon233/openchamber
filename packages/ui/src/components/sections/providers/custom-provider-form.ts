@@ -1,24 +1,28 @@
 import { z } from 'zod';
+import type { I18nKey, I18nParams } from '@/lib/i18n';
+import { editableCapabilities, resolveDiscoveredCapabilities } from './model-capabilities';
 import type { Model } from '@/lib/opencode/model';
 import type { CustomProviderIcon } from '@/lib/customProviderIcons';
+import type { DiscoveredModel } from './discovered-model';
+import { storedCapabilitiesSchema, storedCostSchema, storedLimitSchema, storedVariantsSchema, type InheritedCanonical, type StoredCost, type StoredProviderSource } from './stored-provider-entry';
+import {
+  CUSTOM_PROVIDER_PROTOCOLS, NATIVE_CUSTOM_PROVIDER_PACKAGES, keptLivePackage, keptStoredPackage, knownProtocolOf,
+  packageForSave, protocolFromPackage, type CustomProviderProtocol,
+} from './custom-provider-package';
+import { modelNumberConfig, modelNumberErrors, declaredPriceFields, NO_PRICES, readStoredPrices, type ModelNumberErrors, type ModelPrice, type ModelPrices } from './model-numbers';
 
+export { storedProviderEntrySchema, type StoredProviderSource } from './stored-provider-entry';
+export { modelDiscoveryErrorSchema, modelDiscoveryResponseSchema, type DiscoveredModel } from './discovered-model';
+export { CUSTOM_PROVIDER_PROTOCOLS } from './custom-provider-package';
 
-export const CUSTOM_PROVIDER_PROTOCOLS = {
-  'openai-chat': 'aisdk:@ai-sdk/openai-compatible',
-  'openai-responses': 'aisdk:@ai-sdk/openai',
-  'anthropic-messages': 'aisdk:@ai-sdk/anthropic',
-} as const;
-export type CustomProviderProtocol = keyof typeof CUSTOM_PROVIDER_PROTOCOLS;
-export type CustomProviderPackage = (typeof CUSTOM_PROVIDER_PROTOCOLS)[CustomProviderProtocol]
-  | keyof typeof NATIVE_CUSTOM_PROVIDER_PACKAGES;
 export const CUSTOM_PROVIDER_ID = '__custom_provider__';
 const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9-_]*$/;
 const BASE_URL_PATTERN = /^https?:\/\//;
 const ENV_KEY_PATTERN = /^\{env:([^}]+)\}$/;
 
-export type CustomProviderTranslator = (
-  key: string,
-  vars?: Record<string, string | number | boolean>,
+type CustomProviderTranslator = (
+  key: I18nKey,
+  vars?: I18nParams,
 ) => string;
 
 type ModelVariantConfig = Model['variants'][number];
@@ -34,11 +38,20 @@ export type ModelRow = {
   outputCapabilities: string[];
   tools: boolean;
   type?: string;
-  capabilitiesKnown: boolean;
+  capabilitiesKnown: KnownCapabilities;
   metadataSource?: 'provider-api' | 'models.dev' | 'manual';
   variants: string;
   savedVariants?: Record<string, ModelVariantOverlay>;
-};
+} & ModelPrices;
+
+export type KnownCapabilities = { tools: boolean; input: boolean; output: boolean };
+
+const NO_KNOWN_CAPABILITIES: KnownCapabilities = { tools: false, input: false, output: false };
+const knownCapabilitiesOf = (capabilities: { tools?: boolean; input?: string[]; output?: string[] } | undefined): KnownCapabilities => ({
+  tools: capabilities?.tools !== undefined,
+  input: capabilities?.input !== undefined,
+  output: capabilities?.output !== undefined,
+});
 
 export type HeaderRow = {
   row: string;
@@ -63,12 +76,14 @@ export type CustomProviderFormState = {
   icon: CustomProviderIcon | null;
   logo: File | 'removed' | null;
   protocol: CustomProviderProtocol;
-  package?: CustomProviderPackage;
+  package?: string;
   baseURL: string;
   apiKey: string;
   models: ModelRow[];
   headers: HeaderRow[];
   tls: ClientCertificateFields | null;
+  canonical: string | null;
+  inheritedCanonical?: InheritedCanonical;
 };
 
 export type FieldErrors = {
@@ -83,9 +98,7 @@ export type FieldErrors = {
 export type ModelFieldErrors = {
   id?: string;
   name?: string;
-  contextWindow?: string;
-  maxOutputTokens?: string;
-};
+} & ModelNumberErrors;
 
 export type HeaderFieldErrors = {
   key?: string;
@@ -93,8 +106,9 @@ export type HeaderFieldErrors = {
 };
 
 export type CustomProviderConfig = {
-  package: CustomProviderPackage;
+  package: string;
   name: string;
+  canonical?: string | null;
   env?: string[];
   settings: {
     baseURL: string;
@@ -112,7 +126,8 @@ export type CustomProviderModelConfig = {
   type?: string;
   variants?: ModelVariantConfig[];
   limit?: { context?: number; output?: number };
-  capabilities?: { tools: boolean; input: string[]; output: string[] };
+  capabilities?: { tools?: boolean; input?: string[]; output?: string[] };
+  cost?: ModelPrice | null;
 };
 
 export type CustomProviderPersistPlan = {
@@ -144,6 +159,7 @@ export type ValidateCustomProviderResult = {
 export type ProviderLikeForCustomForm = {
   id: string;
   name?: string;
+  canonical?: string;
   env?: string[];
   package?: string;
   settings?: Record<string, unknown> | null;
@@ -160,6 +176,7 @@ export type ProviderLikeForCustomForm = {
       variants?: readonly ModelVariantConfig[];
       limit?: { context?: number; output?: number };
       capabilities?: { tools?: boolean; input?: string[]; output?: string[] };
+      cost?: StoredCost;
     }>
     | Record<string, unknown>;
 };
@@ -192,40 +209,16 @@ export const createModelRow = (): ModelRow => ({
   inputCapabilities: ['text'],
   outputCapabilities: ['text'],
   tools: true,
-  capabilitiesKnown: false,
+  capabilitiesKnown: NO_KNOWN_CAPABILITIES,
   variants: '',
+  ...NO_PRICES,
 });
-
-const discoveredLimitSchema = z.object({ context: z.number().optional(), output: z.number().optional() });
-const discoveredCapabilitiesSchema = z.object({
-  tools: z.boolean(),
-  input: z.array(z.string()),
-  output: z.array(z.string()),
-});
-const discoveredModelSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  limit: discoveredLimitSchema.optional(),
-  capabilities: discoveredCapabilitiesSchema.optional(),
-  metadata: z.object({
-    providerID: z.string(),
-    modelID: z.string(),
-    name: z.string().optional(),
-    limit: discoveredLimitSchema.optional(),
-    capabilities: discoveredCapabilitiesSchema.optional(),
-  }).optional(),
-});
-
-export const modelDiscoveryResponseSchema = z.object({ models: z.array(discoveredModelSchema) });
-export const modelDiscoveryErrorSchema = z.object({ error: z.string() });
-
-export type DiscoveredModel = z.infer<typeof discoveredModelSchema>;
 
 export const modelRowFromDiscovery = (model: DiscoveredModel): ModelRow => {
   const metadata = model.metadata;
   const context = model.limit?.context ?? metadata?.limit?.context;
   const output = model.limit?.output ?? metadata?.limit?.output;
-  const capabilities = model.capabilities ?? metadata?.capabilities;
+  const capabilities = resolveDiscoveredCapabilities(model.capabilities, metadata?.capabilities);
   const describedByProvider = Boolean(model.limit || model.capabilities);
   return {
     ...createModelRow(),
@@ -233,10 +226,10 @@ export const modelRowFromDiscovery = (model: DiscoveredModel): ModelRow => {
     name: model.name !== model.id ? model.name : (metadata?.name ?? model.id),
     contextWindow: context ? String(context) : '',
     maxOutputTokens: output ? String(output) : '',
-    inputCapabilities: capabilities?.input ?? ['text'],
-    outputCapabilities: capabilities?.output ?? ['text'],
-    tools: capabilities?.tools ?? true,
-    capabilitiesKnown: Boolean(capabilities),
+    ...editableCapabilities(capabilities),
+    tools: capabilities.tools ?? true,
+    capabilitiesKnown: knownCapabilitiesOf(capabilities),
+    ...declaredPriceFields(model.cost),
     ...(describedByProvider
       ? { metadataSource: 'provider-api' as const }
       : metadata ? { metadataSource: 'models.dev' as const } : {}),
@@ -284,6 +277,7 @@ export const createEmptyCustomProviderForm = (): CustomProviderFormState => ({
   models: [createModelRow()],
   headers: [createHeaderRow()],
   tls: EMPTY_CLIENT_CERTIFICATE,
+  canonical: '',
 });
 
 const FILE_REFERENCE_PATTERN = /^\{file:([^}]+)\}$/;
@@ -334,35 +328,6 @@ export const storedClientCertificateOf = (
   if (passphrase) stored.passphrase = passphrase;
   return stored;
 };
-
-const NATIVE_CUSTOM_PROVIDER_PACKAGES = {
-  '@opencode/ai/providers/openai-compatible': 'openai-chat',
-  '@opencode/ai/providers/openai-compatible/responses': 'openai-responses',
-  '@opencode/ai/providers/openai-compatible-responses': 'openai-responses',
-  '@opencode/ai/providers/openai': 'openai-responses',
-  '@opencode/ai/providers/openai/chat': 'openai-chat',
-  '@opencode/ai/providers/openai/responses': 'openai-responses',
-  '@opencode/ai/providers/anthropic': 'anthropic-messages',
-  '@opencode/ai/providers/anthropic-compatible': 'anthropic-messages',
-} as const;
-
-function isNativeCustomProviderPackage(pkg: string | undefined): pkg is keyof typeof NATIVE_CUSTOM_PROVIDER_PACKAGES {
-  return pkg !== undefined && Object.hasOwn(NATIVE_CUSTOM_PROVIDER_PACKAGES, pkg);
-}
-
-function protocolFromPackage(pkg: string | undefined): CustomProviderProtocol {
-  if (isNativeCustomProviderPackage(pkg)) return NATIVE_CUSTOM_PROVIDER_PACKAGES[pkg];
-  switch (pkg) {
-    case 'aisdk:@ai-sdk/openai':
-    case '@ai-sdk/openai':
-      return 'openai-responses';
-    case 'aisdk:@ai-sdk/anthropic':
-    case '@ai-sdk/anthropic':
-      return 'anthropic-messages';
-    default:
-      return 'openai-chat';
-  }
-}
 
 function parseEnvApiKey(apiKey: string): { env?: string; key?: string } {
   const trimmed = apiKey.trim();
@@ -467,6 +432,7 @@ export function providerToCustomFormState(provider: ProviderLikeForCustomForm): 
             variants: storedVariantsSchema.safeParse(entry.variants).data,
             limit: storedLimitSchema.safeParse(entry.limit).data,
             capabilities: storedCapabilitiesSchema.safeParse(entry.capabilities).data,
+            cost: storedCostSchema.safeParse(entry.cost).data,
           };
         })
       : []);
@@ -487,9 +453,10 @@ export function providerToCustomFormState(provider: ProviderLikeForCustomForm): 
           outputCapabilities: model.capabilities?.output ?? ['text'],
           tools: model.capabilities?.tools ?? true,
           type: model.type,
-          capabilitiesKnown: Boolean(model.capabilities),
+          capabilitiesKnown: knownCapabilitiesOf(model.capabilities),
           variants: Object.keys(savedVariants).join(', '),
           savedVariants,
+          ...readStoredPrices(model.cost, id),
         };
       })
     : [createModelRow()];
@@ -513,57 +480,43 @@ export function providerToCustomFormState(provider: ProviderLikeForCustomForm): 
     models,
     headers: headerRows.length > 0 ? headerRows : [createHeaderRow()],
     tls: clientCertificateFieldsOf(storedTlsSchema.safeParse(settings.tls).data),
+    canonical: provider.canonical ?? '',
   };
 }
 
-const storedVariantsSchema = z.array(z.object({
-  id: z.string(),
-  settings: z.record(z.string(), z.unknown()).optional(),
-  headers: z.record(z.string(), z.string()).optional(),
-  body: z.record(z.string(), z.unknown()).optional(),
-}));
-
-const storedLimitSchema = z.object({ context: z.number().optional(), output: z.number().optional() });
-const storedCapabilitiesSchema = z.object({
-  tools: z.boolean().optional(),
-  input: z.array(z.string()).optional(),
-  output: z.array(z.string()).optional(),
-});
-
-export const storedProviderEntrySchema = z.object({
-  name: z.string().optional(),
-  package: z.string().optional(),
-  env: z.array(z.string()).optional(),
-  settings: z.record(z.string(), z.unknown()).optional(),
-  headers: z.record(z.string(), z.string()).optional(),
-  models: z.record(z.string(), z.object({
-    modelID: z.string().optional(),
-    name: z.string().optional(),
-    type: z.string().optional(),
-    package: z.string().optional(),
-    variants: storedVariantsSchema.optional(),
-    limit: storedLimitSchema.optional(),
-    capabilities: storedCapabilitiesSchema.optional(),
-  })).optional(),
-});
-
-export type StoredProviderEntry = z.infer<typeof storedProviderEntrySchema>;
+function withInheritedCapabilities(model: ModelRow, live: ModelRow | undefined): ModelRow {
+  if (!live) return model;
+  return {
+    ...model,
+    tools: model.capabilitiesKnown.tools ? model.tools : live.tools,
+    inputCapabilities: model.capabilitiesKnown.input ? model.inputCapabilities : live.inputCapabilities,
+    outputCapabilities: model.capabilitiesKnown.output ? model.outputCapabilities : live.outputCapabilities,
+  };
+}
 
 export function providerToEditFormState(
   live: ProviderLikeForCustomForm,
-  stored: StoredProviderEntry | null,
+  stored: StoredProviderSource | null,
   icon: CustomProviderIcon | null = null,
 ): CustomProviderFormState {
   const liveModels = Array.isArray(live.models)
     ? live.models.map((model) => ({ ...model, variants: undefined }))
     : live.models;
   const liveState = providerToCustomFormState({ ...live, models: liveModels });
+  const liveRows = liveState.models.map((model) => ({
+    ...model,
+    ...editableCapabilities({ input: model.inputCapabilities, output: model.outputCapabilities }),
+    savedVariants: undefined,
+    ...NO_PRICES,
+  }));
   if (!stored) {
     return {
       ...liveState,
       icon,
-      models: liveState.models.map((model) => ({ ...model, savedVariants: undefined })),
+      package: keptLivePackage(readPackage(live)),
+      models: liveRows,
       tls: null,
+      canonical: null,
     };
   }
 
@@ -574,14 +527,16 @@ export function providerToEditFormState(
     icon,
     logo: null,
     protocol: stored.package ? storedState.protocol : liveState.protocol,
-    package: isNativeCustomProviderPackage(stored.package) ? stored.package : undefined,
+    package: keptStoredPackage(stored.package),
     baseURL: storedState.baseURL || liveState.baseURL,
     apiKey: storedState.apiKey,
     models: stored.models && Object.keys(stored.models).length > 0
-      ? storedState.models
-      : liveState.models.map((model) => ({ ...model, savedVariants: undefined })),
+      ? storedState.models.map((model) => withInheritedCapabilities(model, liveRows.find((entry) => entry.id === model.id)))
+      : liveRows,
     headers: storedState.headers,
     tls: storedState.tls,
+    canonical: storedState.canonical,
+    inheritedCanonical: stored.inheritedCanonical,
   };
 }
 
@@ -636,36 +591,29 @@ export function validateCustomProvider(input: ValidateCustomProviderInput): Vali
     const modelNameError = !model.name.trim()
       ? input.t('settings.providers.page.custom.error.required')
       : undefined;
-    const contextWindowError = model.contextWindow.trim() && !parsePositiveInteger(model.contextWindow)
-      ? input.t('settings.providers.page.custom.error.positiveInteger')
-      : undefined;
-    const maxOutputTokensError = model.maxOutputTokens.trim() && !parsePositiveInteger(model.maxOutputTokens)
-      ? input.t('settings.providers.page.custom.error.positiveInteger')
-      : undefined;
-    return { id: modelIdError, name: modelNameError, contextWindow: contextWindowError, maxOutputTokens: maxOutputTokensError };
+    return { id: modelIdError, name: modelNameError, ...modelNumberErrors(model, input.t) };
   });
 
-  const modelsValid = modelErrors.every((entry) => !entry.id && !entry.name && !entry.contextWindow && !entry.maxOutputTokens);
+  const modelsValid = modelErrors.every((entry) => Object.values(entry).every((message) => !message));
+  const packageToSave = packageForSave(input.form.package, input.form.protocol);
+  const newVariantOverlay = (id: string): ModelVariantOverlay =>
+    knownProtocolOf(packageToSave) ? customVariantOverlay(input.form.protocol, id) : {};
   const modelConfig = Object.fromEntries(
     input.form.models.map((model) => {
       const modelID = model.id.trim();
       const entry: CustomProviderModelConfig = { modelID, name: model.name.trim() };
       if (model.type) entry.type = model.type;
-      const context = parsePositiveInteger(model.contextWindow);
-      const output = parsePositiveInteger(model.maxOutputTokens);
-      if (context || output) entry.limit = { ...(context ? { context } : {}), ...(output ? { output } : {}) };
-      if (model.capabilitiesKnown) {
-        entry.capabilities = {
-          tools: model.tools,
-          input: model.inputCapabilities,
-          output: model.outputCapabilities,
-        };
-      }
+      Object.assign(entry, modelNumberConfig(model));
+      const capabilities: NonNullable<CustomProviderModelConfig['capabilities']> = {};
+      if (model.capabilitiesKnown.tools) capabilities.tools = model.tools;
+      if (model.capabilitiesKnown.input) capabilities.input = model.inputCapabilities;
+      if (model.capabilitiesKnown.output) capabilities.output = model.outputCapabilities;
+      if (Object.keys(capabilities).length > 0) entry.capabilities = capabilities;
       const variantIDs = parseVariantIDs(model.variants);
       if (variantIDs.length > 0 || model.savedVariants !== undefined) {
         entry.variants = variantIDs.map((id) => ({
           id,
-          ...(model.savedVariants?.[id] ?? customVariantOverlay(input.form.protocol, id)),
+          ...(model.savedVariants?.[id] ?? newVariantOverlay(id)),
         }));
       }
       return [modelID, entry];
@@ -737,12 +685,12 @@ export function validateCustomProvider(input: ValidateCustomProviderInput): Vali
       apiKey: key,
       ...(!env && !key ? { keepsStoredCredential: true } : {}),
       config: buildCustomProviderConfig({
-        protocol: input.form.protocol,
-        package: input.form.package,
+        package: packageToSave,
         name,
         env,
         baseURL,
         tls,
+        canonical: input.form.canonical === null ? undefined : input.form.canonical || null,
         headers: headerConfig,
         models: modelConfig,
       }),
@@ -756,32 +704,33 @@ function logoPlanOf(logo: CustomProviderFormState['logo']): CustomProviderLogoPl
   return { kind: 'upload', file: logo };
 }
 
-function parsePositiveInteger(value: string): number | undefined {
-  const trimmed = value.trim();
-  if (!/^\d+$/.test(trimmed)) return undefined;
-  const parsed = Number(trimmed);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+export function withPickedProtocol(form: CustomProviderFormState, protocol: CustomProviderProtocol): CustomProviderFormState {
+  return {
+    ...form,
+    protocol,
+    package: knownProtocolOf(form.package) ? form.package : undefined,
+    models: form.models.map((row) => (row.savedVariants ? { ...row, savedVariants: {} } : row)),
+  };
 }
 
 function buildCustomProviderConfig(input: {
-  protocol: CustomProviderProtocol;
-  package?: CustomProviderPackage;
+  package: string;
   name: string;
   env?: string;
   baseURL: string;
   tls?: StoredClientCertificate | null;
+  canonical?: string | null;
   headers: Record<string, string>;
   models: Record<string, CustomProviderModelConfig>;
 }): CustomProviderConfig {
   const config: CustomProviderConfig = {
-    package: input.package && protocolFromPackage(input.package) === input.protocol
-      ? input.package
-      : CUSTOM_PROVIDER_PROTOCOLS[input.protocol],
+    package: input.package,
     name: input.name,
     settings: { baseURL: input.baseURL },
     models: input.models,
   };
   if (input.tls !== undefined) config.settings.tls = input.tls;
+  if (input.canonical !== undefined) config.canonical = input.canonical;
   if (input.env) config.env = [input.env];
   if (Object.keys(input.headers).length > 0) config.headers = input.headers;
   return config;
@@ -815,23 +764,4 @@ export function buildProviderUpsertRequest(
     scope: options?.scope ?? 'user',
     hasCredential: Boolean(plan.apiKey || plan.keepsStoredCredential),
   };
-}
-
-const KEY_METHOD_RETRY_DELAYS_MS = [250, 500, 1_000, 2_000];
-
-export async function storeKeyAfterConfigWrite(
-  connectKey: () => Promise<unknown>,
-  wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-): Promise<void> {
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      await connectKey();
-      return;
-    } catch (error) {
-      const delay = KEY_METHOD_RETRY_DELAYS_MS[attempt];
-      const notRegisteredYet = error instanceof Error && /not found/i.test(error.message);
-      if (!notRegisteredYet || delay === undefined) throw error;
-      await wait(delay);
-    }
-  }
 }

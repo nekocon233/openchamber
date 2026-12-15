@@ -45,6 +45,16 @@ const discover = ({ lsofOutput, procTables, ownPorts, cwdOutput = null }) => {
 };
 
 describe('dev server scanner', () => {
+  test('keeps other app and OpenCode servers out of the tunnel candidates', async () => {
+    const { spawn } = fakeSpawn((command, args) => {
+      if (command === 'ps') return '10 bun /home/u/.bun/bin/openchamber serve --foreground\n11 /usr/bin/opencode serve\n12 node /projects/openchamber/site/node_modules/vite/bin/vite.js';
+      return args.includes('cwd') ? null : 'p10\ncbun\nn*:3002\np11\ncopencode\nn*:4096\np12\ncnode\nn*:5173';
+    });
+    const scanner = createDevServerScanner({ spawn, platform: 'linux', readFile: proc({}) });
+    expect((await scanner.discover()).servers.map(({ port }) => port)).toEqual([5173]);
+    expect((await scanner.discover({ ownPorts: [5173] })).servers).toEqual([]);
+  });
+
   test('reports the folder each server runs in', async () => {
     const { spawn, calls } = fakeSpawn((_command, args) => (
       args.includes('cwd') ? ['p10', 'fcwd', 'n/Users/me/site', 'p11', 'fcwd', 'n/'].join('\n') : LISTENERS
@@ -127,13 +137,14 @@ describe('dev-server discovery on Linux', () => {
 });
 
 describe('dev-server routes', () => {
-  const request = async (scanner, ownPorts = []) => {
+  const request = async (scanner, ownPorts = [], pages = new Map()) => {
     let handler;
     let status = 200;
     let body;
     registerDevServerRoutes({ get: (_path, callback) => { handler = callback; } }, {
       scanner,
       getOwnPorts: () => ownPorts,
+      pageProber: { describe: async () => pages },
     });
     const response = {
       status(code) { status = code; return response; },
@@ -151,6 +162,25 @@ describe('dev-server routes', () => {
         return { ok: true, servers };
       },
     }, [4096])).toEqual({ status: 200, body: { servers } });
+  });
+
+  test('adds what each port serves, and nothing for a port that has not answered yet', async () => {
+    const servers = [
+      { port: 5173, pid: 10, command: 'node', url: 'http://localhost:5173/' },
+      { port: 7000, pid: 11, command: 'ControlCenter', url: 'http://localhost:7000/' },
+      { port: 8080, pid: 12, command: 'java', url: 'http://localhost:8080/' },
+    ];
+    const pages = new Map([[5173, { title: 'My app', icon: null }], [7000, null]]);
+    expect(await request({ discover: async () => ({ ok: true, servers }) }, [], pages)).toEqual({
+      status: 200,
+      body: {
+        servers: [
+          { ...servers[0], page: { title: 'My app', icon: null } },
+          { ...servers[1], page: null },
+          servers[2],
+        ],
+      },
+    });
   });
 
   test('reports a failed scan as unavailable', async () => {

@@ -16,6 +16,7 @@ import { ComposerAttachmentControls, type ComposerTrackerPicker } from './Compos
 import { FocusModeButton } from './FocusModeButton';
 import { PermissionAutoAcceptButton } from './PermissionAutoAcceptButton';
 import type { PermissionMode } from '@/stores/utils/permissionAutoAccept';
+import type { PermissionModesLock } from '@/stores/usePermissionHookStore';
 import type { BtwSelection } from '@/stores/useBtwStore';
 
 const MemoModelControls = React.memo(ModelControls);
@@ -40,10 +41,12 @@ interface ComposerFooterProps {
     canSend: boolean;
     canAbort: boolean;
     followUpDelivery: 'steer' | 'queue';
+    canQueueFollowUp: boolean;
     hasContent: boolean;
     isExpandedInput: boolean;
     permissionMode: PermissionMode;
     isPermissionAutoAcceptInteractive: boolean;
+    permissionModesLock: PermissionModesLock | null;
     dictationActive: boolean;
 
     onOpenSettings?: () => void;
@@ -111,10 +114,12 @@ function ComposerFooterView(props: ComposerFooterProps) {
         canSend,
         canAbort,
         followUpDelivery,
+        canQueueFollowUp,
         hasContent,
         isExpandedInput,
         permissionMode,
         isPermissionAutoAcceptInteractive,
+        permissionModesLock,
         dictationActive,
         onOpenSettings,
         onPickLocalFiles,
@@ -190,6 +195,7 @@ function ComposerFooterView(props: ComposerFooterProps) {
                                 footerIconButtonClass={footerIconButtonClass}
                                 iconSizeClass={iconSizeClass}
                                 isInteractive={isPermissionAutoAcceptInteractive}
+                                modesLock={permissionModesLock}
                                 permissionMode={permissionMode}
                                 handlePermissionModeCycle={onCyclePermissionMode}
                             /> : null}
@@ -229,6 +235,7 @@ function ComposerFooterView(props: ComposerFooterProps) {
                                     stopIconSizeClass={stopIconSizeClass}
                                     canSend={canSend}
                                     canAbort={canAbort}
+                                    canQueueFollowUp={canQueueFollowUp}
                                     hasContent={hasContent}
                                     currentSessionId={currentSessionId}
                                     newSessionDraftOpen={newSessionDraftOpen}
@@ -266,6 +273,7 @@ function ComposerFooterView(props: ComposerFooterProps) {
                             footerIconButtonClass={footerIconButtonClass}
                             iconSizeClass={iconSizeClass}
                             isInteractive={isPermissionAutoAcceptInteractive}
+                                modesLock={permissionModesLock}
                             permissionMode={permissionMode}
                             handlePermissionModeCycle={onCyclePermissionMode}
                             withTooltip
@@ -324,6 +332,7 @@ function ComposerFooterView(props: ComposerFooterProps) {
                                 stopIconSizeClass={stopIconSizeClass}
                                 canSend={canSend && parallelRun.runCount >= 2 && !parallelRun.launching}
                                 canAbort={false}
+                                canQueueFollowUp={false}
                                 hasContent={hasContent}
                                 currentSessionId={currentSessionId}
                                 newSessionDraftOpen={newSessionDraftOpen}
@@ -339,6 +348,7 @@ function ComposerFooterView(props: ComposerFooterProps) {
                             stopIconSizeClass={stopIconSizeClass}
                             canSend={canSend}
                             canAbort={canAbort}
+                            canQueueFollowUp={canQueueFollowUp}
                             hasContent={hasContent}
                             currentSessionId={currentSessionId}
                             newSessionDraftOpen={newSessionDraftOpen}

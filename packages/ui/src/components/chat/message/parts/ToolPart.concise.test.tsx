@@ -154,6 +154,8 @@ test('the concise transcript shows a call as Name(argument) over one result line
     getComputedStyle: happyWindow.getComputedStyle.bind(happyWindow),
     MutationObserver: happyWindow.MutationObserver,
     ResizeObserver: happyWindow.ResizeObserver,
+    // Expanding a row dispatches a CustomEvent on it.
+    CustomEvent: happyWindow.CustomEvent,
     IS_REACT_ACT_ENVIRONMENT: true,
   };
   const previous = Object.keys(globals).map(
@@ -189,7 +191,7 @@ test('the concise transcript shows a call as Name(argument) over one result line
   const originalSkills = useSkillsStore.getState().skills;
 
   try {
-    useUIStore.setState({ conciseTranscript: true });
+    useUIStore.setState({ chatTranscriptStyle: 'claude-code' });
 
     await render(bash);
     expect(row()?.textContent).toBe('Bash(ls -la)3 lines');
@@ -612,16 +614,16 @@ test('the concise transcript shows a call as Name(argument) over one result line
 
     // Standard headers also keep native paths when records repeat a file or
     // include a malformed sibling, rather than switching to an empty chip row.
-    await act(async () => { useUIStore.setState({ conciseTranscript: false }); });
+    await act(async () => { useUIStore.setState({ chatTranscriptStyle: 'openchamber' }); });
     await render(commandWithDiff);
     expect(container.textContent).toContain('Edit File');
     expect(container.textContent).toContain('/p/src/a.cs');
-    expect(container.textContent).not.toContain('Shell Command');
+    expect(container.textContent).not.toContain('Shell');
     await render(inputWrite);
     expect(container.textContent).toContain('Write File');
     expect(container.textContent).toContain('../feature/src/style.css');
     await render(bash);
-    expect(container.textContent).toContain('Shell Command');
+    expect(container.textContent).toContain('Shell');
     for (const files of [nativePatchFiles, [nativePatchFiles[0], nativePatchFiles[0]], [nativePatchFiles[0], null],
       [{ ...nativePatchFiles[0], file: '' }, nativePatchFiles[1]]]) {
       await render(toolPart('prt_native_standard', 'apply_patch', {
@@ -629,7 +631,7 @@ test('the concise transcript shows a call as Name(argument) over one result line
       }));
       expect(container.querySelector('[role="button"]')?.textContent).toContain(nativePatchPath);
     }
-    await act(async () => { useUIStore.setState({ conciseTranscript: true }); });
+    await act(async () => { useUIStore.setState({ chatTranscriptStyle: 'claude-code' }); });
 
     await render(failed);
     expect(row()?.textContent).toBe('Bash(ls /missing)ls: /missing: No such file or directory');
@@ -728,14 +730,14 @@ test('the concise transcript shows a call as Name(argument) over one result line
     expect(container.querySelector('[data-checklist-item-id]')).toBeNull();
 
     // Turning the setting off brings back the standard row.
-    await act(async () => { useUIStore.setState({ conciseTranscript: false }); });
+    await act(async () => { useUIStore.setState({ chatTranscriptStyle: 'openchamber' }); });
     await render(checklist, true);
     expect(container.textContent).toContain('Update checklist');
     expect(container.textContent).toContain('Completed: 1 / 3');
     expect(container.querySelectorAll('[data-checklist-item-id]')).toHaveLength(3);
     expect(container.textContent).not.toContain('internal-receipt');
     await render(bash);
-    expect(container.textContent).toContain('Shell Command');
+    expect(container.textContent).toContain('Shell');
     expect(container.textContent).not.toContain('Bash(ls -la)');
 
     const activities = ['name-only', 'guide'].map((name, partIndex) => ({
@@ -755,8 +757,8 @@ test('the concise transcript shows a call as Name(argument) over one result line
         </SyncProvider>,
       );
     });
-    for (const conciseTranscript of [false, true]) {
-      await act(async () => useUIStore.setState({ conciseTranscript }));
+    for (const chatTranscriptStyle of ['openchamber', 'claude-code'] as const) {
+      await act(async () => useUIStore.setState({ chatTranscriptStyle }));
       expect(container.textContent).toContain('name-only');
       expect(container.querySelector('button[title="/workspace/.claude/skills/guide/SKILL.md"]')?.textContent).toBe('guide');
     }
@@ -764,7 +766,7 @@ test('the concise transcript shows a call as Name(argument) over one result line
     await act(async () => { root.unmount(); });
     useSkillsStore.setState({ skills: originalSkills });
     await useI18nStore.getState().setLocale('en');
-    useUIStore.setState({ conciseTranscript: useUIStore.getInitialState().conciseTranscript });
+    useUIStore.setState({ chatTranscriptStyle: useUIStore.getInitialState().chatTranscriptStyle });
     await happyWindow.happyDOM.abort();
     for (const [name, descriptor] of previous) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);

@@ -21,6 +21,11 @@ creates the session. `setPin` writes a merge patch of that one list, so the
 session's other metadata is left alone, and the next send writes the changed pin
 set into the instruction entries.
 
+An explicit pin from a hub project sends a copy of that one note or plan to the
+machine session. The copy belongs to session metadata, not the machine project:
+it remains available when the hub is offline. Unpinning removes it; pinning again
+captures the latest saved text.
+
 Directories beneath the managed `~/.config/openchamber/chats` root resolve to that root before project context and project memory are read. Every ordinary chat therefore shares one Chats knowledge owner instead of creating an unreachable context store for each dated session directory.
 
 ## Why the JSON parser sits on each route
@@ -43,6 +48,8 @@ source:
 | `openchamber.checkout` | the directory and branch the session works on |
 | `openchamber.response-style` | the user's current response style |
 | `openchamber.extensions` | what active extensions add: their UI block components and their instructions (`../guests/agent-context.js`) |
+| `openchamber.lead` | for a lead only: how a lead works (`../session-lead/`) |
+| `openchamber.lead-brief` | for a lead only: its brief, also written right after `lead.brief` saves it |
 
 `sync` writes all of them right before a message goes out: the UI awaits it
 before the prompt request, the queue, scheduled tasks and dispatched sessions
@@ -112,11 +119,15 @@ wrote one closing line had its whole answer folded into Activity.
 A source that will not load never blanks the rest: an unreadable memory store
 still writes the pinned notes. A memory scope that failed to load is left out
 rather than indexed as empty, which would teach the agent to store again what it
-already has. A pinned plan whose markdown cannot be read stays in the block
-marked `(plan content unavailable)` rather than disappearing, so one broken
-attachment does not shrink the context silently. The summary route answers with
-empty counts when its read fails, so the panel shows nothing rather than an
-error.
+already has. When the session's pins or the project's notes and plans cannot be
+read, the pinned entry is left out, so the session keeps the one it holds: an
+empty block would remove the user's pinned context over a read that failed. A
+session with nothing pinned clears the entry without reading the project, so an
+unpin still takes effect while the project cannot be read. A pinned plan whose
+markdown cannot be read stays in the block marked `(plan content unavailable)`
+rather than disappearing, so one broken attachment does not shrink the context
+silently. The summary route answers with empty counts when its read fails, so
+the panel shows nothing rather than an error.
 
 Each of the pinned and memory entries is cut at 8,000 characters, and says so.
 The memory index is fitted to that budget before it is cut: whole titles, newest
@@ -136,10 +147,88 @@ removes only `openchamber.response-style` through the directory-scoped OpenCode
 SDK before sending. An omitted style still preserves the entry. Web, desktop,
 hosted mobile and Capacitor use the server sync above.
 
+## Whether the agent has the tools
+
+Every entry below that names an OpenChamber tool (`openchamber.guidance`,
+`openchamber.memory`, `openchamber.checkout`, `openchamber.lead`,
+`openchamber.lead-brief`) is written only while the session's agent has
+OpenChamber's tools, read once per sync through `isToolHost(directory)`. An
+OpenCode that OpenChamber launched has them by construction. An external one
+(`OPENCODE_HOST`, skip-start or the shared service) has them in a folder where
+it loaded the bridge plugin (`../opencode/external-plugin-bridge.ts`), and the
+sync asks that folder: it waits for the location's plugins to activate
+(`waitForLocationPlugins`), then calls the plugin's `openchamber.prove` RPC
+with a fresh nonce, and the plugin answers its HMAC under the token in the
+bridge file. A missing RPC with no `openchamber` plugin listed, a plugin with
+no live bridge, or a proof under another token is "no", and the entries are
+removed. A check that could not answer (OpenCode unreachable, activation past
+the wait, a timeout, or a missing RPC while the plugin is still listed, which
+is a config reload between its teardown and its new setup) leaves those
+entries as the session holds them; the other entries are written as usual.
+
+Having the plugin is the first half. The second is the agent that answers:
+OpenCode does not offer an agent a tool its rules deny for every resource, so
+each line of guidance is written only when that agent may use the tool it is
+about (`readAgentRules`, judged by `isActionDenied` in
+`../opencode/permission-rules.ts`, which follows OpenCode's own check). The
+rules are the agent's, then the session's, and the last match wins. An agent
+that denies `openchamber_render` hears nothing of pages, UI blocks or the Run
+button; one that denies `openchamber` gets no linking, naming, dispatch, lead
+or checkout text; `openchamber_memory` takes the memory entry with it. Before
+this, an agent with a tool denied was still told to call it (#8440).
+
+The agent is the one the session runs on, and OpenCode's default (the first it
+lists) for a session without one. The entries follow the session's agent at the
+moment it changes. The queue, scheduled tasks, dispatched sessions and reviews
+switch the agent before they sync. The app syncs first and switches after, and a
+form answer switches without a send, so the server syncs on the switch itself:
+`POST /api/session/:id/agent` passes through this module on its way to
+OpenCode and syncs for the agent in its body first. Model routing switches a
+session to a category's agent after the app's sync, and syncs again then
+(`afterAgentSwitch` in `../routing/`). Rules that cannot be read (OpenCode
+unreachable, the location's plugins not active yet, an agent OpenCode does not
+list) count as a check that could not answer: the tool entries stay as the
+session holds them.
+
+Two agents with the same tools get the same text, so a switch between them
+writes nothing new and OpenCode announces nothing. A switch to an agent with
+other tools changes `openchamber.guidance`, and OpenCode announces the new
+value once, at that agent's first step.
+
+### Why sync on the agent switch and not have the sender name its agent
+
+The app could pass the picked agent with its pre-send sync. Every sender that
+switches an agent would then have to remember to, and two already did not fit:
+a form answer has no sync, and routing picks the agent on the server after the
+app's. The switch request is the one place every such path goes through, and
+it costs a sync only when the agent really changes.
+
+### Why the answering agent's rules and not the tool description
+
+Moving each rule into its tool's description would keep it away from an agent
+without the tool for free, since a denied tool's description is never sent. It
+was tried first and went unread: a description is read only by an agent that
+already means to call the tool (*When to draw a page*, *When to link*). So the
+text stays in the session's instructions and the session is told only about the
+tools its agent has.
+
+### Why ask the location and not read the plugin list or the config
+
+The global config says what should load, not what did: a project config can
+turn the plugin off, and a folder added before the plugin's directory existed
+loads nothing until OpenCode restarts. The plugin list says what loaded, but
+not whose plugin it is: an `openchamber` plugin from another OpenChamber's
+data dir lists the same way and would hand this server's guidance to a session
+whose tools call someone else. The RPC answers from the plugin instance in
+that exact location of the server OpenChamber talks to, and the HMAC ties it
+to this OpenChamber's token without sending the token over OpenCode's API. It
+needs no state to expire: a plugin removed or disabled stops answering on the
+next send.
+
 ## When to link
 
-A session whose agent has the managed `openchamber` tool (the setting is on and
-OpenChamber launched OpenCode) is also told when to link an issue or change to
+A session whose agent has the `openchamber` tool (the setting is on and the
+agent has OpenChamber's tools) is also told when to link an issue or change to
 it with `session.link` (`SESSION_LINK_GUIDANCE`), and only here: the tool's
 description does not repeat it. Stated only in the action's description it went unread: an
 agent handed an issue to investigate saw no reason to open a session-control
@@ -147,8 +236,8 @@ tool, so it never linked anything. It goes into `openchamber.guidance`.
 
 The same sessions are told how to hand work to another session
 (`DISPATCH_GUIDANCE`). Every guidance line that names an action of the
-`openchamber` tool writes the call path out as `tools.openchamber` inside
-`execute`. Told only "the openchamber tool", an agent looked for a direct tool
+`openchamber` tool names `tools.openchamber` inside `execute`, and the direct
+`openchamber` tool when `execute` is unavailable. Told only "the openchamber tool", an agent looked for a direct tool
 of that name, found `openchamber_secret` and `openchamber_render`, and called
 those again and again (#6608). The guidance also sends part of the
 agent's own task to its subagent tool, so a dispatch stays something the user
@@ -206,8 +295,8 @@ depends on how the user works.
 
 `ui-blocks-guidance.ts` is generated from `packages/ui/src/components/chat/uiBlocks/guidance.ts` by `bun run --cwd packages/ui ui-blocks:generate`. Changes to the guidance originate in that source so regeneration preserves them.
 
-A session whose agent has the managed `openchamber_render` tool (the setting is
-on and OpenChamber launched OpenCode, read through `isPageRenderingAvailable`)
+A session whose agent has the `openchamber_render` tool (the setting is
+on and the agent has OpenChamber's tools, read through `isPageRenderingAvailable`)
 is told how to draw UI blocks inside its reply (`UI_BLOCKS_GUIDANCE`, generated
 from the UI's block catalog into `ui-blocks-guidance.ts`, see
 `packages/ui/src/components/chat/uiBlocks/DOCUMENTATION.md`) and when a page
@@ -241,7 +330,7 @@ rules out prompts because OpenCode runs the command with stdin closed.
 ## When to ask for a secret
 
 A session whose agent has the `openchamber_secret` tool (the setting is on and
-OpenChamber launched OpenCode, read through `isSecretRequestAvailable`) is told
+the agent has OpenChamber's tools, read through `isSecretRequestAvailable`) is told
 to ask for any secret on the tool's card and never in the chat
 (`SECRET_REQUEST_GUIDANCE`). An agent needs the rule before it thinks of the
 tool, and a token pasted in the chat stays in the transcript. The tool
@@ -250,20 +339,48 @@ description says only what the card does.
 ## When to offer a workflow
 
 A session whose agent has the `openchamber_workflow` tool (a build with
-workflows, the setting on, and OpenChamber launched OpenCode, read through
+workflows, the setting on, and the agent has OpenChamber's tools, read through
 `isWorkflowAvailable`) is told when a task is big enough for one
 (`WORKFLOW_GUIDANCE`). A run costs many agents, so the agent starts one only
 when the user asks; when it sees a task with many similar independent pieces
 it says so and offers one. Small tasks never get one. The text asks for a model
 per phase in the same message and starts the run once the user agrees to them:
 without a model named every agent runs on the session's own model, often the
-most expensive one, and dozens of those cost many times a cheap model.
+most expensive one, and dozens of those cost many times a cheap model. A lead gets none of `DISPATCH_GUIDANCE`, `WAKE_REPLY_GUIDANCE` and
+`WORKFLOW_GUIDANCE`: its own rules cover the same ground the other way round
+(`../session-lead/DOCUMENTATION.md`).
+
+## Other machines
+
+How to send work to another machine (`machines.list`, `target: { kind: 'node' }`
+and `{ kind: 'auto' }`, setting up a missing project) is guidance, not tool
+description: `MACHINES_GUIDANCE` for a session with the control tool,
+`WORKFLOW_MACHINES_GUIDANCE` for one with the workflow tool. Both appear only
+while at least one machine lets this computer's agents use it
+(`isMachineWorkAvailable`, the hub's `hasMachinesForAgents`); an unreadable
+answer counts as none. The tool descriptions are static plugin text and say
+nothing about other machines, so an agent on a computer whose machines all have
+agents off (`../nodes/DOCUMENTATION.md`) is never told they exist. A switch
+flipped in Settings reaches the agent with the next sync, which runs before
+every message goes out; nothing pushes it into an idle session.
+
+## When to run a project action
+
+A session whose agent has the `openchamber_actions` tool (the setting on and
+the agent has OpenChamber's tools) and whose project has actions for this platform
+is told to run the app through them (`PROJECT_ACTIONS_GUIDANCE`, read through
+`hasProjectActions`): people kept a skill that told the agent how to start their
+dev server, while the action already held the command. A project without
+actions, a folder outside every project, a space's folder and a setup that
+cannot be read get no line, so the tool costs nothing where it has nothing to
+run.
 
 ## Where the tools are called
 
 The tools whose call the chat draws (`openchamber_render`,
 `openchamber_secret`, `openchamber_workflow`) are direct tools; the rest sit
-behind Code Mode (`../agent-tool/DOCUMENTATION.md`). A session that has any of
+behind Code Mode when `execute` is available and are direct tools otherwise
+(`../agent-tool/DOCUMENTATION.md`). A session that has any of
 the direct ones is told, by name, that they are called directly and never from
 inside a Code Mode `execute` script (`directToolsGuidance`). OpenCode's Code
 Mode teaches the model that tools live in `execute`'s catalog: a model that
@@ -295,9 +412,9 @@ and context delivery. Native Claude Code and Codex use the shared owner and
 terminal adapters described in `../agent-memory/DOCUMENTATION.md`.
 
 Sessions get the index only while their agent has the tool
-(`isMemoryToolAvailable`): the switch is on and OpenChamber launched OpenCode.
-An OpenCode selected with `OPENCODE_HOST` or skip-start never gets the plugin,
-so its sessions are told nothing about memory. The panel and the routes still
+(`isMemoryToolAvailable`): the switch is on and the agent has OpenChamber's
+tools. An external OpenCode without the bridge plugin in the session's folder
+has no memory tool, so its sessions are told nothing about memory. The panel and the routes still
 follow the switch alone, since the store is there either way.
 
 Pinned notes and plans are unaffected by the memory switch and remain scoped to

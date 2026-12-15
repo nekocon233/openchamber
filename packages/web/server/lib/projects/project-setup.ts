@@ -50,6 +50,16 @@ const sanitizeActionPlatforms = z.unknown().transform((value): ActionPlatform[] 
   return platforms;
 }).parse;
 
+export const actionPlatformOf = (platform: NodeJS.Platform): ActionPlatform | undefined => {
+  if (platform === 'darwin') return 'macos';
+  if (platform === 'win32') return 'windows';
+  return platform === 'linux' ? 'linux' : undefined;
+};
+
+export const isActionForPlatform = (action: Pick<ProjectAction, 'platforms'>, platform: ActionPlatform | undefined) => (
+  !action.platforms?.length || (platform !== undefined && action.platforms.includes(platform))
+);
+
 export const sanitizeProjectActions = z.unknown().transform((value): ProjectAction[] => {
   if (!isInputArray(value)) return [];
   const actions = [];
@@ -260,6 +270,17 @@ export const parseSharedProjectConfig = (raw: string): Exclude<SharedProjectRead
       plansDir,
     },
   };
+};
+
+export const sharedPlansDirOf = (shared: SharedProjectRead<JsonObject>) => {
+  if (shared.status === 'missing') return DEFAULT_PLANS_DIR;
+  if (shared.status === 'ok') return shared.config.plansDir ?? DEFAULT_PLANS_DIR;
+  const invalid = () => Object.assign(new Error(`${SHARED_CONFIG_RELATIVE_PATH} is invalid: ${shared.reason}`), { code: 'shared_config_invalid' });
+  if (!shared.document) throw invalid();
+  if (!('plansDir' in shared.document) || shared.document.plansDir === null) return DEFAULT_PLANS_DIR;
+  const plansDir = normalizePlansDir(shared.document.plansDir);
+  if (!plansDir) throw invalid();
+  return plansDir;
 };
 
 const withSource = <Entry extends ProjectAction | DraftStarter>(entries: Entry[], source: 'shared' | 'personal') => entries.map((entry) => ({ ...entry, source }));

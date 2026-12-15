@@ -115,6 +115,7 @@ describe('LFS publication discovery', () => {
     for (const records of [
       [['lfs.pushurl', 'ssh://git@example.com/storage']], [['lfs.pushurl', 'https://user:secret@example.com/storage']],
       [['lfs.customtransfer.bad.path', '/private/command']], [['lfs.standalonetransferagent', 'custom']],
+      [['lfs.pushurl', 'https://push.example/storage/']],
     ]) expect(() => resolveLfsPushConfig({ ...config, effectiveConfigOutput: configOutput(records) })).toThrow();
   });
 });
@@ -333,7 +334,7 @@ describe('Git LFS discovery', () => {
     expect(parseLfsPointer(pointer())).toEqual({ oid: OID, size: 42 });
     expect(parseLfsPointer('ordinary file content')).toBeNull();
 
-    const result = discoverLfs(input());
+    const result = discoverLfs(input({ effectiveConfigOutput: configOutput(canonicalFilters) }));
     expect(result).toMatchObject({
       needed: true,
       attributePaths: ['assets/model.bin'],
@@ -350,10 +351,26 @@ describe('Git LFS discovery', () => {
     });
   });
 
+  it('requires the clean filter only when checkout has pointers to replace', () => {
+    expect(discoverLfs(input()).client.status).toBe('missing');
+    expect(discoverLfs(input({ pointerScanComplete: false, pointerSamples: [] })).client.status).toBe('missing');
+    const attributeOnly = discoverLfs(input({ pointerSamples: [{ path: 'assets/model.bin', content: 'ordinary blob' }] }));
+    expect(attributeOnly).toMatchObject({ needed: true, pointers: [], client: { status: 'available' } });
+  });
+
+  it('adds .git to the LFS endpoint of an HTTPS remote without it, as Git LFS does', () => {
+    for (const gitRemoteUrl of ['https://example.com/team/repository', 'https://example.com/team/repository.git']) {
+      expect(discoverLfs(input({ gitRemoteUrl })).endpoint.candidate.endpoint)
+        .toBe('https://example.com/team/repository.git/info/lfs');
+      expect(resolveLfsPushConfig({ ...input({ gitRemoteUrl }), lfsConfigOutput: '', effectiveConfigOutput: '' }).endpoint.endpoint)
+        .toBe('https://example.com/team/repository.git/info/lfs');
+    }
+  });
+
   it('derives the LFS endpoint of an HTTPS remote that names a user without the name', () => {
     const gitRemoteUrl = 'https://myorg@dev.azure.com/myorg/app/_git/app';
     expect(discoverLfs(input({ gitRemoteUrl })).endpoint.candidate.endpoint)
-      .toBe('https://dev.azure.com/myorg/app/_git/app/info/lfs');
+      .toBe('https://dev.azure.com/myorg/app/_git/app.git/info/lfs');
     expect(resolveLfsPushConfig({ ...input({ gitRemoteUrl }), lfsConfigOutput: '', effectiveConfigOutput: '' }).endpoint.endpoint)
       .toBe('https://dev.azure.com/myorg/app/_git/app.git/info/lfs');
   });
@@ -505,6 +522,14 @@ describe('Git LFS discovery', () => {
     expect(() => discoverLfs(input({
       lfsConfigOutput: configOutput([['core.sshCommand', 'bad']]),
     }))).toThrow('Unsupported .lfsconfig key');
+  });
+
+  it.each([
+    ['the canonical filter, which the checkout gets', canonicalFilters, 'git-lfs clean -- %f'],
+    ['no LFS filter, so the checkout gets none', [], null],
+    ['an LFS extension git-lfs would run, so the checkout gets none', [...canonicalFilters, ['lfs.extension.custom.clean', 'program %f']], null],
+  ])('reads the person\'s LFS clean filter for the checkout: %s', (_label, records, cleanFilter) => {
+    expect(discoverLfs(input({ effectiveConfigOutput: configOutput(records) })).cleanFilter).toBe(cleanFilter);
   });
 
   it('rejects incomplete attributes/config output and unsafe paths', () => {

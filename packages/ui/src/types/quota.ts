@@ -45,7 +45,7 @@ export type UsageWindowValue =
   | { kind: 'requests'; count: number }
   | { kind: 'remaining'; amount: number; used?: number; unit: string }
   | { kind: 'unlimited' }
-  | { kind: 'spend'; spent: number; limit: number | null };
+  | { kind: 'spend'; spent: number | null; limit: number | null };
 
 export interface MagpieQuotaTrend {
   points: { at: number; left: number }[];
@@ -64,6 +64,7 @@ export interface UsageWindow {
   valueLabel?: string | null;
   value?: UsageWindowValue;
   creditsUsed?: number;
+  credits?: { used: number; limit: number; remaining?: number };
   giftReset?: UsageWindowGiftReset | null;
   magpieTrend?: MagpieQuotaTrend | null;
 }
@@ -104,6 +105,14 @@ export interface QuotaAccount extends UsageWindows {
   sharedBalance?: string;
 }
 
+export interface UsageLimitReset {
+  kind: 'session' | 'weekly' | 'model' | 'general';
+  model?: string;
+  count: number;
+  expiresAt: number | null;
+  spendable?: boolean;
+}
+
 interface ProviderUsage extends UsageWindows {
   accounts?: QuotaAccount[];
   models?: Record<string, UsageWindows>;
@@ -129,6 +138,8 @@ export interface ProviderResult {
   /** Subscription tier reported by the provider, when it exposes one. */
   planLabel?: string | null;
   accountLabel?: string | null;
+  accountSource?: 'claude-code' | 'claude-env' | 'codex-cli';
+  selection?: string;
   usage: ProviderUsage | null;
   fetchedAt: number;
   refresh?: QuotaRefresh;

@@ -95,6 +95,7 @@ mock.module('@/lib/runtime-switch', () => ({
   getRuntimeApiBaseUrl: () => 'http://127.0.0.1:9',
   getRuntimeKey: () => 'test',
   getRuntimeEndpointGeneration: () => 0,
+  isSshForwardedRuntime: () => false,
 }));
 
 mock.module('@/stores/useFileSearchStore', () => ({

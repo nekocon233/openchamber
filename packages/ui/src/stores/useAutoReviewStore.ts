@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { runtimeFetch, type RuntimeFetchOptions } from '@/lib/runtime-fetch';
 import { getRuntimeKey } from '@/lib/runtime-switch';
-import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
+import { spaceIdOfLocation } from '@/lib/locations/location';
 
 export const isAutoReviewAvailable = (): boolean => !isVSCodeRuntime();
 
@@ -60,7 +60,8 @@ type AutoReviewStartInput = {
   };
 };
 
-const ownerOf = (directory: string | null | undefined): string => (directory ? spaceIdOfDirectory(directory) : null) ?? '';
+const ownerOf = (directory: string | null | undefined): string => spaceIdOfLocation(directory) ?? '';
+
 const runKey = (owner: string, sessionID: string): string => `${owner}\n${sessionID}`;
 
 const requestJson = async <T,>(schema: z.ZodType<T>, path: string, init?: RuntimeFetchOptions): Promise<T> => {

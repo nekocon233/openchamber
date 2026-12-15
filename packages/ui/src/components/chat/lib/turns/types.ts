@@ -101,14 +101,15 @@ export type Turn = Pick<TurnRecord, 'turnId' | 'userMessage' | 'assistantMessage
 
 export interface TurnGroupingContext {
     turnId: string;
+    snapshotTurnId?: string;
     isFirstAssistantInTurn: boolean;
     isLastAssistantInTurn: boolean;
     finalPlanPartID?: string;
+    footerMovesOn?: boolean;
     opensAnswerText?: boolean;
     earlierAssistantText?: string[];
     isLatestTurn: boolean;
     summaryBody?: string;
-    activityParts?: TurnActivityRecord[];
     headerMessageId?: string;
     hasTools: boolean;
     hasReasoning: boolean;

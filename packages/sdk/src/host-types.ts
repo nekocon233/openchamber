@@ -6,8 +6,15 @@ import {
   type GuestStorageOptions,
 } from './workspace.ts';
 import type { GuestStatusControl, GuestStatusControlEvent } from './status-controls.ts';
+import type { GuestModelPickerClient } from './model-picker.ts';
 import type { GuestBlockCall, JsonValue } from './contract.ts';
 import { type GuestPopoverClosedEvent, type GuestPopoverRequest } from './popover.ts';
+import type { GuestNavigationClient } from './navigation.ts';
+import type { GuestSessionLinkClient } from './session-links.ts';
+import type { GuestServiceRequestCall } from './service-bytes.ts';
+import type { GuestWorkspaceClient } from './workspace-client.ts';
+import type { GuestKnowledgeClient } from './knowledge-client.ts';
+import type { GuestTrackerClient } from './tracker-reads.ts';
 import {
   type FileEditorChange,
   type FileEditorDocument,
@@ -51,7 +58,7 @@ import {
 } from './shells.ts';
 
 export type HostFrame = {
-  postMessage: (message: GuestMessage, targetOrigin: string, transfer?: Transferable[]) => void;
+  postMessage?: (message: GuestMessage, targetOrigin: string, transfer?: Transferable[]) => void;
   addEventListener: Window['addEventListener'];
   removeEventListener: Window['removeEventListener'];
   parent: {
@@ -63,19 +70,17 @@ export type HostClientOptions = {
   target?: HostFrame;
   acceptSource?: (source: MessageEvent['source']) => boolean;
   requestTimeoutMs?: number;
+  trackerTimeoutMs?: number;
 };
 
 export type HostClient = {
-  listProjects: () => Promise<GuestProjectsSnapshot>;
-  listWorktrees: (projectId: string) => Promise<GuestWorktreesSnapshot>;
-  listSessions: (projectId: string) => Promise<GuestSessionsSnapshot>;
   onProjects: (listener: (snapshot: GuestProjectsSnapshot) => void) => Promise<() => void>;
   onWorktrees: (projectId: string, listener: (snapshot: GuestWorktreesSnapshot) => void) => Promise<() => void>;
   onSessions: (projectId: string, listener: (snapshot: GuestSessionsSnapshot) => void) => Promise<() => void>;
   onRunningShells: (scope: GuestShellsScope, listener: (snapshot: GuestRunningShellsSnapshot) => void) => Promise<() => void>;
   readShellOutput: (shellId: string, options?: { cursor?: number; tailBytes?: number }) => Promise<GuestShellOutputResult>;
   stopShell: (shellId: string) => Promise<GuestShellStopResult>;
-  openSession: (sessionId: string) => Promise<void>;
+  openSession: (sessionId: string, options?: { messageId?: string }) => Promise<void>;
   storage: {
     get: (key: string, options?: GuestStorageOptions) => Promise<JsonValue | undefined>;
     set: (key: string, value: JsonValue, options?: GuestStorageOptions) => Promise<void>;
@@ -104,23 +109,21 @@ export type HostClient = {
   openUrl: (url: string) => Promise<void>;
   /** Open or focus an in-app browser tab in the current project. Requires ready.features.browserTabs. */
   openBrowser: (url: string) => Promise<void>;
-  openCommit: (sha: string) => Promise<void>;
-  openSurface: (surfaceId: string) => Promise<void>;
   writeClipboard: (text: string) => Promise<void>;
   compose: (request: ComposeRequest) => Promise<void>;
   attach: (request: AttachIssueRequest) => Promise<void>;
   startSession: (request: StartSessionRequest) => Promise<StartSessionResult>;
   prompt: (request: PromptRequest) => Promise<PromptResult>;
-  sessionLink: (request: AttachIssueRequest) => Promise<void>;
   close: () => Promise<void>;
   oauthStart: () => Promise<void>;
   oauthDisconnect: () => Promise<void>;
   request: (request: GuestRequest) => Promise<GuestRequestResult>;
-  serviceRequest: (request: GuestRequest) => Promise<GuestRequestResult>;
+  serviceRequest: GuestServiceRequestCall;
   /** Open this extension's declared full-screen page. */
   openPage: () => Promise<void>;
   openServiceSocket: (request: GuestServiceSocketRequest) => GuestServiceSocket;
   serviceStatus: () => Promise<ServiceStatusResult>;
+  tracker: GuestTrackerClient;
   readFile: (path: string) => Promise<FileReadResult>;
   writeFile: (path: string, content: string) => Promise<FileWriteResult>;
   listDir: (path: string) => Promise<FileListResult>;
@@ -137,4 +140,4 @@ export type HostClient = {
   requestFileSave: () => void;
   reportFileUnsupported: () => void;
   dispose: () => void;
-};
+} & GuestNavigationClient & GuestSessionLinkClient & GuestWorkspaceClient & GuestModelPickerClient & GuestKnowledgeClient;

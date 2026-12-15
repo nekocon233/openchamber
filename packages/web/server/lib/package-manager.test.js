@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -9,6 +9,27 @@ vi.mock('node:child_process', () => ({
   spawn: vi.fn(),
   spawnSync: vi.fn(() => ({ status: 0, stdout: '/usr/local/bin', stderr: '' })),
 }));
+
+// Windows probes run a quoted absolute shim path through the shell; other
+// shell strings are install commands.
+function splitProbe(command, args) {
+  if (Array.isArray(args)) return [command, args];
+  const match = /^"([^"]+)"((?: \S+)*)$/.exec(command);
+  if (!match) return [command, null];
+  return [path.win32.basename(match[1]).replace(/\.[^.]+$/, ''), match[2].trim().split(' ').filter(Boolean)];
+}
+
+// The mocked spawnSync sees Windows probes only for managers a PATH directory holds.
+const windowsShimDir = process.platform === 'win32' ? fs.mkdtempSync(path.join(os.tmpdir(), 'oc-pm-shims-')) : null;
+if (windowsShimDir) {
+  for (const manager of ['npm', 'pnpm', 'yarn']) fs.writeFileSync(path.join(windowsShimDir, `${manager}.cmd`), '');
+}
+beforeEach(() => {
+  if (windowsShimDir) vi.stubEnv('PATH', windowsShimDir);
+});
+afterAll(() => {
+  if (windowsShimDir) fs.rmSync(windowsShimDir, { recursive: true, force: true });
+});
 
 const {
   checkForUpdates,
@@ -238,13 +259,18 @@ describe('checkForUpdates', () => {
     });
   });
 
-  it('still checks for updates in enterprise mode but reports no usage', async () => {
+  it.each([
+    ['enterprise mode', 'OPENCHAMBER_ENTERPRISE_MODE', '1', false],
+    ['DO_NOT_TRACK', 'DO_NOT_TRACK', '1', false],
+    ['DO_NOT_TRACK=true', 'DO_NOT_TRACK', 'true', false],
+    ['DO_NOT_TRACK=0', 'DO_NOT_TRACK', '0', true],
+  ])('still checks for updates under %s and reports usage only when allowed', async (_label, name, value, reports) => {
     fetchMock
       .when('api.openchamber.dev', {
         ok: true,
         json: async () => ({ latestVersion: '1.10.0', updateAvailable: true, releaseNotes: '' }),
       });
-    process.env.OPENCHAMBER_ENTERPRISE_MODE = '1';
+    process.env[name] = value;
     try {
       const result = await checkForUpdates({
         appType: 'desktop-electron',
@@ -255,10 +281,10 @@ describe('checkForUpdates', () => {
       });
       expect(result.available).toBe(true);
       const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
-      expect(sent.reportUsage).toBe(false);
-      expect(sent.installId).toBeUndefined();
+      expect(sent.reportUsage).toBe(reports);
+      expect(sent.installId).toBe(reports ? '4f4dfead-9688-4c4f-97d7-4607fbbfc3ab' : undefined);
     } finally {
-      delete process.env.OPENCHAMBER_ENTERPRISE_MODE;
+      delete process.env[name];
     }
   });
 
@@ -633,7 +659,7 @@ describe('getUpdateCommand', () => {
   describe('pnpm build approvals', () => {
     function stubPnpmVersion(stdout, status = 0) {
       spawnSync.mockImplementation((command, args) => (
-        Array.isArray(args) && args[0] === '--version'
+        (Array.isArray(args) ? args[0] === '--version' : command.endsWith(' --version'))
           ? { status, stdout, stderr: '' }
           : { status: 0, stdout: '', stderr: '' }
       ));
@@ -673,8 +699,9 @@ describe('getUpdateCommand', () => {
 
 describe('executeUpdate', () => {
   function stubSpawnSync({ installStatus = 0, listingStdout = '', listingStatus = 0 } = {}) {
-    spawnSync.mockImplementation((command, args) => {
-      if (!Array.isArray(args)) {
+    spawnSync.mockImplementation((rawCommand, rawArgs) => {
+      const [, args] = splitProbe(rawCommand, rawArgs);
+      if (!args) {
         return { status: installStatus, stdout: '', stderr: '' };
       }
       if (args.includes('--version')) {
@@ -785,8 +812,9 @@ describe('detectPackageManagerDetails', () => {
     vi.stubEnv('OPENCHAMBER_PACKAGE_MANAGER', '');
     vi.stubEnv('npm_config_user_agent', '');
     vi.stubEnv('npm_execpath', '');
-    spawnSync.mockImplementation((command, args) => {
-      if (command !== 'npm' && command !== 'pnpm') {
+    spawnSync.mockImplementation((rawCommand, rawArgs) => {
+      const [command, args] = splitProbe(rawCommand, rawArgs);
+      if (!args || (command !== 'npm' && command !== 'pnpm')) {
         return { status: 1, stdout: '', stderr: '' };
       }
       if (args[0] === '--version') {
@@ -827,6 +855,21 @@ describe('detectPackageManagerDetails', () => {
     expect(detectPackageManagerDetails().reason).toBe('unmanaged-install');
     expect(detectPackageManagerDetails().reason).toBe('unmanaged-install');
     expect(isUnmanagedInstall()).toBe(true);
+  });
+
+  it('answers a repeated detection without running a package manager', async () => {
+    vi.stubEnv('OPENCHAMBER_RUNTIME', '');
+    vi.stubEnv('OPENCHAMBER_PACKAGE_MANAGER', 'npm');
+    spawnSync.mockImplementation(() => ({ status: 0, stdout: '/usr/local/lib/node_modules', stderr: '' }));
+    vi.resetModules();
+    const { detectPackageManager } = await import('./package-manager.js');
+    expect(detectPackageManager()).toBe('npm');
+    expect(spawnSync).toHaveBeenCalled();
+    spawnSync.mockClear();
+
+    // Every update check asks again, and a synchronous spawn stops the server until it exits.
+    expect(detectPackageManager()).toBe('npm');
+    expect(spawnSync).not.toHaveBeenCalled();
   });
 });
 

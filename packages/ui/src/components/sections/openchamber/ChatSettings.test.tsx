@@ -23,7 +23,7 @@ const runtimeCtx = {
   isLinux: false,
   routingAvailable: false,
   enterpriseMode: false,
-  jevBlockedByEnterprise: false,
+  jevBlockedByEnterprise: false, accountsAvailable: false,
 };
 
 describe('ChatSettings', () => {
@@ -32,15 +32,21 @@ describe('ChatSettings', () => {
   let root: Root;
   let initialLargeTextPasteBehavior: ReturnType<typeof useUIStore.getState>['largeTextPasteBehavior'];
   let initialSelectionApprovalText: string;
+  let initialChatTranscriptStyle: ReturnType<typeof useUIStore.getState>['chatTranscriptStyle'];
+  let initialTranscriptFileChangesOnly: boolean;
+  let initialTranscriptHideFileOperations: boolean;
   let globalDescriptors: Map<string, PropertyDescriptor | undefined>;
 
-  // The tab strip measures itself, so it needs ResizeObserver too.
-  const globalNames = ['window', 'document', 'HTMLElement', 'Element', 'Node', 'Event', 'ResizeObserver', 'localStorage', 'sessionStorage', 'IS_REACT_ACT_ENVIRONMENT'];
+  // The tab strip measures itself, so it needs ResizeObserver too; a saved setting dispatches a CustomEvent.
+  const globalNames = ['window', 'document', 'HTMLElement', 'Element', 'Node', 'Event', 'CustomEvent', 'ResizeObserver', 'localStorage', 'sessionStorage', 'IS_REACT_ACT_ENVIRONMENT'];
 
   beforeEach(async () => {
     windowInstance = new Window();
     initialLargeTextPasteBehavior = useUIStore.getState().largeTextPasteBehavior;
     initialSelectionApprovalText = useUIStore.getState().selectionApprovalText;
+    initialChatTranscriptStyle = useUIStore.getState().chatTranscriptStyle;
+    initialTranscriptFileChangesOnly = useUIStore.getState().transcriptFileChangesOnly;
+    initialTranscriptHideFileOperations = useUIStore.getState().transcriptHideFileOperations;
     globalDescriptors = new Map(globalNames.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
     Object.assign(globalThis, {
       window: windowInstance,
@@ -49,6 +55,7 @@ describe('ChatSettings', () => {
       Element: windowInstance.Element,
       Node: windowInstance.Node,
       Event: windowInstance.Event,
+      CustomEvent: windowInstance.CustomEvent,
       ResizeObserver: windowInstance.ResizeObserver,
       localStorage: windowInstance.localStorage,
       sessionStorage: windowInstance.sessionStorage,
@@ -64,7 +71,13 @@ describe('ChatSettings', () => {
     try {
       await act(async () => root.unmount());
     } finally {
-      useUIStore.setState({ largeTextPasteBehavior: initialLargeTextPasteBehavior, selectionApprovalText: initialSelectionApprovalText });
+      useUIStore.setState({
+        largeTextPasteBehavior: initialLargeTextPasteBehavior,
+        selectionApprovalText: initialSelectionApprovalText,
+        chatTranscriptStyle: initialChatTranscriptStyle,
+        transcriptFileChangesOnly: initialTranscriptFileChangesOnly,
+        transcriptHideFileOperations: initialTranscriptHideFileOperations,
+      });
       useChatSettingsTabStore.setState({ tab: 'messages' });
       windowInstance.close();
       for (const [name, descriptor] of globalDescriptors) {
@@ -91,6 +104,29 @@ describe('ChatSettings', () => {
     await act(async () => fourth.click());
     expect(useUIStore.getState().largeTextPasteBehavior).toBe('inline-double-paste');
     expect(fourth.getAttribute('aria-checked')).toBe('true');
+  });
+
+  test('the office document radios start on Ask each time and keep the chosen one', async () => {
+    useChatSettingsTabStore.setState({ tab: 'composer' });
+    useUIStore.getState().setDocumentAttachBehavior('ask');
+    try {
+      await act(async () => root.render(<I18nProvider><ChatSettings /></I18nProvider>));
+      const group = host.querySelector('[data-settings-item="chat.document-attach"]');
+      const radios = [...(group?.querySelectorAll<HTMLElement>('[role="radio"]') ?? [])];
+      expect(radios.map((radio) => radio.getAttribute('aria-label'))).toEqual([
+        'Office documents: Ask each time',
+        'Office documents: Attach as is',
+        'Office documents: Convert to text',
+      ]);
+      expect(radios[0]?.getAttribute('aria-checked')).toBe('true');
+      await act(async () => radios[1]?.click());
+      expect(useUIStore.getState().documentAttachBehavior).toBe('save');
+      const partialize = useUIStore.persist.getOptions().partialize;
+      if (!partialize) throw new Error('Missing persisted slice');
+      expect(z.object({ documentAttachBehavior: z.string() }).parse(partialize(useUIStore.getState())).documentAttachBehavior).toBe('save');
+    } finally {
+      useUIStore.getState().setDocumentAttachBehavior('ask');
+    }
   });
 
   test('the Questions chips on the Composer tab switch questions into the chat and the choice persists', async () => {
@@ -141,5 +177,59 @@ describe('ChatSettings', () => {
       expect(useUIStore.getState().selectionApprovalText).toBe(value);
       expect(field.value).toBe(value);
     }
+  });
+
+  test('switches between OpenChamber and Claude Code activity styles and scopes options per tab', async () => {
+    useChatSettingsTabStore.setState({ tab: 'messages' });
+    useUIStore.setState({
+      chatTranscriptStyle: 'openchamber',
+      transcriptFileChangesOnly: true,
+      transcriptHideFileOperations: false,
+    });
+    await act(async () => root.render(<I18nProvider><ChatSettings /></I18nProvider>));
+
+    expect(host.querySelector('[data-settings-item="chat.keep-earlier-replies"]')).not.toBeNull();
+    expect(host.querySelector('[data-settings-item="chat.keep-step-notes"]')).not.toBeNull();
+    expect(host.querySelector('[data-settings-item="chat.expand-all-steps"]')).not.toBeNull();
+    expect(host.querySelector('[data-settings-item="chat.transcript-file-changes-only"]')).toBeNull();
+    expect(host.querySelector('[data-settings-item="chat.transcript-hide-file-operations"]')).toBeNull();
+
+    const styleField = host.querySelector('[data-settings-item="chat.transcript-style"]');
+    const styleButton = (label: string) => [...(styleField?.querySelectorAll<HTMLElement>('button') ?? [])]
+      .find((item) => item.textContent?.trim() === label);
+    const claudeTab = styleButton('Claude Code style');
+    if (!claudeTab) throw new Error('Missing Claude Code style tab');
+    await act(async () => claudeTab.click());
+
+    expect(useUIStore.getState().chatTranscriptStyle).toBe('claude-code');
+    expect(host.querySelector('[data-settings-item="chat.keep-earlier-replies"]')).toBeNull();
+    expect(host.querySelector('[data-settings-item="chat.keep-step-notes"]')).toBeNull();
+    expect(host.querySelector('[data-settings-item="chat.expand-all-steps"]')).toBeNull();
+
+    const hideFileRow = host.querySelector<HTMLElement>('[data-settings-item="chat.transcript-hide-file-operations"]');
+    expect(hideFileRow).not.toBeNull();
+    expect(hideFileRow?.className).not.toContain('ps-6');
+    expect(hideFileRow?.getAttribute('aria-pressed')).toBe('false');
+    expect(hideFileRow?.getAttribute('aria-disabled')).toBeNull();
+
+    await act(async () => hideFileRow?.click());
+    expect(useUIStore.getState().transcriptHideFileOperations).toBe(true);
+    expect(hideFileRow?.getAttribute('aria-pressed')).toBe('true');
+
+    await act(async () => {
+      useUIStore.setState({ transcriptFileChangesOnly: false });
+    });
+    expect(hideFileRow?.getAttribute('aria-disabled')).toBe('true');
+
+    const partialize = useUIStore.persist.getOptions().partialize;
+    if (!partialize) throw new Error('Missing persisted slice');
+    expect(z.object({ chatTranscriptStyle: z.string() }).parse(partialize(useUIStore.getState())).chatTranscriptStyle).toBe('claude-code');
+
+    const openChamberTab = styleButton('OpenChamber style');
+    if (!openChamberTab) throw new Error('Missing OpenChamber style tab');
+    await act(async () => openChamberTab.click());
+    expect(useUIStore.getState().chatTranscriptStyle).toBe('openchamber');
+    expect(host.querySelector('[data-settings-item="chat.keep-earlier-replies"]')).not.toBeNull();
+    expect(host.querySelector('[data-settings-item="chat.transcript-hide-file-operations"]')).toBeNull();
   });
 });

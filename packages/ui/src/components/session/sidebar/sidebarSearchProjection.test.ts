@@ -115,8 +115,8 @@ test('every result names its project, a worktree result its branch too', () => {
   const worktree: WorktreeMetadata = { path: '/wt/feature', projectDirectory: '/repo/a', branch: 'feature/search', label: 'feature' };
   input.contentSearchResults = [searchResult('a-0'), searchResult('a-wt', { directory: '/wt/feature' })];
   input.searchLocationById = new Map([
-    ['a-0', { projectId: 'a', groupDirectory: '/repo/a', projectLabel: 'a', branchLabel: 'main', inSpace: false, worktree: null }],
-    ['a-wt', { projectId: 'a', groupDirectory: '/wt/feature', projectLabel: 'a', branchLabel: 'feature/search', inSpace: false, worktree }],
+    ['a-0', { projectId: 'a', groupDirectory: '/repo/a', projectLabel: 'a', branchLabel: 'main', machineName: null, place: null, worktree: null }],
+    ['a-wt', { projectId: 'a', groupDirectory: '/wt/feature', projectLabel: 'a', branchLabel: 'feature/search', machineName: null, place: null, worktree }],
   ]);
   input.searchProjectById = new Map([['a', { id: 'a', label: 'A' }]]);
 
@@ -131,7 +131,7 @@ test('a result in a space names the space in place of a branch', () => {
   const input = searchFixture();
   input.contentSearchResults = [searchResult('a-0')];
   input.searchLocationById = new Map([['a-0', {
-    projectId: 'a', groupDirectory: '/spaces/space-a', projectLabel: 'a', branchLabel: 'Review space', inSpace: true, worktree: null,
+    projectId: 'a', groupDirectory: '/spaces/space-a', projectLabel: 'a', branchLabel: 'Review space', machineName: null, place: 'space', worktree: null,
   }]]);
   input.searchProjectById = new Map([['a', { id: 'a', label: 'A' }]]);
 
@@ -144,7 +144,7 @@ test('a deleted worktree shows its folder when no branch is known', () => {
   const input = searchFixture();
   input.contentSearchResults = [searchResult('deleted-worktree', { metadata: null, directory: '/deleted/worktrees/fix-search' })];
   input.searchLocationById = new Map([['deleted-worktree', {
-    projectId: 'a', groupDirectory: '/repo/a', projectLabel: 'a', branchLabel: null, inSpace: false, worktree: { path: '/deleted/worktrees/fix-search', projectDirectory: '/repo/a', branch: '', label: 'fix-search' },
+    projectId: 'a', groupDirectory: '/repo/a', projectLabel: 'a', branchLabel: null, machineName: null, place: null, worktree: { path: '/deleted/worktrees/fix-search', projectDirectory: '/repo/a', branch: '', label: 'fix-search' },
   }]]);
   input.searchProjectById = new Map([['a', { id: 'a', label: 'A' }]]);
 
@@ -236,6 +236,33 @@ test('search metadata lists admitted conversations once, active and archived', (
 
   expect(metadata.map((item) => [item.sessionId, item.archived])).toEqual([['a-0', false], ['a-1', true]]);
   expect(metadata[0]).toMatchObject({ projectLabel: 'a', worktreeLabel: null, directory: '/repo/a' });
+});
+
+test('search metadata admits the exact active associated session without widening directory scope', () => {
+  const fixture = searchFixture(2);
+  const session = fixture.sections[0]!.groups[0]!.sessions[0]!.session;
+  session.directory = '/linked/repository';
+  const nestedSessionOwners = new Map([['a-0', {
+    directory: '/linked/repository', projectId: 'a', projectRoot: '/repo/a',
+  }]]);
+  const scope = resolveSidebarSearchScope({
+    projects: fixture.sections.map((section) => section.project),
+    worktrees: new Map(),
+    knownDirectories: new Set(),
+    isVSCode: false,
+    nestedSessionOwners,
+  });
+  const metadata = sidebarSearchMetadata({
+    sessions: [session],
+    isAdmitted: scope.isSessionAdmitted,
+    owners: new Map([['a-0', {
+      projectId: 'a', projectRoot: '/repo/a', scopeDirectory: '/repo/a', kind: 'project',
+    }]]),
+    projects: fixture.sections.map((section) => section.project),
+    worktrees: new Map(),
+  });
+
+  expect(metadata.map((item) => item.sessionId)).toEqual(['a-0']);
 });
 
 test('search metadata names the worktree branch from the path-keyed worktree map', () => {

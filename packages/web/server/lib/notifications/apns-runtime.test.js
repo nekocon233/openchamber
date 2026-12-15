@@ -8,6 +8,9 @@ import {
   createUiSessionNotificationAuth,
 } from './auth-runtime.js';
 import { openPushContent } from './push-seal.js';
+import { accountPushTag } from './account-push-delivery.js';
+import { sessionKeyFor } from './session-key.js';
+import { deriveServerId } from '../relay/signing-key.js';
 
 // A real P-256 key so the ES256 signing path (direct mode) runs for real.
 const { privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
@@ -101,6 +104,45 @@ beforeEach(() => {
 });
 
 describe('apns runtime relay mode (default)', () => {
+  it('counts a relay send as delivered only when some device result is ok', async () => {
+    let results = [{ token: 'tokenA', ok: false, drop: false }];
+    vi.stubGlobal('fetch', vi.fn(async (url) => (isRegister([url]) ? jsonResponse({ ok: true }) : jsonResponse({ results }))));
+    process.env.OPENCHAMBER_PUSH_RELAY_URL = 'https://relay.test/v1/push/send';
+    const runtime = createApnsRuntime(makeDeps());
+    await runtime.addOrUpdateApnsToken('s1', 'tokenA');
+
+    expect(await runtime.sendApnsToAllUiSessions({ title: 't', body: 'b', tag: 'x' }, {})).toBe(false);
+    results = [];
+    expect(await runtime.sendApnsToAllUiSessions({ title: 't', body: 'b', tag: 'x' }, {})).toBe(false);
+    results = [{ token: 'tokenA', ok: true, drop: false }];
+    expect(await runtime.sendApnsToAllUiSessions({ title: 't', body: 'b', tag: 'x' }, {})).toBe(true);
+  });
+
+  it('removing a token unbinds it on the relay once no session on this server holds it, and never sends a token it did not hold', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ ok: true }));
+    vi.stubGlobal('fetch', fetchMock);
+    process.env.OPENCHAMBER_PUSH_RELAY_URL = 'https://relay.test/v1/push/send';
+    const isUnregister = ([url]) => String(url) === 'https://relay.test/v1/push/unregister-token';
+
+    const runtime = createApnsRuntime(makeDeps());
+    await runtime.addOrUpdateApnsToken('s1', 'tokenA');
+    await runtime.addOrUpdateApnsToken('s2', 'tokenA');
+
+    await runtime.removeApnsToken('s1', 'tokenA');
+    expect(fetchMock.mock.calls.filter(isUnregister)).toHaveLength(0);
+
+    await runtime.removeApnsToken('never-registered', 'tokenA');
+    await runtime.removeApnsToken('s1', 'tokenNeverHeld');
+    expect(fetchMock.mock.calls.filter(isUnregister)).toHaveLength(0);
+
+    await runtime.removeApnsToken('s2', 'tokenA');
+    const unregisterCalls = fetchMock.mock.calls.filter(isUnregister);
+    expect(unregisterCalls).toHaveLength(1);
+    const body = JSON.parse(unregisterCalls[0][1].body);
+    expect(body.token).toBe('tokenA');
+    expect(await verifyRelaySignature(body.publicKeyJwk, `unregister.${body.ts}.tokenA`, body.sig)).toBe(true);
+  });
+
   it('registers tokens (signed) and posts signed generic text, dropping dead tokens', async () => {
     const fetchMock = vi.fn(async (url) =>
       isRegister([url])
@@ -146,7 +188,8 @@ describe('apns runtime relay mode (default)', () => {
     expect(sent.body).toBe('My session');
     expect(sent.badge).toBe(3);
     expect(sent.env).toBe('production');
-    expect(sent.data).toEqual({ sessionId: 'sess1' });
+    expect(sent.data).toMatchObject({ sessionId: 'sess1' });
+    expect(sent.data.serverId).toBe(deriveServerId({ crypto }, sent.publicKeyJwk));
     expect(sent.publicKeyJwk).toMatchObject({ kty: 'EC', crv: 'P-256' });
     const sendMessage = `${sent.ts}.${[...sent.tokens].sort().join(',')}.${sent.title}`;
     expect(await verifyRelaySignature(sent.publicKeyJwk, sendMessage, sent.sig)).toBe(true);
@@ -262,6 +305,23 @@ describe('apns runtime relay mode (default)', () => {
     expect(plain).toMatchObject({ title: 'Agent response is ready', body: 'Fix the login bug' });
   });
 
+  it('seals the link a tap follows with the text, and the relay never sees it', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ ok: true, results: [] }));
+    vi.stubGlobal('fetch', fetchMock);
+    process.env.OPENCHAMBER_PUSH_RELAY_URL = 'https://relay.test/v1/push/send';
+    const pushKey = crypto.randomBytes(32).toString('base64');
+    const runtime = createApnsRuntime(makeDeps());
+    await runtime.addOrUpdateApnsToken('s1', 'tokenSealed', undefined, 'ios', 'production', pushKey);
+    await runtime.addOrUpdateApnsToken('s2', 'tokenPlain', undefined, 'ios', 'production');
+    fetchMock.mockClear();
+    const url = 'openchamber://tracker-item?url=https%3A%2F%2Fgithub.com%2Facme%2Fsecret%2Fpull%2F7';
+    await runtime.sendApnsToAllUiSessions({ title: 'Pull request update', body: '', sealed: { title: 'Merged', body: 'acme/secret#7', url } });
+    const sends = fetchMock.mock.calls.filter(isSend).map(([, init]) => JSON.parse(init.body));
+    const sealed = sends.find((send) => send.tokens.includes('tokenSealed'));
+    expect(openPushContent(pushKey, sealed.data.enc)).toEqual({ title: 'Merged', body: 'acme/secret#7', url });
+    expect(JSON.stringify(sends)).not.toContain('secret');
+  });
+
   describe('when the relay cannot be reached', () => {
     const refused = () => Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
     const timedOut = () => new DOMException('The operation was aborted due to timeout', 'TimeoutError');
@@ -301,6 +361,68 @@ describe('apns runtime relay mode (default)', () => {
 
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(fetchMock.mock.calls[1][1].body).toBe(fetchMock.mock.calls[0][1].body);
+    });
+
+    it('does not retry a push past its deadline, and retries one whose deadline leaves room', async () => {
+      const runtime = createApnsRuntime(makeDeps());
+      vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ ok: true })));
+      await runtime.addOrUpdateApnsToken('s1', 'tokenA');
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+
+      const tight = vi.fn().mockRejectedValueOnce(refused()).mockResolvedValueOnce(jsonResponse({ results: [{ token: 'tokenA', ok: true }] }));
+      vi.stubGlobal('fetch', tight);
+      const late = runtime.sendApnsToAllUiSessions({ title: 't', body: 'b' }, { deadlineAt: Date.now() + 3_000 });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await late).toBe(false);
+      expect(tight).toHaveBeenCalledTimes(1);
+
+      const roomy = vi.fn().mockRejectedValueOnce(refused()).mockResolvedValueOnce(jsonResponse({ results: [{ token: 'tokenA', ok: true }] }));
+      vi.stubGlobal('fetch', roomy);
+      const inTime = runtime.sendApnsToAllUiSessions({ title: 't', body: 'b' }, { deadlineAt: Date.now() + 20_000 });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await inTime).toBe(true);
+      expect(roomy).toHaveBeenCalledTimes(2);
+    });
+
+    it('gives an attempt near the deadline only the time left, and a send without one the full 15 s', async () => {
+      const runtime = createApnsRuntime(makeDeps());
+      vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ ok: true })));
+      await runtime.addOrUpdateApnsToken('s1', 'tokenA');
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+      const timeouts = vi.spyOn(AbortSignal, 'timeout');
+
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValueOnce(refused()).mockResolvedValueOnce(jsonResponse({ results: [{ token: 'tokenA', ok: true }] })));
+      const sending = runtime.sendApnsToAllUiSessions({ title: 't', body: 'b' }, { deadlineAt: Date.now() + 7_000 });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await sending).toBe(true);
+      expect(timeouts.mock.calls.map(([ms]) => ms)).toEqual([7_000, 2_000]);
+
+      timeouts.mockClear();
+      vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ results: [{ token: 'tokenA', ok: true }] })));
+      expect(await runtime.sendApnsToAllUiSessions({ title: 't', body: 'b' })).toBe(true);
+      expect(timeouts.mock.calls.map(([ms]) => ms)).toEqual([15_000]);
+    });
+
+    it('floors a fractional time left to whole milliseconds, and skips the attempt when none is left', async () => {
+      const runtime = createApnsRuntime(makeDeps());
+      vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ ok: true })));
+      await runtime.addOrUpdateApnsToken('s1', 'tokenA');
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+      const timeouts = vi.spyOn(AbortSignal, 'timeout');
+      const fetchMock = vi.fn(async () => jsonResponse({ results: [{ token: 'tokenA', ok: true }] }));
+      vi.stubGlobal('fetch', fetchMock);
+
+      expect(await runtime.sendApnsToAllUiSessions({ title: 't', body: 'b' }, { deadlineAt: Date.now() + 2_500.7 })).toBe(true);
+      expect(timeouts.mock.calls.map(([ms]) => ms)).toEqual([2_500]);
+
+      timeouts.mockClear();
+      fetchMock.mockClear();
+      expect(await runtime.sendApnsToAllUiSessions({ title: 't', body: 'b' }, { deadlineAt: Date.now() + 0.4 })).toBe(false);
+      expect(fetchMock.mock.calls.filter(isSend)).toHaveLength(0);
+      expect(timeouts).not.toHaveBeenCalled();
     });
 
     it('does not send again when the relay may have the request', async () => {
@@ -468,7 +590,8 @@ describe('apns runtime auth association', () => {
     fetchMock.mockClear();
     await runtime.sendApnsToAllUiSessions({ title: 'Ready' });
 
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalledWith('https://relay.test/v1/push/send', expect.anything());
+    expect(fetchMock.mock.calls.every(([url]) => url === 'https://relay.test/v1/push/unregister-token')).toBe(true);
     expect(JSON.parse(deps.fsPromises.getContent()).registrationsByIdentity).toEqual({});
   });
 
@@ -560,6 +683,22 @@ describe('clearing handled notifications from the phones', () => {
     warn.mockRestore();
   });
 
+  it('clears more tags than the relay accepts per request', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ ok: true }));
+    vi.stubGlobal('fetch', fetchMock);
+    process.env.OPENCHAMBER_PUSH_RELAY_URL = 'https://relay.test/v1/push/send';
+    const runtime = createApnsRuntime(makeDeps());
+    await runtime.addOrUpdateApnsToken('s1', 'tokenA');
+    const tags = Array.from({ length: 21 }, (_, index) => `question-ses_${index}@${index + 1}`);
+
+    await runtime.clearApnsNotifications({ tags, badge: 1 });
+
+    const requests = fetchMock.mock.calls.filter(isClear).map(([, init]) => JSON.parse(init.body));
+    expect(requests.map((request) => request.tags.length)).toEqual([20, 1]);
+    expect(requests.flatMap((request) => request.tags)).toEqual(tags);
+    expect(requests.map((request) => request.badge)).toEqual([1, 1]);
+  });
+
   it('sends a background push without an alert in direct mode', async () => {
     process.env.OPENCHAMBER_PUSH_RELAY_DISABLED = 'true';
     const requests = [];
@@ -596,5 +735,186 @@ describe('clearing handled notifications from the phones', () => {
     expect(requests[0].headers).toMatchObject({ 'apns-push-type': 'background', 'apns-priority': '5' });
     expect(requests[0].headers['apns-collapse-id']).toBeUndefined();
     expect(JSON.parse(requests[0].body)).toEqual({ aps: { 'content-available': 1 }, clear: 'ready-ses_1', badge: 0 });
+  });
+});
+
+describe('account push', () => {
+  const accountDevice = () => {
+    const pair = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const { kty, crv, x, y } = pair.publicKey.export({ format: 'jwk' });
+    return { privateKey: pair.privateKey, sealPublicJwk: { kty, crv, x, y } };
+  };
+
+  const openV2 = (privateKey, sealed, aad) => {
+    const combined = Buffer.from(sealed.slice(3), 'base64');
+    const point = combined.subarray(0, 65);
+    const ephemeral = crypto.createPublicKey({
+      key: { kty: 'EC', crv: 'P-256', x: point.subarray(1, 33).toString('base64url'), y: point.subarray(33, 65).toString('base64url') },
+      format: 'jwk',
+    });
+    const shared = crypto.diffieHellman({ privateKey, publicKey: ephemeral });
+    const key = Buffer.from(crypto.hkdfSync('sha256', shared, Buffer.alloc(0), Buffer.from('openchamber-push-v2'), 32));
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, combined.subarray(65, 77));
+    decipher.setAAD(Buffer.from(aad));
+    decipher.setAuthTag(combined.subarray(combined.length - 16));
+    return JSON.parse(Buffer.concat([decipher.update(combined.subarray(77, combined.length - 16)), decipher.final()]).toString('utf8'));
+  };
+
+  const deliverAll = async (notifications) => ({ results: notifications.map(({ deviceId }) => ({ deviceId, ok: true, status: 200 })), skipped: [] });
+
+  const setup = async ({ targets, send = deliverAll }) => {
+    const fetchMock = vi.fn(async () => jsonResponse({ ok: true, results: [] }));
+    vi.stubGlobal('fetch', fetchMock);
+    process.env.OPENCHAMBER_PUSH_RELAY_URL = 'https://relay.test/v1/push/send';
+    const accountPush = {
+      targets: vi.fn(async () => targets),
+      send: vi.fn(send),
+      clear: vi.fn(async () => ({ results: [], skipped: [] })),
+    };
+    const accountDeviceIds = { [sessionKeyFor('phone-session')]: 'dev-phone' };
+    const runtime = createApnsRuntime(makeDeps({ accountPush, accountDeviceIdsBySession: async () => new Map(Object.entries(accountDeviceIds)) }));
+    await runtime.addOrUpdateApnsToken('phone-session', 'tokenPhone', undefined, 'ios', 'production', crypto.randomBytes(32).toString('base64'));
+    await runtime.addOrUpdateApnsToken('other-session', 'tokenOther', undefined, 'ios', 'production');
+    fetchMock.mockClear();
+    const relayTokens = () => fetchMock.mock.calls.filter(isSend).flatMap(([, init]) => JSON.parse(init.body).tokens);
+    return { runtime, accountPush, relayTokens, fetchMock };
+  };
+
+  const push = {
+    title: 'Agent response is ready',
+    body: 'Fix the login bug',
+    sealed: { title: 'Fix the login bug', body: 'Done', url: 'openchamber://session/ses_1' },
+    tag: 'ready-ses_01JABCDEFGHJKMNPQRSTVWXYZ01',
+    badge: 3,
+    data: { sessionId: 'ses_1' },
+  };
+
+  it('seals for each account device and sends nothing through the relay to a phone it covers', async () => {
+    const phone = accountDevice();
+    const tablet = accountDevice();
+    const targets = {
+      instanceId: 'inst-1',
+      devices: [
+        { deviceId: 'dev-phone', platform: 'ios', sealPublicJwk: phone.sealPublicJwk },
+        { deviceId: 'dev-tablet', platform: 'android', sealPublicJwk: tablet.sealPublicJwk },
+      ],
+    };
+    const { runtime, accountPush, relayTokens } = await setup({ targets });
+
+    await runtime.sendApnsToAllUiSessions(push);
+
+    expect(accountPush.send).toHaveBeenCalledTimes(1);
+    const [notifications] = accountPush.send.mock.calls[0];
+    expect(notifications.map((entry) => entry.deviceId)).toEqual(['dev-phone', 'dev-tablet']);
+    const collapseId = notifications[0].collapseId;
+    expect(collapseId).toMatch(/^[A-Za-z0-9._:-]{1,30}$/);
+    expect(notifications.every((entry) => entry.collapseId === collapseId && entry.badge === 3)).toBe(true);
+    expect(JSON.stringify(notifications)).not.toContain('Fix the login bug');
+    expect(openV2(phone.privateKey, notifications[0].sealed, 'inst-1.dev-phone')).toEqual({ ...push.sealed, sessionId: 'ses_1' });
+    expect(openV2(tablet.privateKey, notifications[1].sealed, 'inst-1.dev-tablet')).toEqual({ ...push.sealed, sessionId: 'ses_1' });
+    expect(relayTokens()).toEqual(['tokenOther']);
+  });
+
+  it('keeps the relay send for a phone whose account device is not a target', async () => {
+    const targets = { instanceId: 'inst-1', devices: [{ deviceId: 'dev-elsewhere', platform: 'ios', sealPublicJwk: accountDevice().sealPublicJwk }] };
+    const { runtime, accountPush, relayTokens } = await setup({ targets });
+
+    await runtime.sendApnsToAllUiSessions(push);
+
+    expect(accountPush.send.mock.calls[0][0].map((entry) => entry.deviceId)).toEqual(['dev-elsewhere']);
+    expect(new Set(relayTokens())).toEqual(new Set(['tokenPhone', 'tokenOther']));
+  });
+
+  it('skips the relay send for a phone that named its account device when it registered, even on a password connection', async () => {
+    const targets = { instanceId: 'inst-1', devices: [{ deviceId: 'dev-signed-in', platform: 'ios', sealPublicJwk: accountDevice().sealPublicJwk }] };
+    const { runtime, relayTokens } = await setup({ targets });
+    await runtime.addOrUpdateApnsToken('password-session', 'tokenPassword', undefined, 'ios', 'production', undefined, ['dev-signed-in']);
+    await runtime.addOrUpdateApnsToken('bad-ids-session', 'tokenBadIds', undefined, 'ios', 'production', undefined, ['not an id!']);
+
+    await runtime.sendApnsToAllUiSessions(push);
+
+    expect(new Set(relayTokens())).toEqual(new Set(['tokenPhone', 'tokenOther', 'tokenBadIds']));
+  });
+
+  it.each([
+    ['rejected by the account', async (notifications) => ({ results: notifications.map(({ deviceId }) => ({ deviceId, ok: false, status: 410, reason: 'Unregistered' })), skipped: [] })],
+    ['skipped by the account', async (notifications) => ({ results: [], skipped: notifications.map(({ deviceId }) => deviceId) })],
+    ['a failed request', async () => null],
+    ['a thrown request', async () => { throw new Error('offline'); }],
+  ])('falls back to the relay for a covered phone after %s', async (_case, send) => {
+    const targets = { instanceId: 'inst-1', devices: [{ deviceId: 'dev-phone', platform: 'ios', sealPublicJwk: accountDevice().sealPublicJwk }] };
+    const { runtime, accountPush, relayTokens } = await setup({ targets, send });
+
+    await runtime.sendApnsToAllUiSessions(push);
+
+    expect(accountPush.send).toHaveBeenCalledTimes(1);
+    expect(new Set(relayTokens())).toEqual(new Set(['tokenPhone', 'tokenOther']));
+  });
+
+  it('falls back to the relay for a covered phone whose key cannot seal', async () => {
+    const targets = { instanceId: 'inst-1', devices: [{ deviceId: 'dev-phone', platform: 'ios', sealPublicJwk: { kty: 'EC', crv: 'P-256', x: 'bad', y: 'bad' } }] };
+    const { runtime, accountPush, relayTokens } = await setup({ targets });
+
+    await runtime.sendApnsToAllUiSessions(push);
+
+    expect(accountPush.send).not.toHaveBeenCalled();
+    expect(new Set(relayTokens())).toEqual(new Set(['tokenPhone', 'tokenOther']));
+  });
+
+  it('sends exactly as before when the account has no targets', async () => {
+    const { runtime, accountPush, relayTokens, fetchMock } = await setup({ targets: null });
+
+    await runtime.sendApnsToAllUiSessions(push);
+    await runtime.clearApnsNotifications({ tags: ['ready-ses_1@5'], badge: 0 });
+
+    expect(accountPush.send).not.toHaveBeenCalled();
+    expect(accountPush.clear).not.toHaveBeenCalled();
+    expect(new Set(relayTokens())).toEqual(new Set(['tokenPhone', 'tokenOther']));
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/clear'))).toHaveLength(1);
+  });
+
+  it('clears the same mapped tags on every account device, and on the relay as before', async () => {
+    const targets = { instanceId: 'inst-1', devices: [{ deviceId: 'dev-phone', platform: 'ios', sealPublicJwk: accountDevice().sealPublicJwk }] };
+    const { runtime, accountPush, fetchMock } = await setup({ targets });
+
+    await runtime.sendApnsToAllUiSessions(push);
+    await runtime.clearApnsNotifications({ tags: [`${push.tag}@17`, 'question-ses_1@18'], badge: 1 });
+
+    const sentCollapseId = accountPush.send.mock.calls[0][0][0].collapseId;
+    expect(accountPush.clear).toHaveBeenCalledWith({ deviceIds: ['dev-phone'], tags: [sentCollapseId, 'question-ses_1'], badge: 1 });
+    const relayClear = fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/clear')).map(([, init]) => JSON.parse(init.body));
+    expect(relayClear[0].tags).toEqual([`${push.tag}@17`, 'question-ses_1@18']);
+  });
+
+  it('maps a tag to the account charset and length, the same way every time', () => {
+    expect(accountPushTag('question-ses_1')).toBe('question-ses_1');
+    const long = accountPushTag('ready-ses_01JABCDEFGHJKMNPQRSTVWXYZ01');
+    expect(long).toMatch(/^h:[A-Za-z0-9_-]{28}$/);
+    expect(accountPushTag('ready-ses_01JABCDEFGHJKMNPQRSTVWXYZ01')).toBe(long);
+    expect(accountPushTag('ready-ses_01JABCDEFGHJKMNPQRSTVWXYZ02')).not.toBe(long);
+    expect(accountPushTag('plugin-a b')).toMatch(/^h:[A-Za-z0-9_-]{28}$/);
+  });
+});
+
+describe('an APNs push the hub must send before a deadline', () => {
+  it('is not posted to the relay once the deadline passed while the request was prepared', async () => {
+    const fetchMock = vi.fn(async (url) => (isRegister([url]) ? jsonResponse({ ok: true }) : jsonResponse({ results: [{ token: 'tokenA', ok: true }] })));
+    vi.stubGlobal('fetch', fetchMock);
+    process.env.OPENCHAMBER_PUSH_RELAY_URL = 'https://relay.test/v1/push/send';
+    const fsPromises = createMemoryFs();
+    const runtime = createApnsRuntime(makeDeps({ fsPromises }));
+    await runtime.addOrUpdateApnsToken('s1', 'tokenA');
+    const clock = { now: Date.now() };
+    vi.spyOn(Date, 'now').mockImplementation(() => clock.now);
+    const readFile = fsPromises.readFile.getMockImplementation();
+    fsPromises.readFile.mockImplementation(async (...args) => { clock.now += 5_000; return readFile(...args); });
+    try {
+      expect(await runtime.sendApnsToAllUiSessions({ title: 't', body: 'b', tag: 'x' }, { deadlineAt: clock.now + 1_000 })).toBe(false);
+      expect(fetchMock.mock.calls.filter(isSend)).toHaveLength(0);
+      expect(await runtime.sendApnsToAllUiSessions({ title: 't', body: 'b', tag: 'x' }, { deadlineAt: clock.now + 60_000 })).toBe(true);
+      expect(fetchMock.mock.calls.filter(isSend)).toHaveLength(1);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });

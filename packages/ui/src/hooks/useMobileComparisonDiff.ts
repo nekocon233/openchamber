@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { parseDiffFromFile } from '@pierre/diffs';
-import type { MobileDiffData } from '@/apps/MobileChangesFiles';
+import type { MobileDiffData } from '@/apps/MobileDiffDetail';
 import { toast } from '@/components/ui';
 import { branchPathRevisions, useRangeKeyedCache } from '@/components/views/branchDiffScope';
 import { isDocumentVersions } from '@/components/views/files/documentVersions';
@@ -19,8 +19,14 @@ const LOADING_COMPARISON_DIFF: ComparisonDiff = { status: 'loading' };
 const FULL_CONTEXT_DIFF_LINES = 1_000_000;
 
 export function useMobileComparisonDiff(comparison: ReturnType<typeof useGitComparison>, {
-  activeComparisonPath, visible, pullRequest, branchRevision,
-}: { activeComparisonPath: string | null; visible: boolean; pullRequest: boolean; branchRevision: string | null }) {
+  activeComparisonPath, visible, pullRequest, branchRevision, commentFullContextPath,
+}: {
+  activeComparisonPath: string | null;
+  visible: boolean;
+  pullRequest: boolean;
+  branchRevision: string | null;
+  commentFullContextPath?: string | null;
+}) {
   const { t } = useI18n();
   const { fetchDiff: loadComparisonDiff, fetchFullFile: loadComparisonFullFile, fetchVersions: loadComparisonVersions } = comparison;
   const [comparisonRetry, setComparisonRetry] = React.useState(0);
@@ -55,9 +61,10 @@ export function useMobileComparisonDiff(comparison: ReturnType<typeof useGitComp
   const [fullComparisonDiff, setFullComparisonDiff] = React.useState<{ source: ComparisonDiff; diff: MobileDiffData } | null>(null);
   const pendingContextExpansion = contextExpansion && contextExpansion.source === activeComparisonDiff ? contextExpansion.request : null;
   const activeFullComparisonDiff = fullComparisonDiff && fullComparisonDiff.source === activeComparisonDiff ? fullComparisonDiff.diff : null;
+  const wantsCommentFullContext = Boolean(commentFullContextPath && commentFullContextPath === activeComparisonPath);
   React.useEffect(() => {
     const source = activeComparisonDiff;
-    if (!pendingContextExpansion || !activeComparisonPath || source?.status !== 'ready' || activeFullComparisonDiff) return;
+    if ((!pendingContextExpansion && !wantsCommentFullContext) || !activeComparisonPath || source?.status !== 'ready' || activeFullComparisonDiff) return;
     let cancelled = false;
     const path = activeComparisonPath;
     const loadFullDiff = async (): Promise<MobileDiffData> => {
@@ -66,7 +73,7 @@ export function useMobileComparisonDiff(comparison: ReturnType<typeof useGitComp
         return { original, modified, reviewHeadSha: reviewHeadSha ?? null, fileDiff: parseDiffFromFile({ name: path, contents: original }, { name: path, contents: modified }) };
       }
       const { diff: patch } = await loadComparisonDiff(path, FULL_CONTEXT_DIFF_LINES);
-      return { original: '', modified: '', fileDiff: fileDiffFromPatch(path, patch) };
+      return { original: '', modified: '', fileDiff: fileDiffFromPatch(path, patch, { complete: true }) };
     };
     void (async () => {
       try {
@@ -81,7 +88,7 @@ export function useMobileComparisonDiff(comparison: ReturnType<typeof useGitComp
     return () => {
       cancelled = true;
     };
-  }, [activeComparisonDiff, activeComparisonPath, activeFullComparisonDiff, loadComparisonDiff, loadComparisonFullFile, pullRequest, pendingContextExpansion, t]);
+  }, [activeComparisonDiff, activeComparisonPath, activeFullComparisonDiff, loadComparisonDiff, loadComparisonFullFile, pullRequest, pendingContextExpansion, t, wantsCommentFullContext]);
 
   return {
     diff: activeFullComparisonDiff ?? (activeComparisonDiff?.status === 'ready' ? activeComparisonDiff.diff : null),

@@ -15,7 +15,7 @@ export const useGuestFullscreen = (
   const guestFullscreen = useUIStore((state) => state.guestFullscreen);
   const isFullscreen = canFullscreen && active && guestFullscreen?.id === guestId && guestFullscreen.surface === surface;
   const pendingItem = useGuestItemStore((state) => (
-    canFullscreen && active && surface === 'panel' ? state.pendingItemByGuest[guestId] ?? null : null
+    canFullscreen && active && surface === 'panel' ? state.pendingItemByGuest[guestId]?.item ?? null : null
   ));
 
   // Open before the pane's passive effect consumes the pending link.

@@ -17,6 +17,21 @@ export function parseRoute(searchParams?: URLSearchParams): RouteState {
     tab: parseTab(params),
     settingsPath: parseSettingsPath(params),
     diffFile: parseDiffFile(params),
+    trackerItem: parseTrackerItem(params),
+    workflowRunId: parseSessionId(params) || parseWorkflowDirectory(params) ? params.get(ROUTE_PARAMS.WORKFLOW_RUN)?.trim() || null : null,
+    workflowRunDirectory: parseSessionId(params) ? null : parseWorkflowDirectory(params),
+  };
+}
+
+function parseTrackerItem(params: URLSearchParams): RouteState['trackerItem'] {
+  const url = params.get(ROUTE_PARAMS.ITEM)?.trim() ?? '';
+  if (!url) {
+    return null;
+  }
+  return {
+    url,
+    directory: params.get(ROUTE_PARAMS.ITEM_DIRECTORY)?.trim() || null,
+    newTab: params.get(ROUTE_PARAMS.ITEM_TAB) === '1',
   };
 }
 
@@ -34,6 +49,10 @@ function getSearchParams(): URLSearchParams {
   } catch {
     return new URLSearchParams();
   }
+}
+
+function parseWorkflowDirectory(params: URLSearchParams): string | null {
+  return params.get(ROUTE_PARAMS.WORKFLOW_DIRECTORY)?.trim() || null;
 }
 
 function parseSessionId(params: URLSearchParams): string | null {
@@ -112,9 +131,11 @@ export function hasRouteParams(): boolean {
     return (
       params.has(ROUTE_PARAMS.SESSION) ||
       params.has(ROUTE_PARAMS.DIRECTORY) ||
+      params.has(ROUTE_PARAMS.WORKFLOW_DIRECTORY) ||
       params.has(ROUTE_PARAMS.TAB) ||
       params.has(ROUTE_PARAMS.SETTINGS) ||
-      params.has(ROUTE_PARAMS.FILE)
+      params.has(ROUTE_PARAMS.FILE) ||
+      params.has(ROUTE_PARAMS.ITEM)
     );
   } catch {
     return false;

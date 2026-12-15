@@ -1,4 +1,5 @@
 import type { Message } from "@/lib/opencode/model"
+import { findAnswer, holdAboveAnswer, isAwaitingDelivery, isPendingInboxMessage, queueUntilEcho } from "./optimistic"
 
 const getCreatedAt = (message: Message): number => {
   const value = (message as { time?: { created?: unknown } }).time?.created
@@ -25,19 +26,61 @@ export const findMessageIndex = (messages: readonly Message[], messageID: string
   messages.findIndex((message) => message.id === messageID)
 )
 
-export const insertMessageChronologically = <T extends Message>(messages: T[], message: T): number => {
-  let low = 0
-  let high = messages.length
-  while (low < high) {
-    const middle = (low + high) >>> 1
-    if (compareMessagesChronologically(messages[middle], message) < 0) {
-      low = middle + 1
-    } else {
-      high = middle
+type Compaction = Extract<Message, { role: "compaction" }>
+
+const settlement = ({ status, reason, summary, model, cost, tokens, error }: Compaction) => JSON.stringify([
+  status, reason, summary, model?.providerID, model?.id, model?.variant, cost,
+  tokens?.input, tokens?.output, tokens?.reasoning, tokens?.cache.read, tokens?.cache.write,
+  error?.type, error?.message, error?.status,
+])
+
+export const findSettledCompactionTwin = (
+  settled: Message,
+  candidates: readonly Message[],
+  rest: readonly Message[] = [],
+): Compaction | undefined => {
+  if (settled.role !== "compaction" || settled.status === "running") return undefined
+  const key = settlement(settled)
+  const until = settled.time.created
+  const between = (started: number) => ({ time }: Message) => time.created > started && time.created < until
+  return candidates.find((candidate): candidate is Compaction => {
+    if (candidate.role !== "compaction" || settlement(candidate) !== key) return false
+    if (settled.status === "completed") return true
+    const started = candidate.time.created
+    return started <= until && !candidates.some(between(started)) && !rest.some(between(started))
+  })
+}
+
+export const insertMessageInEventOrder = <T extends Message>(messages: T[], message: T): number => {
+  let prompt = -1
+  if (message.role === "synthetic" && !message.pending) {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role !== "user" || messages[i].time.created !== message.time.created) continue
+      prompt = i
+      break
     }
   }
-  messages.splice(low, 0, message)
-  return low
+  let index = prompt < 0 ? messages.length : prompt
+  if (index > 0 && isAwaitingDelivery(messages[index - 1])) queueUntilEcho(message)
+  if (prompt < 0 && !isAwaitingDelivery(message)) while (index > 0 && isAwaitingDelivery(messages[index - 1])) index -= 1
+  messages.splice(index, 0, message)
+  return index
+}
+
+const insertMessageAboveWaiting = <T extends Message>(messages: T[], message: T): void => {
+  let index = messages.length
+  while (index > 0 && isAwaitingDelivery(messages[index - 1])) index -= 1
+  messages.splice(index, 0, message)
+}
+
+export const replaceMessageInEventOrder = <T extends Message>(messages: T[], index: number, message: T): void => {
+  const existing = messages[index]
+  const answer = findAnswer(messages, index)
+  messages.splice(index, 1)
+  if (answer >= 0) messages.splice(answer - 1, 0, holdAboveAnswer(message))
+  else if (existing.time.created !== message.time.created) insertMessageInEventOrder(messages, message)
+  else if (isPendingInboxMessage(existing) && !isPendingInboxMessage(message)) insertMessageAboveWaiting(messages, message)
+  else messages.splice(index, 0, message)
 }
 
 export const messagesBefore = <T extends Message>(messages: readonly T[], messageID?: string): T[] => {

@@ -2,7 +2,7 @@ import * as React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
-import { SettingsControlGroup, SettingsNewBadge, SettingsSection } from '@/components/sections/shared/SettingsSection';
+import { SettingsChipGroup, SettingsControlGroup, SettingsNewBadge, SettingsSection } from '@/components/sections/shared/SettingsSection';
 import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
 import { Switch } from '@/components/ui/switch';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -23,14 +23,15 @@ import { isNativeProviderId } from '@/lib/native-agents/ids';
 import { updateDesktopSettings } from '@/lib/persistence';
 import { useAgentMemoryStore } from '@/stores/useAgentMemoryStore';
 import { useConfigStore } from '@/stores/useConfigStore';
-import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
-import { listModelVariantIds } from '@/lib/modelVariants';
 import { parseModelIdentifier } from '@/lib/modelIdentifier';
-import { ModelVariantSelect } from './ModelVariantSelect';
 import { useUIStore } from '@/stores/useUIStore';
+import { useEnterpriseMode, useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
+import { useManagedByText } from '@/hooks/useManagedByText';
 import { useI18n } from '@/lib/i18n';
 import { isDesktopShell } from '@/lib/desktop';
 import { useNativeMemoryAutoSetup } from './useNativeMemoryAutoSetup';
+
+type WorkflowAutoApproveMode = 'ask' | 'leads' | 'all';
 
 interface ToolRowProps {
   icon: IconName;
@@ -42,12 +43,13 @@ interface ToolRowProps {
   settingsItem: string;
   children?: React.ReactNode;
   reveals?: readonly string[];
+  managedBy?: string | null;
 }
 
 const TOOL_LIST_CLASS = 'max-w-[44rem] space-y-1';
 const TOOL_OPTION_TRIGGER_CLASS = 'ms-auto w-auto min-w-0 max-w-[16rem]';
 
-const ToolRow: React.FC<ToolRowProps> = ({ icon, title, summary, ariaLabel, checked, onChange, settingsItem, children, reveals = [] }) => (
+const ToolRow: React.FC<ToolRowProps> = ({ icon, title, summary, ariaLabel, checked, onChange, settingsItem, children, reveals = [], managedBy = null }) => (
   <div className="py-2">
     <div data-settings-item={settingsItem} className="flex items-start gap-3">
       <Icon name={icon} className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
@@ -57,8 +59,9 @@ const ToolRow: React.FC<ToolRowProps> = ({ icon, title, summary, ariaLabel, chec
           <SettingsNewBadge items={checked ? [settingsItem] : [settingsItem, ...reveals]} />
         </div>
         <p className="typography-meta text-muted-foreground">{summary}</p>
+        {managedBy ? <p className="typography-meta text-muted-foreground">{managedBy}</p> : null}
       </div>
-      <Switch checked={checked} onCheckedChange={onChange} aria-label={ariaLabel} className="mt-0.5" />
+      <Switch checked={checked} onCheckedChange={onChange} disabled={managedBy !== null} aria-label={ariaLabel} className="mt-0.5" />
     </div>
     {children}
   </div>
@@ -110,6 +113,8 @@ export const OpenChamberToolsSettings: React.FC = () => {
   const setAgentUsageToolEnabled = useUIStore((state) => state.setAgentUsageToolEnabled);
   const agentTerminalToolEnabled = useUIStore((state) => state.agentTerminalToolEnabled);
   const setAgentTerminalToolEnabled = useUIStore((state) => state.setAgentTerminalToolEnabled);
+  const agentActionsToolEnabled = useUIStore((state) => state.agentActionsToolEnabled);
+  const setAgentActionsToolEnabled = useUIStore((state) => state.setAgentActionsToolEnabled);
   const agentRenderToolEnabled = useUIStore((state) => state.agentRenderToolEnabled);
   const setAgentRenderToolEnabled = useUIStore((state) => state.setAgentRenderToolEnabled);
   const agentImageToolEnabled = useUIStore((state) => state.agentImageToolEnabled);
@@ -122,6 +127,12 @@ export const OpenChamberToolsSettings: React.FC = () => {
   const agentWorkflowToolEnabled = useUIStore((state) => state.agentWorkflowToolEnabled);
   const setAgentWorkflowToolEnabled = useUIStore((state) => state.setAgentWorkflowToolEnabled);
   const agentWorkflowAutoApprove = useUIStore((state) => state.agentWorkflowAutoApprove);
+  const agentWorkflowAutoApproveLeads = useUIStore((state) => state.agentWorkflowAutoApproveLeads);
+  const leadsAutoCompact = useUIStore((state) => state.leadsAutoCompact);
+  const workflowAutoApproveMode: WorkflowAutoApproveMode = agentWorkflowAutoApprove ? 'all' : agentWorkflowAutoApproveLeads ? 'leads' : 'ask';
+  const workflowPolicy = useEnterprisePolicyStore((state) => state.workflows);
+  const managedBy = useManagedByText();
+  const autoApproveManaged = workflowPolicy.autoApprove !== null;
 
   const handleAgentControlToolChange = React.useCallback((enabled: boolean) => {
     setAgentControlToolEnabled(enabled);
@@ -152,6 +163,11 @@ export const OpenChamberToolsSettings: React.FC = () => {
     setAgentTerminalToolEnabled(enabled);
     void updateDesktopSettings({ agentTerminalToolEnabled: enabled });
   }, [setAgentTerminalToolEnabled]);
+
+  const handleAgentActionsToolChange = React.useCallback((enabled: boolean) => {
+    setAgentActionsToolEnabled(enabled);
+    void updateDesktopSettings({ agentActionsToolEnabled: enabled });
+  }, [setAgentActionsToolEnabled]);
 
   const handleAgentRenderToolChange = React.useCallback((enabled: boolean) => {
     setAgentRenderToolEnabled(enabled);
@@ -195,9 +211,15 @@ export const OpenChamberToolsSettings: React.FC = () => {
     void updateDesktopSettings({ agentWorkflowToolEnabled: enabled });
   }, [setAgentWorkflowToolEnabled]);
 
-  const handleWorkflowAutoApproveChange = React.useCallback((enabled: boolean) => {
-    useUIStore.setState({ agentWorkflowAutoApprove: enabled });
-    void updateDesktopSettings({ agentWorkflowAutoApprove: enabled });
+  const handleWorkflowAutoApproveChange = React.useCallback((mode: WorkflowAutoApproveMode) => {
+    const next = { agentWorkflowAutoApprove: mode === 'all', agentWorkflowAutoApproveLeads: mode === 'leads' };
+    useUIStore.setState(next);
+    void updateDesktopSettings(next);
+  }, []);
+
+  const handleLeadsAutoCompactChange = React.useCallback((enabled: boolean) => {
+    useUIStore.setState({ leadsAutoCompact: enabled });
+    void updateDesktopSettings({ leadsAutoCompact: enabled });
   }, []);
 
   React.useEffect(() => {
@@ -241,11 +263,6 @@ export const OpenChamberToolsSettings: React.FC = () => {
   }, [setAgentMemoryDreamingVariant]);
 
   const dreamingModel = parseModelIdentifier(agentMemoryDreamingModel) ?? { providerId: '', modelId: '' };
-  const dreamingVariants = React.useMemo(() => {
-    if (!dreamingModel.providerId || !dreamingModel.modelId) return [];
-    const provider = providers.find((candidate) => candidate.id === dreamingModel.providerId);
-    return listModelVariantIds(provider?.models.find((model) => model.id === dreamingModel.modelId)?.variants);
-  }, [dreamingModel.modelId, dreamingModel.providerId, providers]);
 
   return (
     <SettingsSection title={t('settings.openchamber.tools.title')} contentClassName="space-y-6">
@@ -269,27 +286,39 @@ export const OpenChamberToolsSettings: React.FC = () => {
             summary={t('settings.openchamber.tools.field.agentWorkflowToolSummary')}
             ariaLabel={t('settings.openchamber.tools.field.agentWorkflowToolAria')}
             reveals={['sessions.agent-workflow-auto-approve']}
+            managedBy={workflowPolicy.enabled ? null : managedBy}
           >
             {agentWorkflowToolEnabled ? (
               <div data-settings-item="sessions.agent-workflow-auto-approve" className="mt-2 flex min-w-0 items-center gap-2 ps-7">
-                <Checkbox
-                  checked={agentWorkflowAutoApprove}
-                  onChange={handleWorkflowAutoApproveChange}
-                  ariaLabel={t('settings.openchamber.tools.workflowAutoApprove.label')}
-                />
-                <button
-                  type="button"
-                  className="truncate typography-meta text-muted-foreground"
-                  onClick={() => handleWorkflowAutoApproveChange(!agentWorkflowAutoApprove)}
-                >
+                <span className="truncate typography-meta text-muted-foreground">
                   {t('settings.openchamber.tools.workflowAutoApprove.label')}
-                </button>
+                </span>
+                <SettingsChipGroup
+                  value={workflowAutoApproveMode}
+                  onChange={handleWorkflowAutoApproveChange}
+                  aria-label={t('settings.openchamber.tools.workflowAutoApprove.label')}
+                  options={[
+                    { value: 'ask', label: t('settings.openchamber.tools.workflowAutoApprove.ask'), disabled: autoApproveManaged },
+                    { value: 'leads', label: t('settings.openchamber.tools.workflowAutoApprove.leads'), disabled: autoApproveManaged },
+                    { value: 'all', label: t('settings.openchamber.tools.workflowAutoApprove.all'), disabled: autoApproveManaged },
+                  ]}
+                />
                 <SettingsNewBadge items={['sessions.agent-workflow-auto-approve']} />
                 <SettingsInfoHint>{t('settings.openchamber.tools.workflowAutoApprove.info')}</SettingsInfoHint>
+                {autoApproveManaged ? <span className="truncate typography-meta text-muted-foreground">{managedBy}</span> : null}
               </div>
             ) : null}
           </ToolRow>
         ) : null}
+        <ToolRow
+          icon="lead"
+          settingsItem="sessions.lead-auto-compact"
+          checked={leadsAutoCompact}
+          onChange={handleLeadsAutoCompactChange}
+          title={t('settings.openchamber.tools.field.leadCompaction')}
+          summary={t('settings.openchamber.tools.field.leadCompactionSummary')}
+          ariaLabel={t('settings.openchamber.tools.field.leadCompactionAria')}
+        />
         <ToolRow
           icon="calendar-schedule"
           settingsItem="sessions.agent-schedule-tool"
@@ -370,6 +399,15 @@ export const OpenChamberToolsSettings: React.FC = () => {
           title={t('settings.openchamber.tools.field.agentTerminalTool')}
           summary={t('settings.openchamber.tools.field.agentTerminalToolSummary')}
           ariaLabel={t('settings.openchamber.tools.field.agentTerminalTool')}
+        />
+        <ToolRow
+          icon="play"
+          settingsItem="sessions.agent-actions-tool"
+          checked={agentActionsToolEnabled}
+          onChange={handleAgentActionsToolChange}
+          title={t('settings.openchamber.tools.field.agentActionsTool')}
+          summary={t('settings.openchamber.tools.field.agentActionsToolSummary')}
+          ariaLabel={t('settings.openchamber.tools.field.agentActionsTool')}
         />
       </SettingsControlGroup>
 
@@ -490,20 +528,14 @@ export const OpenChamberToolsSettings: React.FC = () => {
                     providerId={dreamingModel.providerId}
                     modelId={dreamingModel.modelId}
                     onChange={handleDreamingModelChange}
+                    variant={agentMemoryDreamingVariant || undefined}
                     selectedVariant={agentMemoryDreamingVariant || undefined}
+                    onVariantChange={enterpriseMode && isNativeProviderId(dreamingModel.providerId) ? undefined : handleDreamingVariantChange}
                     allowedProviderIds={dreamingProviders}
                     allowNativeModels={!enterpriseMode}
                     placeholder={t('settings.openchamber.tools.dreamingModel.default')}
                     className="min-w-0 max-w-[16rem]"
                     disabled={!agentMemoryDreamingEnabled}
-                  />
-                  <ModelVariantSelect
-                    variants={dreamingVariants}
-                    value={agentMemoryDreamingVariant || undefined}
-                    onChange={handleDreamingVariantChange}
-                    ariaLabel={t('settings.openchamber.tools.dreamingModel.thinking')}
-                    triggerClassName="w-auto min-w-0"
-                    disabled={!agentMemoryDreamingEnabled || (enterpriseMode && isNativeProviderId(dreamingModel.providerId))}
                   />
                 </div>
               </div>

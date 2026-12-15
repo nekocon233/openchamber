@@ -18,6 +18,7 @@ export type PullLinkProps = {
     onLeave?: () => void;
     revision?: string | null;
     returnTo?: PullRequestReturnLocation;
+    writeAccess?: boolean;
 };
 
 export const useOpenSourceBoardPull = () => {

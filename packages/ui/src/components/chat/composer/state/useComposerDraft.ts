@@ -27,13 +27,14 @@ function draftSignature(text: string, confirmedMentions: Iterable<string>): stri
 export interface ComposerDraftOptions {
     persistEnabled?: boolean;
     text: ComposerText;
-    setMessage: (text: string) => void;
+    setMessage: (text: string, options?: { otherDraft?: boolean }) => void;
     confirmedMentionsRef: React.RefObject<Set<string>>;
     identity: ChatDraftIdentity | null;
     selectAttachmentsOnIdentityChange?: boolean;
     initialDraft: { text: string; identity: ChatDraftIdentity | null };
     newSessionDraftId?: number | null;
     onIdentityChange?: () => void;
+    onNewSessionDraftMoved?: (moved: { newSessionDraftId: number; identity: ChatDraftIdentity }) => void;
     onDraftRestored?: (source: 'saved' | 'fork') => void;
 }
 
@@ -42,6 +43,7 @@ export interface ComposerDraftControls {
     handoffDraft: (identity: ChatDraftIdentity | null, draft: string | null) => void;
     restoreDraft: (identity: ChatDraftIdentity | null, draft: string, confirmedMentions: Set<string>) => void;
     migrateDraft: (from: ChatDraftIdentity | null, to: ChatDraftIdentity | null) => void;
+    clearDraft: (identity: ChatDraftIdentity | null, sentText: string) => void;
 }
 
 export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftControls {
@@ -54,6 +56,7 @@ export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftCo
         initialDraft,
         newSessionDraftId = null,
         onIdentityChange,
+        onNewSessionDraftMoved,
         onDraftRestored,
     } = options;
 
@@ -63,6 +66,7 @@ export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftCo
     const currentIdentityRef = React.useRef<ChatDraftIdentity | null>(initialDraft.identity);
     const draftMemoryRef = React.useRef(new Map<string, ChatDraftSnapshot>());
     const skipOutgoingDraftRef = React.useRef(false);
+    const shownDraftMigratedToKeyRef = React.useRef<string | null>(null);
     const initialKey = initialDraft.identity ? getChatDraftIdentityKey(initialDraft.identity) : null;
     if (initialKey && !draftMemoryRef.current.has(initialKey) && initialDraft.text) {
         draftMemoryRef.current.set(initialKey, {
@@ -77,8 +81,8 @@ export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftCo
         useInputStore.getState().selectAttachmentDraft(identity);
     }, [identity, selectAttachmentsOnIdentityChange]);
 
-    const callbacksRef = React.useRef({ onIdentityChange, onDraftRestored });
-    callbacksRef.current = { onIdentityChange, onDraftRestored };
+    const callbacksRef = React.useRef({ onIdentityChange, onNewSessionDraftMoved, onDraftRestored });
+    callbacksRef.current = { onIdentityChange, onNewSessionDraftMoved, onDraftRestored };
 
     React.useEffect(() => {
         currentIdentityRef.current = identity;
@@ -148,6 +152,7 @@ export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftCo
         if (sameDraftMoved) {
             useInputStore.getState().moveAttachedFiles(previous, identity);
             useLinkedReferenceDrafts.getState().move(previous, identity);
+            if (sameNewSessionDraft) callbacksRef.current.onNewSessionDraftMoved?.({ newSessionDraftId, identity });
         }
         if (carriesText && previousKey) {
             draftMemoryRef.current.set(previousKey, { text: '', confirmedMentions: new Set() });
@@ -157,6 +162,8 @@ export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftCo
             persistNow(previous, outgoing.text);
         }
         skipOutgoingDraftRef.current = false;
+        const migratedHere = shownDraftMigratedToKeyRef.current !== null && shownDraftMigratedToKeyRef.current === currentKey;
+        shownDraftMigratedToKeyRef.current = null;
 
         const saved = (currentKey && draftMemoryRef.current.get(currentKey))
             || (identity && isBtwPendingComposerKey(identity.sessionId)
@@ -169,7 +176,7 @@ export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftCo
             }
             : saved;
         confirmedMentionsRef.current = new Set(restored.confirmedMentions);
-        setMessage(restored.text);
+        setMessage(restored.text, { otherDraft: !sameDraftMoved && !migratedHere });
         if (carriesText) {
             persistNow(identity, restored.text);
         } else if (restored.text) {
@@ -241,10 +248,12 @@ export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftCo
         document.addEventListener('visibilitychange', onVisibilityChange);
         document.addEventListener('freeze', flush);
         window.addEventListener('pagehide', flush);
+        window.addEventListener('openchamber:flush-persisted-state', flush);
         return () => {
             document.removeEventListener('visibilitychange', onVisibilityChange);
             document.removeEventListener('freeze', flush);
             window.removeEventListener('pagehide', flush);
+            window.removeEventListener('openchamber:flush-persisted-state', flush);
             flush();
         };
     }, [clearPending, persistNow, text]);
@@ -305,10 +314,29 @@ export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftCo
         if (from && current && getChatDraftIdentityKey(from) === getChatDraftIdentityKey(current)) {
             clearPending();
             skipOutgoingDraftRef.current = true;
+            shownDraftMigratedToKeyRef.current = getChatDraftIdentityKey(to);
             confirmedMentionsRef.current = new Set();
             setMessage('');
         }
     }, [clearPending, confirmedMentionsRef, setMessage, text]);
 
-    return { persistNow, handoffDraft, restoreDraft, migrateDraft };
+    const clearDraft = React.useCallback((target: ChatDraftIdentity | null, sentText: string) => {
+        const current = currentIdentityRef.current;
+        const key = target ? getChatDraftIdentityKey(target) : null;
+        if (!target || !key || (current && current.runtimeKey === target.runtimeKey
+            && (target.sessionId && !isNewSessionDraftIdentity(target) ? current.sessionId === target.sessionId : getChatDraftIdentityKey(current) === key))) {
+            if (text.get() !== sentText) return;
+            setMessage('');
+            confirmedMentionsRef.current = new Set();
+            persistNow(current, '');
+            return;
+        }
+        if ((draftMemoryRef.current.get(key) ?? readChatDraft(target)).text !== sentText) return;
+        draftMemoryRef.current.set(key, { text: '', confirmedMentions: new Set() });
+        if (isBtwPendingComposerKey(target.sessionId)) return;
+        writeChatDraft(target, '', []);
+        lastPersistedRef.current.set(key, draftSignature('', []));
+    }, [confirmedMentionsRef, persistNow, setMessage, text]);
+
+    return { persistNow, handoffDraft, restoreDraft, migrateDraft, clearDraft };
 }

@@ -6,7 +6,7 @@ import { toDirectoryKey, fromDirectoryKey, normalizeConfigPath as resolveConfigD
 import { getProjectDefaultsForConfigDirectory, readDefaultCombinationMain } from './projectDefaults';
 import { captureConfigRuntimeContext, isConfigRuntimeContextCurrent } from './runtime';
 import { markStartupTrace, measureStartupTrace } from '@/lib/startupTrace';
-import { isSpaceDirectory } from '@/lib/spaces/space-route';
+import { traitsOf } from '@/lib/locations/traits';
 import { opencodeClient } from '@/lib/opencode/client';
 import {
     catalogLifecycle,
@@ -27,6 +27,7 @@ import {
   modelHasVariant,
   variantAfterResolve,
   defaultModelVariant,
+  scopeDefaultCandidates,
 } from './selectionResolution';
 import { findCatalogModel } from '@/lib/opencode/model';
 
@@ -158,13 +159,13 @@ export const createProviderCatalog: ConfigSlice<'invalidateProviderCache' | 'loa
 
     loadProviders: async (options) => {
         const runtimeContext = captureConfigRuntimeContext();
-        const requestedDirectory = options?.directory ?? fromDirectoryKey(get().activeDirectoryKey);
+        const requestedDirectory = options?.directory === undefined ? fromDirectoryKey(get().activeDirectoryKey) : options.directory;
         const configDirectory = resolveConfigDirectory(requestedDirectory);
-        if (!configDirectory) {
+        if (!configDirectory && options?.directory !== null) {
             markStartupTrace('loadProviders:skippedUnknownDirectory', { requestedDirectory, source: options?.source ?? 'unknown' });
             return;
         }
-        const effectiveDirectory = configDirectory ?? opencodeClient.getDirectory() ?? null;
+        const effectiveDirectory = configDirectory;
         const directoryKey = toDirectoryKey(configDirectory);
         const inFlightKey = getConfigLoadKey(runtimeContext, directoryKey);
         const source = options?.source ?? 'unknown';
@@ -212,7 +213,7 @@ export const createProviderCatalog: ConfigSlice<'invalidateProviderCache' | 'loa
                     { directoryKey, source, requestedDirectory, effectiveDirectory, attempt: attempt + 1 },
                 );
                 if (!isCurrentProviderLoad()) return;
-                const nativeProviders = isSpaceDirectory(fromDirectoryKey(directoryKey)) ? [] : await loadNativeProviders();
+                const nativeProviders = traitsOf(fromDirectoryKey(directoryKey)).foreignDisk ? [] : await loadNativeProviders();
                 if (!isConfigRuntimeContextCurrent(runtimeContext)) return;
                 const providers = [...(Array.isArray(apiResult?.providers) ? apiResult.providers : []), ...nativeProviders];
                 const catalogModels = [...(Array.isArray(apiResult?.models) ? apiResult.models : []), ...nativeProviders.flatMap((provider) => provider.models)];
@@ -286,10 +287,11 @@ export const createProviderCatalog: ConfigSlice<'invalidateProviderCache' | 'loa
                         currentVariant,
                         defaultCombinationMain: readDefaultCombinationMain(projectDefaults.projectDefaultAgentCombinationId || (projectDefaults.projectDefaultModel ? undefined : state.settingsDefaultAgentCombinationId), fromDirectoryKey(directoryKey)),
                         preserveCurrent: (isActive ? state.selectionSource : baseSnapshot.selectionSource) === 'manual',
-                        configuredDefaults: [
-                            { model: projectDefaults.projectDefaultModel, variant: projectDefaults.projectDefaultVariant },
-                            { model: state.settingsDefaultModel, variant: state.settingsDefaultVariant },
-                        ],
+                        configuredDefaults: scopeDefaultCandidates({
+                            ...projectDefaults,
+                            settingsDefaultModel: state.settingsDefaultModel,
+                            settingsDefaultVariant: state.settingsDefaultVariant,
+                        }),
                         inheritedDefaults: inheritedDefaultsFor(
                             isActive ? state.agents : baseSnapshot.agents,
                             isActive ? state.currentAgentName : baseSnapshot.currentAgentName,
@@ -378,9 +380,7 @@ export const createProviderCatalog: ConfigSlice<'invalidateProviderCache' | 'loa
                     models: processedProviders.reduce((count, provider) => count + provider.models.length, 0),
                 });
                 markCatalogLoaded(_providersLoadedAt, _providersStaleAt, directoryKey, loadRevision);
-                if (nextProviders !== previousProviders || nextDefaults !== previousDefaults) {
-                    persistLoadedCatalog(runtimeContext, directoryKey, { providers: nextProviders, defaultProviders: nextDefaults }, _providersStaleAt, loadRevision);
-                }
+                persistLoadedCatalog(runtimeContext, directoryKey, { providers: nextProviders, defaultProviders: nextDefaults }, _providersStaleAt, loadRevision);
                 return;
             } catch (error) {
                 lastError = error;

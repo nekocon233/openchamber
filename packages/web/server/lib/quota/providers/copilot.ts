@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { z } from 'zod';
 import { readOpenCodeCredentials } from '../../opencode/auth.js';
 import type { LegacyAuthFile } from '../../opencode/auth.js';
@@ -112,7 +113,8 @@ const buildCopilotWindows = (payload: CopilotPayload | null | undefined) => {
       usedPercent,
       windowSeconds: null,
       resetAt,
-      valueLabel
+      valueLabel,
+      credits: used === null || entitlement === null ? undefined : { used, limit: entitlement }
     });
   };
 
@@ -164,7 +166,7 @@ export const fetchQuota = async () => {
   }
 
   try {
-    const response = await fetch(copilotUserUrl(entry?.enterpriseUrl), {
+    const response = await fetchWithOutboundProxy(copilotUserUrl(entry?.enterpriseUrl), {
       method: 'GET',
       headers: {
         Authorization: `token ${accessToken}`,
@@ -224,7 +226,7 @@ export const fetchQuotaAddon = async () => {
   }
 
   try {
-    const response = await fetch(copilotUserUrl(entry?.enterpriseUrl), {
+    const response = await fetchWithOutboundProxy(copilotUserUrl(entry?.enterpriseUrl), {
       method: 'GET',
       headers: {
         Authorization: `token ${accessToken}`,

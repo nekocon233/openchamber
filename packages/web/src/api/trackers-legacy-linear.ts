@@ -32,9 +32,11 @@ export const BUILT_IN_LINEAR_TRACKER: TrackerDescriptor = {
     children: true,
     labels: true,
     priority: true,
-    filters: { people: true, priority: true },
+    fields: false,
+    filters: { people: true, priority: true, saved: false },
     projectMapping: true,
     sessionComments: true,
+    comments: false,
     hostAccess: true,
   },
   stateFilters: ['open', 'all', 'backlog', 'todo', 'in-progress', 'inReview', 'done', 'canceled', 'duplicate'],
@@ -59,7 +61,7 @@ const linearPersonSchema = z.object({ name: optionalText, displayName: optionalT
   .nullish()
   .catch(null)
   .transform((person): TrackerPerson | null => {
-    const name = person?.displayName || person?.name || null;
+    const name = person?.name || person?.displayName || null;
     const avatarUrl = person?.avatarUrl ?? null;
     return name || avatarUrl ? { name, avatarUrl } : null;
   });
@@ -215,6 +217,7 @@ export const createLegacyLinearTrackerAPI = (fetch: TrackerFetch): Omit<TrackerA
     ),
 
 
+    authCancel: async () => undefined,
     authConnectToken: async () => ({ ok: false, code: 'UNSUPPORTED', message: null }),
     authSaveOAuthClient: async () => ({ ok: false, code: 'UNSUPPORTED', message: null }),
 
@@ -239,6 +242,10 @@ export const createLegacyLinearTrackerAPI = (fetch: TrackerFetch): Omit<TrackerA
       await call(provider, '/read-cache/refresh?scope=lists', { method: 'POST' }, z.unknown(), 'Failed to refresh Linear lists');
     },
 
+    refreshItemReads: async (provider, identifier) => {
+      await call(provider, `/read-cache/refresh?${new URLSearchParams({ scope: 'item', identifier }).toString()}`, { method: 'POST' }, z.unknown(), 'Failed to refresh Linear issue');
+    },
+
     get: (provider, id) => call(provider, `/issues/get?${new URLSearchParams({ id }).toString()}`, GET, itemResult(provider), 'Failed to load Linear issue'),
 
     states: (provider, containerId) => call(provider, `/issues/states?${new URLSearchParams({ teamId: containerId }).toString()}`, GET, disconnectedOr(z.object({
@@ -247,7 +254,13 @@ export const createLegacyLinearTrackerAPI = (fetch: TrackerFetch): Omit<TrackerA
         .transform(({ id, name, type, position }) => ({ id, name, category: linearStateCategory(type), position }))),
     })), 'Failed to load Linear workflow states'),
 
+    savedFilters: async () => ({ connected: true, filters: [] }),
+
     updateState: (provider, input) => call(provider, '/issues/update', { method: 'POST', body: JSON.stringify({ id: input.id, stateId: input.stateId }) }, itemResult(provider), 'Failed to update Linear issue'),
+
+    commentCreate: async () => {
+      throw new Error('Commenting on tracker items is not available on this server');
+    },
 
     mappingGet: (provider) => call(provider, '/mapping', GET, mappingResult, 'Failed to load Linear mapping'),
 

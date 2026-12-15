@@ -1,11 +1,11 @@
 ---
 title: デスクトップトンネル
-description: デスクトップアプリから Cloudflare、Ngrok、FRPC トンネルを作成します。
+description: デスクトップアプリから Cloudflare、Ngrok、Tailscale、FRPC のトンネルを作成します。
 ---
 
 # デスクトップトンネル
 
-デスクトップアプリでは **Settings → OpenChamber → Tunnel** からトンネルを作成できます。この方法では CLI から OpenChamber を起動する必要はありません。
+**設定 → 外部トンネル** から、別の端末でデスクトップアプリにアクセスできます。他のコンピューターのセッションを使うには[マシン](/ja/remote-instances/)を参照してください。
 
 ## プロバイダーをインストールする
 
@@ -22,16 +22,18 @@ Cloudflare は `cloudflared` を使います。Ngrok には ngrok アカウン�
 ngrok config add-authtoken <your-ngrok-token>
 ```
 
+Tailscale を使う場合は、[Tailscale アプリ](https://tailscale.com/download)をインストールしてサインインします。
+
 FRPC は手動でインストールする必要がありません。OpenChamber が FRPC 0.70.0 を自動的にダウンロードして管理します。
 
 ## アプリから開始する
 
-1. **Settings → OpenChamber → Tunnel** を開きます。
-2. **Cloudflare**、**Ngrok**、または **FRPC** を選びます。
-3. Cloudflare または Ngrok ではクイックトンネルを開始し、FRPC では設定項目を入力します。
+1. **設定 → 外部トンネル** を開きます。
+2. **Cloudflare**、**Ngrok**、**Tailscale**、**FRPC** のいずれかを選びます。
+3. トンネルの種類を選び、**Tunnel を起動** を選択します。
 4. 生成された QR コードをスマートフォンでスキャンします。
 
-現在、Ngrok はクイックトンネルに対応しています。Cloudflare はクイックトンネルと管理対象 Cloudflare モードに対応しています。FRPC は自分の FRPS サーバーを使う `managed-remote` の TCP および HTTP 仮想ホストエンドポイントに対応しています。
+現在、Ngrok はクイックトンネルに対応しています。Cloudflare はクイックトンネルと管理対象 Cloudflare モードに対応しています。Tailscale には、tailnet 内のデバイスだけが開ける **Serve** と、インターネット上の誰でも開ける **Funnel** があります。Tailscale で先に HTTPS か Funnel を有効にする必要がある場合は、エラーの横に **承認ページを開く** ボタンが表示されます。そこで承認してから、もう一度開始してください。FRPC は自分の FRPS サーバーを使う `managed-remote` の TCP および HTTP 仮想ホストエンドポイントに対応しています。
 
 ## FRPC を設定する
 
@@ -48,5 +50,5 @@ FRPC の設定では、プロキシタイプとして **TCP** または **HTTP �
 
 ## 関連
 
-- [トンネル](/tunnels/) — CLI でのトンネル利用と Cloudflare および FRPC の管理対象モード
-- [PWA とモバイル](/mobile/) — スマートフォンから OpenChamber にアクセスする
+- [トンネル](/ja/tunnels/) — CLI でのトンネル利用と Cloudflare および FRPC の管理対象モード
+- [PWA とモバイル](/ja/mobile/) — スマートフォンから OpenChamber にアクセスする

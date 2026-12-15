@@ -2,15 +2,16 @@ import type { ContextPartMetadata } from "@/lib/messages/contextParts";
 import type { Metadata, Session } from "@/lib/opencode/model";
 import { opencodeClient, type SkillMentions } from "@/lib/opencode/client";
 import { buildSkillMentionInstruction } from "@/lib/skillMentionInstruction";
-import { filesForModel } from "./text-model-images";
+import { filesForModel } from "./model-attachment-paths";
+import { parseLeadingSlash } from "./slash-invocation";
+import { resolveSlashRoute } from "./slash-route";
+import type { MessageIds, SlashRoute } from "./send-message-options";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
-import { selectCommandsForDirectory, useCommandsStore } from "@/stores/useCommandsStore";
-import { useSkillsStore, selectAvailableSkillsForDirectory } from "@/stores/useSkillsStore";
 import { normalizePath } from "@/lib/pathNormalization";
 import { getSyncSessions, getAllSyncSessions, getSyncSessionDirectory } from "./sync-refs";
 import { resolveCheckedSendSelection } from "./session-selection";
 import { optimisticSend, commitStagedRevert, commitSessionRevert, waitForPendingRevert } from "./session-actions";
-import { getRuntimeEndpointGeneration, getRuntimeKey, RuntimeContextChangedError } from "@/lib/runtime-switch";
+import { captureRuntimeInstance, getRuntimeEndpointGeneration, getRuntimeKey, RuntimeContextChangedError } from "@/lib/runtime-switch";
 import type { NativeAgentModel } from "@/lib/native-agents/combinations";
 import { nativePromptRequest, nativeSendMessageId, sendNativePrompt } from "./native-send";
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
@@ -31,6 +32,7 @@ export const assertExpectedRuntimeContext = (expected?: ExpectedRuntimeContext):
 
 export async function routeMessage(params: {
   runtimeKey?: string
+  isCurrentRuntime?: () => boolean
   sessionId: string
   directory?: string | null
   content: string
@@ -39,9 +41,14 @@ export async function routeMessage(params: {
   agent?: string
   agentMentionName?: string
   variant?: string | null
+  keepSessionModel?: boolean
+  keepSessionAgent?: boolean
+  shownModelFallback?: boolean
+  messageIds?: MessageIds
+  slashRoute?: SlashRoute
   inputMode?: "normal" | "shell"
   files?: Array<{ type: "file"; mime: string; url: string; filename: string }>
-  additionalParts?: Array<{ text: string; synthetic?: boolean; metadata?: ContextPartMetadata; files?: Array<{ type: "file"; mime: string; url: string; filename: string }>; systemContext?: 'session-knowledge' | 'feature-instructions' }>
+  additionalParts?: Array<{ id?: string; text: string; synthetic?: boolean; metadata?: ContextPartMetadata; files?: Array<{ type: "file"; mime: string; url: string; filename: string }>; systemContext?: 'session-knowledge' | 'feature-instructions' }>
   appendSubmissions?: () => void
   delivery?: 'steer' | 'queue'
   preserveModelSelection?: boolean
@@ -54,14 +61,18 @@ export async function routeMessage(params: {
   metadata?: Metadata
   sessionKnowledge?: Promise<string | void>
   ready?: Promise<unknown>;
-  beforeSend?: () => void;
+  beforeSend?: () => void | Promise<void>;
   onMessageMinted?: (messageId: string) => void;
   markBusy?: boolean
 }): Promise<'command' | 'prompt' | 'shell'> {
   const requestRuntimeKey = params.runtimeKey ?? params.expectedRuntime?.runtimeKey
+  const isCurrentRuntime = params.isCurrentRuntime ?? captureRuntimeInstance()
   const assertRuntimeCurrent = () => {
     assertExpectedRuntimeContext(params.expectedRuntime)
     if (requestRuntimeKey !== undefined && requestRuntimeKey !== getRuntimeKey()) {
+      throw new Error("Message was not sent because the runtime changed.")
+    }
+    if (!isCurrentRuntime()) {
       throw new Error("Message was not sent because the runtime changed.")
     }
   }
@@ -75,18 +86,21 @@ export async function routeMessage(params: {
     modelID: params.modelID,
     variant: params.variant,
     agent: params.agent,
+    keepSessionModel: params.keepSessionModel,
+    shownModelFallback: params.shownModelFallback,
+    keepSessionAgent: params.keepSessionAgent,
   })
   const contextItems = (params.additionalParts ?? [])
     .filter((part) => part.text.trim().length > 0)
-    .map((part) => ({ text: part.text, metadata: part.metadata }))
-  const skillInstructionContext = (): Array<{ text: string }> => {
+    .map((part) => ({ id: part.id, text: part.text, metadata: part.metadata }))
+  const skillInstructionContext = (): Array<{ id?: string; text: string }> => {
     const text = params.skills?.names.length ? params.skills.instructionFor(params.skills.names) : null
-    return text ? [{ text }] : []
+    return text ? [{ id: params.messageIds?.skillInstruction(params.skills!.names), text }] : []
   }
   if (params.inputMode === "shell") {
     await params.ready
     assertRuntimeCurrent()
-    params.beforeSend?.()
+    await params.beforeSend?.()
     await commitStagedRevert(params.sessionId, sendDirectory())
     await opencodeClient.shellSession({
       runtimeKey: requestRuntimeKey,
@@ -97,34 +111,19 @@ export async function routeMessage(params: {
     return 'shell'
   }
 
-  const sendFiles = await filesForModel(params, [...(params.files ?? []), ...(params.additionalParts ?? []).flatMap((part) => part.files ?? [])], requestDirectory)
+  const sendFiles = await filesForModel(
+    params,
+    [...(params.files ?? []), ...(params.additionalParts ?? []).flatMap((part) => part.files ?? [])],
+    requestDirectory,
+    isCurrentRuntime,
+  )
 
+  let promptContent = params.content
   let skills = params.skills
-  if (params.content.startsWith("/")) {
-    const [head, ...tail] = params.content.split(" ")
-    const cmdName = head.slice(1)
-
-    let matchedCommand = selectCommandsForDirectory(useCommandsStore.getState(), requestDirectory)
-      .find((c) => c.name === cmdName)
-    let matchedSkill = selectAvailableSkillsForDirectory(useSkillsStore.getState(), requestDirectory)
-      .find((s) => s.name === cmdName)
-
-    if (!matchedCommand && !matchedSkill) {
-      const [liveCommands, skillsLoaded] = await Promise.all([
-        opencodeClient.listCommands(requestDirectory),
-        useSkillsStore.getState().loadSkills(requestDirectory),
-      ])
-      matchedCommand = liveCommands.find((c) => c.name === cmdName)
-      if (!matchedCommand) {
-        if (!skillsLoaded) {
-          throw new Error(`Could not load skills to resolve /${cmdName}`)
-        }
-        matchedSkill = selectAvailableSkillsForDirectory(useSkillsStore.getState(), requestDirectory)
-          .find((s) => s.name === cmdName)
-      }
-    }
-
-    if (matchedCommand) {
+  const parsedSlash = parseLeadingSlash(params.content)
+  if (parsedSlash) {
+    const slashRoute = params.slashRoute ?? await resolveSlashRoute(params.content, requestDirectory)
+    if (slashRoute.kind === "command") {
       await params.ready
       assertRuntimeCurrent()
       await waitForPendingRevert(params.sessionId, sendDirectory())
@@ -133,57 +132,60 @@ export async function routeMessage(params: {
       const knowledge = await params.sessionKnowledge
       assertRuntimeCurrent()
       const commandContext = [...(knowledge ? [{ text: knowledge }] : []), ...contextItems, ...skillInstructionContext()]
-      const selection = await sendSelection()
       const revertStaged = getSyncSessions(sendDirectory()).some((session) => session.id === params.sessionId && session.revert)
       await opencodeClient.sendCommand({
-      runtimeKey: requestRuntimeKey,
-      id: params.sessionId,
-      model: selection.model,
-      agent: selection.agent,
-      command: cmdName,
-      arguments: tail.join(" "),
-      files: sendFiles,
-      context: commandContext.length > 0 ? commandContext : undefined,
-      delivery: params.delivery,
-      directory: sendDirectory(),
-      beforeSend: params.beforeSend,
-      commitRevert: revertStaged ? () => commitSessionRevert(params.sessionId, sendDirectory()) : undefined,
-    })
+        runtimeKey: requestRuntimeKey,
+        id: params.sessionId,
+        resolveSelection: sendSelection,
+        command: slashRoute.name,
+        arguments: parsedSlash.argumentsText,
+        files: sendFiles,
+        context: commandContext.length > 0 ? commandContext : undefined,
+        delivery: params.delivery,
+        directory: sendDirectory(),
+        beforeSend: params.beforeSend,
+        commitRevert: revertStaged ? () => commitSessionRevert(params.sessionId, sendDirectory()) : undefined,
+      })
       return 'command'
     }
 
-    if (matchedSkill) {
+    if (slashRoute.kind === "skill") {
+      promptContent = `/${slashRoute.name}${parsedSlash.rest}`
       skills = {
-        names: [...new Set([matchedSkill.name, ...(params.skills?.names ?? [])])],
+        names: [...new Set([slashRoute.name, ...(params.skills?.names ?? [])])],
         instructionFor: params.skills?.instructionFor ?? buildSkillMentionInstruction,
       }
     }
   }
 
+  const sendSkills = skills
+    ? { ...skills, instructionId: params.messageIds?.skillInstruction }
+    : undefined
+
   await optimisticSend({
     messageId: params.messageId,
+    messageIds: params.messageIds,
     expectedRuntime: params.expectedRuntime,
     runtimeKey: requestRuntimeKey,
     sessionId: params.sessionId,
-    content: params.content,
+    content: promptContent,
     directory: requestDirectory,
     files: sendFiles,
     context: contextItems,
     ready: params.ready,
     leadingContext: params.sessionKnowledge?.then((text) => text ? { text } : null),
     markBusy: params.markBusy,
+    steer: params.delivery === 'steer',
     appendSubmissions: params.appendSubmissions,
     onOptimisticInsert: params.onMessageMinted,
     send: async (messageID, context, commitRevert) => {
       assertRuntimeCurrent()
-      const selection = await sendSelection()
       return opencodeClient.sendMessage({
         runtimeKey: requestRuntimeKey,
         id: params.sessionId,
         providerID: params.providerID,
-        model: selection.model,
-        agent: selection.agent,
-        text: params.content,
+        resolveSelection: sendSelection,
+        text: promptContent,
         agentMentions: params.agentMentionName ? [{ name: params.agentMentionName }] : undefined,
         files: sendFiles,
         context: context.length > 0 ? context : undefined,
@@ -191,7 +193,7 @@ export async function routeMessage(params: {
         delivery: params.delivery,
         messageId: messageID,
         directory: sendDirectory(),
-        skills,
+        skills: sendSkills,
         beforeSend: params.beforeSend,
         commitRevert,
       }).then(() => {})

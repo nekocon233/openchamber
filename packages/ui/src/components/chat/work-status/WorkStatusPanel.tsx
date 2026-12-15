@@ -9,10 +9,13 @@ import { LAYOUT_ANIMATION_EASING } from '@/lib/layoutAnimation';
 import { useLayoutAnimationMs } from '@/hooks/useLayoutAnimationMs';
 import { WorkStatusSectionsDialog } from './WorkStatusSectionsDialog';
 import { WorkStatusSectionList } from './WorkStatusSectionList';
+import { getWorkStatusPanelPresentation, isWorkStatusSectionVisible } from './sections';
+import { useLoadSessionTodos } from './useLoadSessionTodos';
 import { useWorkStatusSectionLayout } from './useWorkStatusSectionLayout';
-import { getWorkStatusPanelPresentation } from './sections';
 import { WorkStatusPresenceProvider } from './presence';
 import { Icon } from '@/components/icon/Icon';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { isNativeSessionId } from '@/lib/native-agents/ids';
 
 type WorkStatusPresentation = 'overlay' | 'sheet';
 
@@ -61,6 +64,12 @@ export const WorkStatusPanel: React.FC<Props> = ({ sessionId, directory, visible
   const setOverlayOpen = useUIStore((state) => state.setWorkStatusOverlayOpen);
   const sectionLayout = useWorkStatusSectionLayout();
   const [sectionsDialogOpen, setSectionsDialogOpen] = React.useState(false);
+  const isNative = sessionId !== null && isNativeSessionId(sessionId);
+  useLoadSessionTodos(
+    isNative ? null : sessionId,
+    directory,
+    sectionsDialogOpen || (visible && isWorkStatusSectionVisible(sectionLayout.hiddenSections, 'tasks')),
+  );
   // Starts optimistic: sections report after their first commit, and rendering
   // nothing on the way in would make the card flash out and back on arrival.
   const [renderedSections, setRenderedSections] = React.useState(1);
@@ -184,6 +193,7 @@ export const WorkStatusPanel: React.FC<Props> = ({ sessionId, directory, visible
     <aside
       ref={overlayRef}
       id={isOverlay ? 'work-status-panel' : undefined}
+      data-theme-part="work-status"
       aria-label={t('chat.workStatus.ariaLabel')}
       aria-hidden={isSheet ? undefined : !interactive}
       // The card stays mounted while hidden so it can animate its own collapse,
@@ -253,17 +263,24 @@ export const WorkStatusPanel: React.FC<Props> = ({ sessionId, directory, visible
           onClick={() => setSectionsDialogOpen(true)}
           className="size-10 shrink-0 rounded-lg text-muted-foreground"
         >
-          <Icon name="equalizer-2" className="size-4" />
+          <Icon name="list-settings" className="size-4" />
         </Button>,
         sectionControlsHost,
-      ) : <button
-        type="button"
-        aria-label={t('chat.workStatus.sections.open')}
-        onClick={() => setSectionsDialogOpen(true)}
-        className="absolute inset-e-2 top-1.5 z-10 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
-      >
-        <Icon name="equalizer-2" className="size-4" />
-      </button>}
+      ) : (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              aria-label={t('chat.workStatus.sections.open')}
+              onClick={() => setSectionsDialogOpen(true)}
+              className="absolute inset-e-2 top-2 z-10 inline-flex h-6 items-center rounded px-1 text-muted-foreground transition-colors hover:text-foreground"
+            >
+              <Icon name="list-settings" className="size-[0.8125rem]" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom" sideOffset={6}>{t('chat.workStatus.sections.open')}</TooltipContent>
+        </Tooltip>
+      )}
 
       {contentMounted ? (
         isSheet ? (

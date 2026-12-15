@@ -24,6 +24,7 @@ type LinkedTrackerItem = {
   kind: 'tracker';
   provider: string;
   identifier: string;
+  instance?: string;
   title: string;
   url: string;
   author?: string;
@@ -89,7 +90,11 @@ const trackerEntryFields = z.object({
 });
 
 const linkedTrackerItemSchema = z.union([
-  trackerEntryFields.extend({ kind: z.literal('tracker'), provider: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/) }),
+  trackerEntryFields.extend({
+    kind: z.literal('tracker'),
+    provider: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/),
+    instance: z.string().min(1).optional().catch(undefined),
+  }),
   trackerEntryFields.extend({ kind: z.literal('linear') })
     .transform((entry) => ({ ...entry, kind: 'tracker' as const, provider: 'linear' })),
 ]) satisfies z.ZodType<LinkedTrackerItem>;
@@ -250,21 +255,26 @@ export const buildLinkedDiscussion = (input: { url: string; number: number; titl
 export const buildLinkedTrackerItem = (input: {
   provider: string;
   identifier: string;
+  instance?: string;
   title: string;
   url: string;
   author?: { login?: string; avatarUrl?: string } | null;
   linkedAt: number;
-}): LinkedTrackerItem => ({
-  id: `${input.provider}:${input.identifier}`,
-  kind: 'tracker',
-  provider: input.provider,
-  identifier: input.identifier,
-  title: input.title,
-  url: input.url,
-  author: input.author?.login ?? undefined,
-  authorAvatarUrl: input.author?.avatarUrl ?? undefined,
-  linkedAt: input.linkedAt,
-});
+}): LinkedTrackerItem => {
+  const entry: LinkedTrackerItem = {
+    id: input.instance ? `${input.provider}:${input.identifier.toUpperCase()}@${input.instance}` : `${input.provider}:${input.identifier}`,
+    kind: 'tracker',
+    provider: input.provider,
+    identifier: input.identifier,
+    title: input.title,
+    url: input.url,
+    author: input.author?.login ?? undefined,
+    authorAvatarUrl: input.author?.avatarUrl ?? undefined,
+    linkedAt: input.linkedAt,
+  };
+  if (input.instance) entry.instance = input.instance;
+  return entry;
+};
 
 type StoredLinkedIssue = Exclude<LinkedIssue, LinkedTrackerItem> | (Omit<LinkedTrackerItem, 'kind'> & { kind: 'tracker' | 'linear' });
 
@@ -411,7 +421,7 @@ export type LinkedSidebarChange = {
   gitlab?: GitLabThreadRef;
 };
 
-export const getLinkedSidebarChanges = (session: Session | null | undefined, matcher?: RepositoryUrlMatcher): LinkedSidebarChange[] => {
+const buildLinkedSidebarChanges = (session: Session | null | undefined, matcher?: RepositoryUrlMatcher): LinkedSidebarChange[] => {
   const seen = new Set<string>();
   if (!matcher) {
     return getLinkedIssues(session).flatMap((entry): LinkedSidebarChange[] => {
@@ -446,12 +456,12 @@ export const getLinkedSidebarChanges = (session: Session | null | undefined, mat
 
 export type LinkedSidebarIssue =
   | { source: 'repository'; key: string; ref: RepositoryThreadRef & { thread: 'issue' | 'discussion' }; identifier: string; url: string; title: string }
-  | { source: 'tracker'; provider: string; key: string; identifier: string; url: string; title: string }
+  | { source: 'tracker'; provider: string; instance?: string; key: string; identifier: string; url: string; title: string }
   | { source: 'github'; key: string; owner: string; repo: string; number: number; url: string; title: string }
   | { source: 'gitlab'; key: string; ref: GitLabThreadRef; identifier: string; url: string; title: string }
   | { source: 'linear' | 'guest' | 'external'; key: string; identifier: string; url: string; title: string };
 
-export const getLinkedSidebarIssues = (session: Session | null | undefined, matcher?: RepositoryUrlMatcher): LinkedSidebarIssue[] => {
+const buildLinkedSidebarIssues = (session: Session | null | undefined, matcher?: RepositoryUrlMatcher): LinkedSidebarIssue[] => {
   if (!matcher) {
     const githubIssues = new Map(uniqueGitHubThreads(session, 'issue').map(({ ref, entry }) => [entry.id, ref]));
     const seenGitLab = new Set<string>();
@@ -497,7 +507,9 @@ export const getLinkedSidebarIssues = (session: Session | null | undefined, matc
       return [{ source: 'external', key: entry.id, identifier: `#${entry.number}`, url: entry.url, title: entry.title }];
     }
     if (entry.kind === 'tracker') {
-      return [{ source: 'tracker', provider: entry.provider, key: entry.id, identifier: entry.identifier, url: entry.url, title: entry.title }];
+      const issue: LinkedSidebarIssue = { source: 'tracker', provider: entry.provider, key: entry.id, identifier: entry.identifier, url: entry.url, title: entry.title };
+      if (entry.instance) issue.instance = entry.instance;
+      return [issue];
     }
     if (entry.kind === 'guest') {
       return [{ source: 'guest', key: entry.id, identifier: entry.identifier, url: entry.url, title: entry.title }];
@@ -507,6 +519,41 @@ export const getLinkedSidebarIssues = (session: Session | null | undefined, matc
     }
     return [];
   });
+};
+
+type SidebarLinks = {
+  changes?: LinkedSidebarChange[];
+  issues?: LinkedSidebarIssue[];
+};
+
+const sidebarLinksBySession = new WeakMap<Session, WeakMap<RepositoryUrlMatcher, SidebarLinks>>();
+
+const sidebarLinksOf = (session: Session, matcher: RepositoryUrlMatcher): SidebarLinks => {
+  let byMatcher = sidebarLinksBySession.get(session);
+  if (!byMatcher) {
+    byMatcher = new WeakMap();
+    sidebarLinksBySession.set(session, byMatcher);
+  }
+  let links = byMatcher.get(matcher);
+  if (!links) {
+    links = {};
+    byMatcher.set(matcher, links);
+  }
+  return links;
+};
+
+export const getLinkedSidebarChanges = (session: Session | null | undefined, matcher?: RepositoryUrlMatcher): LinkedSidebarChange[] => {
+  if (!session || !matcher) return buildLinkedSidebarChanges(session, matcher);
+  const links = sidebarLinksOf(session, matcher);
+  links.changes ??= buildLinkedSidebarChanges(session, matcher);
+  return links.changes;
+};
+
+export const getLinkedSidebarIssues = (session: Session | null | undefined, matcher?: RepositoryUrlMatcher): LinkedSidebarIssue[] => {
+  if (!session || !matcher) return buildLinkedSidebarIssues(session, matcher);
+  const links = sidebarLinksOf(session, matcher);
+  links.issues ??= buildLinkedSidebarIssues(session, matcher);
+  return links.issues;
 };
 
 const normalizedThreadUrl = (url: string): string => url.trim().replace(/\/+$/, '').toLowerCase();

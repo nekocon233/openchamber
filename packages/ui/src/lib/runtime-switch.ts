@@ -1,4 +1,4 @@
-import { refreshRuntimeUrlAuthToken, setRuntimeBearerToken, setRuntimeExtraHeaders } from '@/lib/runtime-auth';
+import { refreshRuntimeUrlAuthToken, setRuntimeAuthEndpoint } from '@/lib/runtime-auth';
 import { configureRuntimeUrlResolver } from '@/lib/runtime-url';
 import { isVSCodeBootstrapPresent } from '@/lib/vscodeBootstrap';
 import {
@@ -12,6 +12,7 @@ export type RuntimeEndpointChangedDetail = {
   previousApiBaseUrl: string;
   runtimeKey: string;
   previousRuntimeKey: string;
+  privateRelay?: boolean;
 };
 
 const RUNTIME_ENDPOINT_CHANGED_EVENT = 'openchamber:runtime-endpoint-changed';
@@ -166,17 +167,18 @@ export const switchRuntimeEndpoint = (options: { apiBaseUrl: string; clientToken
   const runtimeKey = options.runtimeKey?.trim()
     || (apiBaseUrl === previousApiBaseUrl ? previousRuntimeKey : '')
     || normalizeRuntimeUrlKey(apiBaseUrl);
+  const runtimeChanged = runtimeKey !== previousRuntimeKey;
   const sshForwarded = options.sshForwarded ?? (
     apiBaseUrl === previousApiBaseUrl && runtimeKey === previousRuntimeKey && isSshForwardedRuntime()
   );
-  const detail = { apiBaseUrl, previousApiBaseUrl, runtimeKey, previousRuntimeKey };
+  const detail = { apiBaseUrl, previousApiBaseUrl, runtimeKey, previousRuntimeKey, privateRelay: Boolean(options.relay) };
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent<RuntimeEndpointChangedDetail>(RUNTIME_ENDPOINT_WILL_CHANGE_EVENT, { detail }));
   }
   runtimeEndpointGeneration += 1;
   activeApiBaseUrl = apiBaseUrl;
   activeRuntimeKey = runtimeKey;
-  if (runtimeKey !== previousRuntimeKey) instanceGeneration += 1;
+  if (runtimeChanged) instanceGeneration += 1;
   activeSshForwarded = sshForwarded;
   if (typeof window !== 'undefined') {
     const runtimeWindow = window as typeof window & {
@@ -189,14 +191,18 @@ export const switchRuntimeEndpoint = (options: { apiBaseUrl: string; clientToken
     setWindowRuntimeValue(runtimeWindow, '__OPENCHAMBER_RUNTIME_HEADERS__', options.requestHeaders || undefined);
   }
   configureRuntimeUrlResolver({ apiBaseUrl, realtimeBaseUrl: apiBaseUrl });
-  setRuntimeExtraHeaders(options.requestHeaders || null);
-  setRuntimeBearerToken(options.clientToken || null);
+  setRuntimeAuthEndpoint({
+    apiBaseUrl,
+    clientToken: options.clientToken,
+    requestHeaders: options.requestHeaders,
+    runtimeChanged,
+  });
   if (options.relay) {
     activateRelayTunnel(options.relay);
   } else {
     deactivateRelayTunnel();
   }
-  void refreshRuntimeUrlAuthToken(apiBaseUrl).catch(() => {});
+  void refreshRuntimeUrlAuthToken().catch(() => {});
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent<RuntimeEndpointChangedDetail>(RUNTIME_ENDPOINT_CHANGED_EVENT, {
       detail,

@@ -1,20 +1,22 @@
 
 import { spawnSync } from 'child_process';
+import { createHash } from 'node:crypto';
 import os from 'os';
 import path from 'path';
 
-import { readOpenCodeCredentials } from '../../../opencode/auth.js';
 import type { LegacyAuthFile } from '../../../opencode/auth.js';
 import { asNonEmptyString, normalizeTimestamp, getAuthEntry, normalizeAuthEntry, readJsonFile } from '../../utils/index.js';
 
 const KEYCHAIN_SERVICE = 'Claude Code-credentials';
 const OPENCODE_AUTH_ALIASES = ['anthropic', 'claude'];
+const CONNECTED_AUTH_ALIASES = [...OPENCODE_AUTH_ALIASES, 'claude-agent', 'claude-code'];
 
 export interface ClaudeCredential {
   accessToken: string;
   refreshToken: string | null;
   expiresAt: number | null;
   planLabel: string | null;
+  accountLabel?: string | null;
   source: 'keychain' | 'credentials-file' | 'opencode-auth' | 'env';
 }
 
@@ -34,6 +36,7 @@ interface OpenCodeAuthFields {
   token?: unknown;
   refresh?: unknown;
   expires?: unknown;
+  label?: unknown;
 }
 
 const isCredentialBlob = (value: unknown): value is ClaudeCodeBlob =>
@@ -42,9 +45,23 @@ const isCredentialBlob = (value: unknown): value is ClaudeCodeBlob =>
 const isOAuthFields = (value: unknown): value is ClaudeOAuthFields =>
   value !== null && typeof value === 'object';
 
-const claudeConfigDirectory = () => {
-  const override = asNonEmptyString(process.env.CLAUDE_CONFIG_DIR);
-  return override ? path.resolve(override) : path.join(os.homedir(), '.claude');
+type ClaudeCredentialEnvironment = { CLAUDE_CONFIG_DIR?: string | undefined };
+export type ClaudeCredentialContext =
+  | { configDir: string | null; error: null }
+  | { configDir: null; error: string };
+
+let readEnvironment: () => ClaudeCredentialEnvironment = () => process.env;
+
+export const configureClaudeCredentialEnvironment = (read: typeof readEnvironment) => {
+  readEnvironment = read;
+};
+
+export const readClaudeCredentialContext = (): ClaudeCredentialContext => {
+  try {
+    return { configDir: readEnvironment().CLAUDE_CONFIG_DIR || null, error: null };
+  } catch {
+    return { configDir: null, error: 'Cannot read Claude usage environment settings.' };
+  }
 };
 
 const parseClaudeCodeBlob = (blob: ClaudeCodeBlob | null, source: ClaudeCredential['source']): ClaudeCredential | null => {
@@ -65,10 +82,13 @@ type KeychainResult =
   | { status: 'missing' }
   | { status: 'unavailable' };
 
-const readKeychainCredential = (): KeychainResult => {
+const readKeychainCredential = (configDir: string | null): KeychainResult => {
   if (process.platform !== 'darwin') return { status: 'missing' };
   try {
-    const result = spawnSync('security', ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-w'], {
+    const service = configDir
+      ? `${KEYCHAIN_SERVICE}-${createHash('sha256').update(configDir).digest('hex').slice(0, 8)}`
+      : KEYCHAIN_SERVICE;
+    const result = spawnSync('security', ['find-generic-password', '-s', service, '-w'], {
       encoding: 'utf8',
       timeout: 10_000,
       stdio: ['ignore', 'pipe', 'ignore']
@@ -84,8 +104,8 @@ const readKeychainCredential = (): KeychainResult => {
   }
 };
 
-const readCredentialsFile = () => {
-  const blob: unknown = readJsonFile(path.join(claudeConfigDirectory(), '.credentials.json'));
+const readCredentialsFile = (configDir: string | null) => {
+  const blob: unknown = readJsonFile(path.join(configDir ?? path.join(os.homedir(), '.claude'), '.credentials.json'));
   return parseClaudeCodeBlob(isCredentialBlob(blob) ? blob : null, 'credentials-file');
 };
 
@@ -98,6 +118,7 @@ const readOpenCodeCredential = (auth: LegacyAuthFile): ClaudeCredential | null =
     refreshToken: asNonEmptyString(entry?.refresh),
     expiresAt: normalizeTimestamp(entry?.expires),
     planLabel: null,
+    accountLabel: asNonEmptyString(entry?.label),
     source: 'opencode-auth'
   };
 };
@@ -108,19 +129,18 @@ const readEnvCredential = (): ClaudeCredential | null => {
   return { accessToken, refreshToken: null, expiresAt: null, planLabel: null, source: 'env' };
 };
 
-const readLocalCredential = (): ClaudeCredential | null => {
-  const keychain = readKeychainCredential();
+const readLocalCredential = (configDir: string | null): ClaudeCredential | null => {
+  const keychain = readKeychainCredential(configDir);
   if (keychain.status === 'found') return keychain.credential;
-  if (process.platform === 'darwin' && keychain.status !== 'missing') return null;
-  return readCredentialsFile();
+  if (process.platform === 'darwin' && !configDir && keychain.status !== 'missing') return null;
+  return readCredentialsFile(configDir);
 };
 
-export const findClaudeCredential = (auth: LegacyAuthFile): ClaudeCredential | null =>
-  readLocalCredential()
-  ?? readOpenCodeCredential(auth)
-  ?? readEnvCredential();
+export const isClaudeConnected = (auth: LegacyAuthFile) => getAuthEntry(auth, CONNECTED_AUTH_ALIASES) !== null;
 
-export const loadClaudeCredential = async (): Promise<ClaudeCredential | null> =>
-  readLocalCredential()
-  ?? readOpenCodeCredential(await readOpenCodeCredentials())
-  ?? readEnvCredential();
+export const findClaudeCredential = (auth: LegacyAuthFile, context = readClaudeCredentialContext()): ClaudeCredential | null => {
+  if (context.error || !isClaudeConnected(auth)) return null;
+  const local = readLocalCredential(context.configDir);
+  if (local || context.configDir) return local;
+  return readOpenCodeCredential(auth) ?? readEnvCredential();
+};

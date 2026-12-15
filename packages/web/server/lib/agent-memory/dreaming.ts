@@ -10,6 +10,7 @@ import type { MemoryChangedEvent, MemoryEntry, MemoryScope, MemoryTarget } from 
 import type { AgentMemoryRuntime, DreamState } from './runtime.js';
 import type { MemoryIndexMeasurement } from '../session-knowledge/contracts.js';
 import type { createHiddenSessionRegistry } from '../opencode/hidden-sessions.js';
+import type { NamespaceSyncState, SyncStatusSnapshot } from '../account-sync/status.js';
 
 interface DreamProject {
   id?: unknown;
@@ -76,6 +77,7 @@ interface DreamDependencies {
   generateNative?: Parameters<typeof generateNativeDreamPlan>[0]['generate'];
   nativeDreamAllowed?: () => boolean;
   readSessionActivity?: () => Record<string, { type: string }>;
+  memorySyncReady?: () => boolean;
   fetchImpl?: typeof fetch;
   now?: () => number;
   setTimer?: (callback: () => void, ms: number) => ReturnType<typeof setTimeout>;
@@ -249,6 +251,12 @@ export const diffDream = (before: MemoryEntry[], after: MemoryEntry[]) => {
   return { deleted, rewritten };
 };
 
+const inactiveSyncStates = new Set<NamespaceSyncState>(['disabled', 'blocked-by-policy', 'retired']);
+export const isMemorySyncReconciled = (status: SyncStatusSnapshot | null) => {
+  const memory = status?.namespaces.memory;
+  return !memory || inactiveSyncStates.has(memory.state) || memory.lastSyncedAt !== null;
+};
+
 export const createMemoryDreaming = (deps: DreamDependencies) => {
   const {
     agentMemoryRuntime,
@@ -265,6 +273,7 @@ export const createMemoryDreaming = (deps: DreamDependencies) => {
     generateNative = generateSmallModelText,
     nativeDreamAllowed = () => false,
     readSessionActivity,
+    memorySyncReady = () => true,
     fetchImpl = fetch,
     now = () => Date.now(),
     setTimer = (callback, ms) => setTimeout(callback, ms),
@@ -577,6 +586,7 @@ export const createMemoryDreaming = (deps: DreamDependencies) => {
         const activity = readSessionActivity?.();
         const nativeBusy = activity && Object.entries(activity).some(([id, status]) => isNativeSessionId(id) && status.type === 'busy');
         if (nativeBusy || (await activeSessionIds()).length > 0) return;
+        if (!memorySyncReady()) return;
         const pass = await findDuePass(settings);
         if (!pass) return;
         await runPass(settings, pass);

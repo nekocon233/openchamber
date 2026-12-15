@@ -4,7 +4,6 @@ import { SessionSidebar } from '@/components/session/SessionSidebar';
 import { SessionDialogs } from '@/components/session/SessionDialogs';
 import { ChatView } from '@/components/views/ChatView';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { openSession } from '@/lib/router/openSessionFromRoute';
 import { useViewportStore } from '@/sync/viewport-store';
 import { useSessions, useDirectorySync, useSessionMessages, useSessionMessagesResolved } from '@/sync/sync-context';
 import { useSubagentCostRollup } from '@/components/chat/work-status/useSubagentCostRollup';
@@ -23,14 +22,15 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
-import { getVSCodeBootstrapConfig, getVSCodeBootstrapWorkspaceFolder } from '@/lib/vscodeBootstrap';
+import { useChatViewReveal } from '@/hooks/useChatViewReveal';
+import { getVSCodeBootstrapConfig, sidebarOpensVSCodeSessionTabs } from '@/lib/vscodeBootstrap';
 import { cn } from '@/lib/utils';
 import { normalizePath } from '@/lib/pathNormalization';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useKeybinds } from '@/hooks/useKeybind';
 import { useTerminalSessionKeepalive } from '@/hooks/useTerminalSessionKeepalive';
 import { useUpdatePolling } from '@/hooks/useUpdatePolling';
-import { isRightToLeft, useI18n } from '@/lib/i18n';
+import { useI18n } from '@/lib/i18n';
 import { toast } from '@/components/ui';
 import { Icon } from "@/components/icon/Icon";
 import type { Session } from '@/lib/opencode/model';
@@ -39,11 +39,10 @@ import { useUIStore } from '@/stores/useUIStore';
 import { useSessionListSync } from '@/components/session/sidebar/list/useSessionListSync';
 import { RunOverview } from '@/components/multirun/RunOverview';
 import { RunAutoFusion } from '@/lib/multirun/autoFusion';
+import { useVSCodeSidebarResize } from './useVSCodeSidebarResize';
+import { useVSCodeInitialSession } from './useVSCodeInitialSession';
 
-const SESSIONS_SIDEBAR_WIDTH = 280;
-const EXPANDED_LAYOUT_THRESHOLD = SESSIONS_SIDEBAR_WIDTH + 520;
-const SESSIONS_SIDEBAR_MIN_WIDTH = Math.round(SESSIONS_SIDEBAR_WIDTH * 0.7);
-const SESSIONS_SIDEBAR_MAX_WIDTH = 520;
+const EXPANDED_LAYOUT_THRESHOLD = 280 + 520;
 
 type VSCodeView = 'sessions' | 'chat';
 
@@ -51,33 +50,9 @@ export const VSCodeLayout: React.FC = () => {
   const { t } = useI18n();
   const runtimeApis = useRuntimeAPIs();
   useUpdatePolling();
+  const showSessionsOnly = sidebarOpensVSCodeSessionTabs();
 
-  const viewMode = React.useMemo<'sidebar' | 'editor'>(() => {
-    const configured =
-      typeof window !== 'undefined'
-        ? (window as unknown as { __VSCODE_CONFIG__?: { viewMode?: unknown } }).__VSCODE_CONFIG__?.viewMode
-        : null;
-    return configured === 'editor' ? 'editor' : 'sidebar';
-  }, []);
-
-  const initialSessionId = React.useMemo<string | null>(() => {
-    const configured =
-      typeof window !== 'undefined'
-        ? (window as unknown as { __VSCODE_CONFIG__?: { initialSessionId?: unknown } }).__VSCODE_CONFIG__?.initialSessionId
-        : null;
-    if (typeof configured === 'string' && configured.trim().length > 0) {
-      return configured.trim();
-    }
-    return null;
-  }, []);
-
-  const initialParallelComposer = React.useMemo<boolean>(() => getVSCodeBootstrapConfig()?.initialComposer === 'parallel', []);
-
-  const bootstrapWorkspaceFolder = React.useMemo<string | null>(() => {
-    return getVSCodeBootstrapWorkspaceFolder();
-  }, []);
-
-  const hasAppliedInitialSession = React.useRef(false);
+  const viewMode = getVSCodeBootstrapConfig()?.viewMode === 'editor' ? 'editor' : 'sidebar';
 
   const bootDraftOpen = React.useMemo(() => {
     try {
@@ -89,14 +64,10 @@ export const VSCodeLayout: React.FC = () => {
 
   const [currentView, setCurrentView] = React.useState<VSCodeView>(() => (bootDraftOpen ? 'chat' : 'sessions'));
   const [containerWidth, setContainerWidth] = React.useState<number>(0);
-  const [expandedSidebarWidth, setExpandedSidebarWidth] = React.useState<number>(SESSIONS_SIDEBAR_WIDTH);
-  const [isResizingExpandedSidebar, setIsResizingExpandedSidebar] = React.useState(false);
+  const sidebarResize = useVSCodeSidebarResize();
   const sessionsSidebarOpen = useUIStore((state) => state.isSidebarOpen);
   const toggleSessionsSidebar = useUIStore((state) => state.toggleSidebar);
   const containerRef = React.useRef<HTMLDivElement>(null);
-  const expandedSidebarResizeStartXRef = React.useRef(0);
-  const expandedSidebarResizeStartWidthRef = React.useRef(SESSIONS_SIDEBAR_WIDTH);
-  const expandedSidebarResizePointerIdRef = React.useRef<number | null>(null);
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
   const sessions = useSessions();
   const globalActiveSessions = useGlobalSessionsStore((state) => state.activeSessions);
@@ -119,18 +90,6 @@ export const VSCodeLayout: React.FC = () => {
       return state.session.find((session) => session.id === currentSessionId)?.title || null;
     }, [currentSessionId]),
   );
-  const initialGlobalSessionDirectory = useGlobalSessionsStore((state) => {
-    const session = initialSessionId ? state.entityById.get(initialSessionId) : null;
-    return session ? resolveGlobalSessionDirectory(session) : null;
-  });
-  const initialLocalSessionDirectory = useDirectorySync(
-    React.useCallback((state) => {
-      const session = state.session.find((session) => session.id === initialSessionId);
-      return session ? resolveGlobalSessionDirectory(session) : null;
-    }, [initialSessionId]),
-  );
-  const initialSessionDirectory = initialGlobalSessionDirectory ?? initialLocalSessionDirectory;
-
   const activeSessionTitle = currentSessionId
     ? activeSessionTitleValue || t('vscodeLayout.title.sessionFallback')
     : null;
@@ -150,7 +109,6 @@ export const VSCodeLayout: React.FC = () => {
     }
     return false;
   });
-  const openNewSessionDraft = useSessionUIStore((state) => state.openNewSessionDraft);
   const [connectionStatus, setConnectionStatus] = React.useState<'connecting' | 'connected' | 'error' | 'disconnected'>(
     () => (typeof window !== 'undefined'
       ? (window as { __OPENCHAMBER_CONNECTION__?: { status?: string } }).__OPENCHAMBER_CONNECTION__?.status as
@@ -171,12 +129,12 @@ export const VSCodeLayout: React.FC = () => {
 
   React.useEffect(() => {
     const vscodeApi = runtimeApis.vscode;
-    if (!vscodeApi) {
+    if (!vscodeApi || showSessionsOnly) {
       return;
     }
 
     void vscodeApi.executeCommand('openchamber.setActiveSession', currentSessionId, activeSessionTitle);
-  }, [activeSessionTitle, currentSessionId, runtimeApis.vscode]);
+  }, [activeSessionTitle, currentSessionId, runtimeApis.vscode, showSessionsOnly]);
 
   React.useEffect(() => {
     if (viewMode !== 'editor' || !currentSessionId || !activeSessionTitle) {
@@ -227,9 +185,7 @@ export const VSCodeLayout: React.FC = () => {
   }, []);
 
   const runOverviewKey = useUIStore((state) => state.runOverviewKey);
-  React.useEffect(() => {
-    if (runOverviewKey) setCurrentView((view) => (view === 'sessions' ? 'chat' : view));
-  }, [runOverviewKey]);
+  useChatViewReveal(setCurrentView, runOverviewKey);
   React.useEffect(() => useSessionUIStore.subscribe((state, prev) => {
     if (state.currentSessionId && state.currentSessionId !== prev.currentSessionId) {
       useUIStore.getState().setRunOverviewKey(null);
@@ -403,31 +359,7 @@ export const VSCodeLayout: React.FC = () => {
     void runBootstrap();
   }, [connectionStatus, configInitialized, hasInitializedOnce, initializeConfig, isInitializing]);
 
-  React.useEffect(() => {
-    if (viewMode !== 'editor') {
-      return;
-    }
-    if (hasAppliedInitialSession.current) {
-      return;
-    }
-    if (!hasInitializedOnce || connectionStatus !== 'connected') {
-      return;
-    }
-
-    if (!initialSessionId) {
-      hasAppliedInitialSession.current = true;
-      openNewSessionDraft({ automatic: true, directoryOverride: bootstrapWorkspaceFolder });
-      if (initialParallelComposer) useUIStore.getState().requestParallelComposer();
-      return;
-    }
-
-    if (!initialSessionDirectory) {
-      return;
-    }
-
-    hasAppliedInitialSession.current = true;
-    void openSession(initialSessionId, { directory: initialSessionDirectory });
-  }, [bootstrapWorkspaceFolder, connectionStatus, hasInitializedOnce, initialParallelComposer, initialSessionDirectory, initialSessionId, openNewSessionDraft, viewMode]);
+  useVSCodeInitialSession(viewMode === 'editor' && hasInitializedOnce && connectionStatus === 'connected');
 
   React.useEffect(() => {
     const container = containerRef.current;
@@ -447,54 +379,32 @@ export const VSCodeLayout: React.FC = () => {
 
   const usesExpandedLayout = containerWidth >= EXPANDED_LAYOUT_THRESHOLD;
 
-  const clampExpandedSidebarWidth = React.useCallback((value: number) => {
-    return Math.min(SESSIONS_SIDEBAR_MAX_WIDTH, Math.max(SESSIONS_SIDEBAR_MIN_WIDTH, value));
-  }, []);
-
-  const handleExpandedSidebarResizeStart = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    } catch {
-      // ignore
-    }
-    expandedSidebarResizePointerIdRef.current = event.pointerId;
-    expandedSidebarResizeStartXRef.current = event.clientX;
-    expandedSidebarResizeStartWidthRef.current = expandedSidebarWidth;
-    setIsResizingExpandedSidebar(true);
-    event.preventDefault();
-  }, [expandedSidebarWidth]);
-
-  const handleExpandedSidebarResizeMove = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    if (expandedSidebarResizePointerIdRef.current !== event.pointerId) {
-      return;
-    }
-    const sign = isRightToLeft(event.currentTarget) ? -1 : 1;
-    const delta = (event.clientX - expandedSidebarResizeStartXRef.current) * sign;
-    const nextWidth = clampExpandedSidebarWidth(expandedSidebarResizeStartWidthRef.current + delta);
-    setExpandedSidebarWidth((current) => (current === nextWidth ? current : nextWidth));
-  }, [clampExpandedSidebarWidth]);
-
-  const handleExpandedSidebarResizeEnd = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    if (expandedSidebarResizePointerIdRef.current !== event.pointerId) {
-      return;
-    }
-    try {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    } catch {
-      // ignore
-    }
-    expandedSidebarResizePointerIdRef.current = null;
-    setIsResizingExpandedSidebar(false);
-  }, []);
-
   React.useEffect(() => {
-    if (usesExpandedLayout && currentView === 'sessions' && viewMode === 'sidebar') {
+    if (usesExpandedLayout && currentView === 'sessions' && viewMode === 'sidebar' && !showSessionsOnly) {
       setCurrentView('chat');
     }
-  }, [usesExpandedLayout, currentView, viewMode]);
+  }, [usesExpandedLayout, currentView, viewMode, showSessionsOnly]);
 
   useSessionListSync({ isVSCode: true });
   useTerminalSessionKeepalive();
+
+  const sessionsList = (
+    <div className="flex flex-col h-full">
+      <VSCodeHeader
+        title={t('vscodeLayout.title.sessions')}
+        onArchiveAll={handleArchiveAll}
+        borderless
+      />
+      <div className="flex-1 overflow-hidden">
+        <SessionSidebar
+          mobileVariant
+          allowReselect
+          onSessionSelected={showSessionsOnly ? undefined : handleSessionSelected}
+          hideDirectoryControls
+        />
+      </div>
+    </div>
+  );
 
   return (
     <>
@@ -509,12 +419,12 @@ export const VSCodeLayout: React.FC = () => {
           />
           <VSCodeChatArea active={!runOverviewKey} />
         </div>
-      ) : usesExpandedLayout ? (
+      ) : showSessionsOnly ? sessionsList : usesExpandedLayout ? (
         <div className="flex h-full">
           {sessionsSidebarOpen ? (
             <div
-              className={cn('relative h-full border-e border-border overflow-hidden flex-shrink-0', isResizingExpandedSidebar && 'select-none')}
-              style={{ width: expandedSidebarWidth, minWidth: expandedSidebarWidth, maxWidth: expandedSidebarWidth }}
+              className={cn('relative h-full border-e border-border overflow-hidden flex-shrink-0', sidebarResize.isResizing && 'select-none')}
+              style={{ width: sidebarResize.width, minWidth: sidebarResize.width, maxWidth: sidebarResize.width }}
             >
               <SessionSidebar
                 mobileVariant
@@ -524,12 +434,14 @@ export const VSCodeLayout: React.FC = () => {
               <div
                 className={cn(
                   'absolute inset-e-0 top-0 z-20 h-full w-[3px] cursor-col-resize transition-colors hover:bg-[var(--interactive-border)]/80',
-                  isResizingExpandedSidebar && 'bg-[var(--interactive-border)]'
+                  sidebarResize.isResizing && 'bg-[var(--interactive-border)]'
                 )}
-                onPointerDown={handleExpandedSidebarResizeStart}
-                onPointerMove={handleExpandedSidebarResizeMove}
-                onPointerUp={handleExpandedSidebarResizeEnd}
-                onPointerCancel={handleExpandedSidebarResizeEnd}
+                ref={sidebarResize.handleRef}
+                onPointerDown={sidebarResize.onPointerDown}
+                onPointerMove={sidebarResize.onPointerMove}
+                onPointerUp={sidebarResize.onPointerEnd}
+                onPointerCancel={sidebarResize.onPointerEnd}
+                onLostPointerCapture={sidebarResize.onPointerEnd}
                 role="separator"
                 aria-orientation="vertical"
                 aria-label={t('vscodeLayout.actions.resizeSessionsSidebarAria')}
@@ -551,23 +463,7 @@ export const VSCodeLayout: React.FC = () => {
         </div>
       ) : (
         <>
-          {currentView === 'sessions' ? (
-            <div className="flex flex-col h-full">
-              <VSCodeHeader
-                title={t('vscodeLayout.title.sessions')}
-                onArchiveAll={handleArchiveAll}
-                borderless
-              />
-              <div className="flex-1 overflow-hidden">
-                <SessionSidebar
-                  mobileVariant
-                  allowReselect
-                  onSessionSelected={handleSessionSelected}
-                  hideDirectoryControls
-                />
-              </div>
-            </div>
-          ) : null}
+          {currentView === 'sessions' ? sessionsList : null}
           <div className={cn('flex flex-col h-full', currentView !== 'chat' && 'hidden')}>
             <VSCodeHeader
               title={chatTitle}

@@ -1,6 +1,7 @@
 import type { AssistantMessage, Message, Part, ToolPart } from '@/lib/opencode/model';
 import { computeCacheHitRate } from '@/stores/utils/tokenUtils';
 import { z } from 'zod';
+import { formatMinutesOrHours } from '@/lib/timeFormat';
 
 const codexToolWaitMeasurement = z.object({ openchamber: z.object({
   telemetry: z.object({ toolWaitDurationMs: z.number().nonnegative() }),
@@ -86,10 +87,7 @@ export const formatTelemetryDuration = (ms: number): string => {
   if (ms < 60_000) {
     return `${(ms / 1000).toFixed(1)}s`;
   }
-  const totalSeconds = Math.round(ms / 1000);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes}m ${seconds}s`;
+  return formatMinutesOrHours(Math.round(ms / 1000));
 };
 
 export const formatTelemetryTokens = (tokens: number): string => {

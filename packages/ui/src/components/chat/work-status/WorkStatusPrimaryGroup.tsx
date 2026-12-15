@@ -13,12 +13,12 @@ import { runBackgroundNetworkTask } from '@/lib/background-network';
 import { useFreshestSourceControlVisualSummaryForBranch } from '@/stores/useGitHubPrStatusStore';
 import { useSessionMessages } from '@/sync/sync-context';
 import { useContextWindowLimits } from '@/hooks/useContextWindowLimits';
-import { useProjectsStore } from '@/stores/useProjectsStore';
-import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
-import { useSpaceProjectDirectory } from '@/lib/spaces/spaces-store';
-import { useDraftSpaceTarget } from '@/lib/spaces/useDraftSpaceTarget';
+import { useSpaceNameOf } from '@/lib/spaces/space-mark';
+import { useSessionProjectLabel } from '@/components/session/useSessionProjectLabel';
+import { useDraftRemoteTarget } from '@/lib/locations/useDraftRemoteTarget';
+import { nodeIdOfLocation } from '@/lib/locations/location';
+import { useNodeMark } from '@/lib/locations/nodes-store';
 import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
-import { useSessionUIStore } from '@/sync/session-ui-store';
 import { resolveUsageTone } from '@/lib/quota';
 import { sessionEvents } from '@/lib/sessionEvents';
 import { normalizePath } from '@/lib/pathNormalization';
@@ -26,6 +26,8 @@ import { isNativeSessionId } from '@/lib/native-agents/ids';
 import { computeContextUsage, computeLastReplyCacheHit } from './contextUsage';
 import { formatCost } from './subagentCost';
 import { useSubagentCostRollup } from './useSubagentCostRollup';
+import { SESSION_COST_LEVEL_COLOR, sessionCostLevel } from './sessionCostLevel';
+import { selectSessionCostSettings, useSessionCostSettingsStore } from '@/stores/useSessionCostSettingsStore';
 import {
   WorkStatusCallout,
   WorkStatusMeter,
@@ -84,7 +86,7 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
   const fetchStatus = useGitStore((state) => state.fetchStatus);
   const clearDiffCache = useGitStore((state) => state.clearDiffCache);
 
-  const draftSpace = useDraftSpaceTarget();
+  const draftSpace = useDraftRemoteTarget();
   const repositoryDirectory = sessionId ? directory : panelContentDirectory(draftSpace, directory);
   const { gitDirectory } = useNestedGitDirectory(repositoryDirectory, { enabled: showRepository });
 
@@ -145,22 +147,10 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
     return gitDirectory.startsWith(rootPrefix) ? gitDirectory.slice(rootPrefix.length) : gitDirectory;
   }, [directory, gitDirectory]);
 
-  const availableWorktreesByProject = useSessionUIStore((state) => state.availableWorktreesByProject);
-  const spaceProjectDirectory = useSpaceProjectDirectory(directory);
-  const projectLabel = useProjectsStore(
-    React.useCallback((state) => {
-      const project = resolveProjectForSessionDirectory(
-        state.projects,
-        availableWorktreesByProject,
-        directory,
-        spaceProjectDirectory,
-      );
-      if (!project) return null;
-      return project.label?.trim()
-        || project.path.split('/').filter(Boolean).pop()
-        || project.path;
-    }, [availableWorktreesByProject, directory, spaceProjectDirectory]),
-  );
+  const spaceName = useSpaceNameOf(directory);
+  const machineMark = useNodeMark(nodeIdOfLocation(directory));
+  const machineName = machineMark ? machineMark.name || t('sessions.sidebar.grouping.machineUnnamed') : null;
+  const projectLabel = useSessionProjectLabel(sessionId, directory);
 
   const prSummary = useFreshestSourceControlVisualSummaryForBranch(gitDirectory, branch);
   const prUrl = prSummary?.url ?? null;
@@ -224,9 +214,13 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
 
   const { totalCost, ownCost, subagentCost, subagentCount } = useSubagentCostRollup(sessionId);
   const cost = totalCost !== null && totalCost > 0 ? totalCost : null;
+  const costSettings = useSessionCostSettingsStore(selectSessionCostSettings);
+  const costLevel = cost !== null && costSettings.sessionCostAlertsEnabled
+    ? sessionCostLevel(cost, { warn: costSettings.sessionCostWarnThreshold, critical: costSettings.sessionCostCriticalThreshold })
+    : null;
   const showCostBreakdown = cost !== null && subagentCount > 0 && subagentCost > 0;
   const hasSession = showSession && (hasContext || cost !== null || Boolean(goalRow));
-  const hasRepository = showRepository && Boolean(branch || changed || prSummary || branchCi.run || attentionLabel || showProjectActions);
+  const hasRepository = showRepository && Boolean(spaceName || machineName || branch || changed || prSummary || branchCi.run || attentionLabel || showProjectActions);
 
   useReportWorkStatusPresence('session-repository', hasSession || hasRepository);
 
@@ -244,7 +238,13 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
                   <>
                     {sessionId && !isNativeSessionId(sessionId) && !isVSCode ? <WorkStatusWarmingToggle sessionId={sessionId} directory={directory} /> : null}
                     <WorkStatusValue>
-                      {`${usagePercent !== null ? formatPercent(usagePercent) : UNKNOWN_PERCENT}${cost !== null ? ` · ${formatCost(cost)}` : ''}`}
+                      {usagePercent !== null ? formatPercent(usagePercent) : UNKNOWN_PERCENT}
+                      {cost !== null ? (
+                        <>
+                          {' · '}
+                          <span style={costLevel ? { color: SESSION_COST_LEVEL_COLOR[costLevel] } : undefined}>{formatCost(cost)}</span>
+                        </>
+                      ) : null}
                     </WorkStatusValue>
                   </>
                 )}
@@ -285,6 +285,7 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
             <WorkStatusRow
               icon="database-2"
               label={t('chat.workStatus.replyCacheHit')}
+              tooltip={t('chat.workStatus.replyCacheHitDescription')}
               value={<WorkStatusValue>{`${lastReplyCacheHit.toFixed(1)}%`}</WorkStatusValue>}
             />
           ) : null}
@@ -305,6 +306,9 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
             ? <WorkStatusPrPrewarm directory={gitDirectory} branch={branch} />
             : null}
           {attentionLabel ? <WorkStatusCallout>{attentionLabel}</WorkStatusCallout> : null}
+
+          {spaceName ? <WorkStatusRow icon="instance" label={spaceName} labelDir="auto" tooltip={t('sessions.sidebar.group.space')} /> : null}
+          {machineName ? <WorkStatusRow icon="server" label={machineName} labelDir="auto" tooltip={t('sessions.sidebar.group.machine')} /> : null}
 
           {branch ? (
             <WorkStatusRow

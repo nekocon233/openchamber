@@ -3,6 +3,8 @@ import { normalizePath } from '@/lib/pathNormalization';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { captureRuntimeCleanup } from '@/lib/runtime-cleanup';
 import { getRuntimeKey } from '@/lib/runtime-switch';
+import { getSafeStorage } from '@/stores/utils/safeStorage';
+import { z } from 'zod';
 
 export const CHAT_DRAFT_PROJECT_ID = 'openchamber:chats';
 type ChatRoots = { configured: string; legacy: string; canonicalConfigured: string; canonicalLegacy: string };
@@ -26,16 +28,61 @@ function isWithinRoot(directory: string, root: string): boolean {
   return inside && !DOT_SEGMENT.test(directory);
 }
 
+const storedRootsSchema = z.object({
+  configured: z.string().min(1),
+  legacy: z.string().min(1),
+  canonicalConfigured: z.string().min(1),
+  canonicalLegacy: z.string().min(1),
+});
+const storedRootsByRuntime = new Map<string, ChatRoots | null>();
+const storedRootsKey = (runtimeKey: string): string => `oc.chats-roots.v1.${runtimeKey}`;
+
+const readStoredRoots = (runtimeKey: string): ChatRoots | null => {
+  if (storedRootsByRuntime.has(runtimeKey)) return storedRootsByRuntime.get(runtimeKey) ?? null;
+  let roots: ChatRoots | null = null;
+  try {
+    roots = storedRootsSchema.safeParse(JSON.parse(getSafeStorage().getItem(storedRootsKey(runtimeKey)) ?? 'null')).data ?? null;
+  } catch {
+    roots = null;
+  }
+  storedRootsByRuntime.set(runtimeKey, roots);
+  return roots;
+};
+
+const storeRoots = (runtimeKey: string, roots: ChatRoots): void => {
+  storedRootsByRuntime.set(runtimeKey, roots);
+  try {
+    getSafeStorage().setItem(storedRootsKey(runtimeKey), JSON.stringify(roots));
+  } catch {
+    // An unwritable store only costs the next launch its early chats header.
+  }
+};
+
 function cachedRoots(): ChatRoots | undefined {
-  return chatsRootCacheByRuntime.get(getRuntimeKey());
+  const runtimeKey = getRuntimeKey();
+  return chatsRootCacheByRuntime.get(runtimeKey) ?? readStoredRoots(runtimeKey) ?? undefined;
 }
 
-export function getChatsRootFromDirectory(directory: string | null | undefined): string | null {
+const resolveChatsRoot = (directory: string, roots: ChatRoots): string | null => {
   const normalized = normalizePath(directory);
-  const roots = cachedRoots();
-  if (!normalized || !roots) return null;
+  if (!normalized) return null;
   if (isWithinRoot(normalized, roots.configured) || isWithinRoot(normalized, roots.canonicalConfigured)) return roots.configured;
   return isWithinRoot(normalized, roots.legacy) || isWithinRoot(normalized, roots.canonicalLegacy) ? roots.legacy : null;
+};
+
+const CHATS_ROOT_CACHE_LIMIT = 5000;
+let chatsRootByDirectory: { roots: ChatRoots; byDirectory: Map<string, string | null> } | null = null;
+
+export function getChatsRootFromDirectory(directory: string | null | undefined): string | null {
+  const roots = cachedRoots();
+  if (!directory || !roots) return null;
+  if (chatsRootByDirectory?.roots !== roots) chatsRootByDirectory = { roots, byDirectory: new Map() };
+  const { byDirectory } = chatsRootByDirectory;
+  const cached = byDirectory.get(directory);
+  if (cached !== undefined) return cached;
+  const root = resolveChatsRoot(directory, roots);
+  if (byDirectory.size < CHATS_ROOT_CACHE_LIMIT) byDirectory.set(directory, root);
+  return root;
 }
 
 export function isChatDirectoryPath(directory: string | null | undefined): boolean {
@@ -51,6 +98,10 @@ export function isChatDirectoryForHome(directory: string | null | undefined, hom
 
 export function getChatsRoot(): string | null {
   return cachedRoots()?.configured ?? null;
+}
+
+export function hasConfirmedChatsRoot(): boolean {
+  return chatsRootCacheByRuntime.has(getRuntimeKey());
 }
 
 export function subscribeChatsRoot(listener: () => void): () => void {
@@ -73,6 +124,7 @@ async function getChatRoots(): Promise<ChatRoots> {
       canonicalLegacy: normalizePath(canonicalLegacyChatsRoot) ?? legacy,
     };
     chatsRootCacheByRuntime.set(runtimeKey, roots);
+    storeRoots(runtimeKey, roots);
     for (const listener of chatsRootListeners) listener();
     return roots;
   }).catch((error) => {

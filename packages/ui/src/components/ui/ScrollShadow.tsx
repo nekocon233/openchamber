@@ -70,10 +70,12 @@ export const ScrollShadow = React.forwardRef<HTMLElement, ScrollShadowProps>(
       onVisibilityChange,
     });
 
+    const mergedRef = React.useMemo(() => mergeRefs(internalRef, ref), [ref]);
+
     return (
       <Component
         {...rest}
-        ref={mergeRefs(internalRef, ref)}
+        ref={mergedRef}
         className={className}
         data-orientation={orientation}
         data-scroll-shadow={dataScrollShadow ?? true}
@@ -88,13 +90,14 @@ export const ScrollShadow = React.forwardRef<HTMLElement, ScrollShadowProps>(
 
 ScrollShadow.displayName = "ScrollShadow";
 
-export function ScrollShadowBands({ surface, size = 48 }: { surface: string; size?: number }) {
+export function ScrollShadowBands({ surface, size = 48, orientation = "vertical" }: { surface: string; size?: number; orientation?: ScrollShadowOrientation }) {
   // SAFETY: custom properties the band classes read.
   const style = { "--scroll-fade-surface": surface, "--scroll-shadow-size": `${size}px` } as React.CSSProperties;
+  const [before, after] = orientation === "vertical" ? ["top", "end"] : ["inline-start", "inline-end"];
   return (
     <>
-      <div aria-hidden="true" className="scroll-fade-band scroll-fade-band--top" style={style} />
-      <div aria-hidden="true" className="scroll-fade-band scroll-fade-band--end" style={style} />
+      <div aria-hidden="true" className={`scroll-fade-band scroll-fade-band--${before}`} style={style} />
+      <div aria-hidden="true" className={`scroll-fade-band scroll-fade-band--${after}`} style={style} />
     </>
   );
 }

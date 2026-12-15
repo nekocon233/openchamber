@@ -69,20 +69,35 @@ as a preview, a double-click as a pinned tab (`openContextFileAtLine` with
 `preview`), and a card drags into the chat like a name result. The hook
 (`useFileContentSearch`) sends the debounced query with the tree's hidden and
 gitignored settings, aborts the request a new query replaces so the server ends
-its ripgrep process, and never lets a late answer land. "Showing the first N
+its ripgrep process, and never lets a late answer land. An answer belongs to
+the directory it was asked in: the render that changes the directory already
+returns no hits from the old one. The standalone
+find-in-files palette (`FileContentSearchPalette`, `mod+k f`) uses the same
+hook with its own scope toggles. It starts with `.gitignore` respected and hidden
+entries skipped, and the user can include either per search, so a search from
+the main window never scans build output or dependency trees by default.
+"Showing the first N
 matches" follows the list when the server's limit was hit, and the row says so
 when the server stopped at its deadline, when the regular expression is invalid
 (with ripgrep's reason), when the server has no ripgrep, or when the search
 failed; none of these is shown as an empty result. The server side is in
 `packages/web/server/lib/fs/DOCUMENTATION.md`.
 
-Desktop `FilesView` in editor-only mode neither loads nor constructs its unused
-tree. In the context panel the panel's tab strip owns the open files: closing
+`FilesView` is the open file's editor and has no tab row of its own. On the
+desktop it neither loads nor constructs a tree. In the context panel the
+panel's tab strip owns the open files: closing
 a file from the editor (Cmd/Ctrl+W in the desktop app, which the window menu
 turns into `openchamber:close-tab` through `lib/closeTabTarget.ts`, or the
 unsaved-changes prompt that may come first) goes through `onCloseFile` to
-`closeContextFile`, which closes that tab exactly as its close button does. Mobile retains its tree. The context panel passes actual visibility,
-including the panel's open state, its active tab, and the editor toggle, to each file surface.
+`closeContextFile`, which closes that tab exactly as its close button does. Mobile
+retains its tree. Opening a file replaces the tree in the same scroll area on a
+phone, so the tree keeps its offset per workspace root and returns to it before
+repainting; a search's results and a folder child's listing are their own lists
+(`memoryKey` on the tree's scroller). A root read still loading or failed,
+search results of another folder or query, a failed search, and a cleared
+search's rows still on screen are not the list. The context panel passes actual
+visibility, including the panel's open state, its active tab, and the editor
+toggle, to each file surface.
 Hidden surfaces retain drafts, loaded content and scroll state. They stop
 directory and file metadata polling; reopening checks freshness once before
 normal polling resumes. The visible open file is watched by OpenCode
@@ -128,7 +143,7 @@ refresh after file mutations does. Each directory failure remains local and
 preserves its previous successful snapshot.
 
 Opening a file outside the workspace reads it directly through the active
-runtime, in both editor-only and full Files modes. Chat navigation and file
+runtime, on the desktop and on the phone. Chat navigation and file
 loading do not request native file grants. Server-backed text reads and metadata
 requests have a 30-second deadline, including response-body reads, so a stalled
 request reaches the existing error handler instead of leaving loading pending.
@@ -146,6 +161,15 @@ file opened through a symlinked folder or as a symlink itself would otherwise
 look like a new file on every poll and never reload after an external write
 (`fileStatSnapshotForRequestedPath`). Pruning stale open paths
 (`removeUnselectedOpenPath`) never removes the path on screen.
+
+Saving the open file from the text editor never reloads it. The watch reports the save's own
+write, and the check it starts skips a file with unsaved changes, so the save
+records the written file's size and time before it marks the file saved; a
+check that answers after that sees no change. Recording them afterwards in the
+background saves one round trip but leaves a gap where a check compares the new
+file with the old stat: above 200 KB the check compares only size and time, so
+the file was read again and the editor remounted, lost focus and dropped the
+keys typed meanwhile, on every autosave where the watch answered first.
 
 A pending line jump (`pendingFileNavigationStep`) selects its file only until
 that file has been on screen. If the user then switches tabs while it loads,
@@ -270,17 +294,51 @@ however fast the agent works; it holds the batch while the window is hidden.
 A folder whose last listing had more than 1000 entries
 (`AUTO_RELIST_MAX_ENTRIES`) is never re-listed on its own, because each
 re-list resends the whole listing; the refresh button and expanding it still
-read it. The sidebar drops changes while its tab is
-hidden, because reopening re-lists everything anyway; the phone browser holds
-them and reloads the folder on screen when the drawer shows it again, keeping
-the listing if that reload fails. In the sidebar a listing on screen reloads
+read it. While a tree is hidden (a closed panel or tab, the phone drawer) it
+holds the changes and delivers them when it shows again; the phone browser
+keeps the listing if that reload fails. Reopening the sidebar tree re-lists
+nothing else unless it stayed hidden for 30 seconds or more
+(`RESUME_RELIST_AFTER_MS`); then, once the open animation settles, it re-lists
+what an unknown change would, to catch edits no signal reported. A tree that
+shows without a listing of its root (mounted while hidden, or its hidden-file
+settings changed while closed) reads the root and its folders on screen then.
+In the sidebar a listing on screen reloads
 (forced, superseding an in-flight read); a loaded folder out of sight is only
 forgotten so expanding it reads it again; a new folder re-lists its nearest
 loaded ancestor. An unknown change re-lists the root and every expanded folder
 on screen. Changes made outside the agent (an editor, a terminal) still need
-the refresh button or reopening the tab. VS Code has no file tree, so nothing
-subscribes there. Desktop `FilesView` keeps its own 8-second poll of expanded
-folders.
+the refresh button or a tree reopened after that 30-second close. VS Code has no file tree, so nothing
+subscribes there. `FilesView` shows its own tree only in the mobile layout and
+keeps an 8-second poll there while the tree is on screen; an open file covers
+the tree, and the poll stops.
+
+### Why reopening holds changes instead of re-listing everything
+
+Reopening the sidebar tree used to forget every listing and read the root and
+every expanded folder on screen again. The folders of open files are expanded,
+so that is often dozens of requests on each open of the panel, answered while
+the panel animates, and it skipped the 1000-entry rule. Held changes keep the
+tree right for everything a signal reports; the re-list after a 30-second close
+covers the rest without costing anything on a quick toggle.
+
+### Why only folders on screen are listed
+
+A folder stays in `expandedPaths` when its parent collapses, so reopening the
+parent restores the subtree. The stored list therefore grows with every folder
+ever opened in that root. Mounting the tree, refreshing and
+the `FilesView` poll list only `expandedFoldersOnScreen`: expanded folders whose
+every ancestor is expanded too, parents first. Listing every stored folder made
+opening the tab send a request per folder ever opened, in batches of three,
+before the folders on screen were read; a folder out of sight is read when its
+parent opens.
+
+Refresh forgets every loaded folder before reading the ones on screen, so a
+folder out of sight is read again when it shows. A forgotten folder still keeps
+its old listing in `childrenByDir`, and a file change inside it counts against
+that folder: it stays forgotten, and the change never climbs to a loaded
+ancestor on screen and re-lists it. In `FilesView` an expansion change reads
+(unforced) every folder on screen that has no listing yet, so a remembered child
+of a parent that just opened appears at once instead of on the next poll.
 
 ## Artifact previews
 
@@ -293,15 +351,17 @@ the pointer; a zoomed image larger than the viewer pans by mouse drag;
 edges, and the arrow keys while the image is at fit, show the previous and
 next image of the same folder, see below),
 `PdfArtifact` (a frame where the runtime has a PDF viewer; elsewhere pages
-drawn by pdf.js, see below), `MediaArtifact` (native audio/video
+drawn by pdf.js at fit width, zoomed by −, percentage, + and Fit controls,
+Ctrl/⌘ + wheel or a two-finger pinch, see below), `MediaArtifact` (native audio/video
 element, duration and dimensions once metadata loads, a stated failure when
 the runtime cannot decode the codec), `FontArtifact` (a specimen under a
 throwaway `FontFace` family removed when the tab closes), `TableArtifact`
-(CSV/TSV through `delimitedText.ts`, capped rows stated in the meta line),
+(CSV/TSV through `delimitedText.ts`, the separator read from the file's first
+records rather than its extension, see below; capped rows stated in the meta line),
 `OfficeArtifact` (docx, xlsx, pptx, odt, ods, odp, read-only, see below),
 and `BinaryArtifact` (name, type, size, download, and the desktop's open in
 the default app; never a decode attempt). `view/useArtifactPreview`
-is the single switch both the docked and the fullscreen viewer use.
+is the single switch the viewer uses.
 
 A file that cannot be shown fills the pane with `ContentState`
 (`components/ui/content-state.tsx`): icon, title, one sentence, actions. A
@@ -365,17 +425,76 @@ in the tree leaves the focus on the row, and the viewer unmounts while the
 next image loads, which drops the focus to the page; a listener on the viewer
 alone missed both. A viewer that is laid out nowhere, behind another tab of
 the panel, ignores the keys, and the first viewer to handle a key marks it
-handled, so the docked viewer behind the fullscreen one cannot step twice.
+handled, so a second viewer on the page cannot step on the same key.
+
+An image's meta bar has a fullscreen toggle everywhere but the phone layout
+(`useFileImageFullscreen`; the tablet layout keeps it). It opens
+`renderFileImageFullscreen`, a full-size shared `Dialog` over the whole window
+that renders the same `ImageArtifact` through `renderImageArtifact`: the same
+`src`, neighbours and gestures, starting at fit. The arrow-key scope is the
+context panel or the overlay (`data-image-fullscreen`), whichever holds the
+viewer, and the overlay's viewer listens on the overlay itself: Base UI's
+popup stops arrow keys from bubbling on to the document. Other dialogs, such
+as the phone's workspace drawer, keep the document listener. A step from the
+overlay opens the neighbour in the panel as the docked arrows do, and the
+overlay follows the selection. While the next image loads, or when its read
+fails, the overlay keeps a bar with the name and the exit button, so it can be
+left without a keyboard. It closes when the panel is hidden (on a tablet, when
+the workspace drawer closes or switches to another tab: `MobileFilesSurface`
+passes the drawer's visibility down, because the drawer keeps Files mounted
+behind other tabs) or the selection
+is a file other than an image; an SVG shown as source stays (shown as an image,
+with its folder's arrows, since the image navigation keeps listing neighbors
+while the overlay is open), and a step that briefly leaves no file selected does
+not close it. Escape and the exit button
+close it everywhere. In the desktop app Ctrl/⌘+W closes the overlay first and
+leaves the file tab open, as it does the Settings window; Electron's menu sends
+that chord as the close-tab event, while in a browser the chord belongs to the
+browser. Its bar is the header's height and padded by
+`--oc-titlebar-start-inset` and `--oc-titlebar-end-inset` (published by
+`Header`), so the window controls the OS draws over the page (macOS traffic
+lights, an installed web app's window controls overlay) never cover its
+buttons. The desktop app's Windows controls are different: the page draws them
+in the header, and the overlay covers them like any modal, as the Settings
+window does; the exit button stays reachable and the controls work again once
+the overlay closes. It carries the
+header's `header-safe-area` class too, so on an iPad its buttons sit below the
+status bar as the header's do. The dialog portals out of the mobile shell, so
+it carries `oc-side-safe-area` itself: the background stays full bleed and the
+bar and arrows keep clear of a side cutout. Its `DialogContent` is `fullWindow`,
+so in an installed app window 768 px wide or narrower it still fills the window
+with square corners. On close the
+focus goes to the docked toggle, which a step may have remounted, so the docked
+arrows keep working.
+
+### Why a dialog over the window and not the panel's fullscreen
+
+The panel `<aside>` clips and isolates its content, so nothing inside it can
+cover the window. The shared dialog brings the focus trap, Escape, focus return
+and `oc-dialog-open`, which turns off the title bar's drag regions under it;
+the composer's key and paste redirect and the chat arrow navigation already
+skip `[role="dialog"]`. The overlay therefore sets no global flag such as
+`isImagePreviewOpen`: a flag every automatic close must clear can stick, and a
+stuck one silently stops typing from reaching the composer.
+
+### Why the overlay shares the docked `src` and does not fetch again
+
+Both viewers render inside `FilesView`, which owns the object URL and revokes
+it when the selection changes, so the overlay lives no longer than its URL. A
+second fetch would double the bytes and need its own revoke.
 
 Non-text artifacts the browser must own (PDF, audio, video, fonts) are loaded
 through `getRuntimeUrlResolver().authenticatedAsset('/api/fs/raw', …)` with
 the scoped URL token; the server streams byte ranges so playback can seek.
 Images keep the object-URL/data-URL path.
 
-On Capacitor with active proxy headers and on any runtime in relay mode,
-`useRawAssetUrl` reads PDF, audio, video and fonts through `runtimeFetch` into
-an object URL: the browser cannot attach those headers to a URL it loads, and
-such a URL never enters the relay tunnel. Reads retain at
+On Capacitor with active proxy headers, in the Android app connected to a
+plain-http server, and on any runtime in relay mode, `useRawAssetUrl` reads
+PDF, audio, video and fonts through `runtimeFetch` into an object URL: the
+browser cannot attach those headers to a URL it loads, the Android WebView
+blocks an `http:` media address from its `https://localhost` page as mixed
+content, and such a URL never enters the relay tunnel. The same test
+(`runtimeAssetsNeedFetch`) sends chat images through `runtimeFetch`. Reads retain at
 most the existing 10 MiB file-open limit and have a 30-second deadline. A
 file, revision or runtime change aborts the old read and revokes its URL;
 unmount does the same. Failed reads show the existing error without falling
@@ -402,6 +521,16 @@ keeps proxy credentials out of URLs and preserves redirect refusal. The
 existing file-open limit bounds retained bytes, at the cost of waiting for
 the file to finish downloading before playback starts.
 
+### Why the Android app fetches media only from a plain-http server
+
+`android.allowMixedContent` lets `fetch` and WebSockets reach a LAN server
+over `http:`, but the WebView still blocks an image or audio/video address
+there from the `https://localhost` page. The test asks exactly that: an
+`https:` page and an `http:` runtime base. Fetching on every Capacitor runtime
+would also buffer media for the iOS app (`capacitor://` page) and for `https`
+servers, where the WebView loads the address itself and playback streams
+byte ranges past the 10 MiB file-open limit.
+
 ### Why the URL is held and not rebuilt with every new token
 
 A rebuilt URL is a new document: the iframe navigates and the media element
@@ -427,9 +556,26 @@ polyfills that WebViews a few versions behind need, and the module and its
 worker are bundled assets imported on first use, never fetched from a CDN, so
 offline use and the VS Code CSP hold and nothing loads until a PDF opens there.
 It reads the file in one GET, because a Range request needs a CORS header the
-server does not allow to the Android app. There is no pinch zoom, and PDFs that
-need pdf.js's CMap, standard font or wasm data (CJK text without embedded
-fonts, JPEG 2000 images) may lose that text or image.
+server does not allow to the Android app. Pages zoom through the −,
+percentage, + and Fit controls, Ctrl/⌘ + wheel and a two-finger pinch. Fit is
+the floor and the steps run to six times fit, raised to the page's actual width
+when that is further, so the percentage chip can always reach it; when the pane
+widens enough that the ceiling drops below the current zoom, the shown zoom is
+clamped to it so + cannot shrink the page. Zoom updates the page box before the
+next wheel or pinch event measures the width, and the point under the pointer
+or fingers stays put: the page under it is found from the rounded page heights
+the stack lays out, and the scroller moves by screen-space deltas. The page
+keeps its last bitmap stretched over the new box until the render for the
+settled width lands, so a gesture never blanks it. A page repaints at the new
+width, and the canvas is capped at eight million device pixels or 8192 pixels
+on the long side, so a deep zoom, or fit on a wide high-density pane, stretches
+a smaller bitmap instead of allocating one the WebView refuses. The percentage
+and actual size use 96 CSS pixels per inch, the unit a PDF viewer's 100% uses;
+because every page is drawn at one width the percentage follows the first page.
+`hooks/usePdfZoom.ts` holds the zoom state and the wheel and touch gestures.
+PDFs that need pdf.js's CMap,
+standard font or wasm data (CJK text without embedded fonts, JPEG 2000 images)
+may lose that text or image.
 
 ### Why table, data and office previews load on first use
 
@@ -442,8 +588,8 @@ the whole `FilesView` import and the app-wide boundary replaced the window
 with "Something went wrong". Now such a failure shows "Preview unavailable" in
 that file's pane, and the tree, the text editor and other previews keep
 working. The artifacts use plain `React.lazy` here, not `lazyWithChunkRecovery`:
-that helper reloads the window, which drops the user's place and cannot bring
-back a quarantined file. `React.lazy` keeps a failed import, so these previews
+that helper renders a missing view as nothing, and this pane has its own
+"Preview unavailable" message for it. `React.lazy` keeps a failed import, so these previews
 stay unavailable until the window reloads; on the web that includes a tab left
 open across a server update, which needs the reload anyway. Swapping in a
 fresh `React.lazy` when the import fails made React retry at once and spin in
@@ -492,8 +638,36 @@ An empty last column takes what is left of a wide pane. Without it the browser
 stretches every column past its width, and a drag starts from a width the column
 does not hold, so its edge jumps away from the pointer.
 
-A CSV edit replaces one field in the text (`setDelimitedField`) and goes through
-the editor's draft, so it saves and guards like typing. A workbook edit goes
+A CSV edit replaces its fields in the text (`setDelimitedFields`, with the same
+separator `resolveDelimiter` gave the table) and goes through
+the editor's draft, so it saves and guards like typing. CSV undo and redo
+(`tableHistory.ts`) take back only the user's own edits, and these must stay
+true:
+
+- A change on disk reaches the open table as new text with the history kept.
+  The next undo leaves that change in place: while the text is still what the
+  step left, the step's saved text comes back as is, and otherwise the step is
+  made again on the newer text, cell by cell or row by row.
+- A cell that someone else changed since the step keeps their value, and so
+  does every cell of a row whose other cells changed: rows have no identity of
+  their own, so a row that moved on disk would otherwise take another row's
+  value. A row or column that no longer matches what the step removed or added
+  stays. A deleted column comes back only while nothing changed since, because
+  its values could land on rows that moved. A deleted row comes back at its old
+  index, which adds data and never overwrites it. A step with nothing left to
+  undo is dropped and the next one runs.
+- Many cells of one edit are one step, written in one pass over the text
+  (`setDelimitedFields`), so a large paste or clear, and its undo after a change
+  on disk, costs about one read of the file. When the new rows come after the
+  file's own rows and in row order, and the file does not end inside an open
+  quote, the text comes out as if the cells were written one at a time: a field
+  past a row's end gets the separators before it, a row skipped past the file's
+  end is a line of one separator, and an empty first field of a new row is a
+  blank line, which is no record. The cells of a row come in column order. Rows
+  past the end are written in row order, because an undo after a change on disk
+  can list them in the order of a sorted view.
+
+A workbook edit goes
 through `workbook/WorkbookSession`, and these must stay true:
 
 - A write changes only the cells it names. The archive keeps every other entry;
@@ -548,6 +722,25 @@ step each:
   validations, conditional formats, drawings, merged or matrix cells: those keep
   addresses in their own notation or span the lines that would move.
 
+### Why the separator comes from the content and not the extension
+
+A `.csv` file is not always comma-separated. Spreadsheets in locales that use a decimal comma export semicolon-separated files under the `.csv` extension, and a tab-separated file saved as `.csv` is just as common. Reading by extension alone turned those files into a single column, with every value on a line inside one cell.
+
+`resolveDelimiter` (`previews/tableDelimiter.ts`) reads the first records with each candidate separator, comma, semicolon and tab, and compares only the candidates the file actually uses. Among those it prefers one whose split keeps quotes where RFC 4180 allows them (at the start of a field, closed before the next separator or line end), then the one that holds its column count over the most records it actually splits, then the one that gives the wider table, then the comma. The order matters in every direction: a semicolon export reads as one column under a comma, so the wider table wins that tie; a comma file whose values happen to contain semicolons reads as two ragged columns under a semicolon, so the steadier column count keeps the comma; and a comma file with a quoted header next to a semicolon-laden value would read as wider under the semicolon, but that split puts a quote in the middle of a field, so the comma wins. A separator that never appears does not compete, so a comma file with a missing trailing field is not handed to a semicolon that splits nothing. A file with no separator at all keeps the comma it would have had before, so nothing changes for a one-column file. The parser itself stays forgiving for files no candidate reads cleanly.
+
+A `.tsv` path stays a hard hint for the tab and is not sniffed, because that extension names the separator itself. The separator belongs to the loaded file, not to the draft: `view/useTableDelimiter` reads it once per loaded source (the file revision, plus whether the path is `.tsv`) and hands the same value to the preview, the cell and row edits, and the XLSX export. An edit can write a field that reads differently under another separator (a semicolon file accepts an unquoted comma), so sniffing the draft would move the column boundaries mid-edit; a save and a rename or move of the open file keep the separator, a reload or another file reads it again. The sniffer lives apart from `delimitedText.ts` so the view hooks can hold it without importing the lazily loaded parser.
+
+### Why CSV undo keeps changes and not just snapshots of the text
+
+The table stays mounted when the file changes on disk, so the agent's edits
+arrive in the middle of the user's history. An undo stack of whole-file texts put
+back a copy from before the agent wrote, and autosave then wrote that over the
+agent's change. Clearing the history on a change from disk would be safe but
+would leave the user with no undo while an agent works on the file. So each step
+keeps what it changed (cells with their old and new values, a row's text, a
+column's fields) next to the texts before and after it. The saved text is still
+used when nothing changed since, which keeps plain undo exact to the byte.
+
 ### Large tables
 
 `documentHost.ts` holds everything that parses a table or workbook, behind one
@@ -558,9 +751,11 @@ write, so the app never does that itself: it holds the sheet's text for the grid
 and small notes about its cells. These must stay true:
 
 - Rows cross in chunks (`CHUNK_ROWS`), so receiving them never blocks a frame.
-- An edit answers with the cells it changed (`CellPatch`), and a sheet is laid
-  out again only when one falls outside the grid or on its spare edge. What was
-  typed shows at once; the answer or a new layout replaces it.
+- An edit answers with the cells it changed (`CellPatch`) and, for every sheet,
+  its row count and the last row with data its grid shows (`SheetRows`). A
+  sheet is laid out again only when a changed cell falls outside the grid or on
+  its spare edge. What was typed shows at once; the answer or a new layout
+  replaces it.
 - One worker lives for the app, because `cellTraces` does: unseen marks outlast a
   preview. A book past `MAX_TRACED_CELLS` keeps no marks, since they copy every cell.
 - The grid draws only the columns near the view from `COLUMN_WINDOW_MIN` columns
@@ -607,6 +802,20 @@ every column can exceed CSS limits and collapse the table to its drawn cells.
 - A capped CSV has no spare editable row because that row would overwrite a
   record omitted from the preview. An empty loading draft does not replace the
   change-trace baseline.
+- A paste writes past the grid's last row only when the file has no row after
+  it. In a capped CSV, or a sheet whose last shown row comes before its last row
+  with data, the lines past the grid are dropped, since they would land on rows
+  the grid omits. A workbook paste decides this only when its turn in the queue
+  comes, against the `SheetRows` of the last change, because an edit queued
+  before it can add rows after the grid it was aimed at or, as an undo, free
+  them. A row past the grid takes a pasted line only when it lies past the
+  sheet's data or a paste in the same view added it after the grid was laid
+  out, and only while the updated grid shows it or no data follows. Undo takes
+  a paste's added rows back out of that set and Redo puts them back. So a row
+  that held data, hidden from the grid or brought back by an Undo, is never
+  overwritten, a second paste under a small sheet lands whole, and rows the cap
+  leaves out are dropped.
+- That check covers rows past the grid only. The copies an ODS repeat holds past the 1,000 it expands never enter the grid, and an edit drops the cells that land on them (*Workbook round-trip invariants*).
 
 ### Why workbook operations share a queue and not independent promises
 
@@ -621,6 +830,7 @@ authoritative sheet because the optimistic typed values are already visible.
   Readers keep these counts independently of capped ODS repeat expansion and grid
   rows. Empty ODS padding does not extend them, and successful edits adopt the
   counts from the read-back document.
+- An ODS repeat expands into at most 1,000 copies. The copies after those (`unreadRows`, listed in row order) stay out of the grid, its spare row included, and an edit drops the cells that land on them, because the view never read what they hold.
 - Undo restores stored cell values directly. Re-parsing their display text
   could turn a text value such as `00123` into a number.
 - SpreadsheetML parts normalize namespace prefixes on open, so reading and
@@ -765,11 +975,11 @@ which asks for a new grant and reloads the frame, so a page changed on disk
 shows up in an open preview. A save from the editor sets the content directly;
 the preview gets it when the user switches back from the code.
 
-On a relay connection the panel says the preview is unavailable and offers the
-code, asks for no grant, and the toolbar has no "Annotate page". The browser loads the page and its files itself,
-and a URL it loads never enters the tunnel. Reading the page through the tunnel
-into `srcDoc` was rejected: its neighbouring files would be lost, and a relative
-URL in a `srcDoc` frame resolves against the app's own address.
+On a relay connection, or in Capacitor with custom runtime headers (`runtimeAssetsNeedFetch()`), the browser cannot reach `/api/fs/preview/<grant>/<path>` directly with an iframe `src`. Instead `useHtmlPreviewUrl` still mints the grant and fetches the HTML and its relative styles, scripts, and media through `runtimeFetch` with `inline=1` using the shared `inlineRelayHtmlDocument` helper, inlining them as `data:` URLs for `<iframe srcDoc>`. The server enforces the grant's canonical `readRoot` for `inline=1` requests so files outside `readRoot` (such as `~/.config/openchamber` secrets) are refused with 403 and never inlined into script-readable `data:` URLs. Because the server still serves the root HTML through `/api/fs/preview/<grant>/<path>`, it injects `preview-bridge.js` and in-memory storage as usual.
+
+### Why inline `srcDoc` over relay with `<base href>` and a fragment-scroll handler
+
+Previously relay connections showed an "unavailable over the relay" placeholder because passing raw HTML into `srcDoc` lost neighbouring files and let relative URLs resolve against the app's own address. Inlining local subresources through the preview grant fixes neighbouring assets, and prepending `<base href="https://preview.invalid/...">` isolates every unresolved relative URL, form action, and dynamic script URL from the host app's address. Because `<base href>` makes clicks on `<a href="#section">` attempt to navigate away from `about:srcdoc`, the preview injects a small click handler that scrolls to the target element inside the frame. Missing subresources degrade in place instead of failing the whole page, unlike strict extension packages, and preview load errors stay inside the preview pane so the loaded source code remains accessible. Runtime `fetch('./...')` from page scripts still cannot cross the relay tunnel from an opaque `srcDoc` frame.
 
 The preview toolbar has the browser panel's "Annotate page" toggle
 (`useHtmlPreviewAnnotation`, a thin use of `components/browser/useFrameAnnotation.ts`,
@@ -787,6 +997,17 @@ the screenshot is the on-screen part of the frame's area of the window
 taken after the overlay has torn itself down; a browser cannot photograph a
 frame, so on web the annotation goes without one. A reload or another file
 ends a running session.
+
+### Why storage in memory and not `allow-same-origin`
+
+Without an origin, merely reading `localStorage`, `sessionStorage` or
+`document.cookie` throws, and a page whose first script does so stays blank.
+Every sandboxed page (this preview, VS Code's `srcDoc`, chat pages, shared
+pages) gets a script ahead of its own that puts in-memory storage and an empty
+cookie in place of what throws. The data lives until the page reloads. A UTF-16
+page the server serves goes out unchanged, so it gets neither. Real
+storage needs an origin, and on the app's origin the page could reach its API
+and credentials.
 
 ### Why a bridge in the page and not a webview
 
@@ -994,7 +1215,7 @@ editor: an extension's file editor (`contributes.fileEditors`, see
 `packages/sdk/DOCUMENTATION.md`). It exposes `FileCanvasHandle`
 (`fileCanvas.ts`); `getContent(purpose)` returns a `FileCanvasRead`: a
 snapshot, `null` for nothing yet, or a failure message. A failure fails the
-save or keeps the canvas open on a source or fullscreen toggle; it never falls
+save or keeps the canvas open on a source toggle; it never falls
 back to the stale text draft.
 
 An extension editor claims a file when an active extension's pattern matches
@@ -1014,9 +1235,7 @@ handed at mount, so `FilesView` remounts it with a `key` of path plus
 `canvasRemountNonce` whenever it must adopt content it did not author (a load,
 an external write, a toggle back from the source view, a discard). Its own
 save adopts content without a remount so the viewport is not reset. Exactly
-one instance is mounted, in the docked chain or in the fullscreen overlay;
-entering or leaving fullscreen moves unsaved edits through the text draft, as
-the source toggle does, and the other slot remounts from it.
+one instance is mounted.
 
 ### Canvas handoff invariants
 
@@ -1030,8 +1249,14 @@ the source toggle does, and the other slot remounts from it.
 panel keeps one FilesView that follows the selected path, so during a file
 switch the draft and the file briefly belong to different files. React to real
 edits through CodeMirror transactions (`isUserEvent('input' | 'delete' | 'undo'
-| 'redo' | 'move')`). Autosave refuses to write an empty draft over a non-empty
-file (`shouldScheduleFileAutosave`); an explicit save still can.
+| 'redo' | 'move')`). Autosave (`shouldScheduleFileAutosave`) writes only a
+file whose read has finished and matches the selection: `fileLoading` is false
+and `loadedFilePath` equals the selected path. A failed read never sets
+`loadedFilePath`, so the empty draft it leaves is never autosaved over the file
+(#746). Once that holds, an emptied draft autosaves like any other edit. A
+refusal of every empty draft over a non-empty file was rejected: the load check
+already covers the empty draft a bad read leaves, so that refusal only blocked
+users who cleared a loaded file on purpose (#7414).
 
 Canvas edits never enter the text draft. A separate `canvasDirty` flag feeds
 the shared `isDirty`, so autosave, Cmd/Ctrl+S, the unsaved-changes prompt,
@@ -1059,10 +1284,9 @@ built-in view with a toast. Its snapshot is bytes, written with
 write uploads use, with the stat baseline cleared so the poll does not take
 the write for an external change. The binary guards (`isBinaryFile`,
 `contentDetectedBinary`) that refuse text saves step aside only while a binary
-editor owns the file (`binaryCanvasRef`). There is no source toggle; moving to
-or from fullscreen saves unsaved changes first, because bytes cannot travel
-through the draft. An external change reloads the file and remounts the
-editor with the new bytes, unless it has unsaved changes.
+editor owns the file (`binaryCanvasRef`). There is no source toggle. An
+external change reloads the file and remounts the editor with the new bytes,
+unless it has unsaved changes.
 
 ## Excalidraw drawings
 

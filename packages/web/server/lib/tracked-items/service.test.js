@@ -87,6 +87,24 @@ describe('tracked items service', () => {
     expect(calls.github[1]).toEqual({ instance: 'github.acme.com', accountId: null, pulls: [{ owner: 'acme', repo: 'app', number: 2 }], issues: [], discussions: [] });
   });
 
+  it('batches the same work item key on two sites separately, so one site never fills the other row', async () => {
+    const { service, sent, calls } = setup();
+    const onA = { provider: 'linear', kind: 'work-item', identifier: 'OPE-7', instance: 'https://a.example.com' };
+    const onB = { provider: 'linear', kind: 'work-item', identifier: 'OPE-7', instance: 'https://b.example.com' };
+    const items = itemsOf(onA, onB);
+    expect([...items.keys()]).toEqual(['linear|https://a.example.com|OPE-7', 'linear|https://b.example.com|OPE-7']);
+    service.setInterest('c1', items);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(calls.linear).toHaveLength(2);
+    expect(calls.linear).toEqual(expect.arrayContaining([
+      { instance: 'https://a.example.com', identifiers: ['OPE-7'] },
+      { instance: 'https://b.example.com', identifiers: ['OPE-7'] },
+    ]));
+    const keys = sent.flatMap((entry) => entry.event.properties.states.map((state) => state.key));
+    expect(keys).toEqual([trackedItemKey(onA), trackedItemKey(onB)]);
+  });
+
   it('stays quiet while nothing changed and while the client is hidden, and catches up when it returns', async () => {
     const { service, sent, calls } = setup();
     service.setInterest('c1', itemsOf(githubPull(1)));
@@ -123,9 +141,36 @@ describe('tracked items service', () => {
     expect(heard).toEqual(['pending', 'success']);
     expect(sent).toEqual([]);
 
+    // A restarted wait can have an older baseline than the tracked-items cache.
+    // It must see a fresh answer even when GitHub confirms that cache exactly.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(heard).toEqual(['pending', 'success', 'success']);
+    expect(sent).toEqual([]);
+
     service.setServerInterest('pr-watch', new Map());
     await vi.advanceTimersByTimeAsync(10 * 60_000);
-    expect(calls.github).toHaveLength(2);
+    expect(calls.github).toHaveLength(3);
+  });
+
+  it('asks for the merge queue removal only of the pull requests a PR wait follows', async () => {
+    const { service, calls } = setup();
+    service.setInterest('c1', itemsOf(githubPull(1)));
+    service.setServerInterest('merge-follow', itemsOf(githubPull(2)));
+    service.setServerInterest('pr-watch', itemsOf(githubPull(5)), { queueRemovals: true });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(calls.github).toHaveLength(1);
+    expect(calls.github[0].pulls.toSorted((left, right) => left.number - right.number)).toEqual([
+      { owner: 'acme', repo: 'app', number: 1 },
+      { owner: 'acme', repo: 'app', number: 2 },
+      { owner: 'acme', repo: 'app', number: 5, queueRemoval: true },
+    ]);
+
+    service.setServerInterest('pr-watch', new Map());
+    service.setInterest('c1', itemsOf(githubPull(1), githubPull(5)));
+    service.refresh([githubPull(5)]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls.github.at(-1).pulls).toEqual([{ owner: 'acme', repo: 'app', number: 5 }]);
   });
 
   it('keeps the last known state through a failed read and backs off before asking again', async () => {

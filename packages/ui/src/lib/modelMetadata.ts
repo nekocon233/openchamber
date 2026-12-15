@@ -10,7 +10,8 @@ const finiteNumber = (value: number | undefined): number | undefined =>
 
 const deriveLiveModelMetadata = (providerId: string, model: LiveProviderModel): ModelMetadata => {
   const capabilities = model.capabilities;
-  const cost = model.cost?.find((entry) => !entry.tier) ?? model.cost?.[0];
+  // A context tier prices only requests above its size, so a model without a base entry shows no price.
+  const cost = model.cost?.find((entry) => !entry.tier);
   const reasoning = Boolean(model.variants?.length || model.compatibility?.reasoningField || model.compatibility?.requireReasoning);
   const released = finiteNumber(model.time?.released);
   return {

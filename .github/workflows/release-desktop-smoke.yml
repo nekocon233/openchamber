@@ -128,6 +128,7 @@ jobs:
           bun run prepare:opencode-server
           bun run verify:opencode-server
           bun run prepare:ripgrep
+          bun run build:notifier
           bun run bundle:main
           # npmRebuild=false in package.json, so electron-builder won't
           # recompile native deps on its own. Rebuild against the target
@@ -266,6 +267,7 @@ jobs:
           bun run prepare:opencode-server
           bun run verify:opencode-server
           bun run prepare:ripgrep
+          bun run build:notifier
 
       - name: Bundle main process
         working-directory: packages/electron
@@ -290,6 +292,7 @@ jobs:
           OPENCHAMBER_TARGET_ARCH: ${{ matrix.arch }}
         run: |
           node ./scripts/package.mjs --win --${{ matrix.arch }} --publish=never
+          test -f dist/win*-unpacked/resources/notifier/openchamber-notifier.exe
           bun run verify:opencode-server:packaged
 
       - name: Upload Windows installable artifacts
@@ -302,6 +305,54 @@ jobs:
             packages/electron/dist/latest.yml
           if-no-files-found: error
           retention-days: ${{ fromJSON(inputs.retention_days) }}
+
+  smoke-windows-speech:
+    needs: build-windows-electron
+    name: Smoke local speech on Windows (${{ matrix.arch }})
+    # The arm64 build is cross-built on x64; only a Windows on ARM machine
+    # proves its speech addons load and run.
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2022
+          - arch: arm64
+            runner: windows-11-arm
+    steps:
+      - name: Checkout selected ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.repository || github.repository }}
+          ref: ${{ inputs.ref || github.ref }}
+          sparse-checkout: packages/electron/scripts
+
+      - name: Download installer
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: desktop-release-smoke-windows-${{ matrix.arch }}
+          path: installer
+
+      - name: Install, then speak and transcribe through the installed app
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem installer -Filter '*.exe' | Select-Object -First 1
+          $installDir = Join-Path $env:RUNNER_TEMP 'OpenChamber'
+          # NSIS takes /D last and unquoted.
+          $install = Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$installDir" -Wait -PassThru
+          Write-Host "Installer $($installer.Name) exited with $($install.ExitCode)"
+          $app = Get-Item (Join-Path $installDir 'OpenChamber.exe') -ErrorAction SilentlyContinue
+          if (-not $app) {
+            Get-ChildItem $installDir, "$env:LOCALAPPDATA\Programs" -ErrorAction SilentlyContinue | Out-Host
+            throw "OpenChamber.exe is not installed in $installDir"
+          }
+          Get-Process OpenChamber -ErrorAction SilentlyContinue | Stop-Process -Force
+          $env:ELECTRON_RUN_AS_NODE = '1'
+          # The app is a GUI executable: PowerShell waits for it and shows its
+          # output only when the output is piped.
+          & $app.FullName packages/electron/scripts/smoke-packaged-speech.mjs (Join-Path $app.DirectoryName 'resources') "$env:RUNNER_TEMP\speech-models" '${{ matrix.arch }}' 2>&1 | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "Speech smoke failed with exit code $LASTEXITCODE" }
 
   check-windows-signing-source:
     if: ${{ inputs.build_windows && inputs.sign_windows }}
@@ -361,6 +412,14 @@ jobs:
           repository: ${{ inputs.repository || github.repository }}
           ref: ${{ inputs.ref || github.ref }}
 
+      - name: Install Rust for the notifier
+        shell: bash
+        run: |
+          if ! command -v cargo > /dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+
       - name: Setup bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
@@ -415,9 +474,11 @@ jobs:
           bun run prepare:opencode-server
           bun run verify:opencode-server
           bun run prepare:ripgrep
+          bun run build:notifier
           bun run bundle:main
           bun run rebuild:native
           node ./scripts/package.mjs --linux --${{ matrix.arch }} --publish=never
+          test -x dist/linux*-unpacked/resources/notifier/openchamber-notifier
           bun run verify:opencode-server:packaged
           bun run verify:linux-appimage
 

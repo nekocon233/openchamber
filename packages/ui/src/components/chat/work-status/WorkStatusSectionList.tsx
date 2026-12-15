@@ -7,11 +7,11 @@ import { WorkStatusTelemetrySection } from './WorkStatusTelemetrySection';
 import { WorkStatusSubagentsSection } from './WorkStatusSubagentsSection';
 import { WorkStatusWorkflowsSection } from './WorkStatusWorkflowsSection';
 import { WorkStatusTasksSection } from './WorkStatusTasksSection';
-import { useLoadSessionTodos } from './useLoadSessionTodos';
 import { WorkStatusMcpSection } from './WorkStatusMcpSection';
 import { WorkStatusPinnedSection } from './WorkStatusPinnedSection';
 import { WorkStatusContextSection } from './WorkStatusContextSection';
 import { WorkStatusExtensionSection } from './WorkStatusExtensionSection';
+import { useSessionRecordDemand } from '@/sync/use-sync';
 import { isExtensionSectionId, isWorkStatusSectionVisible, type WorkStatusSectionId } from './sections';
 import type { WorkStatusSectionLayout } from './useWorkStatusSectionLayout';
 
@@ -37,10 +37,10 @@ export const WorkStatusSectionList: React.FC<{
   const sectionVisible = (id: Parameters<typeof isWorkStatusSectionVisible>[1]) => isWorkStatusSectionVisible(hiddenSections, id);
   const isNative = sessionId !== null && isNativeSessionId(sessionId);
   const backend = useNativeSessionBackend(sessionId, directory);
-  useLoadSessionTodos(isNative ? null : sessionId, directory);
+  useSessionRecordDemand(sessionId, !isNative && visible && sectionVisible('contextSources'));
 
   const secondarySections = {
-    usage: <WorkStatusUsageSection visible={visible} />,
+    usage: <WorkStatusUsageSection visible={visible} directory={directory} />,
     telemetry: <WorkStatusTelemetrySection sessionId={sessionId} directory={directory} />,
     subagents: <WorkStatusSubagentsSection sessionId={sessionId} directory={directory} />,
     tasks: <WorkStatusTasksSection sessionId={sessionId} />,
@@ -69,7 +69,8 @@ export const WorkStatusSectionList: React.FC<{
         if (!sectionVisible(id)) return null;
         if (isExtensionSectionId(id)) {
           const guest = extensionSections.byId.get(id);
-          return guest ? <WorkStatusExtensionSection key={id} guest={guest} directory={directory} /> : null;
+          if (!guest) return null;
+          return <WorkStatusExtensionSection key={id} guest={guest} directory={directory} sessionId={sessionId} />;
         }
         if (isNative && openCodeSections.has(id)) return null;
         return <React.Fragment key={id}>{id === 'session' || id === 'repository' ? primary[id] : secondarySections[id]}</React.Fragment>;

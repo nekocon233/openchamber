@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { readOpenCodeCredentials } from '../../opencode/auth.js';
 import type { LegacyAuthFile } from '../../opencode/auth.js';
 import type { UsageWindow } from '../utils/contracts.js';
@@ -191,7 +192,7 @@ const collectApiKeys = (auth: LegacyAuthFile) => {
 
 export const isConfigured = (auth: LegacyAuthFile) => collectApiKeys(auth).length > 0;
 
-export const fetchKimiQuota = async ({ apiKey, baseURL = 'https://api.kimi.com/coding/', fetchImpl = fetch }: KimiDirectQuotaOptions) => {
+export const fetchKimiQuota = async ({ apiKey, baseURL = 'https://api.kimi.com/coding/', fetchImpl = fetchWithOutboundProxy }: KimiDirectQuotaOptions) => {
   if (!apiKey) {
     return buildResult({
       providerId,
@@ -260,7 +261,7 @@ export const fetchKimiQuota = async ({ apiKey, baseURL = 'https://api.kimi.com/c
   }
 };
 
-export const fetchQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetch }: KimiDependencies = {}) => {
+export const fetchQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetchWithOutboundProxy }: KimiDependencies = {}) => {
   const apiKeys = collectApiKeys(await readAuth());
 
   if (apiKeys.length === 0) {

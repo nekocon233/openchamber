@@ -6,7 +6,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Icon } from "@/components/icon/Icon";
 import { cn } from '@/lib/utils';
 import { resolveUsageTone } from '@/lib/quota';
-import { useQuotaAutoRefresh, useQuotaProviders, useQuotaStore } from '@/stores/useQuotaStore';
+import { useQuotaAutoRefresh, useQuotaProviders, useQuotaScope, useQuotaStore } from '@/stores/useQuotaStore';
+import { isVSCodeRuntime } from '@/lib/desktop';
+import { SettingsMachinePicker } from '@/components/sections/shared/SettingsTargetPicker';
+import { useUsageMachine } from './useUsageMachine';
 import { updateDesktopSettings } from '@/lib/persistence';
 import { useI18n } from '@/lib/i18n';
 import { SETTINGS_SECTION_TITLE_CLASS } from '@/components/sections/shared/SettingsSection';
@@ -28,12 +31,13 @@ const getUsagePercent = (usage: { windows?: Record<string, { usedPercent: number
 
 export const UsageSidebar: React.FC<UsageSidebarProps> = ({ onItemSelect }) => {
   const { t } = useI18n();
-  const results = useQuotaStore((state) => state.results);
+  const { machine, online } = useUsageMachine();
+  const results = useQuotaScope(machine, (scope) => scope.results);
   const nativeProviders = useQuotaStore((state) => state.nativeProviders);
   const nativeProviderError = useQuotaStore((state) => state.nativeProviderError);
-  const baseProviders = useQuotaProviders();
+  const baseProviders = useQuotaProviders(machine);
   const providers = React.useMemo(() => {
-    if (nativeProviders.length === 0) {
+    if (machine !== null || nativeProviders.length === 0) {
       return baseProviders;
     }
     const existingIds = new Set(baseProviders.map((provider) => provider.id));
@@ -46,16 +50,18 @@ export const UsageSidebar: React.FC<UsageSidebarProps> = ({ onItemSelect }) => {
       ),
       ...extraNative,
     ];
-  }, [baseProviders, nativeProviders]);
+  }, [baseProviders, machine, nativeProviders]);
   const selectedProviderId = useQuotaStore((state) => state.selectedProviderId);
   const setSelectedProvider = useQuotaStore((state) => state.setSelectedProvider);
   const fetchAllQuotas = useQuotaStore((state) => state.fetchAllQuotas);
-  const isLoading = useQuotaStore((state) => state.isLoading);
+  const isLoading = useQuotaScope(machine, (scope) => scope.isLoading);
   const usageDisplayMode = useQuotaStore((state) => state.displayMode);
   const setUsageDisplayMode = useQuotaStore((state) => state.setDisplayMode);
-  useQuotaAutoRefresh(true, true);
+  const usageResetDisplay = useQuotaStore((state) => state.resetDisplay);
+  const setUsageResetDisplay = useQuotaStore((state) => state.setResetDisplay);
+  useQuotaAutoRefresh(online, true, machine);
 
-  const persistUsageSettings = React.useCallback(async (changes: { usageDisplayMode?: 'usage' | 'remaining'; usageDropdownProviders?: string[] }) => {
+  const persistUsageSettings = React.useCallback(async (changes: { usageDisplayMode?: 'usage' | 'remaining'; usageResetDisplay?: 'absolute' | 'relative'; usageDropdownProviders?: string[] }) => {
     try {
       await updateDesktopSettings(changes);
     } catch (error) {
@@ -71,22 +77,33 @@ export const UsageSidebar: React.FC<UsageSidebarProps> = ({ onItemSelect }) => {
     void persistUsageSettings({ usageDisplayMode: value });
   }, [persistUsageSettings, setUsageDisplayMode]);
 
+  const handleUsageResetDisplayChange = React.useCallback((value: string) => {
+    if (value !== 'absolute' && value !== 'relative') {
+      return;
+    }
+    setUsageResetDisplay(value);
+    void persistUsageSettings({ usageResetDisplay: value });
+  }, [persistUsageSettings, setUsageResetDisplay]);
+
   const bgClass = 'bg-background';
 
   return (
     <div className={cn('flex h-full flex-col', bgClass)}>
       <div className="border-b px-3 pt-4 pb-3">
-        <h2 className={`${SETTINGS_SECTION_TITLE_CLASS} mb-3`}>{t('settings.usage.sidebar.title')}</h2>
+        <div className="mb-3 flex min-w-0 items-center justify-between gap-2">
+          <h2 className={cn(SETTINGS_SECTION_TITLE_CLASS, 'shrink-0')}>{t('settings.usage.sidebar.title')}</h2>
+          {!isVSCodeRuntime() && <span className="flex min-w-0 typography-ui-label text-muted-foreground empty:hidden"><SettingsMachinePicker area="usage" /></span>}
+        </div>
         <div className="flex items-center justify-between gap-2">
           <span className="typography-meta text-muted-foreground">{t('settings.usage.sidebar.total', { count: providers.length })}</span>
           <div className="flex items-center gap-2">
             <Button size="sm"
               variant="ghost"
               className="h-7 w-7 px-0 text-muted-foreground"
-              onClick={() => fetchAllQuotas({ manual: true })}
+              onClick={() => fetchAllQuotas({ manual: true, machine })}
               aria-label={t('settings.usage.sidebar.actions.refreshAria')}
               title={t('settings.usage.sidebar.actions.refreshTitle')}
-              disabled={isLoading}
+              disabled={isLoading || !online}
             >
               <Icon name="refresh" className={cn('h-3.5 w-3.5', isLoading && 'animate-spin')} />
             </Button>
@@ -108,10 +125,26 @@ export const UsageSidebar: React.FC<UsageSidebarProps> = ({ onItemSelect }) => {
             </SelectContent>
           </Select>
         </div>
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <span className="typography-micro text-muted-foreground">{t('settings.usage.sidebar.field.resetTime')}</span>
+          <Select value={usageResetDisplay} onValueChange={handleUsageResetDisplayChange}>
+            <SelectTrigger className="w-fit" aria-label={t('settings.usage.sidebar.field.resetTime')}>
+              <SelectValue>
+                {usageResetDisplay === 'relative'
+                  ? t('settings.usage.sidebar.field.resetTimeRelative')
+                  : t('settings.usage.sidebar.field.resetTimeAbsolute')}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="absolute">{t('settings.usage.sidebar.field.resetTimeAbsolute')}</SelectItem>
+              <SelectItem value="relative">{t('settings.usage.sidebar.field.resetTimeRelative')}</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
       </div>
 
       <ScrollableOverlay outerClassName="flex-1 min-h-0" className="space-y-1 px-3 py-2 overflow-x-hidden">
-        {nativeProviderError ? <p role="alert" className="typography-meta text-[var(--status-error-text)]">{nativeProviderError}</p> : null}
+        {machine === null && nativeProviderError ? <p role="alert" className="typography-meta text-[var(--status-error-text)]">{nativeProviderError}</p> : null}
         {providers.map((provider) => {
           const result = results.find((entry) => entry.providerId === provider.id);
           const percent = getUsagePercent(result?.usage);

@@ -28,6 +28,7 @@ export interface MarkdownPresentation {
   trackerLinksOnly?: boolean;
   guestLinks: readonly GuestLinkRule[] | null;
   tableWidthScope?: string;
+  chatTableExpansion: boolean;
   theme: Theme;
   mermaidControls: MermaidControls;
   onShowPopup?: (content: ToolPopupContent) => void;

@@ -3,7 +3,8 @@ import type { Session } from '@/lib/opencode/model';
 import type { SessionGroup, SessionNode } from './types';
 import type { ProjectSection } from './projects/sessionProjectRender';
 import { getWorkFolderOwnerKey } from './sessions/sessionFolderIdentity';
-import { buildSessionSidebarRowModel, resolveSessionSidebarStickyHeader, runExpansionKey, type SessionSidebarActivityItem, type SessionSidebarRowModelArgs, type SessionSidebarWorkEntry } from './sessionSidebarRowModel';
+import type { SessionSidebarBlock } from './sessionSidebarBlocks';
+import { buildSessionSidebarRowModel, resolveSessionSidebarStickyHeader, runExpansionKey, type SessionSidebarActivityItem, type SessionSidebarGroupStatus, type SessionSidebarRowModelArgs, type SessionSidebarTimelineEntry, type SessionSidebarWorkEntry } from './sessionSidebarRowModel';
 import { deriveSessionRowBulkSelectAll } from './sessions/sessionRowOrder';
 import { buildMultiRunIndex } from '@/lib/multirun/runs';
 import { withMultiRunMembership } from '@/lib/multirun/identity';
@@ -11,6 +12,9 @@ import { getPinnedSessionKey } from '@/lib/sessionPins';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { ensureChatsRootDirectory } from '@/lib/chatDirectories';
 import { opencodeClient } from '@/lib/opencode/client';
+import { buildSidebarWorkIndex, buildWorktreeArchiveAnchors } from './works/sidebarWorks';
+import { buildTimelineEntries } from './list/timelineEntries';
+import { getSessionLifecycleOrderValue, orderSessionsByLifecycleScopes, resetSessionOrdering } from '@/sync/session-ordering';
 
 const timelineItem = (id: string, overrides: Partial<SessionSidebarActivityItem> = {}): SessionSidebarActivityItem => ({
   node: { session: session(id), children: [], worktree: null },
@@ -21,6 +25,7 @@ const timelineItem = (id: string, overrides: Partial<SessionSidebarActivityItem>
 });
 
 const sessionWorks = (items: SessionSidebarActivityItem[]): SessionSidebarWorkEntry[] => items.map((item) => ({ kind: 'session', item }));
+const undatedTimeline = (entries: SessionSidebarWorkEntry[]): SessionSidebarTimelineEntry[] => entries.map((entry) => ({ ...entry, activity: { kind: 'lead' } }));
 
 const pinnedIds = (...ids: string[]): Set<string> => new Set(
   ids.flatMap((id) => {
@@ -351,6 +356,12 @@ describe('buildSessionSidebarRowModel', () => {
     const rows = buildSessionSidebarRowModel(input).rows;
     expect(rows[0]).toMatchObject({ kind: 'activity-header', activityKey: 'section:s1' });
     expect(rows[1]).toMatchObject({ kind: 'empty', emptyKind: 'section' });
+
+    input.blocks = [{ kind: 'custom', id: 's1', name: 'Today', entries: [], hideWhenEmpty: false, preview: false, pending: 'loading' }, { kind: 'projects' }];
+    expect(buildSessionSidebarRowModel(input).rows[1]).toMatchObject({ kind: 'empty', emptyKind: 'section-loading' });
+
+    input.blocks = [{ kind: 'custom', id: 's1', name: 'Today', entries: [], hideWhenEmpty: false, preview: false, pending: 'failed' }, { kind: 'projects' }];
+    expect(buildSessionSidebarRowModel(input).rows[1]).toMatchObject({ kind: 'empty', emptyKind: 'section-failed' });
   });
 
   test('an empty group of projects shows its caption only when kept', () => {
@@ -379,6 +390,27 @@ describe('buildSessionSidebarRowModel', () => {
     ));
 
     expect(order).toEqual(['caption:Clients', 'project:project-b:section:g1', 'project:project-a:projects']);
+  });
+
+  test('keeps the Projects caption and its fold when every project is in a group, and only where the caption is drawn', () => {
+    const projectB: ProjectSection = { project: { id: 'project-b', normalizedPath: '/other' }, groups: [group([node('b')], { directory: '/other', folderScopeKey: '/other' })] };
+    const input = args([project([group([node('a')])]), projectB]);
+    const blocks: SessionSidebarBlock[] = [
+      { kind: 'project-group', id: 'g1', name: 'Clients', projectIds: ['project-a', 'project-b'], hideWhenEmpty: false, preview: false },
+      { kind: 'projects', excludedProjectIds: new Set(['project-a', 'project-b']) },
+    ];
+    const listed = (overrides: Partial<typeof input>) => buildSessionSidebarRowModel({ ...input, blocks, projectsCaption: true, ...overrides }).rows.flatMap((row) => (
+      row.kind === 'caption' ? [`caption:${row.caption}${row.collapsed ? ':folded' : ''}`]
+        : row.kind === 'project-header' ? [`project:${row.section.project.id}`]
+          : []
+    ));
+    const grouped = ['caption:section:g1', 'project:project-a', 'project:project-b'];
+
+    expect(listed({})).toEqual([...grouped, 'caption:projects']);
+    expect(listed({ blocks: [...blocks].reverse() })).toEqual(['caption:projects', ...grouped]);
+    expect(listed({ collapsedActivities: new Set(['projects']) })).toEqual([...grouped, 'caption:projects:folded']);
+    expect(listed({ projectsCaption: false })).toEqual(grouped);
+    expect(listed({ sections: [], authoritativeSections: [], blocks: [{ kind: 'projects', excludedProjectIds: new Set() }] })).toEqual([]);
   });
 
   test('a session in work stays in its folder', () => {
@@ -426,6 +458,39 @@ describe('buildSessionSidebarRowModel', () => {
     expect(buildSessionSidebarRowModel(onlyAgents).rows.flatMap((row) => (
       row.kind === 'session' ? [`${row.node.session.id}:${String(row.expanded)}`] : []
     ))).toEqual(['lone:undefined']);
+  });
+
+  test('an expanded session reveals its children a batch at a time, before the rows after it', () => {
+    const children = Array.from({ length: 16 }, (_, index) => node(`child-${index}`));
+    const input = args([project([group([node('parent', children), node('next')])])]);
+    input.expandedParents = new Set(['project:active:parent']);
+    input.sessionOrderIndex = new Map([['parent', 0], ['next', 1]]);
+    const containerKey = 'children:project:active:parent';
+    const layout = () => buildSessionSidebarRowModel(input).rows.flatMap((row) => (
+      row.kind === 'session' ? [row.node.session.id]
+        : row.kind === 'show-control' && row.containerKey === containerKey ? [`show:${row.more ? 'more' : ''}${row.fewer ? 'fewer' : ''}:${row.depth}`]
+          : []
+    ));
+    const batch = (from: number, to: number) => children.slice(from, to).map((child) => child.session.id);
+
+    expect(layout()).toEqual(['parent', ...batch(0, 7), 'show:more:1', 'next']);
+    input.visibleCountByContainer = new Map([[containerKey, 14]]);
+    expect(layout()).toEqual(['parent', ...batch(0, 14), 'show:morefewer:1', 'next']);
+    input.visibleCountByContainer = new Map([[containerKey, 21]]);
+    expect(layout()).toEqual(['parent', ...batch(0, 16), 'show:fewer:1', 'next']);
+    const control = buildSessionSidebarRowModel({ ...input, visibleCountByContainer: new Map() }).rows.find((row) => row.kind === 'show-control' && row.containerKey === containerKey);
+    expect(control?.kind === 'show-control' ? control.hiddenNodes.map((hidden) => hidden.session.id) : null).toEqual(batch(7, 16));
+
+    // The open child past the limit stays listed after the batch, before Show more, and leaves the hidden ones.
+    input.visibleCountByContainer = new Map();
+    input.openNestedSessionId = 'child-11';
+    expect(layout()).toEqual(['parent', ...batch(0, 7), 'child-11', 'show:more:1', 'next']);
+    const kept = buildSessionSidebarRowModel(input).rows.find((row) => row.kind === 'show-control' && row.containerKey === containerKey);
+    expect(kept?.kind === 'show-control' ? [kept.currentCount, kept.hiddenNodes.some((hidden) => hidden.session.id === 'child-11')] : null).toEqual([7, false]);
+    // A child holding the open session deeper down stays listed the same way.
+    children[12]!.children = [node('grandchild')];
+    input.openNestedSessionId = 'grandchild';
+    expect(layout()).toEqual(['parent', ...batch(0, 7), 'child-12', 'show:more:1', 'next']);
   });
 
   test('in work sits under Chats and above the projects', () => {
@@ -545,6 +610,37 @@ describe('buildSessionSidebarRowModel', () => {
     }
   });
 
+  test('each failed folder of a project gets its own status row, in the project and in the list by time', () => {
+    const machine = '/nodes/f0f00f5875a1/srv/app';
+    const failed = { state: 'load-failed' as const, directory: '/repo', canGrantAccess: false, others: [{ state: 'initialization-failed' as const, directory: machine, canGrantAccess: false }] };
+    for (const retained of [false, true]) {
+      const input = args([project([group(retained ? [node('retained')] : [])])]);
+      input.groupStatusByKey = new Map([['project-a:main', failed]]);
+      const statuses = (rows: ReturnType<typeof buildSessionSidebarRowModel>['rows']) => rows.flatMap((row) => (row.kind === 'status' ? [`${row.status.state}:${row.status.directory}`] : []));
+      expect(statuses(buildSessionSidebarRowModel(input).rows)).toEqual(['load-failed:/repo', `initialization-failed:${machine}`]);
+      if (!retained) expect(statuses(buildSessionSidebarRowModel({ ...input, timeEntries: [] }).rows)).toEqual(['load-failed:/repo', `initialization-failed:${machine}`]);
+    }
+  });
+
+  test("a folder's status row keeps its key when another folder's failure clears", () => {
+    const machine = '/nodes/f0f00f5875a1/srv/app';
+    const machineFailure = { state: 'initialization-failed' as const, directory: machine, canGrantAccess: false };
+    const input = args([project([group([node('retained')])])]);
+    const keyOf = (status: SessionSidebarGroupStatus) => buildSessionSidebarRowModel({ ...input, groupStatusByKey: new Map([['project-a:main', status]]) })
+      .rows.find((row) => row.kind === 'status' && row.status.directory === machine)?.key;
+    expect(keyOf({ state: 'load-failed', directory: '/repo', canGrantAccess: false, others: [machineFailure] })).toBe(keyOf(machineFailure));
+  });
+
+  test('the list by time keeps a listed project\'s folder failures and drops only its loading row', () => {
+    const machine = '/nodes/f0f00f5875a1/srv/app';
+    const input = args([project([group([node('listed')])])]);
+    input.timeEntries = undatedTimeline(sessionWorks([timelineItem('listed')]));
+    const statuses = (status: SessionSidebarGroupStatus) => buildSessionSidebarRowModel({ ...input, groupStatusByKey: new Map([['project-a:main', status]]) })
+      .rows.flatMap((row) => (row.kind === 'status' ? [`${row.status.state}:${row.status.directory}`] : []));
+    expect(statuses({ state: 'loading', directory: null, canGrantAccess: false })).toEqual([]);
+    expect(statuses({ state: 'trust-paused', directory: machine, canGrantAccess: false })).toEqual([`trust-paused:${machine}`]);
+  });
+
   test('Chats failure stays visible beside retained sessions', () => {
     const input = args([]);
     input.chatGroup = group([node('retained-chat')], { id: 'managed-chats' });
@@ -592,19 +688,22 @@ describe('buildSessionSidebarRowModel', () => {
     expect(model.rows.some((row) => row.kind === 'session')).toBe(false);
   });
 
-  test('sessions inside a folder sit one level deeper than ungrouped sessions', () => {
+  test('a sub-folder sits one level under its parent folder, with its own name and a guide line', () => {
     const child = node('child');
     child.session.parentID = 'in-folder';
     const input = args([project([group([node('in-folder', [child]), node('top-level')])])]);
     input.foldersMap = { '/repo': [
       { id: 'outer', name: 'Outer', createdAt: 1, sessionIds: [] },
       { id: 'inner', name: 'Inner', parentId: 'outer', createdAt: 1, sessionIds: ['in-folder'] },
+      { id: 'deepest', name: 'Deepest', parentId: 'inner', createdAt: 1, sessionIds: [] },
+      { id: 'other', name: 'Other', createdAt: 2, sessionIds: [] },
     ] };
     input.expandedParents = new Set(['project:active:in-folder']);
     const rows = buildSessionSidebarRowModel(input).rows.filter((row) => row.kind === 'folder-header' || row.kind === 'session');
+    const guides = (row: (typeof rows)[number]) => (row.treeGuides ?? []).map(({ level, end }) => `${level}${end ? '└' : '│'}`).join(' ');
 
-    expect(rows.map((row) => (row.kind === 'session' ? `${row.node.session.id}@${row.depth}` : row.displayName))).toEqual([
-      'Outer', 'Outer / Inner', 'in-folder@1', 'child@2', 'top-level@0',
+    expect(rows.map((row) => `${row.kind === 'session' ? row.node.session.id : row.displayName}@${row.depth}:${guides(row)}`)).toEqual([
+      'Outer@0:', 'Inner@1:1└', 'in-folder@2:2│', 'child@3:2│ 3└', 'Deepest@2:2└', 'Other@0:', 'top-level@0:',
     ]);
   });
 
@@ -812,6 +911,83 @@ describe('buildSessionSidebarRowModel', () => {
       ]);
     });
 
+    test("a machine checkout's sessions are root sessions marked with the machine, and a machine worktree is listed like any worktree", () => {
+      const checkout = '/nodes/f0f00f5875a1/home/me/app';
+      const onMachine = (id: string, children: SessionNode[] = [], directory = checkout): SessionNode => ({ ...node(id, children), session: { ...session(id), directory } });
+      const machineWorktree = group([onMachine('t1', [], `${checkout}-fix`)], {
+        id: `node:${checkout}-fix`, label: 'app-fix', isMain: false, directory: `${checkout}-fix`, folderScopeKey: `${checkout}-fix`,
+        machine: { nodeId: 'f0f00f5875a1', name: 'island', directory: `${checkout}-fix` },
+      });
+      const root = group([node('local'), onMachine('m1', [onMachine('m1-child')]), onMachine('m2')], {
+        folderScopes: [{ scopeKey: '/repo', directory: '/repo' }, { scopeKey: checkout, directory: checkout }],
+      });
+      const input = args([project([root, machineWorktree])]);
+      input.machineNodes = new Map([['f0f00f5875a1', { reach: 'online', serverId: 'server-island', name: 'island' }]]);
+      input.sessionOrderIndex = new Map([['m1', 0], ['t1', 1], ['local', 2], ['m2', 3]]);
+      input.expandedParents = new Set(['project:active:m1']);
+      input.foldersMap = { [checkout]: [{ id: 'remote-folder', name: 'Remote folder', createdAt: 1, sessionIds: ['uncached'] }] };
+      input.remoteSessions = new Map([[checkout, new Map([['uncached', {
+        id: 'uncached', title: 'Uncached session', machineName: 'island', serverId: 'server-island', pin: null,
+      }]])]]);
+
+      const model = buildSessionSidebarRowModel(input);
+      expect(model.rows.flatMap((row) => {
+        if (row.kind === 'folder-header') return [`folder ${row.displayName} @${row.depth}`];
+        if (row.kind === 'remote-session') return [`remote ${row.remote.id} @${row.depth}`];
+        if (row.kind === 'group-header') return [`worktree ${row.group.label} @${row.depth}`];
+        if (row.kind !== 'session') return [];
+        const meta = row.secondaryMeta;
+        const place = meta?.place ? ` ${meta.place}:${meta.place === 'machine' ? meta.machineName : meta.branchLabel}` : '';
+        return [`${row.node.session.id} @${row.depth} owns:${row.ownsWork}${place}`];
+      })).toEqual([
+        'folder Remote folder @0',
+        'remote uncached @1',
+        'm1 @0 owns:true machine:island',
+        'm1-child @1 owns:false machine:island',
+        'worktree app-fix @0',
+        't1 @1 owns:false',
+        'local @0 owns:true',
+        'm2 @0 owns:true machine:island',
+      ]);
+      expect(model.selectionWorks.map((entry) => entry.group.id)).toEqual([machineWorktree.id]);
+
+      // A checkout session belongs to the project's folders, so it can be dropped into the checkout's folder; a machine worktree's session keeps its worktree.
+      const owner = { projectId: 'project-a', projectRoot: '/repo', kind: 'node' as const, nodeId: 'f0f00f5875a1' };
+      input.sessionOwnerById = new Map([
+        ['m1', { ...owner, scopeDirectory: checkout }],
+        ['t1', { ...owner, scopeDirectory: `${checkout}-fix`, checkoutDirectory: checkout }],
+      ]);
+      input.folderAuthorityByOwner = new Map([['project-a', { scopeKeys: ['/repo', checkout], complete: true }]]);
+      const owned = buildSessionSidebarRowModel(input);
+      const ownerOf = (id: string) => owned.rows.find((row) => row.kind === 'session' && row.node.session.id === id);
+      expect(ownerOf('m1')).toMatchObject({ ownerKey: 'project-a' });
+      expect(ownerOf('t1')).toMatchObject({ ownerKey: getWorkFolderOwnerKey(`${checkout}-fix`) });
+      expect(owned.folderDropTargets).toMatchObject([{ scopeKey: checkout, folderId: 'remote-folder', ownerKey: 'project-a', enabled: true }]);
+      const unopenedCheckout = buildSessionSidebarRowModel({
+        ...input,
+        foldersMap: { ...input.foldersMap, '/repo': [{ id: 'local-folder', name: 'Local folder', createdAt: 1, sessionIds: [] }] },
+        folderAuthorityByOwner: new Map([['project-a', { scopeKeys: ['/repo', checkout], complete: true, incompleteScopeKeys: [checkout] }]]),
+      });
+      expect(unopenedCheckout.folderDropTargets.map((target) => [target.folderId, target.enabled])).toEqual([['local-folder', true], ['remote-folder', false]]);
+
+      const outside = buildSessionSidebarRowModel({
+        ...input,
+        foldersMap: { ...input.foldersMap, '/repo': [{ id: 'folder', name: 'Folder', createdAt: 1, sessionIds: [`worktree:${machineWorktree.directory}`] }] },
+        pinnedWorktrees: [{ kind: 'group', group: machineWorktree, groupKey: `project-a:${machineWorktree.id}`, projectId: 'project-a' }],
+        pinnedItems: [{
+          node: root.sessions[1], projectId: 'project-a', groupDirectory: checkout,
+          secondaryMeta: { branchLabel: null, machineName: 'island', place: 'machine' },
+        }],
+      });
+      expect(outside.rows.filter((row) => row.kind === 'group-header' && row.group === machineWorktree)).toMatchObject([
+        { mixed: true, group: { machine: { name: 'island' } } },
+        { mixed: false, group: { machine: { name: 'island' } } },
+      ]);
+      expect(outside.rows.find((row) => row.kind === 'session' && row.key.startsWith('activity:pinned:'))).toMatchObject({
+        secondaryMeta: { branchLabel: null, machineName: 'island', place: 'machine' },
+      });
+    });
+
     test('a worktree stands where its archived sessions hold it', () => {
       const input = args([project([group([node('r0'), node('r1')]), worktree([node('wt-old')])])]);
       input.sessionOrderIndex = new Map([['r0', 0], ['r1', 1], ['wt-old', 2]]);
@@ -889,11 +1065,12 @@ describe('buildSessionSidebarRowModel', () => {
       const input = args([project([group([node('root')]), work]), second]);
       input.pinnedItems = [timelineItem('pinned')];
       input.workEntries = sessionWorks([timelineItem('working')]);
-      input.timeEntries = [
+      input.timeEntries = undatedTimeline([
         { kind: 'session', item: timelineItem('b1', { projectId: 'project-b' }) },
         { kind: 'group', groupKey: 'project-a:worktree:/wt', projectId: 'project-a', group: work },
         { kind: 'session', item: timelineItem('root') },
-      ];
+      ]);
+      input.projectsCaption = false;
       input.collapsedActivities = new Set(['timeline']);
 
       expect(listedOf(buildSessionSidebarRowModel(input).rows)).toEqual([
@@ -917,7 +1094,7 @@ describe('buildSessionSidebarRowModel', () => {
       expect(statusesOf()).toEqual(['loading:project-a:main', 'load-failed:project-c:main']);
 
       // A project with listed works needs no line, as under its own header.
-      input.timeEntries = sessionWorks([timelineItem('a1')]);
+      input.timeEntries = undatedTimeline(sessionWorks([timelineItem('a1')]));
       expect(statusesOf()).toEqual(['loading:project-b:main', 'load-failed:project-c:main']);
     });
 
@@ -925,7 +1102,7 @@ describe('buildSessionSidebarRowModel', () => {
       const input = args([project([group([node('root')])])]);
       input.singleProjectMode = true;
       input.singleProjectId = 'project-a';
-      input.timeEntries = sessionWorks([timelineItem('root')]);
+      input.timeEntries = undatedTimeline(sessionWorks([timelineItem('root')]));
 
       expect(listedOf(buildSessionSidebarRowModel(input).rows)).toEqual(['project:project-a', 'project:root@0']);
     });
@@ -1131,7 +1308,7 @@ describe('buildSessionSidebarRowModel', () => {
     test('the list by time is a zone of its own, apart from In work above it', () => {
       const input = args([project([group([node('t1'), node('t2')])])]);
       input.workEntries = sessionWorks([timelineItem('working')]);
-      input.timeEntries = sessionWorks([timelineItem('t1'), timelineItem('t2')]);
+      input.timeEntries = undatedTimeline(sessionWorks([timelineItem('t1'), timelineItem('t2')]));
       const model = buildSessionSidebarRowModel(input);
 
       expect(model.selectionEntries.map((entry) => `${entry.id}:${entry.scopeKey}`))
@@ -1202,5 +1379,246 @@ describe('the Pages section', () => {
     input.contentSearchResults = [];
     const rows = buildSessionSidebarRowModel(input).rows;
     expect(rows.some((row) => row.kind === 'page' || (row.kind === 'activity-header' && row.activityKey === 'pages'))).toBe(false);
+  });
+});
+
+describe('date headings in the list by time', () => {
+  const today = new Date(2026, 10, 25).getTime();
+  const at = (month: number, day: number, year = 2026): number => new Date(year, month - 1, day, 12).getTime();
+  type Activity = number | 'lead' | 'unstarted';
+  const activityOf = (value: Activity): SessionSidebarTimelineEntry['activity'] => (
+    value === 'lead' || value === 'unstarted' ? { kind: value } : { kind: 'active', at: value }
+  );
+  const dated = (id: string, activity: Activity, overrides: Partial<SessionSidebarActivityItem> = {}): SessionSidebarTimelineEntry => (
+    { kind: 'session', item: timelineItem(id, overrides), activity: activityOf(activity) }
+  );
+  const worktreeWork = (id: string, sessions: SessionNode[], activity: Activity): SessionSidebarTimelineEntry => ({
+    kind: 'group', groupKey: `project-a:worktree:/${id}`, projectId: 'project-a', activity: activityOf(activity),
+    group: group(sessions, {
+      id: `worktree:/${id}`, label: id, branch: id, isMain: false, directory: `/${id}`, folderScopeKey: `/${id}`,
+      worktree: { path: `/${id}`, projectDirectory: '/repo', branch: id, label: id },
+    }),
+  });
+  const timeline = (entries: SessionSidebarTimelineEntry[], change?: (input: SessionSidebarRowModelArgs) => void) => {
+    const input = args([project([group([])])]);
+    input.timeEntries = entries;
+    input.timelineTodayStart = today;
+    change?.(input);
+    return buildSessionSidebarRowModel(input);
+  };
+  const outline = (model: ReturnType<typeof buildSessionSidebarRowModel>) => model.rows.flatMap((row) => {
+    switch (row.kind) {
+      case 'activity-header': return [`zone:${row.activityKey}`];
+      case 'date-header': return [row.day ? `${row.day.relation}:${row.day.dayKey}` : 'no sessions'];
+      case 'session': return [`${row.node.session.id}@${row.depth}`];
+      case 'run': return [`run:${row.laneNodes.map((lane) => lane.session.id).join('+')}`];
+      case 'group-header': return [`work:${row.group.label}`];
+      default: return [];
+    }
+  });
+
+  test('heads each day once, newest first, with no heading for a day without work', () => {
+    const model = timeline([
+      dated('a', at(11, 25)), dated('b', today + 1),
+      dated('c', at(11, 24)),
+      dated('d', at(3, 3)), worktreeWork('archived', [], at(3, 3)),
+      dated('e', at(12, 31, 2025)),
+    ]);
+    expect(outline(model)).toEqual([
+      'zone:timeline',
+      'today:2026-11-25', 'a@0', 'b@0',
+      'yesterday:2026-11-24', 'c@0',
+      'date:2026-03-03', 'd@0', 'work:archived',
+      'date:2025-12-31', 'e@0',
+    ]);
+    const days = model.rows.flatMap((row) => (row.kind === 'date-header' ? [row.day?.sameYear] : []));
+    expect(days).toEqual([true, true, true, false]);
+    expect(new Set(model.rows.map((row) => row.key)).size).toBe(model.rows.length);
+  });
+
+  test('what leads the list stays above the first day, and works with no session yet trail under their own heading', () => {
+    const model = timeline([
+      dated('pinned', 'lead'), worktreeWork('space', [], 'lead'),
+      dated('a', at(11, 25)),
+      dated('old', at(1, 2)),
+      worktreeWork('fresh', [], 'unstarted'), worktreeWork('stopped', [], 'unstarted'),
+    ]);
+    expect(outline(model)).toEqual([
+      'zone:timeline', 'pinned@0', 'work:space',
+      'today:2026-11-25', 'a@0',
+      'date:2026-01-02', 'old@0',
+      'no sessions', 'work:fresh', 'work:stopped',
+    ]);
+  });
+
+  test('a work ordered above an older day stays under the day above it', () => {
+    expect(outline(timeline([dated('c', at(11, 24)), dated('a', at(11, 25)), dated('d', at(3, 3))]))).toEqual([
+      'zone:timeline', 'yesterday:2026-11-24', 'c@0', 'a@0', 'date:2026-03-03', 'd@0',
+    ]);
+  });
+
+  test('subagent sessions stay under their parent\'s day, and the tree lines end with it', () => {
+    const parent = (): SessionNode => ({ session: session('parent'), children: [{ session: session('child', 'parent'), children: [], worktree: null }], worktree: null });
+    const entries = [dated('parent', at(11, 25), { node: parent() }), dated('q', at(11, 24))];
+    const shown = timeline(entries, (input) => {
+      input.expandedParents = new Set(['mixed-compact:active:parent']);
+    });
+    expect(outline(shown)).toEqual(['zone:timeline', 'today:2026-11-25', 'parent@0', 'child@1', 'yesterday:2026-11-24', 'q@0']);
+    const child = shown.rows.find((row) => row.kind === 'session' && row.node.session.id === 'child');
+    expect(child?.treeGuides).toEqual([{ level: 1, end: true }]);
+    expect(shown.rows.filter((row) => row.kind === 'date-header').every((row) => row.treeGuides === undefined)).toBe(true);
+
+    const hidden = timeline(entries, (input) => {
+      input.expandedParents = new Set(['mixed-compact:active:parent']);
+      input.showSubagentSessions = false;
+    });
+    expect(outline(hidden)).toEqual(['zone:timeline', 'today:2026-11-25', 'parent@0', 'yesterday:2026-11-24', 'q@0']);
+  });
+
+  test('the lanes of a run stay together under the day of the newest one', () => {
+    const lanes = ['lane-1', 'lane-2'];
+    const model = timeline([dated('lane-1', at(11, 25)), dated('x', at(11, 24)), dated('lane-2', at(11, 23))], (input) => {
+      input.runIndex = buildMultiRunIndex(lanes.map((id) => ({
+        ...session(id),
+        metadata: withMultiRunMembership({}, {
+          version: 1, sessionID: id, group: { kind: 'id', id: '9f512893-6e63-4e49-a534-5de733ca103e' },
+          groupSlug: 'fix-auth', role: 'run', providerID: 'anthropic', modelID: 'claude', title: 'Fix auth',
+        }),
+      })), () => '/repo');
+    });
+    expect(outline(model)).toEqual(['zone:timeline', 'today:2026-11-25', 'run:lane-1+lane-2', 'yesterday:2026-11-24', 'x@0']);
+  });
+
+  test('only the list by time is headed by day: Pinned, In work, a custom section and search are not', () => {
+    const model = timeline([dated('a', at(11, 25)), dated('c', at(11, 24))], (input) => {
+      input.pinnedItems = [timelineItem('pinned')];
+      input.workEntries = sessionWorks([timelineItem('working')]);
+      input.blocks = [
+        { kind: 'pinned' }, { kind: 'work' },
+        { kind: 'custom', id: 'mine', name: 'Mine', entries: sessionWorks([timelineItem('custom')]), hideWhenEmpty: false, preview: false },
+        { kind: 'projects' },
+      ];
+    });
+    expect(outline(model)).toEqual([
+      'zone:pinned', 'pinned@0', 'zone:work', 'working@0', 'zone:section:mine', 'custom@0',
+      'zone:timeline', 'today:2026-11-25', 'a@0', 'yesterday:2026-11-24', 'c@0',
+    ]);
+    const searched = timeline([dated('a', at(11, 25))], (input) => {
+      input.mode = 'search';
+      input.contentSearchResults = [];
+    });
+    expect(searched.rows.some((row) => row.kind === 'date-header')).toBe(false);
+    const collapsed = timeline([dated('a', at(11, 25))], (input) => {
+      input.collapsedActivities = new Set(['timeline']);
+    });
+    expect(outline(collapsed)).toEqual(['zone:timeline']);
+  });
+
+  test('a day heading is not selectable or sticky, so Shift and select-all run across days', () => {
+    const model = timeline([dated('a', at(11, 25)), dated('c', at(11, 24)), dated('d', at(3, 3))]);
+    expect(model.selectionEntries.map((entry) => `${entry.id}:${entry.scopeKey}`))
+      .toEqual(['a:activity:timeline', 'c:activity:timeline', 'd:activity:timeline']);
+    expect(deriveSessionRowBulkSelectAll(model.selectionEntries, model.selectionDescendantIds, 'activity:timeline')?.ids).toEqual(['a', 'c', 'd']);
+    expect(model.stickyHeaders.map((header) => `${header.kind}:${header.id}`)).toEqual(['activity:timeline']);
+  });
+
+  test('a worktree archived today stays under Today above a subagent whose parent is gone', () => {
+    // `orphan` is a subagent whose parent is not loaded, so it shows as a top-level row;
+    // `kid` nests under `root`. The worktree's only session was active today and is archived.
+    const kid = session('kid', 'root');
+    const orphan = session('orphan', 'gone');
+    const rootNode: SessionNode = { session: session('root'), children: [{ session: kid, children: [], worktree: null }], worktree: null };
+    const wt = group([], {
+      id: 'worktree:/wt', label: 'wt', branch: 'wt', isMain: false, directory: '/wt', folderScopeKey: '/wt',
+      worktree: { path: '/wt', projectDirectory: '/repo', branch: 'wt', label: 'wt' },
+    });
+    const workIndex = buildSidebarWorkIndex([project([group([{ session: orphan, children: [], worktree: null }, rootNode]), wt])]);
+    const values = new Map([['wt-old', at(11, 25)], ['orphan', at(11, 24)], ['root', at(11, 20)], ['kid', at(11, 19)]]);
+    const orderValueOf = (entry: Session): number => values.get(entry.id) ?? 0;
+    const orderedSessions = [orphan, rootNode.session, kid];
+    const known = new Set([...orderedSessions.map((entry) => entry.id), 'wt-old']);
+    const archive = buildWorktreeArchiveAnchors({
+      groupWorks: workIndex.groupWorks,
+      archivedSessions: [{ ...session('wt-old'), directory: '/wt' }],
+      orderedSessions,
+      orderValueOf,
+      isPinned: () => false,
+      isTopLevel: (entry) => !(entry.parentID && known.has(entry.parentID)),
+    });
+    const entries = buildTimelineEntries({
+      orderedSessions,
+      workIndex,
+      archive,
+      include: () => true,
+      isExcluded: () => false,
+      isLiveSpace: () => false,
+      orderValueOf,
+      isPinned: () => false,
+      rootDrafts: [],
+      toWorkEntries: (refs) => refs.map((ref): SessionSidebarWorkEntry => (ref.kind === 'group'
+        ? { kind: 'group', groupKey: ref.key, projectId: ref.projectId, group: ref.group }
+        : { kind: 'session', item: timelineItem(ref.rootSessionId, ref.rootSessionId === 'root' ? { node: rootNode } : {}) })),
+    });
+    const model = timeline([...entries], (input) => {
+      input.expandedParents = new Set(['mixed-compact:active:root']);
+    });
+    expect(outline(model)).toEqual([
+      'zone:timeline',
+      'today:2026-11-25', 'work:wt',
+      'yesterday:2026-11-24', 'orphan@0',
+      'date:2026-11-20', 'root@0', 'kid@1',
+    ]);
+  });
+
+  test('a subagent whose parent is gone, promoted today, gets Today above yesterday\'s root', () => {
+    // The lifecycle order compares the orphan with a root by their baseline times (Nov 23 and
+    // Nov 24), so it sorts the orphan below the root although it was active today.
+    resetSessionOrdering();
+    const dayAt = (id: string, day: number, parentID?: string): Session => ({ ...session(id, parentID), time: { created: at(11, day), updated: at(11, day) } });
+    const orphan = dayAt('orphan', 23, 'gone');
+    const root = dayAt('root', 24);
+    const kid = dayAt('kid', 24, 'root');
+    const ranks = new Map([['orphan', at(11, 25)]]);
+    const orderedSessions = orderSessionsByLifecycleScopes([orphan, root, kid], new Set(), ranks);
+    expect(orderedSessions.map((entry) => entry.id)).toEqual(['root', 'kid', 'orphan']);
+    const rootNode: SessionNode = { session: root, children: [{ session: kid, children: [], worktree: null }], worktree: null };
+    const workIndex = buildSidebarWorkIndex([project([group([rootNode, { session: orphan, children: [], worktree: null }])])]);
+    const orderValueOf = (entry: Session): number => getSessionLifecycleOrderValue(entry, ranks);
+    const entries = buildTimelineEntries({
+      orderedSessions,
+      workIndex,
+      archive: buildWorktreeArchiveAnchors({
+        groupWorks: workIndex.groupWorks, archivedSessions: [], orderedSessions, orderValueOf, isPinned: () => false, isTopLevel: (entry) => entry.id !== 'kid',
+      }),
+      include: () => true,
+      isExcluded: () => false,
+      isLiveSpace: () => false,
+      orderValueOf,
+      isPinned: () => false,
+      rootDrafts: [],
+      toWorkEntries: (refs) => refs.map((ref): SessionSidebarWorkEntry => ({
+        kind: 'session',
+        item: timelineItem(ref.kind === 'session' ? ref.rootSessionId : ref.key, ref.kind === 'session' && ref.rootSessionId === 'root' ? { node: rootNode } : {}),
+      })),
+    });
+    const model = timeline([...entries], (input) => {
+      input.expandedParents = new Set(['mixed-compact:active:root']);
+    });
+    expect(outline(model)).toEqual([
+      'zone:timeline',
+      'today:2026-11-25', 'orphan@0',
+      'yesterday:2026-11-24', 'root@0', 'kid@1',
+    ]);
+  });
+
+  test('at midnight today becomes yesterday under the same row key', () => {
+    const entries = [dated('a', at(11, 25)), dated('c', at(11, 24))];
+    const before = timeline(entries);
+    const after = timeline(entries, (input) => {
+      input.timelineTodayStart = new Date(2026, 10, 26).getTime();
+    });
+    expect(outline(after)).toEqual(['zone:timeline', 'yesterday:2026-11-25', 'a@0', 'date:2026-11-24', 'c@0']);
+    const keys = (model: typeof before) => model.rows.flatMap((row) => (row.kind === 'date-header' ? [row.key] : []));
+    expect(keys(after)).toEqual(keys(before));
   });
 });

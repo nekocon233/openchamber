@@ -2,6 +2,13 @@ import type { JsonValue } from './contract.ts';
 
 export type GuestLoadState = 'loading' | 'ready' | 'error';
 export type GuestProject = { id: string; name: string; directory: string };
+
+export const GUEST_PROJECT_ICON_MAX_BYTES = 262144;
+export const GUEST_PROJECT_ICON_DATA_URL_MAX = 400_000;
+
+export type GuestProjectIcon =
+  | { kind: 'image'; mime: string; dataUrl: string; background: string | null }
+  | { kind: 'symbol'; symbol: string; color: string | null };
 export type GuestWorktree = {
   directory: string;
   name: string;
@@ -10,6 +17,25 @@ export type GuestWorktree = {
 };
 export type GuestSessionActivity = 'unknown' | 'idle' | 'running' | 'retrying' | 'waiting-permission' | 'waiting-question';
 export type GuestSessionLink = { title: string; url: string; kind: 'issue' | 'change'; linkedAt: number };
+export type GuestSessionContext = { tokens: number; limit: number | null };
+export type GuestSessionTokenTotals = {
+  prompt: number;
+  output: number;
+  reasoning: number;
+  cacheRead: number;
+  cacheWrite: number;
+  cacheHitPercent: number | null;
+};
+export type SessionSnapshot = {
+  id: string;
+  title: string;
+  busy: boolean;
+  model?: string;
+  agent?: string;
+  context?: GuestSessionContext | null;
+  tokens?: GuestSessionTokenTotals | null;
+};
+
 export type GuestSessionRecord = {
   id: string;
   title: string;
@@ -28,7 +54,8 @@ export type GuestSessionRecord = {
   inWork?: boolean;
   unread?: boolean;
   tool?: { name: string; target: string | null } | null;
-  context?: { tokens: number; limit: number | null } | null;
+  context?: GuestSessionContext | null;
+  tokens?: GuestSessionTokenTotals | null;
 };
 export type GuestDirectoryCoverage = { directory: string; state: GuestLoadState };
 export type GuestProjectsSnapshot = { kind: 'projects'; state: GuestLoadState; projects: GuestProject[] };

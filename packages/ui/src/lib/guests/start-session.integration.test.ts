@@ -22,6 +22,11 @@ const created: Session = {
   time: { created: 1, updated: 1 },
 };
 const originalSendMessage = useSessionUIStore.getState().sendMessage;
+// The client decides the model and agent writes inside its send order; the stub does the same and keeps the result on the call.
+const sendResolvingSelection = async (params: Parameters<typeof opencodeClient.sendMessage>[0]) => {
+  Object.assign(params, await params.resolveSelection?.());
+  return 'message';
+};
 const originalLastUserChoice = useSessionUIStore.getState().getLastUserChoice;
 afterEach(() => {
   mock.restore();
@@ -327,7 +332,7 @@ test('a background agent switch retains the session model, not an older model fo
   let record: Session = { ...created, id: sessionId, agent: 'plan', model: { providerID: 'p', id: 'M1' } };
   spyOn(syncRefs, 'getDirectoryState').mockImplementation(() => ({ ...INITIAL_STATE, session: [record] }));
   spyOn(opencodeClient, 'getSession').mockImplementation(async () => record);
-  const send = spyOn(opencodeClient, 'sendMessage').mockResolvedValue('message');
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(sendResolvingSelection);
   // Keep the real send selection and settlement; skip only transcript insertion.
   spyOn(sessionActions, 'optimisticSend').mockImplementation(async (input) => { await input.send('message', []); });
   selection.followSessionAgent(sessionId, 'plan');
@@ -368,7 +373,7 @@ test('a background agent switch retains the session model, not an older model fo
   let record: Session = { ...created, id: sessionId, agent: 'plan', model: { providerID: 'p', id: 'M1' } };
   spyOn(syncRefs, 'getDirectoryState').mockImplementation(() => ({ ...INITIAL_STATE, session: [record] }));
   spyOn(opencodeClient, 'getSession').mockImplementation(async () => record);
-  const send = spyOn(opencodeClient, 'sendMessage').mockResolvedValue('message');
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(sendResolvingSelection);
   spyOn(sessionActions, 'optimisticSend').mockImplementation(async (input) => { await input.send('message', []); });
   selection.followSessionAgent(sessionId, 'plan');
   selection.saveSessionModelSelection(sessionId, 'p', 'M1');
@@ -404,7 +409,7 @@ test('composer and guest sends retain the same unsent model after selecting a pi
   const record: Session = { ...created, id: sessionId, agent: 'build', model: { providerID: 'p', id: 'M1' } };
   spyOn(syncRefs, 'getDirectoryState').mockReturnValue({ ...INITIAL_STATE, session: [record] });
   spyOn(opencodeClient, 'getSession').mockResolvedValue(record);
-  const send = spyOn(opencodeClient, 'sendMessage').mockResolvedValue('message');
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(sendResolvingSelection);
   const switchModel = spyOn(opencodeClient, 'switchSessionModel');
   const switchAgent = spyOn(opencodeClient, 'switchSessionAgent');
   spyOn(sessionActions, 'optimisticSend').mockImplementation(async (input) => { await input.send('message', []); });
@@ -436,16 +441,18 @@ test('composer and guest sends retain the same unsent model after selecting a pi
 });
 const setup = () => {
   const create = spyOn(opencodeClient, 'createSession').mockImplementation(async (_input, directory) => ({ ...created, directory: directory ?? created.directory }));
-  spyOn(sessionActions, 'setLinkedIssue').mockResolvedValue(created);
+  spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('{"metadata":{}}', { status: 200 }));
   useProjectsStore.setState({ hasServerSnapshot: true, projects: [{ id: 'a', path: '/project-a', addedAt: 1 }, { id: 'b', path: '/project-b', addedAt: 1 }], activeProjectId: 'a' });
   useSessionUIStore.setState({ currentSessionId: 'existing-chat', currentSessionDirectory: '/project-a' });
   useUIStore.getState().setOpenGuestPage('board');
   return create;
 };
 
+const extension = { id: 'board', storageId: 'board-installation' };
+
 test('a guest session in another project registers without changing the open page or chat', async () => {
   const create = setup();
-  const result = await startGuestSession({ directory: '/project-a', t: (key) => key, assertAuthorized: () => {},
+  const result = await startGuestSession({ extension, directory: '/project-a', t: (key) => key, assertAuthorized: () => {},
     request: { providerId: 'board', id: 'TASK-1', title: 'Task', url: 'https://example.com/task', projectId: 'b' } });
   expect(create.mock.calls[0]?.[1]).toBe('/project-b');
   expect(result).toMatchObject({ sessionId: created.id, directory: '/project-b', sent: 'skipped', linked: true });
@@ -464,7 +471,7 @@ test('named worktrees forward the base ref through existing creation and keep bo
   spyOn(sharedTrust, 'resolveWorktreeSetupCommands').mockResolvedValue([]);
   spyOn(projectConfig, 'getWorktreeSetupWaitEnabled').mockResolvedValue(true);
   spyOn(worktreeBootstrap, 'waitForWorktreeBootstrap').mockRejectedValue(new Error('Setup failed'));
-  const result = await startGuestSession({ directory: '/project-a', t: (key) => key, assertAuthorized: () => {},
+  const result = await startGuestSession({ extension, directory: '/project-a', t: (key) => key, assertAuthorized: () => {},
     request: { providerId: 'board', id: 'TASK-2', title: 'Task', url: 'https://example.com/task', projectId: 'b', worktree: { kind: 'new', name: 'fix-login', baseBranch: 'release' } } });
   expect(createTree.mock.calls[0]?.[0]).toMatchObject({ id: 'b', path: '/project-b' });
   expect(createTree.mock.calls[0]?.[1]).toMatchObject({ branchName: 'fix-login', worktreeName: 'fix-login', startRef: 'release' });
@@ -480,7 +487,7 @@ test('existing worktrees create sessions in their directory without creating or 
   }]]]) });
   const tree = spyOn(worktreeCreate, 'createWorktreeWithDefaults');
   spyOn(projectConfig, 'getWorktreeSetupWaitEnabled').mockResolvedValue(false);
-  const result = await startGuestSession({ directory: '/project-a', t: (key) => key, assertAuthorized: () => {},
+  const result = await startGuestSession({ extension, directory: '/project-a', t: (key) => key, assertAuthorized: () => {},
     request: { providerId: 'board', id: 'TASK-3', title: 'Task', url: 'https://example.com/task', projectId: 'b', worktree: { kind: 'existing', directory: '/existing' } } });
   expect(create.mock.calls[0]?.[1]).toBe('/existing');
   expect(tree.mock.calls.length).toBe(0);

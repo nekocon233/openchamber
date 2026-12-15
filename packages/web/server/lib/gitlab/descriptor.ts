@@ -9,7 +9,7 @@ export const gitlabDescriptor = Object.freeze({
   instance: Object.freeze({
     form: 'origin',
     defaultInstances: Object.freeze(['https://gitlab.com']),
-    normalize: (raw: string | undefined) => normalizeOriginInstance(raw, { label: 'GitLab' }),
+    normalize: (raw: string | undefined) => normalizeOriginInstance(raw, { label: 'GitLab', privateHttp: true }),
     origin: (instance: string) => new URL(instance),
   }),
   repositoryPath: 'namespace/name',
@@ -28,6 +28,7 @@ export const gitlabDescriptor = Object.freeze({
     labels: true,
     reviewers: true,
     reviewThreads: Object.freeze({ start: true, reply: true, resolve: true }),
+    reviewDismiss: 'own',
     reviewDrafts: Object.freeze({ fileComments: true }),
     uploads: true,
     stacks: true,
@@ -58,6 +59,7 @@ export const gitlabDescriptor = Object.freeze({
   identity: Object.freeze({ noReplyEmail: null }),
   settings: Object.freeze([
     Object.freeze({ key: 'instance', type: 'instance-url', secret: false, scope: 'instance' }),
+    Object.freeze({ key: 'sshUrl', type: 'instance-url', secret: false, scope: 'instance' }),
     Object.freeze({ key: 'token', type: 'personal-access-token', secret: true, scope: 'instance' }),
   ]),
   instances: Object.freeze({ legacyFlow: null }),
@@ -81,7 +83,7 @@ export const gitlabDescriptor = Object.freeze({
     features: Object.freeze({
       referenceSearch: false, referenceDetail: false, listStatuses: false, referencesAcross: false,
       startThread: true, reviewDrafts: true, reviewDraftFileComments: true, authorCanReview: true, projectUploads: true, issueCloseReason: false,
-      issueEdit: true, changeRequestEdit: true, commentEdit: true,
+      issueAssignees: true, issueEdit: true, baseChange: true, updateBranch: false, rebase: true, changeRequestEdit: true, commentEdit: true,
       changeRequestTemplates: Object.freeze(['.gitlab/merge_request_templates/Default.md']),
     }),
   }),

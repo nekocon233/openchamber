@@ -104,7 +104,7 @@ export function MobileCommentComposer({ draft, theme: currentTheme, handlers }: 
         <div
             data-mobile-comment-composer="true"
             data-composer-transient=""
-            className="relative flex flex-col rounded-[1.25rem] border border-edge shadow-[0_4px_16px_-4px_rgb(0_0_0_/_0.12)]"
+            className="relative flex flex-col rounded-[calc(1.25rem*var(--oc-corners,1))] border border-edge shadow-[0_4px_16px_-4px_rgb(0_0_0_/_0.12)]"
             style={{ backgroundColor: currentTheme?.colors?.surface?.subtle }}
         >
             <div className="flex items-center gap-2 ps-3.5 pe-1.5 pt-2">
@@ -130,6 +130,7 @@ export function MobileCommentComposer({ draft, theme: currentTheme, handlers }: 
                 {fieldPicker.picker}
                 <ComposerEditor
                     ref={editorRef}
+                    scriptAwareWords
                     data-testid="mobile-comment-input"
                     dataChatInput="comment"
                     value={draft.text}
@@ -150,7 +151,8 @@ export function MobileCommentComposer({ draft, theme: currentTheme, handlers }: 
                     returnKeySends={commentKeys.returnKeySends}
                     spellCheck
                     maxLines={MOBILE_COMMENT_MAX_LINES}
-                    className="min-h-[44px] flex-1 px-2.5 py-2 typography-markdown"
+                    // oxlint-disable-next-line openchamber/no-physical-sides -- OverlayScrollbar anchors to physical right; .cm-content reserves the 12px right gutter inside the scroller
+                    className="min-h-[44px] flex-1 pl-2.5 pr-0 py-2 typography-markdown"
                 />
                 <div className="mb-1 flex h-9 shrink-0 items-center">
                     <ComposerDictation

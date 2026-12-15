@@ -56,6 +56,9 @@ test('PR windows retain independent project state across conversation, tool and 
   const { useDirectoryStore } = await import('@/stores/useDirectoryStore');
   const { useSessionUIStore } = await import('@/sync/session-ui-store');
   const { getSourceControlAuthKey, useSourceControlAuthStore } = await import('@/stores/useSourceControlAuthStore');
+  const { useSourceControlProviderRegistry } = await import('@/lib/source-control/providers/registry');
+  const { githubLikeDescriptor } = await import('@/lib/source-control/providers/descriptor.fixture');
+  const { EditorView } = await import('@codemirror/view');
   const { ContextSurfacePanes } = await import('./ContextSurfacePanes');
   const { setZoneBody } = await import('./zoneHosts');
   const { revalidateReferences } = await import('@/components/references/referenceCache');
@@ -87,17 +90,31 @@ test('PR windows retain independent project state across conversation, tool and 
     useDirectoryStore.setState({ currentDirectory: directory });
     useSessionUIStore.getState().setCurrentSession(`conversation:${directory}`, directory);
   });
-  const fill = async (input: HTMLInputElement | HTMLTextAreaElement, text: string) => act(async () => {
-    const prototype = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-    Object.getOwnPropertyDescriptor(prototype, 'value')?.set?.call(input, text);
+  const fill = async (input: HTMLInputElement, text: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, text);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
+  const replyHost = (host: Element | null | undefined) => host?.querySelector<HTMLElement>('.composer-editor') ?? null;
+  const replyValue = (host: Element | null | undefined) => {
+    const editor = host?.querySelector<HTMLElement>('.cm-editor');
+    return editor ? EditorView.findFromDOM(editor)?.state.doc.toString() : undefined;
+  };
+  const fillReply = async (host: Element | null | undefined, text: string) => {
+    const editor = host?.querySelector<HTMLElement>('.cm-editor');
+    const view = editor ? EditorView.findFromDOM(editor) : null;
+    if (!view) throw new Error('Missing reply editor view');
+    await act(async () => { view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } }); });
+  };
 
   try {
+    const descriptor = githubLikeDescriptor();
+    await useSourceControlProviderRegistry.getState().refresh({ providers: async () => [{
+      ...descriptor, features: { ...descriptor.features, referenceSearch: true, referenceDetail: true },
+    }] });
     await act(async () => root.render(<RuntimeAPIContext.Provider value={apis}><SyncProvider sdk={sdk} directory="/repo"><ThemeSystemProvider><I18nProvider><ContextSurfacePanes /></I18nProvider></ThemeSystemProvider></SyncProvider></RuntimeAPIContext.Provider>));
     await open('pr');
     await until(() => right.querySelector('[role="listitem"]') !== null);
-    expect(requests.find(url => url.pathname.endsWith('/references'))?.searchParams.get('people')).toBe('reviewRequested');
+    expect(requests.find(url => url.pathname.endsWith('/references'))?.searchParams.get('people')).toBe('mine');
     const input = right.querySelector('input');
     if (!input) throw new Error('Missing PR search');
     await act(async () => {
@@ -108,37 +125,34 @@ test('PR windows retain independent project state across conversation, tool and 
     const row = right.querySelector<HTMLElement>('[role="listitem"]');
     if (!row) throw new Error('Missing PR row');
     await act(async () => row.click());
-    await until(() => right.querySelector('textarea') !== null);
-    const reply = right.querySelector('textarea');
+    await until(() => replyHost(right) !== null);
+    const reply = replyHost(right);
     if (!reply) throw new Error('Missing reply box');
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(reply, 'unsent review');
-      reply.dispatchEvent(new Event('input', { bubbles: true }));
-    });
+    await fillReply(reply, 'unsent review');
 
     await open('notes');
     const hiddenReads = referenceReads();
     await act(async () => { revalidateReferences(); window.dispatchEvent(new Event('focus')); await new Promise((resolve) => setTimeout(resolve, 300)); });
     expect(referenceReads()).toBe(hiddenReads);
-    expect(right.querySelector('textarea')).toBe(reply);
+    expect(replyHost(right)).toBe(reply);
     await open('pr');
     await until(() => right.textContent?.includes('Back to list') === true);
-    expect(right.querySelector('textarea')).toBe(reply);
-    expect(reply.value).toBe('unsent review');
+    expect(replyHost(right)).toBe(reply);
+    expect(replyValue(reply)).toBe('unsent review');
     expect(right.querySelector('input')).toBe(input);
     expect(input.value).toBe('retained query');
 
     await act(async () => { useUIStore.getState().closeContextZone('/repo', 'right'); });
     await open('pr');
-    expect(right.querySelector('textarea')).toBe(reply);
-    expect(reply.value).toBe('unsent review');
+    expect(replyHost(right)).toBe(reply);
+    expect(replyValue(reply)).toBe('unsent review');
 
     await act(async () => { useUIStore.getState().moveContextSurfaceToZone('pr', 'left'); });
-    expect(left.querySelector('textarea')).toBe(reply);
+    expect(replyHost(left)).toBe(reply);
     expect(left.querySelector('input')).toBe(input);
-    expect(right.querySelector('textarea')).toBeNull();
+    expect(replyHost(right)).toBeNull();
     await act(async () => { useUIStore.getState().moveContextSurfaceToZone('pr', 'right'); });
-    expect(right.querySelector('textarea')).toBe(reply);
+    expect(replyHost(right)).toBe(reply);
 
     const back = [...right.querySelectorAll('button')].find((button) => button.textContent?.includes('Back to list'));
     if (!back) throw new Error('Missing back action');
@@ -165,10 +179,10 @@ test('PR windows retain independent project state across conversation, tool and 
     expect(scroller.scrollTop).toBe(240);
 
     await act(async () => retainedRow.click());
-    await until(() => Boolean(projectView('/repo')?.querySelector('textarea')));
-    const replyA = projectView('/repo')?.querySelector('textarea');
+    await until(() => Boolean(replyHost(projectView('/repo'))));
+    const replyA = replyHost(projectView('/repo'));
     if (!replyA) throw new Error('Missing first project reply');
-    await fill(replyA, 'project A draft');
+    await fillReply(replyA, 'project A draft');
     const detailScrollerA = projectView('/repo')?.querySelector<HTMLElement>('.overlay-scrollbar-target');
     if (!detailScrollerA) throw new Error('Missing first project detail scroll');
     await act(async () => { detailScrollerA.scrollTop = 180; detailScrollerA.dispatchEvent(new Event('scroll')); });
@@ -188,26 +202,26 @@ test('PR windows retain independent project state across conversation, tool and 
     const rowB = projectView('/other-repo')?.querySelector<HTMLElement>('[role="listitem"]');
     if (!rowB) throw new Error('Missing second project PR');
     await act(async () => rowB.click());
-    await until(() => Boolean(projectView('/other-repo')?.querySelector('textarea')));
-    const replyB = projectView('/other-repo')?.querySelector('textarea');
+    await until(() => Boolean(replyHost(projectView('/other-repo'))));
+    const replyB = replyHost(projectView('/other-repo'));
     if (!replyB) throw new Error('Missing second project reply');
-    await fill(replyB, 'project B draft');
+    await fillReply(replyB, 'project B draft');
     await act(async () => { revalidateReferences(); window.dispatchEvent(new Event('focus')); await new Promise((resolve) => setTimeout(resolve, 300)); });
     expect(requests.filter((url) => url.pathname.includes('/references') && url.searchParams.get('directory') === '/repo')).toHaveLength(readsBeforeB);
 
     for (let i = 0; i < 3; i += 1) {
       await switchConversation('/repo');
       expect(projectView('/repo')?.querySelector('input')).toBe(input);
-      expect(projectView('/repo')?.querySelector('textarea')).toBe(replyA);
+      expect(replyHost(projectView('/repo'))).toBe(replyA);
       expect(input.value).toBe('retained query');
-      expect(replyA.value).toBe('project A draft');
+      expect(replyValue(replyA)).toBe('project A draft');
       expect(detailScrollerA.scrollTop).toBe(180);
       expect(projectView('/repo')?.textContent).toContain('acme pull request');
       await switchConversation('/other-repo');
       expect(projectView('/other-repo')?.querySelector('input')).toBe(inputB);
-      expect(projectView('/other-repo')?.querySelector('textarea')).toBe(replyB);
+      expect(replyHost(projectView('/other-repo'))).toBe(replyB);
       expect(inputB.value).toBe('other project query');
-      expect(replyB.value).toBe('project B draft');
+      expect(replyValue(replyB)).toBe('project B draft');
       expect(projectView('/other-repo')?.textContent).toContain('other pull request');
     }
 
@@ -221,10 +235,11 @@ test('PR windows retain independent project state across conversation, tool and 
     await act(async () => useUIStore.getState().closeContextPanelTab('/repo', tabA.id));
     expect(projectView('/repo')).toBeNull();
     expect(replyA.isConnected).toBe(false);
-    expect(projectView('/other-repo')?.querySelector('textarea')).toBe(replyB);
-    expect(replyB.value).toBe('project B draft');
+    expect(replyHost(projectView('/other-repo'))).toBe(replyB);
+    expect(replyValue(replyB)).toBe('project B draft');
   } finally {
     await act(async () => root.unmount());
+    useSourceControlProviderRegistry.getState().resetForRuntimeSwitch('url:default');
     setZoneBody('left', null);
     setZoneBody('right', null);
     globalThis.fetch = originalFetch;

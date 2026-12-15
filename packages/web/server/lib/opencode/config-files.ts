@@ -15,7 +15,9 @@ import * as jsoncParser from 'jsonc-parser';
 import { readSectionEntry, readMcpEntry } from './config-v2.js';
 import { resolveWorktreeDirectory } from './worktree-directory.js';
 import { writeFileAtomic } from './atomic-write.js';
+import { hasConfigSecrets } from './config-secret-fields.js';
 import type { ParseError, JSONPath, FormattingOptions } from 'jsonc-parser';
+import { isRecord, isString } from '../shared/guards.js';
 import type { JsonValue } from '../shared/json-values.js';
 import type { SectionKind } from './config-v2.js';
 
@@ -185,6 +187,8 @@ function getPrimaryUserConfigPath(userPaths: string[]) {
 }
 
 const INVALID_JSONC = 'INVALID_JSONC';
+const CONFIG_READ_ONLY = 'CONFIG_READ_ONLY';
+const READ_ONLY_CODES = new Set(['EACCES', 'EPERM', 'EROFS']);
 
 function isInvalidJsoncError(error: unknown): error is InvalidJsoncError {
   return Boolean(error && typeof error === 'object' && 'code' in error && error.code === INVALID_JSONC);
@@ -222,7 +226,7 @@ function parseConfigObject(content: string, filePath: string) {
 }
 
 function readConfigFile(filePath?: string | null): OpenCodeConfigLayer {
-  if (!filePath || !fs.existsSync(filePath)) {
+  if (!filePath) {
     return {};
   }
   try {
@@ -233,10 +237,10 @@ function readConfigFile(filePath?: string | null): OpenCodeConfigLayer {
     }
     return parseConfigObject(normalized, filePath);
   } catch (error) {
+    if (isRecord(error) && error.code === 'ENOENT') return {};
     if (isInvalidJsoncError(error)) {
       throw error;
     }
-    console.error(`Failed to read config file: ${filePath}`, error);
     throw new Error('Failed to read OpenCode configuration');
   }
 }
@@ -325,10 +329,13 @@ function readConfig(workingDirectory?: string | null) {
   return readConfigLayers(workingDirectory).mergedConfig;
 }
 
-function readWorktreeDirectorySetting(workingDirectory: string, primaryWorktree = workingDirectory) {
+function getConfigSourcePaths(workingDirectory: string | null) {
   const { userPaths, customPath } = getConfigPaths(workingDirectory);
-  const sources = [...userPaths, customPath, ...getFolderConfigPaths(workingDirectory)];
-  const mergedConfig = sources.reduce((config, filePath) => mergeConfigs(config, readConfigFile(filePath)), {});
+  return [...userPaths, customPath, ...getFolderConfigPaths(workingDirectory)];
+}
+
+function readWorktreeDirectorySetting(workingDirectory: string, primaryWorktree = workingDirectory) {
+  const mergedConfig = getConfigSourcePaths(workingDirectory).reduce((config, filePath) => mergeConfigs(config, readConfigFile(filePath)), {});
   return resolveWorktreeDirectory(mergedConfig, primaryWorktree);
 }
 
@@ -575,7 +582,7 @@ function buildConfigFileContent(desired: JsonValue, existingRaw: string, existin
   return JSON.stringify(desired, null, 2);
 }
 
-function writeConfig(config: OpenCodeConfigLayer, filePath = CONFIG_FILE) {
+function writeConfig(config: OpenCodeConfigLayer, filePath = CONFIG_FILE, backup = true) {
   try {
     let existingRaw = '';
     let existingParse = null;
@@ -585,21 +592,57 @@ function writeConfig(config: OpenCodeConfigLayer, filePath = CONFIG_FILE) {
         existingParse = parseConfigResult(existingRaw.trim(), filePath);
       }
 
-      const backupFile = `${filePath}.openchamber.backup`;
-      fs.copyFileSync(filePath, backupFile);
-      console.log(`Created config backup: ${backupFile}`);
+      refuseReadOnlyConfig(filePath);
+      if (backup && (!existingParse || !hasConfigSecrets(existingParse.config))) {
+        const backupFile = `${filePath}.openchamber.backup`;
+        fs.rmSync(backupFile, { force: true });
+        fs.copyFileSync(filePath, backupFile);
+        console.log(`Created config backup: ${backupFile}`);
+      }
     }
 
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     const desired: JsonValue = JSON.parse(JSON.stringify(config));
-    writeFileAtomic(filePath, buildConfigFileContent(desired, existingRaw, existingParse));
+    writeFileAtomic(filePath, buildConfigFileContent(desired, existingRaw, existingParse), { privateFile: hasConfigSecrets(desired) });
     console.log(`Successfully wrote config file: ${filePath}`);
   } catch (error) {
     if (isInvalidJsoncError(error)) {
       throw error;
     }
-    console.error(`Failed to write config file: ${filePath}`, error);
+    if (isRecord(error) && error.code === CONFIG_READ_ONLY) {
+      throw error;
+    }
     throw new Error('Failed to write OpenCode configuration');
+  }
+}
+
+const configChanges = new Set<(file: string, user: boolean) => void>();
+
+export function subscribeConfigChanges(notify: (file: string, user: boolean) => void) {
+  configChanges.add(notify);
+  return () => { configChanges.delete(notify); };
+}
+
+export function patchConfig<Result>(file: string, change: (current: OpenCodeConfigLayer) => {
+  result: Result; patch?: Record<string, JsonValue | undefined>;
+}, user = false) {
+  const current = readConfigFile(file);
+  const { patch, result } = change(current);
+  if (patch) {
+    const next = { ...current, ...patch };
+    const entries = Object.entries(next).filter((entry): entry is [string, JsonValue] => entry[1] !== undefined);
+    writeConfig(Object.fromEntries(entries), file, user);
+    for (const notify of configChanges) notify(file, user);
+  }
+  return result;
+}
+
+export function refuseReadOnlyConfig(filePath: string) {
+  try {
+    fs.accessSync(filePath, fs.constants.W_OK);
+  } catch (error) {
+    if (!isRecord(error) || !isString(error.code) || !READ_ONLY_CODES.has(error.code)) throw error;
+    throw Object.assign(new Error(`OpenCode configuration at ${filePath} is read-only`), { code: CONFIG_READ_ONLY, path: filePath });
   }
 }
 
@@ -610,7 +653,7 @@ function getLayerError(layers: OpenCodeConfigLayers, filePath?: string | null) {
   return layers.layerErrors.find((entry) => entry.path === filePath) || null;
 }
 
-function throwIfLayerError(layers: OpenCodeConfigLayers, filePath?: string | null) {
+export function throwIfLayerError(layers: OpenCodeConfigLayers, filePath?: string | null) {
   const failed = getLayerError(layers, filePath);
   if (!failed) {
     return;
@@ -725,6 +768,7 @@ export {
   COMMAND_DIR,
   SKILL_DIR,
   CONFIG_FILE,
+  CONFIG_READ_ONLY,
   AGENT_SCOPE,
   COMMAND_SCOPE,
   SKILL_SCOPE,
@@ -735,6 +779,7 @@ export {
   readConfigLayers,
   readConfig,
   readWorktreeDirectorySetting,
+  getConfigSourcePaths,
   getConfigForPath,
   writeConfig,
   getJsonEntrySource,

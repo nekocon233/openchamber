@@ -1,4 +1,4 @@
-import { isSpaceDirectory } from "@/lib/spaces/space-route"
+import { traitsOf } from "@/lib/locations/traits"
 import { sha256Hex } from "@/lib/sha256"
 import type { NativeAgentsAPI, NativePromptPart, NativePromptRequest } from "@/lib/api/types"
 import type { NativeAgentModel } from '@/lib/native-agents/combinations'
@@ -16,7 +16,7 @@ export const sendNativePrompt = async (
   interruptAntigravity = false,
   expectedSourceSessionId?: string,
 ): Promise<void> => {
-  if (isSpaceDirectory(request.directory)) throw new NativeAgentsUnsupportedError()
+  if (traitsOf(request.directory).ownServer) throw new NativeAgentsUnsupportedError()
   const runtimeKey = getRuntimeKey()
   const generation = getRuntimeEndpointGeneration()
   const assertRuntime = () => {

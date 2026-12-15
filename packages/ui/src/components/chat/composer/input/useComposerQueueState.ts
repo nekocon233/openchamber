@@ -1,11 +1,12 @@
 import type { useComposerSessionScope } from './useComposerSessionScope';
 import React from 'react';
 import { createMessageQueueTarget, getMessageQueueKey, useMessageQueueStore, type QueuedMessage } from '@/stores/messageQueueStore';
+import { useQueueActionScope } from '@/hooks/useQueueActionScope';
 
 const EMPTY_QUEUE: QueuedMessage[] = [];
 
 type Dependencies = {
-    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'currentSessionDirectoryForSync' | 'currentDirectory' | 'currentSessionId' | 'activeRuntimeKey' | 'isBtwActive'>;
+    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'currentSessionDirectoryForSync' | 'currentDirectory' | 'currentSessionId' | 'activeRuntimeKey' | 'isBtwActive' | 'newSessionDraftOpen'>;
 };
 
 type ComposerQueueState = Pick<ReturnType<typeof useMessageQueueStore.getState>,
@@ -14,6 +15,7 @@ type ComposerQueueState = Pick<ReturnType<typeof useMessageQueueStore.getState>,
     queuedMessages: QueuedMessage[];
     messageQueueTarget: ReturnType<typeof createMessageQueueTarget> | null;
     parentMessageQueueTarget: ReturnType<typeof createMessageQueueTarget> | null;
+    queueActionScope: React.RefObject<AbortSignal | null>;
 };
 
 export function useComposerQueueState({
@@ -21,7 +23,7 @@ export function useComposerQueueState({
 }: Dependencies): ComposerQueueState {
     const {
         currentSessionDirectoryForSync, currentDirectory, currentSessionId, activeRuntimeKey,
-        isBtwActive,
+        isBtwActive, newSessionDraftOpen,
     } = sessionScope;
 
     const messageQueueDirectory = currentSessionDirectoryForSync ?? currentDirectory;
@@ -43,6 +45,8 @@ export function useComposerQueueState({
         return watch(messageQueueTarget);
     }, [generation, messageQueueTarget, watch]);
 
+    const queueActionScope = useQueueActionScope(newSessionDraftOpen ? null : messageQueueKey);
+
     const followUpBehavior = useMessageQueueStore((state) => state.followUpBehavior);
 
     const queuedMessages = useMessageQueueStore(
@@ -63,6 +67,6 @@ export function useComposerQueueState({
 
     return {
         queuedMessages, messageQueueTarget, addToQueue, popQueuedToInput, takeForSend, followUpBehavior,
-        parentMessageQueueTarget,
+        parentMessageQueueTarget, queueActionScope,
     };
 }

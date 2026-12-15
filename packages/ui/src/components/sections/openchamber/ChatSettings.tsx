@@ -32,18 +32,13 @@ import { updateDesktopSettings } from '@/lib/persistence';
 import { useInputHistoryStore } from '@/stores/useInputHistoryStore';
 import { useMessageQueueStore, type FollowUpBehavior } from '@/stores/messageQueueStore';
 import { selectSafetyNetAvailable, useRoutingStore } from '@/stores/useRoutingStore';
-import { DEFAULT_SELECTION_APPROVAL_TEXT, useUIStore, type ChatWidth, type LargeTextPasteBehavior } from '@/stores/useUIStore';
+import { DEFAULT_SELECTION_APPROVAL_TEXT, useUIStore, type ChatTranscriptStyle, type ChatWidth, type DocumentAttachBehavior, type LargeTextPasteBehavior } from '@/stores/useUIStore';
 
 import { MessageSearchSettings } from './MessageSearchSettings';
 import { SessionGoalCheckerField, SessionGoalMaxTurnsField } from './SessionGoalCheckerField';
 import { chatSettingsTabAnchors, useChatSettingsTabStore, type ChatSettingsTab } from './chatSettingsTabs';
 
 type ChipOption<T extends string> = { id: T; labelKey: I18nKey };
-
-const ACTIVITY_RENDER_MODE_OPTIONS: ChipOption<'collapsed' | 'summary'>[] = [
-  { id: 'collapsed', labelKey: 'settings.openchamber.visual.option.activityRenderMode.collapsed.label' },
-  { id: 'summary', labelKey: 'settings.openchamber.visual.option.activityRenderMode.summary.label' },
-];
 
 const USER_MESSAGE_RENDERING_OPTIONS: ChipOption<'markdown' | 'plain'>[] = [
   { id: 'markdown', labelKey: 'settings.openchamber.visual.option.userMessageRendering.markdown.label' },
@@ -89,6 +84,12 @@ const LARGE_TEXT_PASTE_BEHAVIOR_OPTIONS: ChipOption<LargeTextPasteBehavior>[] = 
   { id: 'inline-double-paste', labelKey: 'settings.openchamber.visual.option.largeTextPaste.inlineDoublePaste.label' },
 ];
 
+const DOCUMENT_ATTACH_BEHAVIOR_OPTIONS: ChipOption<DocumentAttachBehavior>[] = [
+  { id: 'ask', labelKey: 'settings.openchamber.visual.option.documentAttach.ask.label' },
+  { id: 'save', labelKey: 'settings.openchamber.visual.option.documentAttach.save.label' },
+  { id: 'convert', labelKey: 'settings.openchamber.visual.option.documentAttach.convert.label' },
+];
+
 const NESTED_OPTION_CLASS = 'ps-6';
 
 const useChipOptions = <T extends string>(options: ChipOption<T>[]) => {
@@ -123,8 +124,6 @@ const SelectionApprovalField: React.FC = () => {
 const MessagesTab: React.FC = () => {
   const { t } = useI18n();
   const isVSCode = isVSCodeRuntime();
-  const activityRenderMode = useUIStore((state) => state.activityRenderMode);
-  const setActivityRenderMode = useUIStore((state) => state.setActivityRenderMode);
   const showReasoningTraces = useUIStore((state) => state.showReasoningTraces);
   const setShowReasoningTraces = useUIStore((state) => state.setShowReasoningTraces);
   const collapsibleThinkingBlocks = useUIStore((state) => state.collapsibleThinkingBlocks);
@@ -133,10 +132,20 @@ const MessagesTab: React.FC = () => {
   const setExpandReasoningWhileStreaming = useUIStore((state) => state.setExpandReasoningWhileStreaming);
   const showToolFileIcons = useUIStore((state) => state.showToolFileIcons);
   const setShowToolFileIcons = useUIStore((state) => state.setShowToolFileIcons);
+  const chatTranscriptStyle = useUIStore((state) => state.chatTranscriptStyle);
+  const setChatTranscriptStyle = useUIStore((state) => state.setChatTranscriptStyle);
+  const keepEarlierReplies = useUIStore((state) => state.keepEarlierReplies);
+  const setKeepEarlierReplies = useUIStore((state) => state.setKeepEarlierReplies);
+  const keepStepNotes = useUIStore((state) => state.keepStepNotes);
+  const setKeepStepNotes = useUIStore((state) => state.setKeepStepNotes);
+  const expandAllSteps = useUIStore((state) => state.expandAllSteps);
+  const setExpandAllSteps = useUIStore((state) => state.setExpandAllSteps);
+  const transcriptFileChangesOnly = useUIStore((state) => state.transcriptFileChangesOnly);
+  const setTranscriptFileChangesOnly = useUIStore((state) => state.setTranscriptFileChangesOnly);
+  const transcriptHideFileOperations = useUIStore((state) => state.transcriptHideFileOperations);
+  const setTranscriptHideFileOperations = useUIStore((state) => state.setTranscriptHideFileOperations);
   const showTurnChangedFiles = useUIStore((state) => state.showTurnChangedFiles);
   const setShowTurnChangedFiles = useUIStore((state) => state.setShowTurnChangedFiles);
-  const streamingAutoFollowEnabled = useUIStore((state) => state.streamingAutoFollowEnabled);
-  const setStreamingAutoFollowEnabled = useUIStore((state) => state.setStreamingAutoFollowEnabled);
   const chatWidth = useUIStore((state) => state.chatWidth);
   const setChatWidth = useUIStore((state) => state.setChatWidth);
   const promptNavigatorEnabled = useUIStore((state) => state.promptNavigatorEnabled);
@@ -159,28 +168,18 @@ const MessagesTab: React.FC = () => {
   const setTableCellWrap = useUIStore((state) => state.setTableCellWrap);
   const copyMessagesAsPlainText = useUIStore((state) => state.copyMessagesAsPlainText);
   const setCopyMessagesAsPlainText = useUIStore((state) => state.setCopyMessagesAsPlainText);
-  const activityOptions = useChipOptions(ACTIVITY_RENDER_MODE_OPTIONS);
   const userMessageOptions = useChipOptions(USER_MESSAGE_RENDERING_OPTIONS);
   const mermaidOptions = useChipOptions(MERMAID_RENDERING_OPTIONS);
   const diffLayoutOptions = useChipOptions(DIFF_LAYOUT_OPTIONS);
   const chatWidthOptions = useChipOptions(CHAT_WIDTH_OPTIONS);
-
-  const handleActivityRenderModeChange = (mode: 'collapsed' | 'summary') => {
-    setActivityRenderMode(mode);
-    void updateDesktopSettings({ activityRenderMode: mode, chatRenderMode: 'live' });
-  };
+  const transcriptStyleTabs = React.useMemo<Array<SortableTabsStripItem & { id: ChatTranscriptStyle }>>(() => ([
+    { id: 'openchamber', label: t('settings.openchamber.visual.option.chatTranscriptStyle.openchamber.label') },
+    { id: 'claude-code', label: t('settings.openchamber.visual.option.chatTranscriptStyle.claudeCode.label') },
+  ]), [t]);
 
   return (
     <>
-      <SettingsSection title={t('settings.layout.chat.section.activity')} contentClassName="space-y-3">
-        <SettingsFieldRow label={t('settings.openchamber.visual.section.activityDefault')} settingsItem="chat.activity-default">
-          <SettingsChipGroup
-            value={activityRenderMode}
-            options={activityOptions}
-            onChange={handleActivityRenderModeChange}
-            aria-label={t('settings.openchamber.visual.section.activityDefaultAria')}
-          />
-        </SettingsFieldRow>
+      <SettingsSection title={t('settings.layout.chat.section.activity')} contentClassName="space-y-4">
         <div className={SETTINGS_OPTION_STACK_CLASS} data-settings-item="chat.reasoning">
           <SettingsCheckboxRow
             checked={showReasoningTraces}
@@ -229,6 +228,91 @@ const MessagesTab: React.FC = () => {
             settingsItem="chat.changed-files"
           />
         </div>
+        <div className="space-y-3">
+          <SettingsStackedField
+            label={t('settings.openchamber.visual.field.chatTranscriptStyle')}
+            info={t('settings.openchamber.visual.field.chatTranscriptStyleInfo')}
+            settingsItem="chat.transcript-style"
+          >
+            <SortableTabsStrip
+              items={transcriptStyleTabs}
+              activeId={chatTranscriptStyle}
+              onSelect={(id) => {
+                const next = transcriptStyleTabs.find((item) => item.id === id);
+                if (!next) return;
+                setChatTranscriptStyle(next.id);
+                void updateDesktopSettings({ chatTranscriptStyle: next.id });
+              }}
+              layoutMode="fit"
+              variant="active-pill"
+              pillSize="form"
+              className="h-8 w-full"
+            />
+          </SettingsStackedField>
+          {chatTranscriptStyle === 'openchamber' ? (
+            <div className={SETTINGS_OPTION_STACK_CLASS}>
+              <SettingsCheckboxRow
+                checked={keepEarlierReplies}
+                onChange={(enabled) => {
+                  setKeepEarlierReplies(enabled);
+                  void updateDesktopSettings({ keepEarlierReplies: enabled });
+                }}
+                label={t('settings.openchamber.visual.field.keepEarlierReplies')}
+                ariaLabel={t('settings.openchamber.visual.field.keepEarlierReplies')}
+                info={t('settings.openchamber.visual.field.keepEarlierRepliesInfo')}
+                settingsItem="chat.keep-earlier-replies"
+              />
+              <SettingsCheckboxRow
+                checked={keepStepNotes}
+                onChange={(enabled) => {
+                  setKeepStepNotes(enabled);
+                  void updateDesktopSettings({ keepStepNotes: enabled });
+                }}
+                label={t('settings.openchamber.visual.field.keepStepNotes')}
+                ariaLabel={t('settings.openchamber.visual.field.keepStepNotes')}
+                info={t('settings.openchamber.visual.field.keepStepNotesInfo')}
+                settingsItem="chat.keep-step-notes"
+              />
+              <SettingsCheckboxRow
+                checked={expandAllSteps}
+                onChange={(enabled) => {
+                  setExpandAllSteps(enabled);
+                  void updateDesktopSettings({ expandAllSteps: enabled });
+                }}
+                label={t('settings.openchamber.visual.field.expandAllSteps')}
+                ariaLabel={t('settings.openchamber.visual.field.expandAllSteps')}
+                info={t('settings.openchamber.visual.field.expandAllStepsInfo')}
+                settingsItem="chat.expand-all-steps"
+              />
+            </div>
+          ) : (
+            <div className={SETTINGS_OPTION_STACK_CLASS}>
+              <SettingsCheckboxRow
+                checked={transcriptFileChangesOnly}
+                onChange={(enabled) => {
+                  setTranscriptFileChangesOnly(enabled);
+                  void updateDesktopSettings({ transcriptFileChangesOnly: enabled });
+                }}
+                label={t('settings.openchamber.visual.field.transcriptFileChangesOnly')}
+                ariaLabel={t('settings.openchamber.visual.field.transcriptFileChangesOnlyAria')}
+                info={t('settings.openchamber.visual.field.transcriptFileChangesOnlyInfo')}
+                settingsItem="chat.transcript-file-changes-only"
+              />
+              <SettingsCheckboxRow
+                checked={transcriptHideFileOperations}
+                onChange={(enabled) => {
+                  setTranscriptHideFileOperations(enabled);
+                  void updateDesktopSettings({ transcriptHideFileOperations: enabled });
+                }}
+                disabled={!transcriptFileChangesOnly}
+                label={t('settings.openchamber.visual.field.transcriptHideFileOperations')}
+                ariaLabel={t('settings.openchamber.visual.field.transcriptHideFileOperationsAria')}
+                info={t('settings.openchamber.visual.field.transcriptHideFileOperationsInfo')}
+                settingsItem="chat.transcript-hide-file-operations"
+              />
+            </div>
+          )}
+        </div>
       </SettingsSection>
 
       <SettingsSection
@@ -249,14 +333,6 @@ const MessagesTab: React.FC = () => {
           />
         </SettingsFieldRow>
         <div className={SETTINGS_OPTION_STACK_CLASS}>
-          <SettingsCheckboxRow
-            checked={streamingAutoFollowEnabled}
-            onChange={setStreamingAutoFollowEnabled}
-            label={t('settings.openchamber.visual.field.streamingAutoFollow')}
-            ariaLabel={t('settings.openchamber.visual.field.streamingAutoFollowAria')}
-            info={t('settings.openchamber.visual.field.streamingAutoFollowInfo')}
-            settingsItem="chat.streaming-auto-follow"
-          />
           <SettingsCheckboxRow
             checked={collapsibleUserMessages}
             onChange={(enabled) => {
@@ -382,10 +458,16 @@ const ComposerTab: React.FC = () => {
   const setFollowUpBehavior = useMessageQueueStore((state) => state.setFollowUpBehavior);
   const largeTextPasteBehavior = useUIStore((state) => state.largeTextPasteBehavior);
   const setLargeTextPasteBehavior = useUIStore((state) => state.setLargeTextPasteBehavior);
+  const documentAttachBehavior = useUIStore((state) => state.documentAttachBehavior);
+  const setDocumentAttachBehavior = useUIStore((state) => state.setDocumentAttachBehavior);
   const allowPromptingSubagentSessions = useUIStore((state) => state.allowPromptingSubagentSessions);
   const setAllowPromptingSubagentSessions = useUIStore((state) => state.setAllowPromptingSubagentSessions);
   const savePastedImagesAsFiles = useUIStore((state) => state.savePastedImagesAsFiles);
   const setSavePastedImagesAsFiles = useUIStore((state) => state.setSavePastedImagesAsFiles);
+  const snippetPickerEnabled = useUIStore((state) => state.snippetPickerEnabled);
+  const setSnippetPickerEnabled = useUIStore((state) => state.setSnippetPickerEnabled);
+  const keepModelOnAgentSwitch = useUIStore((state) => state.keepModelOnAgentSwitch);
+  const setKeepModelOnAgentSwitch = useUIStore((state) => state.setKeepModelOnAgentSwitch);
   const inputSpellcheckEnabled = useUIStore((state) => state.inputSpellcheckEnabled);
   const setInputSpellcheckEnabled = useUIStore((state) => state.setInputSpellcheckEnabled);
   const inputHistoryScope = useInputHistoryStore((state) => state.scope);
@@ -491,6 +573,23 @@ const ComposerTab: React.FC = () => {
             ))}
           </SettingsRadioGroup>
         </SettingsControlGroup>
+        <SettingsControlGroup
+          title={t('settings.openchamber.visual.field.documentAttach')}
+          info={t('settings.openchamber.visual.field.documentAttachHint')}
+          settingsItem="chat.document-attach"
+        >
+          <SettingsRadioGroup aria-label={t('settings.openchamber.visual.field.documentAttachAria')}>
+            {DOCUMENT_ATTACH_BEHAVIOR_OPTIONS.map((option) => (
+              <SettingsRadioOption
+                key={option.id}
+                selected={documentAttachBehavior === option.id}
+                onSelect={() => setDocumentAttachBehavior(option.id)}
+                label={t(option.labelKey)}
+                ariaLabel={t('settings.openchamber.visual.field.documentAttachOptionAria', { option: t(option.labelKey) })}
+              />
+            ))}
+          </SettingsRadioGroup>
+        </SettingsControlGroup>
         <div className={SETTINGS_OPTION_STACK_CLASS}>
           <SettingsCheckboxRow
             checked={allowPromptingSubagentSessions}
@@ -507,7 +606,26 @@ const ComposerTab: React.FC = () => {
             info={t('settings.openchamber.visual.field.savePastedImagesAsFilesInfo')}
             settingsItem="chat.save-pasted-images"
           />
+          <SettingsCheckboxRow
+            checked={snippetPickerEnabled}
+            onChange={setSnippetPickerEnabled}
+            label={t('settings.openchamber.visual.field.snippetPickerEnabled')}
+            ariaLabel={t('settings.openchamber.visual.field.snippetPickerEnabled')}
+            info={t('settings.openchamber.visual.field.snippetPickerEnabledInfo')}
+            settingsItem="chat.snippet-picker"
+          />
         </div>
+      </SettingsSection>
+
+      <SettingsSection title={t('settings.layout.chat.section.agentSwitching')}>
+        <SettingsCheckboxRow
+          checked={keepModelOnAgentSwitch}
+          onChange={setKeepModelOnAgentSwitch}
+          label={t('settings.openchamber.visual.field.keepModelOnAgentSwitch')}
+          ariaLabel={t('settings.openchamber.visual.field.keepModelOnAgentSwitch')}
+          info={t('settings.openchamber.visual.field.keepModelOnAgentSwitchInfo')}
+          settingsItem="chat.keep-model-on-agent-switch"
+        />
       </SettingsSection>
 
       <SettingsSection title={t('settings.layout.chat.section.draftsAndHistory')} contentClassName="space-y-3">

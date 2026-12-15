@@ -2,7 +2,7 @@ import { commitShaOfUrl } from '@/lib/source-control/repositoryLinks';
 import { useSourceControlProviderRegistry } from '@/lib/source-control/providers/registry';
 import { parseGitHubActionsRunLink } from '@/lib/source-control/githubActionsRunLink';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
-import { openGuestCommit, readCurrentBranch } from '@/lib/guests/open-commit';
+import { listNestedRepositories, openGuestCommit, readCurrentBranch } from '@/lib/guests/open-commit';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import React from 'react';
 
@@ -95,6 +95,7 @@ export function useOpenChatLink(directory: string) {
       directory,
       git,
       currentBranch: (folder) => readCurrentBranch(git, folder),
+      nestedRepositories: listNestedRepositories,
       supported: true,
     }).then((result) => {
       if (!result.ok) openElsewhere(url);

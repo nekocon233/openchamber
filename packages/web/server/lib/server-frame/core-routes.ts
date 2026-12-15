@@ -4,42 +4,46 @@ import {
   invalidateNotificationAuth,
 } from '../notifications/auth-runtime.js';
 import { buildExternalManualRestartResponse } from '../opencode/config-mutation-response.js';
-import { ThemeImportStorageError } from '../appearance/theme-runtime.js';
-import { registerThemeCatalogRoutes } from '../appearance/theme-catalog.js';
+import { collectLocalFileDiagnostics } from '../diagnostics/local-files.js';
 import { serverDiagnosticJournal } from '../diagnostics/server-journal.js';
 import { getBearerTokenFromRequest } from '../ui-auth/ui-auth.js';
+import type { createUiAuth, AuthContext } from '../ui-auth/ui-auth.js';
+import type { createTunnelAuth } from '../tunnels/tunnel-auth.js';
 import { candidateUrlType, isLocalOnlyCandidateSet, isLoopbackCandidateUrl, normalizeCandidateUrl } from '../client-auth/pairing-candidates.js';
 import { isBoolean, isString, isCallable } from '../shared/object-guards.js';
+import { resolveClientCreation } from '../client-auth/hub-clients.js';
+import { isInboundWebhookRequest, isRouteGatedApiRequest } from './api-auth-gate.js';
+import { createBrowserSessionAuth } from './browser-session-auth.js';
+import { registerHealthRoute } from './health-route.js';
 import type { Application, ExpressFactory, NextFunction, Request, RequestHandler, Response } from '../shared/http-contracts.js';
 import type { DiagnosticJournal, OpenCodeLoad } from '../diagnostics/contracts.js';
-import type { AuthContext } from '../ui-auth/ui-auth.js';
 import type { createRemoteClientAuthRuntime } from '../client-auth/remote-clients.js';
-import type { createClientPairingRuntime } from '../client-auth/pairing.js';
+import { refusePairingByPolicy, type createClientPairingRuntime } from '../client-auth/pairing.js';
+import type { ClientInput, PairingInput, RedemptionInput } from '../client-auth/contracts.js';
+import type { AccountGrantRedemptionInput, VerifyAccountGrant } from '../client-auth/account-grant.js';
+import { registerAccountGrantRoutes } from '../client-auth/account-grant-routes.js';
+import { createRedeemRateLimiter } from '../client-auth/redeem-rate-limit.js';
+import { registerPairingRedemptionRoute } from '../client-auth/pairing-redemption-route.js';
+import { createClientRevoker } from '../client-auth/client-revoker.js';
+import { DESKTOP_LOCAL_CLIENT_ID, trustedDesktopLocalClient } from '../client-auth/desktop-local-token.js';
+import type { ClientRevoker } from '../client-auth/client-revoker.js';
+import { requestAccountOf, trackRequestClientConnection } from '../client-auth/client-connections.js';
 import type { RelayPairingCandidate } from '../relay/service.js';
 import type { TunnelRoutesDependencies } from '../tunnels/routes.js';
-import type { createThemeRuntime } from '../appearance/theme-runtime.js';
 import type { createClientPushAccess } from '../notifications/client-push-access.js';
 import type { createOpenCodeLifecycleRuntime } from '../opencode/lifecycle.js';
-import type {
-  UiAuthController,
-  TunnelAuthController,
-  RouteInput,
-  ServerIdentity,
-  AuthenticatedRequest,
-} from './server-status-routes.js';
+import type { AuthenticatedRequest } from './server-status-routes.js';
 import {
-  readBody,
-  hasErrorDetails,
-  isNumber,
   isPrivateRelayRequest,
   isExternalScope,
-  isFileGrantRead,
   runUiAuthGate,
-  enforceExternalRequestAuth,
 } from './server-status-routes.js';
 
+const FORWARDING_HEADERS = ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-real-ip'];
+
+type UiAuthController = ReturnType<typeof createUiAuth>;
+type TunnelAuthController = ReturnType<typeof createTunnelAuth>;
 type ManagementAuthContext = Pick<AuthContext, 'type' | 'client' | 'clientId'>;
-type ThemeRuntime = ReturnType<typeof createThemeRuntime>;
 
 export interface RequestAuthorizationDependencies {
   tunnelAuthController: TunnelAuthController | null;
@@ -79,16 +83,16 @@ export interface AuthAndAccessDependencies {
   getRelayPairingCandidate?: (options: { ensureEnabled: boolean }) => RelayPairingCandidate | null | Promise<RelayPairingCandidate | null>;
   reconcileRelay?: () => Promise<void>;
   removeClientPushDevices?: ReturnType<typeof createClientPushAccess>['removeDevicesOfClients'];
+  clientRevoker?: ClientRevoker;
+  verifyAccountGrant?: VerifyAccountGrant;
   getPairingTransports?: (req: Request) => { local: string | null; lan: string | null; relayAvailable: boolean };
   getDirectCandidateUrls?: (req: Request) => string[];
   getServerId?: () => Promise<string | null>;
   getServerLabel?: () => string;
+  refusesClientKind?: (kind: string) => boolean;
 }
 
 export interface SettingsUtilityDependencies {
-  readCustomThemesFromDisk: ThemeRuntime['readCustomThemesFromDisk'];
-  saveImportedTheme: ThemeRuntime['saveImportedTheme'];
-  deleteImportedTheme: ThemeRuntime['deleteImportedTheme'];
   refreshOpenCodeAfterConfigChange: ReturnType<typeof createOpenCodeLifecycleRuntime>['refreshOpenCodeAfterConfigChange'];
   clientReloadDelayMs: number;
 }
@@ -99,6 +103,220 @@ export interface CommonRequestDependencies {
   skipBodyParsing?: (req: Request) => boolean;
 }
 
+interface RouteInput extends ClientInput, PairingInput, RedemptionInput, AccountGrantRedemptionInput {
+  previewUrls?: unknown;
+  pairingId?: unknown;
+  serverUrl?: unknown;
+  includeRelay?: unknown;
+  includeDirect?: unknown;
+  url?: unknown;
+  theme?: unknown;
+}
+
+interface ServerIdentity {
+  serverId?: string;
+}
+
+interface ServerInfo {
+  openchamberVersion: string;
+  runtime: string;
+  pid: number;
+  startedAt: string;
+  port?: number | null;
+  tunnelUrl?: string | null;
+}
+
+const hasRouteInput = (value: unknown): value is RouteInput => value != null;
+const readBody = (req: Request) => hasRouteInput(req.body) ? req.body : undefined;
+const hasErrorDetails = (value: unknown): value is { message?: unknown; statusCode?: unknown } => value != null;
+const isNumber = (value: unknown): value is number => typeof value === 'number';
+
+const readServerId = async (getServerId: () => Promise<string | null>) => {
+  try {
+    return (await getServerId())?.trim() || null;
+  } catch {
+    return null;
+  }
+};
+
+const SELF_AUTHENTICATED_API_PATHS = new Set(['/api/git/repository-credential']);
+const CLIENT_STREAM_PATHS = new Set(['/api/event', '/api/global/event', '/api/openchamber/events', '/api/notifications/stream']);
+
+const requestPathname = (req: Request) => {
+  const rawUrl = req?.originalUrl || req?.url || '';
+  if (!isString(rawUrl) || rawUrl.length === 0) return '';
+  try {
+    return new URL(rawUrl, 'http://localhost').pathname;
+  } catch {
+    return rawUrl.split('?', 1).join('');
+  }
+};
+
+const normalizeApiPrefix = (pathname: string) => pathname.replace(/^\/api(?=\/|$)/i, '/api');
+
+const routedApiPathname = (req: Request) => (req.baseUrl ? `/api${req.path}` : normalizeApiPrefix(requestPathname(req)));
+
+const isGuestOauthCallback = (req: Request, pathname: string) => (
+  req.method === 'GET'
+  && /^\/api\/(?:guests\/[a-z][a-z0-9-]*|tracker\/ext-[a-z][a-z0-9-]*)\/oauth\/callback$/.test(pathname)
+);
+
+const isMcpOauthCallback = (req: Request, pathname: string) => (
+  req.method === 'GET'
+  && /^\/api\/mcp\/oauth\/[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?\/callback$/.test(pathname)
+);
+
+const isFilePreviewRead = (req: Request, pathname: string) => (
+  req.method === 'GET'
+  && /^\/api\/fs\/preview\/[^/]+\/./.test(pathname)
+);
+
+const isGuestFrameFileRead = (req: Request, pathname: string) => (
+  req.method === 'GET'
+  && /^\/api\/guest-files\/[^/]+\/./.test(pathname)
+);
+
+const isPublicApiReadOrCallback = (req: Request, pathname: string) => (
+  isGuestOauthCallback(req, pathname)
+  || isMcpOauthCallback(req, pathname)
+  || isFilePreviewRead(req, pathname)
+  || isGuestFrameFileRead(req, pathname)
+);
+
+const isRoutedClientStreamPath = (pathname: string) => CLIENT_STREAM_PATHS.has(pathname.toLowerCase().replace(/\/+$/, ''));
+
+const trackingClientStream = (req: Request, res: Response, pathname: string, next: NextFunction): NextFunction => {
+  if ((req.method !== 'GET' && req.method !== 'HEAD') || !isRoutedClientStreamPath(pathname)) return next;
+  return (cause) => {
+    if (cause === undefined) {
+      const untrack = trackRequestClientConnection(req, () => res.destroy());
+      res.once('close', untrack);
+    }
+    next(cause);
+  };
+};
+
+const sendClientAuthRequired = (res: Response) => (
+  res.setHeader('Cache-Control', 'no-store'),
+  res.status(401).json({ error: 'Client authentication required', locked: true, clientAuthRequired: true })
+);
+
+const isExternalAuthExemptPath = (req: Request, pathname: string) => {
+  const normalized = normalizeApiPrefix(pathname);
+  const lower = normalized.toLowerCase();
+  if (SELF_AUTHENTICATED_API_PATHS.has(lower)) return true;
+  if (isRouteGatedApiRequest(req)) return true;
+  if (isPublicApiReadOrCallback(req, normalized)) return true;
+  if (req.method === 'POST' && (lower === '/api/client-auth/pairing/redeem' || lower === '/api/client-auth/account-grant/redeem')) return true;
+  if (lower === '/api/version' || lower === '/health') return true;
+  if (lower.startsWith('/api/client-auth/')) return true;
+  return false;
+};
+
+const requiresExternalRequestAuth = (req: Request, pathname: string) => {
+  if (isExternalAuthExemptPath(req, pathname)) return false;
+  const lower = pathname.toLowerCase();
+  if (lower === '/api' || lower.startsWith('/api/')) return true;
+  return lower.startsWith('/auth/follow-up-queue/')
+    || lower === '/auth/url-token'
+    || (req.method === 'GET' && lower === '/auth/session');
+};
+
+const enforceCoreExternalRequestAuth = async ({
+  req,
+  res,
+  next,
+  tunnelAuthController,
+  uiAuthController,
+}: {
+  req: AuthenticatedRequest;
+  res: Response;
+  next: NextFunction;
+  tunnelAuthController: TunnelAuthController | null | undefined;
+  uiAuthController: UiAuthController | null | undefined;
+}) => {
+  const pathname = requestPathname(req);
+  const lower = pathname.toLowerCase();
+  const managesPasskeys = (req.method === 'GET' && lower === '/api/passkeys')
+    || ((req.method === 'PATCH' || req.method === 'DELETE') && /^\/api\/passkeys\/[^/]+$/.test(lower));
+  if (managesPasskeys && (isPrivateRelayRequest(req) || isExternalScope(tunnelAuthController?.classifyRequestScope?.(req)))) {
+    return res.status(403).json({ error: 'Passkey management is disabled for tunnel scope', tunnelLocked: true });
+  }
+  if (req.openchamberExternalAuthenticated === true) return next();
+
+  if (isPrivateRelayRequest(req)) {
+    if (req.method === 'POST' && (lower === '/api/client-auth/pairing/redeem' || lower === '/api/client-auth/account-grant/redeem')) {
+      return next();
+    }
+    if (lower === '/health' || lower === '/api/version' || isRouteGatedApiRequest(req)) {
+      return next();
+    }
+    const allowed = await runUiAuthGate({
+      req,
+      res,
+      uiAuthController,
+      gate: uiAuthController?.requireClientAuth,
+      clientOnly: true,
+      requireIdentity: true,
+    });
+    if (!allowed) {
+      if (!res.headersSent && !uiAuthController?.requireClientAuth) {
+        sendClientAuthRequired(res);
+      }
+      return;
+    }
+    req.openchamberRelayClientAuthenticated = true;
+    req.openchamberExternalAuthenticated = true;
+    return next();
+  }
+
+  if (!requiresExternalRequestAuth(req, pathname)) return next();
+  const requestScope = tunnelAuthController?.classifyRequestScope
+    ? tunnelAuthController.classifyRequestScope(req)
+    : 'local';
+  if (!isExternalScope(requestScope)) return next();
+
+  const tunnelSession = tunnelAuthController?.getTunnelSessionFromRequest
+    ? tunnelAuthController.getTunnelSessionFromRequest(req)
+    : null;
+  if (tunnelSession?.sessionId) {
+    req.openchamberTunnelAuthenticated = true;
+    req.openchamberTunnelSession = tunnelSession;
+    req.openchamberAuthIdentity = createTunnelSessionNotificationAuth(
+      tunnelSession.sessionId,
+      tunnelSession.expiresAt,
+    );
+    req.openchamberExternalAuthenticated = true;
+    return next();
+  }
+
+  if (tunnelAuthController?.hasHubBearer && await tunnelAuthController.hasHubBearer(req)) {
+    req.openchamberExternalAuthenticated = true;
+    return next();
+  }
+
+  if (uiAuthController?.enabled === true && lower === '/auth/session') {
+    return next();
+  }
+  const clientOnly = uiAuthController?.enabled !== true;
+  const gate = clientOnly ? uiAuthController?.requireClientAuth : uiAuthController?.requireAuth;
+  const allowed = await runUiAuthGate({
+    req,
+    res,
+    uiAuthController,
+    gate,
+    clientOnly,
+    requireIdentity: true,
+  });
+  if (!allowed) {
+    if (!res.headersSent && !gate) {
+      sendClientAuthRequired(res);
+    }
+    return;
+  }
+  req.openchamberExternalAuthenticated = true;
+  return next();
+};
 export const registerHttpResponseDiagnostics = (app: Application, journal: DiagnosticJournal = serverDiagnosticJournal) => {
   app.use((req, res, next) => {
     res.once('finish', () => {
@@ -132,6 +350,340 @@ const parseLoopbackUrl = (rawUrl: RouteInput['url']) => {
   return url;
 };
 
+export const isRequestAuthorized = async (req: Request, res: Response, { tunnelAuthController, uiAuthController }: RequestAuthorizationDependencies) => {
+  const scope = tunnelAuthController?.classifyRequestScope?.(req);
+  if (scope === 'tunnel' || scope === 'unknown-public') {
+    return Boolean(tunnelAuthController?.getTunnelSessionFromRequest(req));
+  }
+  if (!uiAuthController) return false;
+  return Boolean(await uiAuthController.resolveAuthContext(req, res, { allowUrlToken: false }));
+};
+
+export const registerServerStatusRoutes = (app: Application, dependencies: ServerStatusDependencies) => {
+  const {
+    express,
+    process,
+    openchamberVersion,
+    runtimeName,
+    serverStartedAt,
+    gracefulShutdown,
+    getHealthSnapshot,
+    getServerPort = () => null,
+    getTunnelUrl = () => null,
+    getServerId = async () => null,
+    tunnelAuthController = null,
+    uiAuthController = null,
+    readOpenCodeLoad = null,
+  } = dependencies;
+
+  const resolveServerId = () => readServerId(getServerId);
+
+  const compatibility = {
+    apiVersion: 1,
+    minClientApiVersion: 1,
+    capabilities: [
+      'api.health.v1',
+      'api.runtime-url.v1',
+      'api.raw-file.v1',
+      'api.notifications.emit.v1',
+      'realtime.sse.v1',
+      'realtime.websocket.global-events.v1',
+      'terminal.websocket.v1',
+      'api.message-part-shells.v1', 'api.cold-message-window.v1', 'api.session-index.v1', 'api.session-roots-only.v1',
+    ],
+  };
+
+  const isDevShutdownAllowed = () => {
+    return process.env.OPENCHAMBER_DEV_SHUTDOWN === 'true';
+  };
+
+  const isSameOriginRequest = (req: Request) => {
+    const rawOrigin = req.get('origin');
+    const rawHost = req.get('host');
+    if (!rawOrigin || !rawHost) {
+      return false;
+    }
+    try {
+      const origin = new URL(String(rawOrigin));
+      return origin.host === rawHost;
+    } catch {
+      return false;
+    }
+  };
+
+  const resolveProcessGroupId = async (pid: number | null) => {
+    if (!pid || !Number.isFinite(pid) || pid <= 0) {
+      return null;
+    }
+    if (process.platform === 'win32') {
+      return null;
+    }
+
+    try {
+      const { execFile } = await import('node:child_process');
+      const { promisify } = await import('node:util');
+      const execFileAsync = promisify(execFile);
+      const result = await execFileAsync('ps', ['-o', 'pgid=', '-p', String(pid)]);
+      const raw = String(result.stdout || '').trim();
+      const pgid = Number.parseInt(raw, 10);
+      return Number.isFinite(pgid) && pgid > 0 ? pgid : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const parseLoopbackPort = (rawUrl: RouteInput['previewUrls']) => {
+    if (!isString(rawUrl)) {
+      return null;
+    }
+    let url;
+    try {
+      url = new URL(rawUrl);
+    } catch {
+      return null;
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      return null;
+    }
+    const host = url.hostname;
+    if (host !== 'localhost' && host !== '127.0.0.1' && host !== '::1' && host !== '0.0.0.0') {
+      return null;
+    }
+    const port = url.port ? Number.parseInt(url.port, 10) : (url.protocol === 'https:' ? 443 : 80);
+    if (!Number.isFinite(port) || port <= 0 || port > 65535) {
+      return null;
+    }
+    return port;
+  };
+
+  const killListenPort = async (port: number) => {
+    if (!Number.isFinite(port) || port <= 0) {
+      return;
+    }
+    if (process.platform === 'win32') {
+      return;
+    }
+
+    try {
+      const { execFile } = await import('node:child_process');
+      const { promisify } = await import('node:util');
+      const execFileAsync = promisify(execFile);
+      const result = await execFileAsync('lsof', ['-nP', '-t', `-iTCP:${Math.trunc(port)}`, '-sTCP:LISTEN'], {
+        timeout: 2500,
+      });
+      const pids = String(result.stdout || '')
+        .split(/\s+/)
+        .map((value) => Number.parseInt(value, 10))
+        .filter((pid) => Number.isFinite(pid) && pid > 0 && pid !== process.pid);
+
+      for (const pid of pids) {
+        try {
+          process.kill(pid, 'SIGTERM');
+        } catch {
+          void 0;
+        }
+      }
+      if (pids.length > 0) {
+        setTimeout(() => {
+          for (const pid of pids) {
+            try {
+              process.kill(pid, 'SIGKILL');
+            } catch {
+              void 0;
+            }
+          }
+        }, 1200).unref?.();
+      }
+    } catch {
+      void 0;
+    }
+  };
+
+  const isLocalPeer = (req: Request) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket?.remoteAddress ?? '')
+    && !req.headers['x-openchamber-relay-connection']
+    && !FORWARDING_HEADERS.some((header) => req.headers[header] !== undefined)
+    && (!tunnelAuthController?.classifyRequestScope || tunnelAuthController.classifyRequestScope(req) === 'local');
+
+  registerHealthRoute({ app, getHealthSnapshot, resolveServerId, openchamberVersion, runtimeName, compatibility, isLocalPeer });
+
+  const requireLocalDiagnostics: RequestHandler = (req, res, next) => {
+    if (!isLocalPeer(req)) {
+      res.status(403).json({ error: 'Local diagnostics require a loopback connection' });
+      return;
+    }
+    if (uiAuthController?.requireAuth) return uiAuthController.requireAuth(req, res, next);
+    next();
+  };
+
+  app.get('/api/diagnostics/local-files', requireLocalDiagnostics, async (_req, res) => {
+    try {
+      const webPort = getServerPort();
+      res.json(await collectLocalFileDiagnostics(webPort === null ? {} : { webPort }));
+    } catch {
+      res.status(500).json({ error: 'Diagnostics unavailable' });
+    }
+  });
+
+  app.get('/api/diagnostics/opencode-load', requireLocalDiagnostics, async (_req, res) => {
+    if (!readOpenCodeLoad) {
+      res.status(404).json({ error: 'Diagnostics unavailable' });
+      return;
+    }
+    try {
+      res.json(await readOpenCodeLoad());
+    } catch {
+      res.status(500).json({ error: 'Diagnostics unavailable' });
+    }
+  });
+
+  app.use(async (req, res, next) => {
+    try {
+      const pathname = requestPathname(req).toLowerCase();
+      if (
+        pathname.startsWith('/auth/follow-up-queue/')
+        || pathname.startsWith('/api/follow-up-queue/')
+      ) {
+        res.setHeader('Cache-Control', 'no-store');
+      }
+      await enforceCoreExternalRequestAuth({ req, res, next, tunnelAuthController, uiAuthController });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get('/api/version', async (_req, res) => {
+    const serverId = await resolveServerId();
+    const identity: ServerIdentity = {};
+    if (serverId) identity.serverId = serverId;
+    res.json({
+      status: 'ok',
+      openchamberVersion,
+      runtime: runtimeName,
+      startedAt: serverStartedAt,
+      compatibility,
+      ...identity,
+    });
+  });
+
+  const requireShutdownAuth: RequestHandler = async (req: AuthenticatedRequest, res, next) => {
+    if (req.openchamberExternalAuthenticated === true) return next();
+    if (!uiAuthController?.requireAuth) {
+      return next();
+    }
+    if (isPrivateRelayRequest(req)) {
+      if (!uiAuthController.requireClientAuth) {
+        return res.status(401).json({ error: 'Client authentication required', locked: true, clientAuthRequired: true });
+      }
+      return uiAuthController.requireClientAuth(req, res, next);
+    }
+    const requestScope = tunnelAuthController?.classifyRequestScope
+      ? tunnelAuthController.classifyRequestScope(req)
+      : 'local';
+    if (isExternalScope(requestScope)) {
+      const tunnelSession = tunnelAuthController?.getTunnelSessionFromRequest
+        ? tunnelAuthController.getTunnelSessionFromRequest(req)
+        : null;
+      if (tunnelSession) return next();
+      if (tunnelAuthController?.hasHubBearer && await tunnelAuthController.hasHubBearer(req)) return next();
+      if (uiAuthController.enabled !== true && uiAuthController.requireClientAuth) {
+        return uiAuthController.requireClientAuth(req, res, next);
+      }
+      if (tunnelAuthController?.requireTunnelSession) {
+        return tunnelAuthController.requireTunnelSession(req, res, next);
+      }
+    }
+    return uiAuthController.requireAuth(req, res, next);
+  };
+
+  app.post('/api/system/shutdown', async (req, res, next) => {
+    try {
+      await requireShutdownAuth(req, res, () => {
+        res.json({ ok: true });
+        gracefulShutdown({ exitProcess: true }).catch((error) => {
+          console.error('Shutdown request failed:', error?.message || error);
+        });
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/system/dev-shutdown', express.json({ limit: '64kb' }), async (req, res) => {
+    if (!isDevShutdownAllowed()) {
+      return res.status(403).json({ ok: false, error: 'Dev shutdown is disabled' });
+    }
+    if (!isSameOriginRequest(req)) {
+      return res.status(403).json({ ok: false, error: 'Invalid origin' });
+    }
+
+    res.json({ ok: true });
+
+    try {
+      const previewUrls = readBody(req)?.previewUrls;
+      const rawPreviewUrls = Array.isArray(previewUrls) ? previewUrls : [];
+      const previewPorts = Array.from(new Set(
+        rawPreviewUrls
+          .map((value: RouteInput['previewUrls']) => parseLoopbackPort(value))
+          .filter(isNumber)
+      ));
+      await Promise.all(previewPorts.map((port) => killListenPort(port)));
+
+      const pgid = await resolveProcessGroupId(process.pid);
+      const ppid = process.ppid;
+      const parentPgid = ppid ? await resolveProcessGroupId(ppid) : null;
+
+      void gracefulShutdown({ exitProcess: false });
+
+      const pgidsToKill = Array.from(new Set([pgid, parentPgid].filter((id): id is number => Boolean(id))));
+      for (const id of pgidsToKill) {
+        try {
+          process.kill(-id, 'SIGTERM');
+        } catch {
+          void 0;
+        }
+      }
+
+      setTimeout(() => {
+        for (const id of pgidsToKill) {
+          try {
+            process.kill(-id, 'SIGKILL');
+          } catch {
+            void 0;
+          }
+        }
+      }, 1500).unref?.();
+
+      setTimeout(() => {
+        try {
+          process.exit(0);
+        } catch {
+          void 0;
+        }
+      }, 2500).unref?.();
+    } catch (error) {
+      console.error('Dev shutdown request failed:', (hasErrorDetails(error) && error.message) || error);
+      try {
+        process.exit(0);
+      } catch {
+        void 0;
+      }
+    }
+  });
+
+  app.get('/api/system/info', async (req, res) => {
+    const info: ServerInfo = {
+      openchamberVersion,
+      runtime: runtimeName,
+      pid: process.pid,
+      startedAt: serverStartedAt,
+    };
+    if (await isRequestAuthorized(req, res, { tunnelAuthController, uiAuthController }).catch(() => false)) {
+      info.port = getServerPort();
+      info.tunnelUrl = getTunnelUrl();
+    }
+    res.json(info);
+  });
+};
 export const registerAuthAndAccessRoutes = (app: Application, dependencies: AuthAndAccessDependencies) => {
   const {
     express,
@@ -148,27 +700,24 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
     getDirectCandidateUrls = () => [],
     getServerId = async () => null,
     getServerLabel = () => 'OpenChamber',
+    refusesClientKind = () => false,
+    verifyAccountGrant,
   } = dependencies;
-  const PAIRING_REDEEM_RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
-  const PAIRING_REDEEM_RATE_LIMIT_MAX_ATTEMPTS = 10;
-  const pairingRedeemAttempts = new Map<string, { count: number; firstAttemptAt: number }>();
-
-  const runWithUiAuth = async (req: AuthenticatedRequest, res: Response, next: NextFunction, handler: () => Promise<void | Response>, options: { sessionOnly?: boolean } = {}) => {
-    try {
-      if (req.openchamberTunnelAuthenticated === true) {
-        await handler();
-        return;
-      }
-      const requireAuth = options.sessionOnly === true && uiAuthController.requireSessionAuth
-        ? uiAuthController.requireSessionAuth
-        : uiAuthController.requireAuth;
-      await requireAuth(req, res, async () => {
-        await handler();
-      });
-    } catch (error) {
-      next(error);
+  const removeAndInvalidateClientPushDevices: NonNullable<AuthAndAccessDependencies['removeClientPushDevices']> = async (clientIds) => {
+    for (const clientId of clientIds) {
+      const auth = createClientNotificationAuth(clientId);
+      if (auth) invalidateNotificationAuth(auth, dependencies.removeClientPushDevices ? 'paired-devices' : 'identity');
     }
+    return removeClientPushDevices(clientIds);
   };
+  const clientRevoker = dependencies.clientRevoker ?? createClientRevoker({
+    remoteClients: remoteClientAuthRuntime,
+    removeClientPushDevices: removeAndInvalidateClientPushDevices,
+    reconcileRelay,
+  });
+  const redeemRateLimiter = createRedeemRateLimiter();
+
+  const requireBrowserSession = createBrowserSessionAuth({ tunnelAuthController, uiAuthController });
 
   const runWithClientManagementAuth = async (req: AuthenticatedRequest, res: Response, next: NextFunction, handler: (context: ManagementAuthContext) => Promise<void | Response>) => {
     try {
@@ -187,18 +736,19 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
         }
       }
 
-      await runWithUiAuth(req, res, next, async () => {
-        await handler({ type: 'session' });
-      }, { sessionOnly: true });
+      await requireBrowserSession(req, res, () => handler({ type: 'session' }));
     } catch (error) {
       next(error);
     }
   };
 
-  const runWithClientCreateAuth = async (req: AuthenticatedRequest, res: Response, next: NextFunction, handler: (context: ManagementAuthContext) => Promise<void | Response>) => {
+  const runWithClientCreateAuth = async (req: AuthenticatedRequest, res: Response, next: NextFunction, handler: (context: ManagementAuthContext) => Promise<void | Response>, { issuesCredential = false } = {}) => {
+    const run = async (context: ManagementAuthContext) => issuesCredential && context.type === 'session' && requestAccountOf(req)
+      ? res.status(403).json({ error: 'A paired device is a local way in; add it after signing in with the password', code: 'account_session' })
+      : handler(context);
     try {
       if (req.openchamberTunnelAuthenticated === true) {
-        await handler({ type: 'session' });
+        await run({ type: 'session' });
         return;
       }
       if (uiAuthController.resolveAuthContext) {
@@ -207,22 +757,20 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
           allowUrlToken: false,
         });
         if (context?.type === 'session') {
-          await handler(context);
+          await run(context);
           return;
         }
         if (context?.type === 'client') {
           const client = await clientRecordFromAuthContext(context);
           if (client?.clientKind === 'desktop-local') {
-            await handler({ ...context, client });
+            await run({ ...context, client });
             return;
           }
           return res.status(403).json({ error: 'Client tokens cannot create remote clients' });
         }
       }
 
-      await runWithUiAuth(req, res, next, async () => {
-        await handler({ type: 'session' });
-      }, { sessionOnly: true });
+      await requireBrowserSession(req, res, () => run({ type: 'session' }));
     } catch (error) {
       next(error);
     }
@@ -257,45 +805,6 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
     return req.socket?.remoteAddress || req.connection?.remoteAddress || 'unknown';
   };
 
-  const pairingIdFromRequest = (req: Request) => {
-    const pairingId = readBody(req)?.pairingId;
-    const raw = isString(pairingId) ? pairingId.trim() : '';
-    return raw || 'missing';
-  };
-
-  const checkPairingRedeemRateLimit = (req: Request): {
-    remaining: number;
-    reset: number;
-  } & ({ allowed: true } | { allowed: false; retryAfter: number }) => {
-    const now = Date.now();
-    const key = `${requestIp(req)}:${pairingIdFromRequest(req)}`;
-    for (const [entryKey, entry] of pairingRedeemAttempts.entries()) {
-      if (!entry || now - entry.firstAttemptAt >= PAIRING_REDEEM_RATE_LIMIT_WINDOW_MS) {
-        pairingRedeemAttempts.delete(entryKey);
-      }
-    }
-    const entry = pairingRedeemAttempts.get(key);
-    if (!entry) {
-      pairingRedeemAttempts.set(key, { count: 1, firstAttemptAt: now });
-      return { allowed: true, remaining: PAIRING_REDEEM_RATE_LIMIT_MAX_ATTEMPTS - 1, reset: Math.ceil((now + PAIRING_REDEEM_RATE_LIMIT_WINDOW_MS) / 1000) };
-    }
-    const reset = Math.ceil((entry.firstAttemptAt + PAIRING_REDEEM_RATE_LIMIT_WINDOW_MS) / 1000);
-    if (entry.count >= PAIRING_REDEEM_RATE_LIMIT_MAX_ATTEMPTS) {
-      return {
-        allowed: false,
-        remaining: 0,
-        reset,
-        retryAfter: Math.max(1, Math.ceil((entry.firstAttemptAt + PAIRING_REDEEM_RATE_LIMIT_WINDOW_MS - now) / 1000)),
-      };
-    }
-    entry.count += 1;
-    return { allowed: true, remaining: PAIRING_REDEEM_RATE_LIMIT_MAX_ATTEMPTS - entry.count, reset };
-  };
-
-  const clearPairingRedeemRateLimit = (req: Request) => {
-    pairingRedeemAttempts.delete(`${requestIp(req)}:${pairingIdFromRequest(req)}`);
-  };
-
   const pairingServerCandidates = async (req: Request, { preferredServerUrl, includeRelay, includeDirect = true }: {
     preferredServerUrl?: RouteInput['serverUrl'];
     includeRelay?: boolean | undefined;
@@ -324,45 +833,37 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
     return candidates;
   };
 
-  const sendPairingRedeemError = (res: Response, error: { statusCode?: unknown }) => {
-    const statusCode = isNumber(error?.statusCode) ? error.statusCode : 400;
-    res.status(statusCode).json({ error: 'Invalid or expired pairing session' });
-  };
-
   app.use(async (req, res, next) => {
     try {
-      await enforceExternalRequestAuth({ req, res, next, tunnelAuthController, uiAuthController });
+      await enforceCoreExternalRequestAuth({ req, res, next, tunnelAuthController, uiAuthController });
     } catch (error) {
       next(error);
     }
   });
 
-  const selfAuthenticatedApiPaths = new Set(['/api/git/repository-credential']);
-
-  const isGuestOauthCallback = (req: Request) => (
-    req.method === 'GET'
-    && /^\/(?:guests\/[a-z][a-z0-9-]*|tracker\/ext-[a-z][a-z0-9-]*)\/oauth\/callback$/.test(req.path || '')
-  );
-
-  const isMcpOauthCallback = (req: Request) => (
-    req.method === 'GET'
-    && /^\/mcp\/oauth\/[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?\/callback$/.test(req.path || '')
-  );
-
   const requireApiAuth: RequestHandler = async (req: AuthenticatedRequest, res, next) => {
-    const pathname = (req.originalUrl || '').split('?', 1).join('');
-    if (selfAuthenticatedApiPaths.has(pathname)) return next();
-    if (isGuestOauthCallback(req) || isMcpOauthCallback(req) || isFileGrantRead(req)) {
-      return next();
-    }
-    if (req.openchamberExternalAuthenticated === true) return next();
+    const pathname = routedApiPathname(req);
+    const tracked = trackingClientStream(req, res, pathname, next);
     if (isPrivateRelayRequest(req)) {
-      if (req.openchamberRelayClientAuthenticated === true) return next();
+      if (req.openchamberRelayClientAuthenticated === true) return tracked();
       if (!uiAuthController.requireClientAuth) {
         return res.status(401).json({ error: 'Client authentication required', locked: true, clientAuthRequired: true });
       }
-      return uiAuthController.requireClientAuth(req, res, next);
+      const allowed = await runUiAuthGate({
+        req,
+        res,
+        uiAuthController,
+        gate: uiAuthController.requireClientAuth,
+        clientOnly: true,
+        requireIdentity: false,
+      });
+      if (allowed) return tracked();
+      return;
     }
+
+    if (SELF_AUTHENTICATED_API_PATHS.has((req.originalUrl || '').split('?', 1).join(''))) return next();
+    if (isPublicApiReadOrCallback(req, pathname)) return next();
+    if (req.openchamberExternalAuthenticated === true) return tracked();
 
     const requestScope = tunnelAuthController.classifyRequestScope(req);
     if (isExternalScope(requestScope)) {
@@ -372,10 +873,22 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
           tunnelSession.sessionId,
           tunnelSession.expiresAt,
         );
-        return next();
+        return tracked();
       }
-      if (uiAuthController.enabled !== true) {
-        return uiAuthController.requireClientAuth(req, res, next);
+      if (tunnelAuthController.hasHubBearer && await tunnelAuthController.hasHubBearer(req)) {
+        return tracked();
+      }
+      if (uiAuthController.enabled !== true && uiAuthController.requireClientAuth) {
+        const allowed = await runUiAuthGate({
+          req,
+          res,
+          uiAuthController,
+          gate: uiAuthController.requireClientAuth,
+          clientOnly: true,
+          requireIdentity: false,
+        });
+        if (allowed) return tracked();
+        return;
       }
     }
     const allowed = await runUiAuthGate({
@@ -384,7 +897,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
       uiAuthController,
       gate: uiAuthController.requireAuth,
     });
-    if (allowed) return next();
+    if (allowed) return tracked();
   };
 
   app.get('/auth/session', async (req, res) => {
@@ -545,21 +1058,21 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
           return res.json({ clients: client ? [client] : [] });
         }
       }
-      const clients = await remoteClientAuthRuntime.listClients();
-      res.json({ clients });
+      const clients = await remoteClientAuthRuntime.listClients(true);
+      const desktop = trustedDesktopLocalClient();
+      res.json({ clients: desktop ? [{ ...desktop, label: getServerLabel() }, ...clients] : clients });
     });
   });
 
   app.post('/api/client-auth/clients', express.json({ limit: '64kb' }), async (req, res, next) => {
-    await runWithClientCreateAuth(req, res, next, async () => {
-      const result = await remoteClientAuthRuntime.createClient({
-        label: readBody(req)?.label,
-        clientKind: readBody(req)?.clientKind,
-        dedupeKey: readBody(req)?.dedupeKey,
-      });
+    await runWithClientCreateAuth(req, res, next, async (authContext) => {
+      const creation = resolveClientCreation(readBody(req), refusesClientKind);
+      if (!creation.ok) return res.status(creation.status).json(creation.answer);
+      const authMethod = authContext.type === 'client' ? 'desktop' : uiAuthController.enabled ? 'password' : 'open';
+      const result = await remoteClientAuthRuntime.createClient({ label: readBody(req)?.label, clientKind: creation.clientKind, dedupeKey: creation.dedupeKey, authMethod });
       res.setHeader('Cache-Control', 'no-store');
       res.status(201).json(result);
-    });
+    }, { issuesCredential: true });
   });
 
   app.delete<unknown, { id: string }>('/api/client-auth/clients/:id', async (req, res, next) => {
@@ -573,17 +1086,14 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
           }
         }
       }
-      const result = await remoteClientAuthRuntime.revokeClient(req.params?.id);
-      if (!result.revoked) {
+      const owner = authContext.type === 'session' || clientIdFromAuthContext(authContext) === DESKTOP_LOCAL_CLIENT_ID;
+      const [client] = await clientRevoker.revoke([req.params.id], 'revoked by the user', owner);
+      if (!client) {
         return res.status(404).json({ revoked: false, error: 'Client not found' });
       }
-      const notificationAuth = createClientNotificationAuth(result.client?.id || req.params?.id);
+      const notificationAuth = createClientNotificationAuth(client.id || req.params?.id);
       if (notificationAuth) invalidateNotificationAuth(notificationAuth, dependencies.removeClientPushDevices ? 'paired-devices' : 'identity');
-      await removeClientPushDevices([req.params.id]).catch((error) => {
-        console.warn('Failed to remove push registrations of a revoked client:', (hasErrorDetails(error) && error.message) || error);
-      });
-      void reconcileRelay();
-      res.json(result);
+      res.json({ revoked: true, client });
     });
   });
 
@@ -603,7 +1113,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
     });
   });
 
-  app.post('/api/client-auth/pairing/sessions', express.json({ limit: '64kb' }), async (req, res, next) => {
+  app.post('/api/client-auth/pairing/sessions', express.json({ limit: '64kb' }), refusePairingByPolicy, async (req, res, next) => {
     await runWithClientCreateAuth(req, res, next, async (authContext) => {
       const includeRelay = readBody(req)?.includeRelay;
       const candidates = await pairingServerCandidates(req, {
@@ -614,6 +1124,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
       const usesRelay = candidates.some((candidate) => candidate.type === 'relay');
       const result = await clientPairingRuntime.createPairingSession({
         label: readBody(req)?.label,
+        clientName: readBody(req)?.clientName,
         allowedClientKinds: readBody(req)?.allowedClientKinds,
         createdByClientId: clientIdFromAuthContext(authContext),
         usesRelay,
@@ -621,11 +1132,12 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
       });
       void reconcileRelay();
       res.setHeader('Cache-Control', 'no-store');
+      const serverId = await readServerId(getServerId);
       res.status(201).json({
         ...result,
-        server: { label: getServerLabel(), candidates },
+        server: { label: getServerLabel(), ...(serverId && { serverId }), candidates },
       });
-    });
+    }, { issuesCredential: true });
   });
 
   app.get('/api/client-auth/connection/candidates', async (req, res, next) => {
@@ -654,13 +1166,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
           void 0;
         }
       }
-      let serverId = null;
-      try {
-        const value = await getServerId();
-        serverId = value && value.trim() ? value.trim() : null;
-      } catch {
-        serverId = null;
-      }
+      const serverId = await readServerId(getServerId);
       res.setHeader('Cache-Control', 'no-store');
       const identity: ServerIdentity = {};
       if (serverId) identity.serverId = serverId;
@@ -694,56 +1200,31 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
     });
   });
 
-  app.post('/api/client-auth/pairing/redeem', express.json({ limit: '64kb' }), async (req, res, next) => {
-    try {
-      const rateLimit = checkPairingRedeemRateLimit(req);
-      res.setHeader('X-RateLimit-Limit', PAIRING_REDEEM_RATE_LIMIT_MAX_ATTEMPTS);
-      res.setHeader('X-RateLimit-Remaining', rateLimit.remaining);
-      res.setHeader('X-RateLimit-Reset', rateLimit.reset);
-      if (!rateLimit.allowed) {
-        res.setHeader('Retry-After', rateLimit.retryAfter);
-        return res.status(429).json({ error: 'Invalid or expired pairing session' });
-      }
-      const result = await clientPairingRuntime.redeemPairingSession({
-        pairingId: readBody(req)?.pairingId,
-        secret: readBody(req)?.secret,
-        clientLabel: readBody(req)?.clientLabel,
-        clientKind: readBody(req)?.clientKind,
-        deviceName: readBody(req)?.deviceName,
-        devicePlatform: readBody(req)?.devicePlatform,
-        deviceModel: readBody(req)?.deviceModel,
-        appVersion: readBody(req)?.appVersion,
-        dedupeKey: readBody(req)?.dedupeKey,
-      });
-      clearPairingRedeemRateLimit(req);
-      if (result.replacedClientIds?.length) {
-        for (const clientId of result.replacedClientIds) {
-          const auth = createClientNotificationAuth(clientId);
-          if (auth) invalidateNotificationAuth(auth, dependencies.removeClientPushDevices ? 'paired-devices' : 'identity');
-        }
-        await removeClientPushDevices(result.replacedClientIds).catch((error) => {
-          console.warn('Failed to remove push registrations of a replaced client:', error?.message ?? error);
-        });
-      }
-      void reconcileRelay();
-      res.setHeader('Cache-Control', 'no-store');
-      res.json({
-        ok: true,
-        server: {
-          label: getServerLabel(),
-          url: requestOrigin(req),
-          fingerprint: result.pairing?.fingerprint || null,
-        },
-        client: result.client,
-        clientToken: result.token,
-      });
-    } catch (error) {
-      if (hasErrorDetails(error) && error.message === 'Invalid or expired pairing session') {
-        sendPairingRedeemError(res, error);
-        return;
-      }
-      next(error);
-    }
+  registerPairingRedemptionRoute(app, {
+    express,
+    clientPairingRuntime,
+    rateLimiter: redeemRateLimiter,
+    requestIp,
+    readBody,
+    requestOrigin,
+    removeClientPushDevices: removeAndInvalidateClientPushDevices,
+    reconcileRelay,
+    getServerLabel,
+  });
+
+  registerAccountGrantRoutes(app, {
+    express,
+    createClient: (input) => remoteClientAuthRuntime.createClient(input),
+    verifyAccountGrant,
+    refusesClientKind,
+    accountHubsAllowed: () => remoteClientAuthRuntime.accountHubsAllowed(),
+    rateLimiter: redeemRateLimiter,
+    requestIp,
+    readBody,
+    requestOrigin,
+    removeClientPushDevices: removeAndInvalidateClientPushDevices,
+    reconcileRelay,
+    getServerLabel,
   });
 
   app.get('/connect', async (req, res) => {
@@ -800,6 +1281,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
   });
 
   app.use('/api', async (req, res, next) => {
+    if (isRouteGatedApiRequest(req)) return next();
     try {
       await requireApiAuth(req, res, next);
     } catch (err) {
@@ -813,50 +1295,14 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
       next(err);
     }
   });
+  return { requireApiAuth, runWithClientManagementAuth };
 };
 
 export const registerSettingsUtilityRoutes = (app: Application, dependencies: SettingsUtilityDependencies) => {
   const {
-    readCustomThemesFromDisk,
-    saveImportedTheme,
-    deleteImportedTheme,
     refreshOpenCodeAfterConfigChange,
     clientReloadDelayMs,
   } = dependencies;
-
-  app.get('/api/config/themes', async (_req, res) => {
-    try {
-      const customThemes = await readCustomThemesFromDisk();
-      res.json({ themes: customThemes });
-    } catch (error) {
-      console.error('Failed to load custom themes:', error);
-      res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load custom themes' });
-    }
-  });
-
-  app.post('/api/config/themes', async (req, res) => {
-    try {
-      const theme = await saveImportedTheme(readBody(req)?.theme);
-      res.status(201).json({ theme });
-    } catch (error) {
-      if (error instanceof ThemeImportStorageError) {
-        res.status(error.status).json({ error: error.code });
-        return;
-      }
-      console.error('[themes] Failed to save imported theme');
-      res.status(500).json({ error: 'save' });
-    }
-  });
-
-  registerThemeCatalogRoutes(app);
-  app.delete('/api/config/themes/:id', async (req, res) => {
-    try {
-      await deleteImportedTheme(req.params.id);
-      res.json({ success: true });
-    } catch (error) {
-      res.status(error instanceof ThemeImportStorageError ? error.status : 500).json({ error: 'delete' });
-    }
-  });
 
   app.post('/api/config/reload', async (_req, res) => {
     try {
@@ -901,7 +1347,7 @@ export const registerCommonRequestMiddleware = (app: Application, dependencies: 
     ) {
       res.setHeader('Cache-Control', 'no-store');
       next();
-    } else if (skipBodyParsing(req)) {
+    } else if (skipBodyParsing(req) || isInboundWebhookRequest(req)) {
       next();
     } else if (req.path === '/api/config/themes' || req.path.startsWith('/api/config/themes/')) {
       express.json({ limit: '1mb' })(req, res, next);
@@ -931,12 +1377,14 @@ export const registerCommonRequestMiddleware = (app: Application, dependencies: 
       req.path.startsWith('/api/config/mcp') ||
       req.path.startsWith('/api/config/snippets') ||
       req.path.startsWith('/api/config/settings') ||
-      req.path.startsWith('/api/config/skills') ||
-      req.path === '/api/config/skill-switch' ||
+      req.path.startsWith('/api/config/skill') ||
       req.path.startsWith('/api/config/plugins') ||
       req.path.startsWith('/api/config/websearch') ||
       req.path.startsWith('/api/config/warming') ||
       req.path === '/api/config/compaction' ||
+      req.path === '/api/config/model-visibility' ||
+      /^\/api\/config\/provider-account-switch\/[^/]+$/.test(req.path) ||
+      /^\/api\/config\/provider-icon\/[^/]+$/.test(req.path) ||
       req.path.startsWith('/api/session-warming') ||
       req.path.startsWith('/api/projects') ||
       req.path.startsWith('/api/fs') ||
@@ -950,6 +1398,7 @@ export const registerCommonRequestMiddleware = (app: Application, dependencies: 
       req.path.startsWith('/api/notifications') ||
       req.path.startsWith('/api/permission-auto-accept') ||
       req.path.startsWith('/api/message-queue') ||
+      req.path.startsWith('/api/auto-review') ||
       req.path.startsWith('/api/native/') ||
       req.path.startsWith('/api/provider') ||
       req.path.startsWith('/api/session-folders') ||
@@ -976,6 +1425,7 @@ export const registerCommonRequestMiddleware = (app: Application, dependencies: 
     const normalizedPath = req.path.toLowerCase();
     if (
       skipBodyParsing(req)
+      || isInboundWebhookRequest(req)
       || normalizedPath.startsWith('/api/follow-up-queue/')
       || normalizedPath.startsWith('/auth/follow-up-queue/')
     ) return next();
@@ -989,5 +1439,3 @@ export const registerCommonRequestMiddleware = (app: Application, dependencies: 
     next();
   });
 };
-
-export { isRequestAuthorized, registerServerStatusRoutes } from './server-status-routes.js';

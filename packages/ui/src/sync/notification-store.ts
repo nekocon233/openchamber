@@ -1,10 +1,11 @@
 
 import { create } from "zustand"
 import { clearDesktopSessionNotifications } from "@/lib/desktop"
+import { clearNativeSessionNotifications, nativeSessionBannersAvailable } from "@/lib/nativeNotifications"
 import { runtimeFetch } from "@/lib/runtime-fetch"
-import { spaceIdOfDirectory } from "@/lib/spaces/space-route"
+import { spaceIdOfLocation } from "@/lib/locations/location"
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
-import { getUnreadSessionIds, markSessionsUnreadSeen, markSessionUnreadSeen, useSessionUnread } from "./session-unread"
+import { getKnownSessionIds, getSessionFamilyIds, getUnreadSessionIds, markSessionsUnreadSeen, markSessionUnreadSeen, useSessionUnread } from "./session-unread"
 
 export type ErrorNotification = {
   type?: string
@@ -63,7 +64,7 @@ function closeWebPushSessionNotifications(sessionId: string, spaceId: string | n
     .then((registration) => registration?.getNotifications())
     .then((shown) => {
       for (const notification of shown ?? []) {
-        const owner = notification.data?.spaceId ?? spaceIdOfDirectory(notification.data?.directory)
+        const owner = notification.data?.spaceId ?? spaceIdOfLocation(notification.data?.directory)
         if (notification.data?.sessionId === sessionId && owner === spaceId) notification.close()
       }
     })
@@ -71,21 +72,26 @@ function closeWebPushSessionNotifications(sessionId: string, spaceId: string | n
 }
 
 export function sessionNotificationUrl(sessionId: string, action: 'view' | 'message-sent', directory?: string | null): string {
-  const spaceId = spaceIdOfDirectory(directory)
+  const spaceId = spaceIdOfLocation(directory)
   return `/api/sessions/${encodeURIComponent(sessionId)}/${action}${spaceId ? `?spaceId=${encodeURIComponent(spaceId)}` : ''}`
 }
 
-function clearSessionNotifications(sessionId: string, directory?: string | null) {
+function clearSessionNotifications(
+  sessionId: string,
+  { directory, clearNativeBanners = true }: { directory?: string | null; clearNativeBanners?: boolean } = {},
+) {
   const session = directory === undefined ? useGlobalSessionsStore.getState().entityById.get(sessionId) : null
   const owner = directory ?? (session ? resolveGlobalSessionDirectory(session) : null)
   clearDesktopSessionNotifications(sessionId)
-  closeWebPushSessionNotifications(sessionId, spaceIdOfDirectory(owner))
-  runtimeFetch(sessionNotificationUrl(sessionId, 'view', owner), { method: "POST" }).catch(() => {})
+  closeWebPushSessionNotifications(sessionId, spaceIdOfLocation(owner))
+  if (clearNativeBanners && nativeSessionBannersAvailable()) void clearNativeSessionNotifications(getSessionFamilyIds(sessionId))
+  runtimeFetch(sessionNotificationUrl(sessionId, 'view', owner), { method: "POST" })
+    .catch(() => { /* the phones drop them with the next push */ })
 }
 
 export function markSessionViewed(sessionId: string, directory?: string | null) {
   markSessionUnreadSeen(sessionId)
-  clearSessionNotifications(sessionId, directory)
+  clearSessionNotifications(sessionId, { directory })
 }
 
 export function markSessionRead(sessionId: string) {
@@ -94,7 +100,10 @@ export function markSessionRead(sessionId: string) {
 }
 
 export function markAllSessionsViewed() {
-  for (const sessionId of markSessionsUnreadSeen(getUnreadSessionIds(), { explicit: true })) clearSessionNotifications(sessionId)
+  if (nativeSessionBannersAvailable()) void clearNativeSessionNotifications(getKnownSessionIds())
+  for (const sessionId of markSessionsUnreadSeen(getUnreadSessionIds(), { explicit: true })) {
+    clearSessionNotifications(sessionId, { clearNativeBanners: false })
+  }
 }
 
 export function useLatestSessionError(sessionId: string): ErrorNotification | null {

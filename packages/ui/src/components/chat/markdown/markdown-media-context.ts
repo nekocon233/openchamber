@@ -1,5 +1,5 @@
 import React from 'react';
-import type { ToolPopupContent } from '../message/types';
+import type { ShowToolPopup, ToolPopupContent } from '../message/types';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { fetchBypassingRuntimeBridge, runtimeFetch } from '@/lib/runtime-fetch';
 import { runtimeAssetsNeedFetch } from '@/lib/runtime-asset';
@@ -17,7 +17,7 @@ export type MarkdownDocumentAssets = {
   colorScheme: 'light' | 'dark';
 };
 
-const PROJECT_UPLOAD_ROUTE_RE = /^\/api\/source-control\/[^/?#]+\/uploads\/[0-9a-f]{32}\/[^/?#]+\?/;
+const PROJECT_UPLOAD_ROUTE_RE = /^\/api\/source-control\/[^/?#]+\/uploads\/[A-Za-z0-9_-]{16,}\/[^/?#]+\?/;
 
 type GalleryImage = { source: string; filename: string; element: HTMLElement; resolve: () => Promise<string>; load: () => Promise<Blob> };
 const galleries = new Map<string, Set<GalleryImage>>();
@@ -199,7 +199,7 @@ type MarkdownMediaContextValue = {
   mode: MediaOwner['mode'];
   settled: boolean;
   documentAssets?: MarkdownDocumentAssets;
-  onShowPopup?: (content: ToolPopupContent) => void;
+  onShowPopup?: ShowToolPopup;
 };
 export const MediaContext = React.createContext<MarkdownMediaContextValue | null>(null);
 export const MarkdownMediaLinkContext = React.createContext(false);

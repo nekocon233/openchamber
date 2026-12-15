@@ -3,8 +3,11 @@ export { isExtensionQuotaProviderId, quotaProviderList } from './extensionProvid
 export {
   clampPercent,
   formatQuotaWindowValueLabel,
+  formatQuotaRowValue,
   formatQuotaResetLabel,
   formatQuotaResetShort,
+  formatQuotaResetDuration,
+  formatQuotaResetRelative,
   compactQuotaValueLabel,
   resolveUsageTone,
   formatWindowLabel,

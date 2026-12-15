@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { sanitizeStarterRefs, type DraftStarterRef } from './draftStarters';
 import { createProjectIdFromPath } from './projectId';
+import { traitsOf } from './locations/traits';
 import { runtimeFetch } from './runtime-fetch';
 
 type ProjectRef = { id: string; path: string };
@@ -89,6 +90,7 @@ const projectSetupSchema = z.object({
   draftStarters: sourcedStartersSchema,
   shared: sharedSchema,
   personal: personalSchema,
+  platform: z.enum(['macos', 'linux', 'windows']).nullable().optional(),
 });
 
 export type ProjectSetup = z.infer<typeof projectSetupSchema>;
@@ -142,7 +144,7 @@ const EMPTY_PROJECT_SETUP: ProjectSetup = {
 
 const resolveProjectSetupId = (project: ProjectRef): string => {
   const projectPath = typeof project?.path === 'string' ? project.path.trim() : '';
-  return projectPath ? createProjectIdFromPath(projectPath) : '';
+  return projectPath && !traitsOf(projectPath).foreignDisk ? createProjectIdFromPath(projectPath) : '';
 };
 
 const endpointFor = (projectId: string): string => `/api/projects/${encodeURIComponent(projectId)}/config`;

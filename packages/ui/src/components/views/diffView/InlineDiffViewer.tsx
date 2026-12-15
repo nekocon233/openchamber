@@ -83,34 +83,40 @@ interface InlineDiffViewerProps {
   persistenceOwner?: string | null;
   filePath: string;
   diff: DiffData;
+  commentLabel?: string;
   commentOrigin?: DiffCommentOrigin;
   staged: boolean;
   renderSideBySide: boolean;
   wrapLines: boolean;
   hideWhitespace: boolean;
+  suspended?: boolean;
   hunkActions?: DiffHunkActions;
   onExpandContextRequest?: (request: ContextExpansionRequest) => void;
   pendingContextExpansion?: ContextExpansionRequest | null;
   contextLoading?: boolean;
   viewerRef?: React.Ref<PierreDiffViewerHandle>;
   onFindWordRequest?: (request: DiffFindWordRequest) => void;
+  onUnsavedCommentChange?: (unsaved: boolean) => void;
 }
 
 export const InlineDiffViewer: React.FC<InlineDiffViewerProps> = React.memo<InlineDiffViewerProps>(({
   persistenceOwner,
   filePath,
   diff,
+  commentLabel,
   commentOrigin,
   staged,
   renderSideBySide,
   wrapLines,
   hideWhitespace,
+  suspended,
   hunkActions,
   onExpandContextRequest,
   pendingContextExpansion,
   contextLoading,
   viewerRef,
   onFindWordRequest,
+  onUnsavedCommentChange,
 }) => {
   const language = React.useMemo(
     () => getLanguageFromExtension(filePath) || 'text',
@@ -140,6 +146,8 @@ export const InlineDiffViewer: React.FC<InlineDiffViewerProps> = React.memo<Inli
             renderSideBySide={renderSideBySide}
             wrapLines={wrapLines}
             hideWhitespace={hideWhitespace}
+            suspended={suspended}
+            onUnsavedCommentChange={onUnsavedCommentChange}
           />
         )}
       />
@@ -166,17 +174,20 @@ export const InlineDiffViewer: React.FC<InlineDiffViewerProps> = React.memo<Inli
         fileDiff={diff.fileDiff}
         language={language}
         fileName={filePath}
+        commentLabel={commentLabel}
         commentOrigin={commentOrigin}
         renderSideBySide={renderSideBySide}
         wrapLines={wrapLines}
         hideWhitespace={hideWhitespace}
         layout="inline"
+        suspended={suspended}
         hunkActions={hunkActions}
         onExpandContextRequest={onExpandContextRequest}
         pendingContextExpansion={pendingContextExpansion}
         contextLoading={contextLoading}
         onFindWordRequest={onFindWordRequest}
         reviewHeadSha={diff.reviewHeadSha}
+        onUnsavedCommentChange={onUnsavedCommentChange}
       />
     </div>
   );

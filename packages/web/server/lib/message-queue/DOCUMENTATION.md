@@ -30,16 +30,69 @@ UI-side queue and foreground auto-send hook.
 - The Send action leaves the queued item on its owner until OpenCode accepts
   delivery. It persists one message ID so a failed attempt can retry the
   same payload. Edit takes the full item into the selected composer.
+- A cancel matches the item by session and `clientKey`, never by content, so
+  an identical message queued beside it stays. A cancel that overtakes its
+  enqueue is remembered until that enqueue arrives, and the key of each
+  delivered item is remembered so a late cancel gets `409` rather than a
+  success that changed nothing. Both memories are bounded and in memory only:
+  a server restart between a cancel and its enqueue forgets the cancel.
 
 ## TypeScript boundaries
 
-`queued-item.ts` owns the parsed, persisted, and public forms of a queue item.
+`runtime.ts` (together with `attachments.ts`, `send-config.ts`, and `skills.ts`) owns the parsed, persisted, and public forms of a queue item.
 Its input types come from boundary schemas, which retain the defaults and
 TypeError refusals. Context metadata is checked only as a non-array object and
 passed through by reference; its properties remain unchecked until read.
 Scheduled items may omit their provider and model to retain the session's
 selection. Goal creation accepts numeric budgets and omitted unused fields
 through the declaration on `../session-goal/create.js`.
+
+### Why queued skills travel as names and resolve at send
+
+An item carries the skill names the user mentioned with `$name`. At send the
+runtime lists OpenCode's skills for the directory and attaches the matches (by
+name, then id) to the prompt as `skills`, the way a direct send from the
+composer does. OpenCode then puts the skill's text into the message itself; an
+instruction alone fails for a skill whose frontmatter sets
+`disable-model-invocation`, because OpenCode keeps it out of the model's skill
+list and the model answers that no such skill exists. Names it does not list, a
+failed list, and every skill of a slash command (the command route takes no
+attachments) go into the same instruction text the shared UI's
+`buildSkillMentionInstruction` writes.
+
+Resolving at send rather than at queue time keeps the item valid when skills
+change while it waits. The catalog reads (`/api/skill`, and `/api/command`
+for slash commands) pass `location[directory]`: OpenCode ignores a plain
+`directory` query there and would answer for its own working directory,
+missing project skills and commands. `/api/skill` does not wait for the
+location's plugins to finish activating and answers `[]` on a location that
+is still booting, as a queue drained right after a restart finds it, so the
+lookup first calls `/api/model`, which waits for activation. Plugins fill the
+command catalog too, so text with a leading slash waits on `/api/model` before
+`/api/command` decides whether it is a command, with or without skills; on a
+cold location the command would otherwise go out as plain text. A prompt rejected with `Skill not found` (a skill removed
+between the list and the prompt) is sent again without attachments and with the
+instruction, so the item cannot retry forever.
+
+Skill instructions are persisted apart from `syntheticIds` as
+`skillInstructions: [{ id, names }]`, one entry per set of names first admitted
+together. OpenCode keeps the first payload for an id, so one id reused for a
+different set of names would silently drop the new ones. Which skills resolve
+can differ between attempts: names an entry already covers are admitted again
+under that entry's id with its original names (OpenCode answers the repeat
+with the first record), and newly unresolved names, including skills the
+prompt rejected, get a new entry persisted before the post. A retry therefore
+neither admits an instruction twice nor loses a name.
+
+A staged revert is committed only right before something is admitted ahead of
+the message: captured context, the goal briefing, or a skill instruction
+(including the one for a rejected skill, which is why the fallback commits it
+then). For an instruction the commit comes after its id is saved, so a failed
+queue write leaves the undo staged. An item with only attached skills leaves the revert to OpenCode, which
+commits it once prompt preparation succeeds; committing it earlier would make
+the undo permanent even when the send then fails. Committing late would make
+the prompt commit the revert after an instruction and drop it with the
+reverted messages.
 
 ### Why active-map lookups retain their object check
 
@@ -56,7 +109,20 @@ reads enforce these invariants without casts or non-null assertions.
 ## Files
 
 - `runtime.ts` — `createMessageQueueRuntime(...)` (state, persistence,
-  dispatch loop, event handling) and `registerMessageQueueRoutes(app, runtime)`.
+  dispatch loop, event handling).
+- `routes.ts` — `registerMessageQueueRoutes(app, runtime)`, the HTTP boundary.
+- `enqueue-cancels.ts` — cancels by client key: the cancels that overtook their
+  enqueue and the keys already delivered.
+- `skills.ts` — queued `$skill` mentions: parses them off an item, resolves
+  them against OpenCode's catalog per send, admits the instruction for the
+  unresolved ones, and sends the prompt with the attachments (including the
+  `Skill not found` fallback). Owns `catalogScope`, the `location[directory]`
+  query every catalog read uses.
+- `slash-command.ts` — resolves leading `/command` invocations against
+  `/api/command` (exact match wins; a unique case-insensitive match also checks
+  `/api/skill` so an exact-case skill or cross-kind case conflict never runs a
+  different command). The name ends at the first space; a newline or tab after
+  the slash word keeps the text a plain prompt.
 - `runtime.test.js` — delivery, idleness gates, retries, held delivery, persistence,
   concurrency with in-flight sends, slash commands, and project knowledge.
 
@@ -88,15 +154,17 @@ send never re-resolves mutable UI state:
   contextPreview?, // bounded display-only summary captured by the UI
   text,           // text to deliver (agent mention stripped, file mentions resolved); defaults to content
   agentMention?,  // delivered as an `agent` part
-  attachments: [{ id, filename, mimeType, size, source, serverPath?, agentPath?, dataUrl }],
+  skills?,        // `$name` skill mentions, resolved at send (see "Why queued skills travel as names")
+  attachments: [{ id, filename, mimeType, size, source, serverPath?, agentPath?, dataUrl, original? }],
   context: [      // what the composer had attached, in send order
     { kind: 'context', text, metadata, instructions? },  // a draft chip or linked issue/PR; metadata is the UI's structured payload
     { kind: 'instruction', text },                       // derived from the text (skill instruction)
-    { kind: 'synthetic', text },                         // handed to the composer by another surface
+    { kind: 'synthetic', text, id? },                    // handed to the composer by another surface; id: a message id it already went out under
   ],
-  sendConfig: { providerID, modelID, agent?, variant? },  // required
+  sendConfig: { providerID, modelID, agent?, variant?, keepSessionModel?, keepSessionAgent? },  // required
   goal?: { objective?, tokenBudget },  // queued with "run as goal" armed
   syntheticIds?   // minted by the first delivery attempt, one per record admitted ahead of the message
+  skillInstructions? // [{ id, names }], one per set of skill names admitted together; queue file only
 }
 ```
 
@@ -119,10 +187,15 @@ field the model reads as the file identity, falling back to `filename` when
 absent. `filename` itself still rides the attachment unchanged for the UI's
 own display.
 
+An attachment's `original` (`{ mimeType, dataUrl, saveOnSend? }`) is the file
+the user picked when the UI queued a path note in its place, for a model that
+cannot read it or for a file held to be written at Send (`saveOnSend`). The UI sends it only while the request stays within its 40 MiB budget, so it may be absent. The server stores it and never delivers it; `take` hands it back so Edit
+restores the picked file.
+
 `parseQueuedItemInput` rejects anything the server could not deliver later
 (no text, attachments, or context; missing model; malformed attachment or
 context entry). Public snapshots and broadcasts strip the payloads —
-attachment `dataUrl` (megabytes of base64) and `context` (a PR diff, say) —
+attachment `dataUrl` and `original` (megabytes of base64) and `context` (a PR diff, say) —
 so they do not ride every update; the only way to get them back is a `take`.
 `syntheticIds` comes only from the queue file: `parseQueuedItemInput` drops it
 from client input, and snapshots leave it out.
@@ -146,14 +219,26 @@ captured model. The UI retains both kinds in the same projection.
 Scheduled send guards and terminal result callbacks apply only to scheduled
 items. A definitive before-send target or task refusal with 404 or 409 removes
 that item and lets the next item proceed. This includes removed or retargeted
-tasks and moved targets. Other validation errors and all send failures use the
-existing queue retry policy, including model-switch 404 or 409 responses.
+tasks and moved targets. Other validation errors, an OpenCode that does not
+report the session's state, and all send failures, including model-switch 404
+or 409 responses, use the queue's backoff with a limit: each failed attempt
+reports `queued` with the reason, and the tenth removes the item and reports
+`failed` with it, so the next item proceeds. The count is in memory and starts
+again after a restart. Ordinary items keep retrying without a limit.
 Successful send reports `sent` without waiting for an assistant reply. Removing,
 clearing or evicting a waiting scheduled item reports `cancelled`. Scheduled
 items can be reordered and removed, but cannot be taken for editing or manual
 send. Bulk take returns only ordinary items and leaves scheduled items queued.
 Disable, delete and retarget use `cancelScheduledTask`. Existing composer
 persistence, retries, directory query and delivery gates remain unchanged.
+
+### Why a scheduled item gives up and an ordinary one does not
+
+A person sees an ordinary message waiting in the composer queue and can remove
+it. Nobody watches a scheduled prompt: one that cannot be sent kept its task
+"queued" forever and refused every later run of that task as already queued.
+After the limit the task shows the failure and its reason, and a recurring
+task runs again at its next time.
 
 ## Queue file
 
@@ -205,7 +290,12 @@ persisted "sending" flag would strand a message forever.
    agent are switched onto the session first (`POST /session/:id/model`,
    `/agent`), because v2 holds both on the session rather than in the body; a
    captured `openchamber/auto` is resolved into a real pair by the routing
-   runtime beforehand. The session's project knowledge is written into its
+   runtime beforehand. An item queued with `keepSessionModel` skips the model
+   switch unless routing resolved one, and one queued with `keepSessionAgent`
+   skips the agent switch unless routing chose an agent: its model or agent was
+   only what the composer showed, not a pick, so a switch made while it waited
+   stands (#7456, #7550). An agent picked before queueing still applies (#5426). The
+   session's project knowledge is written into its
    instruction entries (`sessionKnowledgeRuntime.sync`, which never fails the
    send); the response style is left out, because the queued message is the
    user's own and the entry the session already holds stays as it is
@@ -242,6 +332,9 @@ persisted "sending" flag would strand a message forever.
    context and the message leaves each synthetic record in the session once.
    The ids end at the mint time, one millisecond apart, so they sort in
    admission order and ahead of the message, whose id OpenCode assigns.
+   A synthetic part that arrives with its own id goes out under it instead:
+   the composer gives one to hidden context a failed send may already have
+   admitted, and the same id keeps that context in the session once.
 6. The next item goes out after the next busy → idle cycle.
 
 A 2xx HTML app-shell response is a failed dispatch, not acceptance. The queued item stays persisted and uses the existing retry backoff.
@@ -274,8 +367,10 @@ allowlists.
 | Route | Purpose |
 |---|---|
 | `GET /api/message-queue` | Full snapshot `{ revision, sessions[] }` |
-| `POST .../sessions/:id/items` | Append `{ directory, item }`; returns `{ revision, session, itemId }` and arms a dispatch (the session may already be idle). Native CLI session ids (`ncl_`/`ncx_`) get `409` `NATIVE_SESSION_UNSUPPORTED`: this courier delivers through OpenCode |
+| `POST .../sessions/:id/items` | Append `{ directory, item, clientKey?, importKey? }`; returns `{ revision, session, itemId }` and arms a dispatch (the session may already be idle). Native CLI session ids (`ncl_`/`ncx_`) get `409` `NATIVE_SESSION_UNSUPPORTED`: this courier delivers through OpenCode. With a `clientKey` already cancelled it stores nothing and returns `itemId: null`; a repeat of an admitted key returns that item |
+| `POST .../sessions/:id/items/:itemId/send` | Deliver a queued item immediately (`delivery: 'steer'`) while keeping it persisted under one `deliveryId` until OpenCode accepts it |
 | `DELETE .../sessions/:id/items/:itemId` | Remove; `409` while that item is in flight |
+| `DELETE .../sessions/:id/enqueues/:clientKey` | Cancel the enqueue sent with that key, before or after admission; `409` while its item is in flight or once it was sent |
 | `POST .../sessions/:id/items/:itemId/take` | Remove and return the full item (payloads included); `404`/`409` |
 | `POST .../sessions/:id/take` | Remove and return every item not in flight, in order |
 | `PUT .../sessions/:id/order` | `{ itemIds }` must be a complete permutation |

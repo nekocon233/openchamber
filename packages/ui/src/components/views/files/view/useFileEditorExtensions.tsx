@@ -22,6 +22,7 @@ import { isLintedJsonPath, jsonSyntaxLint } from '@/lib/codemirror/jsonSyntaxLin
 import { stickyScope } from '@/lib/codemirror/stickyScope';
 import { documentOutlineUpdates } from '@/lib/codemirror/documentSymbols';
 import { gitBaselineTarget } from '../gitBaselineTarget';
+import { type useFileComments } from './useFileComments';
 import { type useFileLanguage } from './useFileLanguage';
 import { type useFileMobileKeyboard } from './useFileMobileKeyboard';
 import { type useFileScope } from './useFileScope';
@@ -55,9 +56,10 @@ export function useFileEditor() {
   return { wrapLines, setWrapLines, isSearchOpen, setIsSearchOpen, handleToolbarDropdownOpenChange, editorViewRef, editorWrapperRef, editorViewReadyNonce, setEditorViewReadyNonce, isGoToLineOpen, setIsGoToLineOpen, isSymbolsOpen, setIsSymbolsOpen, fileEditorKeymap };
 }
 
-export function useFileEditorExtensions({ codeNavigation, editor, fileLanguage, mobileKeyboard, scope, tabs, themes, files, git, isMobile, t }: {
+export function useFileEditorExtensions({ codeNavigation, editor, fileComments, fileLanguage, mobileKeyboard, scope, tabs, themes, files, git, isMobile, t }: {
   codeNavigation: ReturnType<typeof useFileCodeNavigation>['codeNavigationController'];
   editor: Pick<ReturnType<typeof useFileEditor>, 'editorViewRef' | 'fileEditorKeymap' | 'wrapLines'>;
+  fileComments: Pick<ReturnType<typeof useFileComments>, 'codeSelectionComment'>;
   fileLanguage: Pick<ReturnType<typeof useFileLanguage>, 'dynamicLanguageExtension' | 'staticLanguageExtension'>;
   mobileKeyboard: Pick<ReturnType<typeof useFileMobileKeyboard>, 'nudgeEditorSelectionAboveKeyboard'>;
   scope: Pick<ReturnType<typeof useFileScope>, 'currentDirectory' | 'panelRoot' | 'root'>;
@@ -69,6 +71,7 @@ export function useFileEditorExtensions({ codeNavigation, editor, fileLanguage, 
   t: ReturnType<typeof useI18n>['t'];
 }) {
   const { editorViewRef, fileEditorKeymap, wrapLines } = editor;
+  const { codeSelectionComment } = fileComments;
   const { dynamicLanguageExtension, staticLanguageExtension } = fileLanguage;
   const { nudgeEditorSelectionAboveKeyboard } = mobileKeyboard;
   const { currentDirectory, panelRoot, root } = scope;
@@ -212,6 +215,7 @@ export function useFileEditorExtensions({ codeNavigation, editor, fileLanguage, 
       bracketAids(),
       indentGuides(),
       isMobile ? importLinksExtension : codeNavigation.extension(selectedFile.path, highlightLanguage ?? undefined),
+      codeSelectionComment.extension,
     );
     if (isLintedJsonPath(selectedFile.path)) {
       extensions.push(jsonSyntaxLint(t('filesView.editor.jsonSyntaxError'), {
@@ -223,8 +227,7 @@ export function useFileEditorExtensions({ codeNavigation, editor, fileLanguage, 
     }
     if (!isMobile) {
       extensions.push(codeFolding(), multipleCursors({ vimMode: fileEditorKeymap === 'vim' }), stickyScope());
-    }
-    if (isMobile) {
+    } else {
       extensions.push(EditorView.updateListener.of((update) => {
         if (!update.view.hasFocus) {
           return;
@@ -239,7 +242,7 @@ export function useFileEditorExtensions({ codeNavigation, editor, fileLanguage, 
       }));
     }
     return extensions;
-  }, [currentTheme, selectedFile?.path, staticLanguageExtension, dynamicLanguageExtension, wrapLines, isMobile, nudgeEditorSelectionAboveKeyboard, editorFontSize, pinPreviewOnEditExtension, fileEditorKeymap, t, importLinksExtension, codeNavigation]);
+  }, [currentTheme, selectedFile?.path, staticLanguageExtension, dynamicLanguageExtension, wrapLines, isMobile, nudgeEditorSelectionAboveKeyboard, editorFontSize, pinPreviewOnEditExtension, fileEditorKeymap, t, importLinksExtension, codeNavigation, codeSelectionComment.extension]);
 
   const pierreTheme = React.useMemo(
     () => ({ light: ensurePierreThemeRegistered(lightTheme), dark: ensurePierreThemeRegistered(darkTheme) }),

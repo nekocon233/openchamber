@@ -4,7 +4,7 @@ import { nativeBackendOfSessionId } from '@/lib/native-agents/ids';
 import { isOperatorChildSession } from '@/lib/sessionOperatorChild';
 
 export const resolveChatPromptReadOnly = (
-    session: Session | null | undefined,
+    session: Pick<Session, 'id' | 'metadata' | 'parentID'> | null | undefined,
     allowPromptingSubagentSessions: boolean,
     readOnly: boolean,
     ownFolderAdmitted = true,

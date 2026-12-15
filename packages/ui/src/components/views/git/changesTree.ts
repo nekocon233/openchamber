@@ -96,7 +96,7 @@ export const compactDirectory = <F extends TreeFile>(
 
 export const flattenChangesTree = <F extends TreeFile>(
   root: ChangesTreeDirectoryNode<F>,
-  expandedDirectories: Set<string>,
+  isExpanded: (path: string) => boolean,
 ): FlattenedTreeRow<F>[] => {
   const rows: FlattenedTreeRow<F>[] = [];
 
@@ -112,7 +112,7 @@ export const flattenChangesTree = <F extends TreeFile>(
         directory,
       });
 
-      if (expandedDirectories.has(directory.path)) {
+      if (isExpanded(directory.path)) {
         walk(directory, depth + 1);
       }
     }
@@ -132,3 +132,8 @@ export const flattenChangesTree = <F extends TreeFile>(
   walk(root, 0);
   return rows;
 };
+
+export const changesTreeFileOrder = <F extends TreeFile>(files: F[]): F[] =>
+  flattenChangesTree(buildChangesTree(files), () => true).flatMap((row) =>
+    row.kind === 'file' ? [row.file] : [],
+  );

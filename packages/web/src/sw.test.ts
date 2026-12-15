@@ -45,7 +45,7 @@ const installServiceWorker = async (
   const listeners = new Map<string, unknown>();
   const openWindow = vi.fn(async () => options.openWindowResult ?? null);
   const matchAll = vi.fn(async () => clients);
-  const showNotification = vi.fn(async () => undefined);
+  const showNotification = vi.fn<(_title: string, _options?: NotificationOptions) => Promise<void>>(async () => undefined);
 
   Object.defineProperty(globalThis, 'self', {
     configurable: true,
@@ -103,6 +103,8 @@ const clickNotification = async (
 };
 
 afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.resetModules();
   if (originalSelf) {
@@ -507,6 +509,37 @@ describe('service worker notification clicks', () => {
 
     expect(openWindow).toHaveBeenCalledWith('https://openchamber.example/');
   });
+
+  it('preserves the reply messageId query parameter in the session click target', async () => {
+    const client = {
+      focused: true,
+      visibilityState: 'hidden' as const,
+      navigate: vi.fn(),
+      focus: vi.fn(async () => client),
+      postMessage: createAcknowledgingPostMessage(false),
+    };
+    const { clickHandler, openWindow } = await installServiceWorker([client]);
+
+    await clickNotification(clickHandler, {
+      data: {
+        url: '/?session=ses_123&message=msg_1',
+        sessionId: 'ses_123',
+        messageId: 'msg_1',
+      },
+      tag: 'ready-ses_123',
+    });
+
+    expect(client.postMessage).toHaveBeenCalledWith(
+      {
+        type: 'openchamber:notification-click',
+        url: 'https://openchamber.example/?session=ses_123&message=msg_1',
+        sessionId: 'ses_123',
+      },
+      [expect.anything()],
+    );
+    expect(client.focus).toHaveBeenCalledTimes(1);
+    expect(openWindow).not.toHaveBeenCalled();
+  });
 });
 
 describe('service worker registration', () => {
@@ -519,6 +552,29 @@ describe('service worker registration', () => {
 });
 
 describe('service worker push delivery', () => {
+  it('a later push re-alerts while retaining the same notification tag', async () => {
+    const { pushHandler, showNotification } = await installServiceWorker();
+
+    await pushNotification(pushHandler, { title: 'Ready', body: 'First turn', tag: 'ready-session' });
+    await pushNotification(pushHandler, { title: 'Ready', body: 'Second turn', tag: 'ready-session' });
+
+    expect(showNotification).toHaveBeenCalledTimes(2);
+    expect(showNotification).toHaveBeenLastCalledWith('Ready', expect.objectContaining({
+      body: 'Second turn',
+      tag: 'ready-session',
+      renotify: true,
+    }));
+  });
+
+  it.each([undefined, ''])('a push without a nonempty tag (%s) does not request renotify', async (tag) => {
+    const { pushHandler, showNotification } = await installServiceWorker();
+
+    await pushNotification(pushHandler, { title: 'Ready', tag });
+
+    expect(showNotification).toHaveBeenCalledOnce();
+    expect(showNotification.mock.calls[0]?.[1]).not.toHaveProperty('renotify', true);
+  });
+
   it('shows push when a top-level window is visible but unfocused', async () => {
     const client = {
       focused: false,
@@ -565,5 +621,99 @@ describe('service worker push delivery', () => {
     await pushNotification(pushHandler, { title: 'Ready' });
 
     expect(showNotification).toHaveBeenCalledTimes(1);
+  });
+});
+
+type PullRequestTestClient = {
+  url?: string;
+  focus: () => Promise<void>;
+  navigate?: (url: string) => Promise<WindowClient | null>;
+  postMessage?: (message: { type: string; url: string; expiresAt: number }, ports: MessagePort[]) => void;
+};
+
+async function setupPullRequestClick(clients: PullRequestTestClient[]) {
+  let click: NotificationClickHandler = () => {};
+  const openWindow = vi.fn();
+  Object.defineProperty(globalThis, 'self', {
+    configurable: true,
+    value: {
+      __WB_MANIFEST: [],
+      location: { origin: 'https://app.example' },
+      clients: { matchAll: async () => clients, openWindow },
+      addEventListener: (name: string, handler: NotificationClickHandler) => {
+        if (name === 'notificationclick') click = handler;
+      },
+    },
+  });
+  vi.resetModules();
+  await import('./sw');
+  return {
+    openWindow,
+    click: (data: { sessionId?: string; url?: string }) => {
+      let completion: Promise<unknown> = Promise.resolve();
+      click({
+        notification: { close() {}, data },
+        waitUntil: (work) => { completion = work; },
+      });
+      return completion;
+    },
+  };
+}
+
+const pull = { url: '/?item=https%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F1&itemDir=%2Fwork%2Fapp' };
+const pullTarget = `https://app.example${pull.url}`;
+
+describe('service worker pull request notification clicks', () => {
+  it('a pull request click asks the page before it brings the window forward', async () => {
+    const order: string[] = [];
+    const app = await setupPullRequestClick([{
+      focus: async () => { order.push('focus'); },
+      navigate: vi.fn(),
+      postMessage: (_message, ports) => { order.push('ask'); ports[0].postMessage(true); ports[0].close(); },
+    }]);
+    await app.click(pull);
+    expect(order).toEqual(['ask', 'focus']);
+    expect(app.openWindow).not.toHaveBeenCalled();
+  });
+
+  it('a pull request click is handled by the navigate even when the browser refuses the focus', async () => {
+    vi.useFakeTimers();
+    const navigate = vi.fn().mockResolvedValue({ focus: async () => { throw new Error('refused'); } });
+    const app = await setupPullRequestClick([{ focus: async () => {}, navigate, postMessage() {} }]);
+    const click = app.click(pull);
+    await vi.advanceTimersByTimeAsync(3000);
+    await click;
+    expect(navigate).toHaveBeenCalledOnce();
+    expect(navigate).toHaveBeenCalledWith(pullTarget);
+    expect(app.openWindow).not.toHaveBeenCalled();
+  });
+
+  it('a refused browser window for a pull request the page handed back asks no other tab', async () => {
+    const handBack = (_message: { type: string; url: string; expiresAt: number }, ports: MessagePort[]) => {
+      ports[0].postMessage({ type: 'open-window', url: 'https://github.com/o/r/pull/1' });
+      ports[0].close();
+    };
+    const secondAsk = vi.fn();
+    const app = await setupPullRequestClick([
+      { focus: async () => {}, navigate: vi.fn(), postMessage: handBack },
+      { focus: async () => {}, navigate: vi.fn(), postMessage: secondAsk },
+    ]);
+    app.openWindow.mockRejectedValue(new Error('no user activation'));
+    await app.click(pull);
+    expect(app.openWindow).toHaveBeenCalledOnce();
+    expect(app.openWindow).toHaveBeenCalledWith('https://github.com/o/r/pull/1');
+    expect(secondAsk).not.toHaveBeenCalled();
+  });
+
+  it('a pull request click the page took stays handled when the browser refuses the focus', async () => {
+    const navigate = vi.fn();
+    const app = await setupPullRequestClick([{
+      focus: async () => { throw new Error('refused'); },
+      navigate,
+      postMessage: (_message, ports) => { ports[0].postMessage(true); ports[0].close(); },
+    }]);
+    await app.click(pull);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(app.openWindow).not.toHaveBeenCalled();
   });
 });

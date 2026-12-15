@@ -1,33 +1,33 @@
 import React from 'react';
 import { create } from 'zustand';
 
-import type { UsageStats, UsageTools } from '@/lib/opencode/session-stats';
+import { fetchUsageStats, resolveUsageProjectID, type UsageStats, type UsageTokens, type UsageTools } from '@/lib/opencode/session-stats';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 
-import { isSameLocalDay, rangeStart, type UsageRange } from './usageStatsModel';
+import {
+  bucketWindowKey,
+  isSameLocalDay,
+  rangeKey,
+  rangeWindow,
+  type UsageCustomRange,
+  type UsagePresetRange,
+  type UsageRange,
+} from './usageStatsModel';
 import { fetchCombinedUsageStats, fetchCombinedUsageTools } from './usageStatsFetch';
-
-/**
- * In-memory cache of Stats page reports for the app session, one entry per
- * (runtime, range, project). Reopening the page or going back to a filter
- * shows the cached report without refetching; only a key with nothing cached
- * loads on its own, and the refresh button forces a new read. A runtime
- * switch drops every entry and ignores answers still in flight.
- *
- * `7d`/`30d` are relative to now: an entry reports the range it was fetched
- * for (`stats.range`) and when (`fetchedAt`), which the page shows.
- */
 
 export type UsageStatsRequest = { range: UsageRange; projectDirectory: string | null };
 
 export type UsageStatsEntry = {
   stats: UsageStats | null;
+  timeZone: string;
   fetchedAt: number | null;
   loading: boolean;
   error: string | null;
 };
 
-export type UsageStatsFetcher = (request: UsageStatsRequest, signal: AbortSignal) => Promise<UsageStats>;
+export type UsageStatsQuery = { from?: number; to?: number; timeZone: string };
+
+export type UsageStatsFetcher = (request: UsageStatsRequest, query: UsageStatsQuery, signal: AbortSignal) => Promise<UsageStats>;
 
 /**
  * Tool calls for a loaded report, fetched only on request: counting them makes
@@ -43,11 +43,41 @@ export type UsageToolsEntry = {
 export type UsageToolsFetcher = (
   request: UsageStatsRequest,
   range: UsageStats['range'],
+  timeZone: string,
   signal: AbortSignal,
 ) => Promise<UsageTools>;
 
-export const usageStatsKey = (runtimeKey: string, request: UsageStatsRequest): string =>
-  `${runtimeKey}::${request.range}::${request.projectDirectory ?? '__all__'}`;
+export type UsageTokenBucket = { from: number; to: number };
+
+export type UsageTokenEntry = {
+  tokens: UsageTokens | null;
+  loading: boolean;
+  error: string | null;
+};
+
+export type UsageTokenFetcher = (
+  bucket: UsageTokenBucket,
+  projectID: string | undefined,
+  timeZone: string,
+  signal: AbortSignal,
+) => Promise<UsageTokens>;
+
+export type UsageProjectResolver = (directory: string) => Promise<string>;
+
+const viewerTimeZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+
+export const usageStatsKey = (runtimeKey: string, request: UsageStatsRequest, timeZone: string = viewerTimeZone()): string =>
+  `${runtimeKey}::${timeZone}::${rangeKey(request.range)}::${request.projectDirectory ?? '__all__'}`;
+
+const usageTokenScope = (runtimeKey: string, timeZone: string, projectDirectory: string | null): string =>
+  `${runtimeKey}::${timeZone}::${projectDirectory ?? '__all__'}::`;
+
+export const usageTokenKey = (
+  runtimeKey: string,
+  timeZone: string,
+  projectDirectory: string | null,
+  bucket: UsageTokenBucket,
+): string => `${usageTokenScope(runtimeKey, timeZone, projectDirectory)}${bucketWindowKey(bucket.from, bucket.to)}`;
 
 type UsageStatsStore = {
   entries: Record<string, UsageStatsEntry>;
@@ -55,18 +85,29 @@ type UsageStatsStore = {
   toolEntries: Record<string, UsageToolsEntry>;
   toolsRequested: boolean;
   loadTools: (request: UsageStatsRequest, options?: { force?: boolean }) => Promise<void>;
+  tokenEntries: Record<string, UsageTokenEntry>;
+  loadTokens: (
+    buckets: readonly UsageTokenBucket[],
+    projectDirectory: string | null,
+    timeZone: string,
+    options?: { force?: boolean; signal?: AbortSignal },
+  ) => Promise<void>;
   reset: () => void;
 };
 
-const viewerTimeZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-
-const fetchReport: UsageStatsFetcher = async ({ range, projectDirectory }, signal) => {
-  const now = new Date();
-  return fetchCombinedUsageStats({ from: rangeStart(range, now), to: now.getTime(), directory: projectDirectory ?? undefined, timezone: viewerTimeZone() }, signal);
+const fetchReport: UsageStatsFetcher = async ({ projectDirectory }, { from, to, timeZone }, signal) => {
+  return fetchCombinedUsageStats({ from, to: to ?? Date.now(), directory: projectDirectory ?? undefined, timezone: timeZone }, signal);
 };
 
-const fetchToolsFromOpencode: UsageToolsFetcher = async ({ projectDirectory }, window, signal) => {
-  return fetchCombinedUsageTools({ from: window.from, to: window.to, directory: projectDirectory ?? undefined, timezone: viewerTimeZone() }, signal);
+const fetchToolsFromOpencode: UsageToolsFetcher = async ({ projectDirectory }, window, timeZone, signal) => {
+  return fetchCombinedUsageTools({ from: window.from, to: window.to, directory: projectDirectory ?? undefined, timezone: timeZone }, signal);
+};
+
+const TOKEN_READ_CONCURRENCY = 4;
+
+const fetchTokenFromOpencode: UsageTokenFetcher = async (bucket, projectID, timeZone, signal) => {
+  const stats = await fetchUsageStats({ from: bucket.from, to: bucket.to, projectID, timezone: timeZone }, signal);
+  return stats.tokens;
 };
 
 const isExpiredToday = (request: UsageStatsRequest, entry: UsageStatsEntry | undefined, at: number): boolean =>
@@ -77,14 +118,20 @@ export function createUsageStatsStore(
   runtimeKey: () => string,
   now: () => number = Date.now,
   toolsFetcher: UsageToolsFetcher = fetchToolsFromOpencode,
+  timeZone: () => string = viewerTimeZone,
+  tokenFetcher: UsageTokenFetcher = fetchTokenFromOpencode,
+  projectResolver: UsageProjectResolver = resolveUsageProjectID,
 ) {
   let controller = new AbortController();
+  let tokenController = new AbortController();
+  let tokenGeneration = 0;
+  let tokenBatchScope: string | null = null;
   const currentToolReads = new Map<string, symbol>();
 
   return create<UsageStatsStore>()((set, get) => {
-    const patch = (key: string, next: Partial<UsageStatsEntry>) =>
+    const patch = (key: string, zone: string, next: Partial<UsageStatsEntry>) =>
       set((state) => {
-        const previous = state.entries[key] ?? { stats: null, fetchedAt: null, loading: false, error: null };
+        const previous = state.entries[key] ?? { stats: null, timeZone: zone, fetchedAt: null, loading: false, error: null };
         return { entries: { ...state.entries, [key]: { ...previous, ...next } } };
       });
 
@@ -94,13 +141,62 @@ export function createUsageStatsStore(
         return { toolEntries: { ...state.toolEntries, [key]: { ...previous, ...next } } };
       });
 
+    const loadToolsFor = async (request: UsageStatsRequest, zone: string, options?: { force?: boolean }) => {
+      const key = usageStatsKey(runtimeKey(), request, zone);
+      const window = get().entries[key]?.stats?.range;
+      if (!window) return;
+      set({ toolsRequested: true });
+      const entry = get().toolEntries[key];
+      if (entry?.loading) return;
+      if (!options?.force && (entry?.tools || entry?.error)) return;
+
+      const { signal } = controller;
+      const read = Symbol('usage tools read');
+      currentToolReads.set(key, read);
+      const isDropped = () => signal.aborted || currentToolReads.get(key) !== read;
+      patchTools(key, { loading: true });
+      try {
+        const tools = await toolsFetcher(request, window, zone, signal);
+        if (isDropped()) return;
+        patchTools(key, { tools, loading: false, error: null });
+      } catch (error) {
+        if (isDropped()) return;
+        patchTools(key, { loading: false, error: error instanceof Error ? error.message : String(error) });
+      }
+    };
+
+    const patchTokens = (key: string, next: Partial<UsageTokenEntry>) =>
+      set((state) => {
+        const previous = state.tokenEntries[key] ?? { tokens: null, loading: false, error: null };
+        return { tokenEntries: { ...state.tokenEntries, [key]: { ...previous, ...next } } };
+      });
+
+    const dropTokenReads = () => {
+      tokenController.abort();
+      tokenController = new AbortController();
+      tokenGeneration += 1;
+      set({ tokenEntries: {} });
+    };
+
+    const dropTokenScope = (scope: string) => {
+      if (tokenBatchScope === scope) {
+        tokenController.abort();
+        tokenGeneration += 1;
+      }
+      set((state) => ({
+        tokenEntries: Object.fromEntries(Object.entries(state.tokenEntries).filter(([key]) => !key.startsWith(scope))),
+      }));
+    };
+
     return {
       entries: {},
       toolEntries: {},
+      tokenEntries: {},
       toolsRequested: false,
 
       load: async (request, options) => {
-        const key = usageStatsKey(runtimeKey(), request);
+        const zone = timeZone();
+        const key = usageStatsKey(runtimeKey(), request, zone);
         const entry = get().entries[key];
         if (entry?.loading) return;
         const startedAt = now();
@@ -109,62 +205,103 @@ export function createUsageStatsStore(
 
         const { signal } = controller;
         if (expired) {
-          patch(key, { stats: null, fetchedAt: null, loading: true, error: null });
+          patch(key, zone, { stats: null, fetchedAt: null, loading: true, error: null });
           currentToolReads.delete(key);
           set((state) => {
             const { [key]: _expiredTools, ...toolEntries } = state.toolEntries;
             return { toolEntries };
           });
         } else {
-          patch(key, { loading: true });
+          patch(key, zone, { loading: true });
         }
         try {
-          const stats = await fetcher(request, signal);
+          const query = { ...rangeWindow(request.range, new Date(startedAt)), timeZone: zone };
+          const stats = await fetcher(request, query, signal);
           if (signal.aborted) return;
-          // Written under the key the read started for: switching filters
-          // while it runs never lets it land on another filter.
-          patch(key, { stats, fetchedAt: startedAt, loading: false, error: null });
-          // A refreshed report moves the window, so tools already shown follow it.
+          patch(key, zone, { stats, fetchedAt: startedAt, loading: false, error: null });
+          if (options?.force) dropTokenScope(usageTokenScope(runtimeKey(), zone, request.projectDirectory));
+          // A refreshed report moves the window, so tools already shown or still
+          // reading the previous window are dropped and read again for this one.
           if (get().toolsRequested) {
             currentToolReads.delete(key);
             patchTools(key, { tools: null, loading: false, error: null });
-            void get().loadTools(request, { force: true });
+            void loadToolsFor(request, zone, { force: true });
           }
         } catch (error) {
           if (signal.aborted) return;
-          patch(key, { loading: false, error: error instanceof Error ? error.message : String(error) });
+          patch(key, zone, { loading: false, error: error instanceof Error ? error.message : String(error) });
         }
       },
 
-      loadTools: async (request, options) => {
-        const key = usageStatsKey(runtimeKey(), request);
-        const report = get().entries[key]?.stats;
-        if (!report) return;
-        const window = report.range;
-        set({ toolsRequested: true });
-        const entry = get().toolEntries[key];
-        if (entry?.loading) return;
-        if (!options?.force && (entry?.tools || entry?.error)) return;
+      loadTools: (request, options) => loadToolsFor(request, timeZone(), options),
 
-        const { signal } = controller;
-        const read = Symbol('usage tools read');
-        currentToolReads.set(key, read);
-        const isDropped = () => signal.aborted || currentToolReads.get(key) !== read;
-        patchTools(key, { loading: true });
+      loadTokens: async (buckets, projectDirectory, zone, options) => {
+        if (buckets.length === 0) return;
+        const runtime = runtimeKey();
+        const unique = [...new Map(buckets.map((bucket) => [bucketWindowKey(bucket.from, bucket.to), bucket])).values()];
+        const keyFor = (bucket: UsageTokenBucket) => usageTokenKey(runtime, zone, projectDirectory, bucket);
+
+        tokenController.abort();
+        const batchController = new AbortController();
+        tokenController = batchController;
+        tokenBatchScope = usageTokenScope(runtime, zone, projectDirectory);
+        const generation = ++tokenGeneration;
+        const { signal } = batchController;
+        if (options?.signal?.aborted) return;
+        options?.signal?.addEventListener('abort', () => batchController.abort(), { once: true });
+
+        const toLoad = unique.filter((bucket) => {
+          const entry = get().tokenEntries[keyFor(bucket)];
+          if (!options?.force && (entry?.tokens || entry?.error)) return false;
+          return true;
+        });
+        if (toLoad.length === 0) return;
+
+        for (const bucket of toLoad) patchTokens(keyFor(bucket), { loading: true, error: null });
+        const unsettled = new Set(toLoad.map(keyFor));
+        signal.addEventListener('abort', () => {
+          for (const key of unsettled) patchTokens(key, { loading: false });
+        }, { once: true });
+
+        let projectID: string | undefined;
         try {
-          const tools = await toolsFetcher(request, window, signal);
-          if (isDropped()) return;
-          patchTools(key, { tools, loading: false, error: null });
+          projectID = projectDirectory ? await projectResolver(projectDirectory) : undefined;
+          signal.throwIfAborted();
         } catch (error) {
-          if (isDropped()) return;
-          patchTools(key, { loading: false, error: error instanceof Error ? error.message : String(error) });
+          if (signal.aborted || generation !== tokenGeneration) return;
+          const message = error instanceof Error ? error.message : String(error);
+          unsettled.clear();
+          for (const bucket of toLoad) patchTokens(keyFor(bucket), { loading: false, error: message });
+          return;
         }
+
+        const queue = [...toLoad];
+        const worker = async () => {
+          for (;;) {
+            if (signal.aborted || generation !== tokenGeneration) return;
+            const bucket = queue.shift();
+            if (!bucket) return;
+            const key = keyFor(bucket);
+            try {
+              const tokens = await tokenFetcher(bucket, projectID, zone, signal);
+              if (signal.aborted || generation !== tokenGeneration) return;
+              unsettled.delete(key);
+              patchTokens(key, { tokens, loading: false, error: null });
+            } catch (error) {
+              if (signal.aborted || generation !== tokenGeneration) return;
+              unsettled.delete(key);
+              patchTokens(key, { loading: false, error: error instanceof Error ? error.message : String(error) });
+            }
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(TOKEN_READ_CONCURRENCY, toLoad.length) }, () => worker()));
       },
 
       reset: () => {
         currentToolReads.clear();
         controller.abort();
         controller = new AbortController();
+        dropTokenReads();
         set({ entries: {}, toolEntries: {} });
       },
     };
@@ -201,3 +338,17 @@ export const selectUsageStatsEntry = (
 ): UsageStatsEntry | undefined => state.entries[usageStatsKey(getRuntimeKey(), request)];
 
 subscribeRuntimeEndpointChanged(() => useUsageStatsStore.getState().reset());
+
+type UsageRangeChoice = {
+  range: UsageRange;
+  lastCustom: UsageCustomRange | null;
+  choosePreset: (range: UsagePresetRange) => void;
+  applyCustom: (range: UsageCustomRange) => void;
+};
+
+export const useUsageRangeStore = create<UsageRangeChoice>()((set) => ({
+  range: '30d',
+  lastCustom: null,
+  choosePreset: (range) => set({ range }),
+  applyCustom: (range) => set({ range, lastCustom: range }),
+}));

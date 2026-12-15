@@ -2,7 +2,7 @@ import type { FormRequest, Session, SessionStatus } from '@/lib/opencode/model';
 
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { NativeAgentsUnsupportedError } from '@/lib/native-agents/errors';
-import { isSpaceDirectory } from '@/lib/spaces/space-route';
+import { traitsOf } from '@/lib/locations/traits';
 import { isNativeSessionId } from '@/lib/native-agents/ids';
 import { opencodeClient } from '@/lib/opencode/client';
 import { projectNativeQuestion } from '@/lib/native-agents/forms';
@@ -20,7 +20,7 @@ type ReadOptions = { signal?: AbortSignal };
 
 /** Statuses of the directory's native sessions: `{}` where this runtime has none, `null` when the read failed. */
 export const readNativeStatuses = async (directory: string, options?: ReadOptions): Promise<StatusMap | null> => {
-  if (isSpaceDirectory(directory)) return null;
+  if (traitsOf(directory).ownServer) return null;
   const nativeAgents = getRegisteredRuntimeAPIs()?.nativeAgents;
   if (!nativeAgents?.supported) return {};
   try {
@@ -38,7 +38,7 @@ type NativeFormSnapshot = { forms: FormRequest[]; unavailableSessionIds: Readonl
 /** A successful native read may be incomplete for named sessions. `null` means the entire read failed. */
 export const readNativeForms = async (directory: string, options?: ReadOptions): Promise<NativeFormSnapshot | null> => {
   const nativeAgents = getRegisteredRuntimeAPIs()?.nativeAgents;
-  if (isSpaceDirectory(directory) || !nativeAgents?.supported) return { forms: [], unavailableSessionIds: new Set() };
+  if (traitsOf(directory).ownServer || !nativeAgents?.supported) return { forms: [], unavailableSessionIds: new Set() };
   try {
     const { questions, unavailableSessionIds } = await nativeAgents.questions(directory, options);
     const forms = questions.flatMap((question) => {

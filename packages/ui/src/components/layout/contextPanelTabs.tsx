@@ -6,8 +6,8 @@ import { useI18n } from '@/lib/i18n';
 import { type ContextPanelMode } from '@/stores/useUIStore';
 import { browserUrlLabel } from '@/lib/browser/url';
 import { Icon } from "@/components/icon/Icon";
-import { useGuestsStore } from '@/lib/guests/store';
-import { isPluginContextPanelMode, pluginIdFromMode } from '@/lib/surfaces/modes';
+import { guestPanelLabel } from '@/lib/guests/machine-store';
+import { isPluginContextPanelMode } from '@/lib/surfaces/modes';
 import { CONTEXT_SURFACES } from '@/lib/surfaces/registry';
 import { ContextGuestIcon, ChatTabIcon, TrackerTabIcon } from './ContextPanelTabIcons';
 
@@ -29,8 +29,7 @@ export const getModeLabel = (
   if (mode === 'notes') return t('contextRail.surface.notes');
   if (mode === 'terminal') return t('layout.mainTab.terminal');
   if (isPluginContextPanelMode(mode)) {
-    const guest = useGuestsStore.getState().guests.find((entry) => entry.id === pluginIdFromMode(mode));
-    return guest?.name ?? t('contextRail.surface.plugin');
+    return guestPanelLabel(mode) ?? t('contextRail.surface.plugin');
   }
   return t(CONTEXT_SURFACES.find((surface) => surface.mode === mode)?.labelKey ?? 'contextPanel.mode.context');
 };

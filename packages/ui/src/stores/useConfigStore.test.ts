@@ -5,6 +5,7 @@ import { readAgentCombinationDraft, useAgentCombinationDrafts } from '@/lib/nati
 import { buildNativeProvider } from '@/lib/native-agents/providers';
 import type { NativeAgentCombination } from '@/lib/native-agents/combinations';
 import type { DesktopSettings } from '@/lib/desktop';
+import type { GitWorktreeBootstrapStatus } from '@/lib/api/types';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { directoryEnvironment } from './test-support/directoryEnvironment';
 import { flushDeferredStorage } from './utils/safeStorage';
@@ -132,6 +133,7 @@ const deferred = <T,>() => {
 
 let directoryAvailability: 'available' | 'missing' | 'unknown' = 'available';
 let trustPendingDirectories = new Set<string>();
+let worktreeBootstrapStatuses = new Map<string, GitWorktreeBootstrapStatus>();
 const providerReads = new Map<string, { promise: Promise<TestProviderResponse>; remaining: number }>();
 environment.respondSettings(async (_url, init) => {
   if (init?.method === 'PUT' || init?.method === 'PATCH') {
@@ -145,6 +147,8 @@ environment.respondSettings(async (_url, init) => {
 environment.respond(async (url, init) => {
   const directory = decodeURIComponent(new Headers(init?.headers).get('x-opencode-directory') ?? '') || url.searchParams.get('directory') || DIRECTORY;
   const providerKey = `${url.origin}:${directory}`;
+  // Every location here has activated its plugins.
+  if (url.pathname === '/api/plugin') return Response.json({ data: [{ source: { type: 'builtin' }, features: {}, state: { status: 'active' } }] });
   if (['/api/model', '/api/model/default', '/api/provider'].includes(url.pathname)) {
     let read = providerReads.get(providerKey);
     if (!read) {
@@ -171,6 +175,7 @@ environment.respond(async (url, init) => {
     } catch (error) {
       if (!(error instanceof Error)) throw error;
       if (error.cause instanceof Error && 'data' in error.cause) return Response.json({ name: error.cause.name, data: error.cause.data }, { status: 400 });
+      if ('status' in error && error.status === 503) return Response.json({ error: error.message }, { status: 503 });
       if ('status' in error && error.status === 403) {
         return Response.json(trustPendingDirectories.has(directory)
           ? { error: 'Folder is not trusted', code: 'opencode_trust_required', directory }
@@ -195,6 +200,7 @@ environment.respond(async (url, init) => {
     const { paths } = JSON.parse(String(init?.body));
     return Response.json({ results: paths.map((path: string) => ({ path, isDirectory: directoryAvailability === 'available', reason: directoryAvailability === 'missing' ? 'not-found' : 'unavailable' })) });
   }
+  if (url.pathname === '/api/git/worktrees/bootstrap-status') return Response.json(worktreeBootstrapStatuses.get(directory) ?? { status: 'ready', error: null, updatedAt: 1 });
   if (url.pathname === '/api/opencode/trust') return Response.json({ directory, trusted: !trustPendingDirectories.has(directory), fingerprint: null, items: [] });
   if (url.pathname === '/api/location' || url.pathname === '/api/session') return Response.json({}, { status: 401 });
   return Response.json({});
@@ -212,6 +218,8 @@ environment.cleanup(subscribeOpenCodeTrust(() => {
   trustPrompts.push(prompt.directory);
   void settleOpenCodeTrust('skip');
 }));
+const { clearWorktreeBootstrapState, getWorktreeBootstrapState } = await import('@/lib/worktrees/worktreeBootstrap');
+const { toast } = await import('@/components/ui');
 const { emitConfigChange } = await import('@/lib/configSync');
 const { invalidateSettingsCache, updateDesktopSettings } = await import('@/lib/persistence');
 
@@ -299,6 +307,8 @@ describe('useConfigStore provider persistence', () => {
     listAgentsImpl = null;
     getProvidersForConfigImpl = null;
     trustPendingDirectories = new Set<string>();
+    worktreeBootstrapStatuses = new Map<string, GitWorktreeBootstrapStatus>();
+    clearWorktreeBootstrapState(DIRECTORY);
     trustPrompts.length = 0;
     opencodeClient.setDirectory(DIRECTORY);
     persistedOpenChamberSettings = {};
@@ -501,6 +511,58 @@ describe('useConfigStore provider persistence', () => {
     });
   }
 
+  test('a model picked on this computer is not carried to a machine, and one picked on a machine stays on that machine', async () => {
+    const machine = '/nodes/a1b2c3d4e5f6/home/me/app';
+    const machineWorktree = '/nodes/a1b2c3d4e5f6/home/me/app-wt';
+    getProvidersForConfigImpl = async (directory) => (directory?.startsWith('/nodes/')
+      ? { providers: [providerInfo('remote')], models: [model('remote', 'R', ['low'])], default: { providerID: 'remote', id: 'R' } }
+      : { providers: [providerInfo('shared')], models: [model('shared', 'A', ['low']), model('shared', 'B', ['low'])], default: { providerID: 'shared', id: 'A' } });
+
+    await useConfigStore.getState().activateDirectory(DIRECTORY);
+    useConfigStore.getState().setModel('B');
+    expect(useConfigStore.getState().selectionSource).toBe('manual');
+
+    await useConfigStore.getState().activateDirectory(machine, { preserveManualModel: true });
+    expect(useConfigStore.getState()).toMatchObject({ currentProviderId: 'remote', currentModelId: 'R' });
+
+    useConfigStore.getState().setModel('R');
+    await useConfigStore.getState().activateDirectory(machineWorktree, { preserveManualModel: true });
+    expect(useConfigStore.getState()).toMatchObject({ currentProviderId: 'remote', currentModelId: 'R', selectionSource: 'manual' });
+  });
+
+  for (const picked of [true, false]) {
+    test(`[issue-7951] a moved session takes its ${picked ? 'picked' : 'default'} model and agent into a folder that resolves others`, async () => {
+      liveAgents = [testAgent('build'), testAgent('plan')];
+      getProvidersForConfigImpl = async () => ({
+        providers: [providerInfo('shared')],
+        models: [model('shared', 'A'), model('shared', 'B')],
+        default: { providerID: 'shared', id: 'A' },
+      });
+      projectsState.projects[1] = { ...projectsState.projects[1], defaultModel: 'shared/A', defaultAgent: 'plan' };
+      if (!picked) projectsState.projects[0] = { ...projectsState.projects[0], defaultModel: 'shared/B', defaultAgent: 'build' };
+      await useConfigStore.getState().activateDirectory(OTHER_DIRECTORY);
+      expect(useConfigStore.getState()).toMatchObject({ currentModelId: 'A', currentAgentName: 'plan' });
+
+      await useConfigStore.getState().activateDirectory(DIRECTORY);
+      if (picked) {
+        useConfigStore.getState().setModel('B');
+        useConfigStore.getState().setAgent('build', { keepModel: true });
+      }
+      const session = { currentModelId: 'B', currentAgentName: 'build' };
+      expect(useConfigStore.getState()).toMatchObject({ ...session, selectionSource: picked ? 'manual' : 'auto' });
+
+      await useConfigStore.getState().activateDirectory(OTHER_DIRECTORY, { keepSelection: true });
+      await useConfigStore.getState().loadProviders({ directory: OTHER_DIRECTORY, source: 'test:move', fresh: true });
+      await useConfigStore.getState().loadAgents({ directory: OTHER_DIRECTORY, source: 'test:move', fresh: true });
+
+      expect(useConfigStore.getState().activeDirectoryKey).toBe(OTHER_DIRECTORY);
+      expect(useConfigStore.getState()).toMatchObject({ currentProviderId: 'shared', ...session });
+      // A later plain activation of the same folder, as the directory store triggers, keeps them.
+      await useConfigStore.getState().activateDirectory(OTHER_DIRECTORY);
+      expect(useConfigStore.getState()).toMatchObject(session);
+    });
+  }
+
   for (const cached of [false, true]) for (const starting of [false, true]) {
     test(`thinking picked with the automatic model survives switching to a ${cached ? 'cached' : 'new'} ${starting ? 'starting' : 'ready'} worktree`, async () => {
       const worktree = '/workspace/effort-worktree';
@@ -626,13 +688,11 @@ describe('useConfigStore provider persistence', () => {
     ]);
   });
 
-  test('Settings without a project reads the active catalog', () => {
-    // No project added: Settings has no directory, and the only catalog
-    // loaded is the one for the directory the app is on.
+  test('explicit Global excludes the active checkout catalog while ambient consumers keep it', () => {
     useConfigStore.setState({ providers: [provider('opencode-go')], directoryScoped: {}, activeDirectoryKey: '/home/user' });
     const state = useConfigStore.getState();
     const providers = state.providers;
-    expect(selectProvidersForDirectory(state, null)).toBe(providers);
+    expect(selectProvidersForDirectory(state, null)).toEqual([]);
     expect(selectProvidersForDirectory(state, undefined)).toBe(providers);
     expect(selectProvidersForDirectory(state, OTHER_DIRECTORY)).toEqual([]);
   });
@@ -707,6 +767,7 @@ describe('useConfigStore provider persistence', () => {
     expect(hydrated.directoryScoped[OTHER_DIRECTORY]?.providers.map((entry) => entry.id)).toEqual(['other-stale']);
 
     liveProviderId = 'fresh';
+    liveAgents = [testAgent('build')];
     await hydrated.initializeApp();
 
     const reloaded = useConfigStore.getState();
@@ -1427,6 +1488,301 @@ describe('useConfigStore provider persistence', () => {
     expect(useConfigStore.getState().currentVariant).toBe('high');
   });
 
+  test('[issue-3391] a model picked for one agent stays with it and never replaces another agent\'s pinned model', () => {
+    const sessionId = 'ses_3391_pick_stays_with_agent';
+    useSessionUIStore.setState({ currentSessionId: sessionId });
+    useConfigStore.setState({
+      activeDirectoryKey: DIRECTORY,
+      providers: [provider('openai', 'sol'), provider('google', 'terra'), provider('anthropic', 'claude-3')],
+      agents: [
+        testAgent('build', { model: { providerID: 'openai', modelID: 'sol' } }),
+        testAgent('build-terra', { model: { providerID: 'google', modelID: 'terra' } }),
+        testAgent('plan'),
+      ],
+      currentAgentName: 'build',
+      currentProviderId: 'anthropic',
+      currentModelId: 'claude-3',
+      selectionSource: 'manual',
+      directoryScoped: {},
+    });
+    // The least a pick records (the mobile list and the favorite-model shortcuts write only this).
+    useSelectionStore.getState().saveSessionModelSelection(sessionId, 'anthropic', 'claude-3');
+    useSelectionStore.getState().pickSessionModel(sessionId, 'anthropic', 'claude-3');
+
+    useConfigStore.getState().setAgent('build-terra');
+    expect(useConfigStore.getState().currentModelId).toBe('terra');
+    expect(useSelectionStore.getState().getAgentModelForSession(sessionId, 'build-terra')).toBe(null);
+    expect(useSelectionStore.getState().getSessionModelPick(sessionId)).toBe(null);
+    expect(useSelectionStore.getState().getSessionModelSelection(sessionId)).toEqual({ providerId: 'google', modelId: 'terra' });
+
+    useConfigStore.getState().setAgent('build');
+    expect(useConfigStore.getState().currentModelId).toBe('claude-3');
+
+    // An agent without a pinned model still carries the manual model (#2531).
+    useConfigStore.getState().setAgent('plan');
+    expect(useConfigStore.getState().currentModelId).toBe('claude-3');
+
+    useConfigStore.getState().setAgent('build-terra');
+    expect(useConfigStore.getState().currentModelId).toBe('terra');
+  });
+
+  test('[issue-3391] a draft model pick does not replace the next agent\'s pinned model', () => {
+    useSessionUIStore.setState({ currentSessionId: null });
+    useConfigStore.setState({
+      activeDirectoryKey: DIRECTORY,
+      providers: [provider('anthropic', 'claude-3'), provider('openai', 'gpt-5.5')],
+      agents: [testAgent('plan', { model: { providerID: 'openai', modelID: 'gpt-5.5' } })],
+      currentProviderId: 'anthropic',
+      currentModelId: 'claude-3',
+      selectionSource: 'manual',
+      directoryScoped: {},
+    });
+
+    useConfigStore.getState().setAgent('plan');
+
+    expect(useConfigStore.getState().currentModelId).toBe('gpt-5.5');
+    expect(useConfigStore.getState().selectionSource).toBe('auto');
+  });
+
+  test('[issue-4601] the settings effort stays with the settings model', () => {
+    const sessionId = 'ses_4601_settings_effort';
+    useSessionUIStore.setState({ currentSessionId: sessionId });
+    useSelectionStore.getState().saveAgentModelForSession(sessionId, 'plan', 'openai', 'gpt-5.5');
+    // The settings level is low, so a leak shows: with nothing naming a level for
+    // GPT-5.5, this fork inherits its highest one.
+    useConfigStore.setState({
+      activeDirectoryKey: DIRECTORY,
+      providers: [provider('openai', 'gpt-5.5', ['low', 'high'])],
+      agents: [testAgent('plan')],
+      settingsDefaultModel: 'openai/other-model',
+      settingsDefaultVariant: 'low',
+      currentProviderId: 'openai',
+      currentModelId: 'other-model',
+      currentVariant: undefined,
+      directoryScoped: {},
+    });
+
+    useConfigStore.getState().setAgent('plan');
+
+    const state = useConfigStore.getState();
+    expect(state.currentModelId).toBe('gpt-5.5');
+    expect(state.currentVariant).toBe('high');
+    expect(state.currentVariantSelection).toEqual({ override: undefined, inherited: 'high' });
+    expect(state.getDefaultVariantForModel('openai', 'other-model')).toBe('low');
+    expect(state.getDefaultVariantForModel('openai', 'gpt-5.5')).toBe(undefined);
+  });
+
+  test('a new draft starts on the level its model was last sent with', () => {
+    useConfigStore.setState({
+      activeDirectoryKey: DIRECTORY,
+      providers: [provider('openai', 'gpt-5.5', ['low', 'high'])],
+      agents: [testAgent('build')],
+      settingsDefaultModel: 'openai/gpt-5.5',
+      currentProviderId: '',
+      currentModelId: '',
+      currentVariant: undefined,
+      directoryScoped: {},
+    });
+    // Low, below the highest level this fork would otherwise inherit.
+    useUIStore.setState({ lastUsedEfforts: { 'openai/gpt-5.5': 'low' } });
+
+    useConfigStore.getState().applyDefaultModelAgentSelection();
+
+    const state = useConfigStore.getState();
+    expect(state.currentModelId).toBe('gpt-5.5');
+    expect(state.currentVariant).toBe('low');
+    expect(state.currentVariantSelection).toEqual({ override: undefined, inherited: 'low' });
+    // Remembered is not configured: the model's configured level is still unset.
+    expect(state.getDefaultVariantForModel('openai', 'gpt-5.5')).toBeUndefined();
+  });
+
+  test('a configured level for the default model wins over the remembered one', () => {
+    useConfigStore.setState({
+      activeDirectoryKey: DIRECTORY,
+      providers: [provider('openai', 'gpt-5.5', ['low', 'high'])],
+      agents: [testAgent('build')],
+      settingsDefaultModel: 'openai/gpt-5.5',
+      settingsDefaultVariant: 'low',
+      currentProviderId: '',
+      currentModelId: '',
+      currentVariant: undefined,
+      directoryScoped: {},
+    });
+    useUIStore.setState({ lastUsedEfforts: { 'openai/gpt-5.5': 'high' } });
+
+    useConfigStore.getState().applyDefaultModelAgentSelection();
+
+    expect(useConfigStore.getState().currentVariant).toBe('low');
+    expect(useConfigStore.getState().currentVariantSelection).toEqual({ override: undefined, inherited: 'low' });
+  });
+
+  test('an agent pin for the default model wins over the remembered level', () => {
+    useConfigStore.setState({
+      activeDirectoryKey: DIRECTORY,
+      providers: [provider('openai', 'gpt-5.5', ['low', 'high'])],
+      agents: [testAgent('plan', {
+        model: { providerID: 'openai', modelID: 'gpt-5.5' },
+        variant: 'low',
+      })],
+      settingsDefaultModel: 'openai/gpt-5.5',
+      settingsDefaultAgent: 'plan',
+      currentProviderId: '',
+      currentModelId: '',
+      currentVariant: undefined,
+      directoryScoped: {},
+    });
+    useUIStore.setState({ lastUsedEfforts: { 'openai/gpt-5.5': 'high' } });
+
+    useConfigStore.getState().applyDefaultModelAgentSelection();
+
+    expect(useConfigStore.getState().currentVariant).toBe('low');
+    expect(useConfigStore.getState().currentVariantSelection).toEqual({ override: undefined, inherited: 'low' });
+  });
+
+  test('an explicit Default remembered for a model is kept as a choice', () => {
+    useConfigStore.setState({
+      activeDirectoryKey: DIRECTORY,
+      providers: [provider('openai', 'gpt-5.5', ['low', 'high'])],
+      agents: [testAgent('build')],
+      settingsDefaultModel: 'openai/gpt-5.5',
+      currentProviderId: '',
+      currentModelId: '',
+      currentVariant: undefined,
+      directoryScoped: {},
+    });
+    useUIStore.setState({ lastUsedEfforts: { 'openai/gpt-5.5': null } });
+
+    useConfigStore.getState().applyDefaultModelAgentSelection();
+
+    const state = useConfigStore.getState();
+    expect(state.currentVariant).toBeUndefined();
+    expect(state.currentVariantSelection).toEqual({ override: undefined, inherited: null });
+  });
+
+  test('a remembered level the model no longer offers is ignored', () => {
+    useConfigStore.setState({
+      activeDirectoryKey: DIRECTORY,
+      providers: [provider('openai', 'gpt-5.5', ['low', 'high'])],
+      agents: [testAgent('build')],
+      settingsDefaultModel: 'openai/gpt-5.5',
+      currentProviderId: '',
+      currentModelId: '',
+      currentVariant: undefined,
+      directoryScoped: {},
+    });
+    useUIStore.setState({ lastUsedEfforts: { 'openai/gpt-5.5': 'removed' } });
+
+    useConfigStore.getState().applyDefaultModelAgentSelection();
+
+    const state = useConfigStore.getState();
+    // Ignored, so the highest level this fork inherits when nothing names one applies.
+    expect(state.currentVariant).toBe('high');
+    // Not lowercased into an explicit Default the user never picked.
+    expect(state.currentVariantSelection).toEqual({ override: undefined, inherited: 'high' });
+  });
+
+  test('[issue-4601] a remembered level never moves to another model', () => {
+    useConfigStore.setState({
+      activeDirectoryKey: DIRECTORY,
+      providers: [{
+        ...provider('openai', 'model-a', ['low', 'high']),
+        models: [
+          provider('openai', 'model-a', ['low', 'high']).models[0],
+          provider('openai', 'model-b', ['low', 'high']).models[0],
+        ],
+      }],
+      agents: [testAgent('plan', { model: { providerID: 'openai', modelID: 'model-b' } })],
+      currentProviderId: 'openai',
+      currentModelId: 'model-a',
+      currentAgentName: 'build',
+      currentVariant: undefined,
+      directoryScoped: {},
+    });
+    // Low, so a leak shows: model-b otherwise inherits its highest level in this fork.
+    useUIStore.setState({ lastUsedEfforts: { 'openai/model-a': 'low' } });
+
+    useConfigStore.getState().setAgent('plan');
+
+    const state = useConfigStore.getState();
+    expect(state.currentModelId).toBe('model-b');
+    expect(state.currentVariant).toBe('high');
+    expect(state.currentVariantSelection).toEqual({ override: undefined, inherited: 'high' });
+  });
+
+  test('setAgent uses the remembered level for the agent-pinned model', () => {
+    useConfigStore.setState({
+      activeDirectoryKey: DIRECTORY,
+      providers: [provider('openai', 'gpt-5.5', ['low', 'high'])],
+      agents: [testAgent('plan', { model: { providerID: 'openai', modelID: 'gpt-5.5' } })],
+      currentProviderId: 'openai',
+      currentModelId: 'gpt-5.5',
+      currentAgentName: 'build',
+      currentVariant: undefined,
+      directoryScoped: {},
+    });
+    // Low, below the highest level this fork would otherwise inherit.
+    useUIStore.setState({ lastUsedEfforts: { 'openai/gpt-5.5': 'low' } });
+
+    useConfigStore.getState().setAgent('plan');
+
+    const state = useConfigStore.getState();
+    expect(state.currentVariant).toBe('low');
+    expect(state.currentVariantSelection).toEqual({ override: undefined, inherited: 'low' });
+  });
+
+  test('[issue-4601] an agent effort stays with the agent model', () => {
+    const sessionId = 'ses_4601_agent_effort';
+    useSessionUIStore.setState({ currentSessionId: sessionId });
+    useSelectionStore.getState().saveAgentModelForSession(sessionId, 'plan', 'openai', 'gpt-5.5');
+    useConfigStore.setState({
+      activeDirectoryKey: DIRECTORY,
+      providers: [provider('openai', 'gpt-5.5', ['low', 'high'])],
+      // Low, so a leak shows: GPT-5.5 otherwise inherits its highest level in this fork.
+      agents: [testAgent('plan', { model: { providerID: 'openai', modelID: 'pinned' }, variant: 'low' })],
+      currentProviderId: 'openai',
+      currentModelId: 'other-model',
+      currentVariant: undefined,
+      directoryScoped: {},
+    });
+
+    useConfigStore.getState().setAgent('plan');
+
+    expect(useConfigStore.getState().currentModelId).toBe('gpt-5.5');
+    expect(useConfigStore.getState().currentVariant).toBe('high');
+  });
+
+  test('[issue-4601] a model switch drops the effort picked for the previous model', () => {
+    useConfigStore.setState({
+      activeDirectoryKey: DIRECTORY,
+      providers: [{
+        ...provider('openai', 'model-a', ['low', 'high']),
+        models: [
+          provider('openai', 'model-a', ['low', 'high']).models[0],
+          provider('openai', 'model-b', ['low', 'high']).models[0],
+        ],
+      }],
+      currentProviderId: 'openai',
+      currentModelId: 'model-a',
+      currentVariant: 'high',
+      currentVariantSelection: { override: 'high', inherited: undefined },
+      directoryScoped: {},
+    });
+
+    useConfigStore.getState().setModel('model-a');
+    expect(useConfigStore.getState().currentVariantSelection.override).toBe('high');
+
+    useConfigStore.getState().setModel('model-b');
+    const afterPick = useConfigStore.getState();
+    expect(afterPick.currentVariant).toBe(undefined);
+    expect(afterPick.currentVariantSelection).toEqual({ override: undefined, inherited: undefined });
+    expect(afterPick.directoryScoped[DIRECTORY]?.currentVariantSelection).toEqual({ override: undefined, inherited: undefined });
+
+    // An explicit Default is a pick for one model too.
+    useConfigStore.getState().setCurrentVariantOverride(null, undefined);
+    useConfigStore.getState().setModel('model-a');
+    expect(useConfigStore.getState().currentVariantSelection.override).toBe(undefined);
+  });
+
   test('[issue-2404] setAgent keeps session model override over agent default model', () => {
     // Custom agent default is model-a; user manually overrode to model-b for this session.
     // Re-applying setAgent (e.g. after delegated subtask completion rematerializes the
@@ -1750,6 +2106,155 @@ describe('useConfigStore provider persistence', () => {
     });
   });
 
+  describe('[issue-6058] keeping the model and level on an agent switch', () => {
+    const SESSION = 'ses_6058_keep_model';
+    const sonnet = provider('anthropic', 'sonnet', ['low', 'high']);
+    const opus = provider('openai', 'opus', ['low', 'medium', 'high']);
+
+    const onPlanWithSonnetLow = (agents: Agent[]) => {
+      useSessionUIStore.setState({ currentSessionId: SESSION });
+      useConfigStore.setState({
+        activeDirectoryKey: DIRECTORY,
+        providers: [sonnet, opus],
+        agents,
+        settingsDefaultModel: 'openai/opus',
+        settingsDefaultVariant: 'high',
+        currentAgentName: 'plan',
+        currentProviderId: 'anthropic',
+        currentModelId: 'sonnet',
+        currentVariant: 'low',
+        currentVariantSelection: { override: 'low', inherited: undefined },
+        selectionSource: 'manual',
+        directoryScoped: {},
+      });
+    };
+    const shown = () => {
+      const state = useConfigStore.getState();
+      return [state.currentAgentName, `${state.currentProviderId}/${state.currentModelId}`, state.currentVariant];
+    };
+
+    afterEach(() => {
+      useUIStore.setState({ keepModelOnAgentSwitch: false });
+    });
+
+    test('a switch keeps what is on screen even when the session remembers another model for that agent', () => {
+      onPlanWithSonnetLow([testAgent('plan'), testAgent('build')]);
+      // Build ran on Opus/high earlier in this session.
+      useSelectionStore.getState().saveAgentModelForSession(SESSION, 'build', 'openai', 'opus');
+      useSelectionStore.getState().saveAgentModelVariantForSession(SESSION, 'build', 'openai', 'opus', 'high');
+      useSelectionStore.getState().saveAgentModelVariantForSession(SESSION, 'build', 'anthropic', 'sonnet', 'high');
+      useUIStore.setState({ keepModelOnAgentSwitch: true, lastUsedEfforts: {} });
+
+      useConfigStore.getState().setAgent('build', { pick: true });
+
+      expect(shown()).toEqual(['build', 'anthropic/sonnet', 'low']);
+      // Recorded for Build too, so reopening the session or the composer's
+      // per-agent restore shows the same pair instead of Opus/high.
+      const selection = useSelectionStore.getState();
+      expect(selection.getAgentModelForSession(SESSION, 'build')).toEqual({ providerId: 'anthropic', modelId: 'sonnet' });
+      expect(selection.getAgentModelVariantForSession(SESSION, 'build', 'anthropic', 'sonnet')).toBe('low');
+      expect(selection.getSessionModelSelection(SESSION)).toEqual({ providerId: 'anthropic', modelId: 'sonnet' });
+      // Carrying a level is not choosing one: the model's memory stays as it was.
+      expect(useUIStore.getState().lastUsedEfforts).toEqual({});
+    });
+
+    test('an agent that pins a model still brings it, and one whose pin is not listed keeps what is on screen', () => {
+      onPlanWithSonnetLow([
+        testAgent('plan'),
+        testAgent('build', { model: { providerID: 'openai', modelID: 'opus' }, variant: 'medium' }),
+        testAgent('review', { model: { providerID: 'gone', modelID: 'removed' } }),
+      ]);
+      // Sonnet was picked on Build earlier in this session; the pin still wins.
+      useSelectionStore.getState().saveAgentModelForSession(SESSION, 'build', 'anthropic', 'sonnet');
+      useUIStore.setState({ keepModelOnAgentSwitch: true });
+
+      useConfigStore.getState().setAgent('build', { pick: true });
+      expect(shown()).toEqual(['build', 'openai/opus', 'medium']);
+      // ModelControls' per-agent restore reads this right after the switch.
+      expect(useSelectionStore.getState().getAgentModelForSession(SESSION, 'build')).toEqual({ providerId: 'openai', modelId: 'opus' });
+
+      useConfigStore.getState().setAgent('review', { pick: true });
+      expect(shown()).toEqual(['review', 'openai/opus', 'medium']);
+    });
+
+    test('back on the session agent after a pinned one, the kept model is what the next send switches to', () => {
+      onPlanWithSonnetLow([
+        testAgent('plan'),
+        testAgent('build', { model: { providerID: 'openai', modelID: 'opus' }, variant: 'medium' }),
+      ]);
+      useUIStore.setState({ keepModelOnAgentSwitch: true });
+
+      useConfigStore.getState().setAgent('build', { pick: true });
+      useConfigStore.getState().setAgent('plan', { pick: true });
+
+      expect(shown()).toEqual(['plan', 'openai/opus', 'medium']);
+      // Plan is the record's agent, so no agent pick carries the model: the
+      // model pick has to, or the send keeps the session on Sonnet.
+      expect(useSelectionStore.getState().getSessionModelPick(SESSION)).toEqual({ providerId: 'openai', modelId: 'opus' });
+    });
+
+    test('a draft carries the level an agent pinned for its model as a choice on the next agent', () => {
+      useSessionUIStore.setState({ currentSessionId: null });
+      useConfigStore.setState({
+        activeDirectoryKey: DIRECTORY,
+        providers: [sonnet, opus],
+        agents: [testAgent('plan', { model: { providerID: 'openai', modelID: 'opus' }, variant: 'medium' }), testAgent('build')],
+        settingsDefaultModel: 'anthropic/sonnet',
+        settingsDefaultVariant: 'high',
+        currentAgentName: 'plan',
+        currentProviderId: 'openai',
+        currentModelId: 'opus',
+        currentVariant: 'medium',
+        currentVariantSelection: { override: undefined, inherited: 'medium' },
+        selectionSource: 'auto',
+        directoryScoped: {},
+      });
+      useUIStore.setState({ keepModelOnAgentSwitch: true });
+
+      useConfigStore.getState().setAgent('build', { pick: true });
+
+      expect(shown()).toEqual(['build', 'openai/opus', 'medium']);
+      // Build pins no level for Opus, so this fork has it inherit Opus's highest
+      // one, and medium has to travel as a choice.
+      expect(useConfigStore.getState().currentVariantSelection).toEqual({ override: 'medium', inherited: 'high' });
+      expect(useConfigStore.getState().directoryScoped[DIRECTORY]?.currentModelId).toBe('opus');
+    });
+
+    test('a level the next agent inherits anyway stays inherited and replaces the level saved for it', () => {
+      onPlanWithSonnetLow([testAgent('plan'), testAgent('build')]);
+      useConfigStore.setState({ settingsDefaultModel: 'anthropic/sonnet', settingsDefaultVariant: 'high', currentVariant: 'high', currentVariantSelection: { override: undefined, inherited: 'high' } });
+      useSelectionStore.getState().saveAgentModelVariantForSession(SESSION, 'build', 'anthropic', 'sonnet', 'low');
+      useUIStore.setState({ keepModelOnAgentSwitch: true });
+
+      useConfigStore.getState().setAgent('build', { pick: true });
+
+      expect(shown()).toEqual(['build', 'anthropic/sonnet', 'high']);
+      expect(useConfigStore.getState().currentVariantSelection).toEqual({ override: undefined, inherited: 'high' });
+      expect(useSelectionStore.getState().getAgentModelVariantForSession(SESSION, 'build', 'anthropic', 'sonnet')).toBe(undefined);
+    });
+
+    test('restoring an open session is no switch: its agent comes back with its own model', () => {
+      onPlanWithSonnetLow([testAgent('plan'), testAgent('build')]);
+      useSelectionStore.getState().saveAgentModelForSession(SESSION, 'build', 'openai', 'opus');
+      useSelectionStore.getState().saveAgentModelVariantForSession(SESSION, 'build', 'openai', 'opus', 'medium');
+      useUIStore.setState({ keepModelOnAgentSwitch: true });
+
+      useConfigStore.getState().setAgent('build');
+
+      expect(shown()).toEqual(['build', 'openai/opus', 'medium']);
+    });
+
+    test('with the setting off the agent gets back its own model and level, as before', () => {
+      onPlanWithSonnetLow([testAgent('plan'), testAgent('build')]);
+      useSelectionStore.getState().saveAgentModelForSession(SESSION, 'build', 'openai', 'opus');
+      useSelectionStore.getState().saveAgentModelVariantForSession(SESSION, 'build', 'openai', 'opus', 'medium');
+
+      useConfigStore.getState().setAgent('build', { pick: true });
+
+      expect(shown()).toEqual(['build', 'openai/opus', 'medium']);
+    });
+  });
+
   test('loadAgents does not fetch OpenCode config directly', async () => {
     useConfigStore.setState({
       activeDirectoryKey: DIRECTORY,
@@ -2012,6 +2517,53 @@ describe('useConfigStore provider persistence', () => {
 
     expect(useConfigStore.getState().isInitialized).toBe(false);
     expect(useConfigStore.getState().lastInitFailure?.step).toBe('loadAgents');
+  }, 10_000);
+
+  test('a worktree whose setup failed does not block startup, and says why', async () => {
+    const refused = Object.assign(new Error('Worktree checkout hydration configuration is invalid'), { status: 503 });
+    listAgentsImpl = async () => {
+      throw refused;
+    };
+    worktreeBootstrapStatuses.set(DIRECTORY, {
+      status: 'failed',
+      phase: 'directory-created',
+      error: 'Worktree checkout hydration configuration is invalid',
+      errorCode: 'INVALID_REQUEST',
+      updatedAt: 1,
+    });
+    const toastsBefore = toast.getHistory().length;
+    await useConfigStore.getState().initializeApp();
+
+    expect(useConfigStore.getState().isInitialized).toBe(true);
+    expect(useConfigStore.getState().lastInitFailure).toBeNull();
+    expect(getWorktreeBootstrapState(DIRECTORY)?.status).toBe('failed');
+    expect(listAgentsCalls).toBe(1);
+    const shown = toast.getHistory().slice(toastsBefore);
+    expect(shown.map((entry) => ('title' in entry ? entry.title : undefined))).toEqual(['Worktree setup failed']);
+  }, 10_000);
+
+  test('a 503 from a folder whose setup did not fail still fails startup', async () => {
+    listAgentsImpl = async () => {
+      throw Object.assign(new Error('OpenCode is restarting'), { status: 503 });
+    };
+    await useConfigStore.getState().initializeApp();
+
+    expect(useConfigStore.getState().isInitialized).toBe(false);
+    expect(useConfigStore.getState().lastInitFailure?.step).toBe('loadAgents');
+    expect(getWorktreeBootstrapState(DIRECTORY)).toBeNull();
+  }, 10_000);
+
+  test('a worktree still being set up keeps retrying and is not reported as failed', async () => {
+    listAgentsImpl = async () => {
+      throw Object.assign(new Error('Timed out waiting for worktree checkout'), { status: 503 });
+    };
+    worktreeBootstrapStatuses.set(DIRECTORY, { status: 'pending', phase: 'directory-created', error: null, updatedAt: 1 });
+    const toastsBefore = toast.getHistory().length;
+    await useConfigStore.getState().loadAgents({ directory: DIRECTORY });
+
+    expect(listAgentsCalls).toBe(3);
+    expect(getWorktreeBootstrapState(DIRECTORY)).toBeNull();
+    expect(toast.getHistory().length).toBe(toastsBefore);
   }, 10_000);
 
   test('a failed agent load records its error text, and a later success clears it', async () => {
@@ -2382,8 +2934,18 @@ describe('useConfigStore provider persistence', () => {
     const newAgents = deferred<TestAgent[]>();
     let providerReads = 0;
     let agentReads = 0;
-    getProvidersForConfigImpl = () => ++providerReads === 1 ? providers.promise : newProviders.promise;
-    listAgentsImpl = () => ++agentReads === 1 ? agents.promise : newAgents.promise;
+    const replacementProviderRead = deferred<void>();
+    const replacementAgentRead = deferred<void>();
+    getProvidersForConfigImpl = () => {
+      if (++providerReads === 1) return providers.promise;
+      replacementProviderRead.resolve();
+      return newProviders.promise;
+    };
+    listAgentsImpl = () => {
+      if (++agentReads === 1) return agents.promise;
+      replacementAgentRead.resolve();
+      return newAgents.promise;
+    };
     const providerBefore = getProvidersCalls;
     const agentBefore = listAgentsCalls;
     const triggers = Array.from({ length: 8 }, () => [
@@ -2393,7 +2955,7 @@ describe('useConfigStore provider persistence', () => {
     providers.resolve(providerResponse('old'));
     agents.resolve([{ name: 'build', mode: 'primary' }]);
     await Promise.all(triggers.slice(0, 2));
-    for (let index = 0; index < 20; index += 1) await Promise.resolve();
+    await Promise.all([replacementProviderRead.promise, replacementAgentRead.promise]);
     expect(getProvidersCalls - providerBefore).toBe(2);
     expect(listAgentsCalls - agentBefore).toBe(2);
     newProviders.resolve(providerResponse('live'));
@@ -2445,6 +3007,7 @@ describe('useConfigStore provider persistence', () => {
 
   test('a worktree left while its catalog was incomplete is read again on return', async () => {
     const worktree = '/workspace/starting-worktree';
+    liveAgents = [testAgent('build')];
     let pluginRegistered = false;
     const requested: Array<string | null | undefined> = [];
     getProvidersForConfigImpl = async (directory) => {
@@ -2468,6 +3031,7 @@ describe('useConfigStore provider persistence', () => {
 
   test('a read that began before the catalog changed does not make the worktree fresh', async () => {
     const worktree = '/workspace/slow-worktree';
+    liveAgents = [testAgent('build')];
     const slowRead = deferred<TestProviderResponse>();
     let reads = 0;
     getProvidersForConfigImpl = async (directory) => {
@@ -2602,6 +3166,7 @@ describe('useConfigStore provider persistence', () => {
 
   test('a directory activation stops after a runtime switch during its provider wait', async () => {
     const pending = deferred<TestProviderResponse>();
+    liveAgents = [testAgent('build')];
     getProvidersForConfigImpl = () => pending.promise;
     const activation = useConfigStore.getState().activateDirectory(DIRECTORY);
     switchRuntimeEndpoint({ apiBaseUrl: 'https://activation-next.example', runtimeKey: 'activation-next' });
@@ -2612,7 +3177,7 @@ describe('useConfigStore provider persistence', () => {
     expect(useConfigStore.getState().providers).toEqual([]);
   });
 
-  test('a saved default the live catalog no longer lists gives way without being cleared', async () => {
+  test('a saved default the live catalog no longer lists stands instead of a model nobody chose', async () => {
     liveAgents = [testAgent('build')];
     liveProviderId = 'sidecar';
     persistedOpenChamberSettings = { defaultModel: 'sidecar/default' };
@@ -2622,7 +3187,7 @@ describe('useConfigStore provider persistence', () => {
 
     expect(useConfigStore.getState().settingsDefaultModel).toBe('sidecar/default');
     expect(useConfigStore.getState().currentProviderId).toBe('sidecar');
-    expect(useConfigStore.getState().currentModelId).toBe('sidecar-model');
+    expect(useConfigStore.getState().currentModelId).toBe('default');
   });
 
   test('a live catalog without the project default selects the global default (provider removed)', async () => {
@@ -2682,7 +3247,7 @@ describe('useConfigStore provider persistence', () => {
     expect(useConfigStore.getState()).toMatchObject({ currentProviderId: 'agent', currentModelId: 'pinned' });
   });
 
-  test('with neither configured default in the live catalog the last chat pick and fallback skip missing models too', async () => {
+  test('with every named model gone from the live catalog the first one stands and Big Pickle is not chosen', async () => {
     liveAgents = [testAgent('build')];
     projectsState.projects[0] = { ...projectsState.projects[0], defaultModel: 'removed/chosen' };
     persistedOpenChamberSettings = { defaultModel: 'removed/global' };
@@ -2691,7 +3256,34 @@ describe('useConfigStore provider persistence', () => {
 
     await useConfigStore.getState().loadProviders({ directory: DIRECTORY });
     await useConfigStore.getState().loadAgents({ directory: DIRECTORY });
-    expect(useConfigStore.getState()).toMatchObject({ currentProviderId: 'opencode', currentModelId: 'big-pickle' });
+    expect(useConfigStore.getState()).toMatchObject({ currentProviderId: 'removed', currentModelId: 'chosen' });
+  });
+
+  const reloadCases: Array<[string, NonNullable<typeof persistedOpenChamberSettings>, string | undefined, 'chosen' | 'zen' | undefined]> = [
+    ['settings default', { defaultModel: 'perf/chosen' }, undefined, undefined],
+    ['OpenCode config model', {}, 'perf/chosen', undefined],
+    ['last chat pick', {}, undefined, 'chosen'],
+    ['settings default over a Zen last pick', { defaultModel: 'perf/chosen' }, undefined, 'zen'],
+  ];
+  for (const [name, settings, opencodeDefaultModel, lastPick] of reloadCases) test(`a reload that lists only the built-in provider keeps the ${name}`, async () => {
+    liveAgents = [testAgent('build')];
+    persistedOpenChamberSettings = settings;
+    useConfigStore.setState({ opencodeDefaultModel });
+    if (lastPick === 'chosen') useUIStore.getState().setLastSelectedModel('perf', 'chosen');
+    if (lastPick === 'zen') useUIStore.getState().setLastSelectedModel('opencode', 'big-pickle');
+    const full = {
+      providers: [providerInfo('opencode'), providerInfo('perf')],
+      models: [model('opencode', 'big-pickle'), model('perf', 'chosen')],
+      default: { providerID: 'perf', id: 'chosen' },
+    };
+    for (const listing of [full, providerResponse('opencode', 'big-pickle'), full]) {
+      getProvidersForConfigImpl = async () => listing;
+      await useConfigStore.getState().loadProviders({ directory: DIRECTORY, fresh: true });
+      await useConfigStore.getState().loadAgents({ directory: DIRECTORY });
+      useConfigStore.setState({ opencodeDefaultModel });
+      useConfigStore.getState().applyDefaultModelAgentSelection();
+      expect(useConfigStore.getState()).toMatchObject({ currentProviderId: 'perf', currentModelId: 'chosen' });
+    }
   });
 
   test('an empty live catalog keeps the configured default', async () => {
@@ -3925,6 +4517,254 @@ describe('useConfigStore provider persistence', () => {
       expect(await resolving).toBeNull();
     });
   });
+
+  describe('Chats defaults', () => {
+    const CHAT_DIR = '/workspace/.config/openchamber/chats/2026-11-18/session-a';
+
+    beforeEach(async () => {
+      const { ensureChatsRootDirectory } = await import('@/lib/chatDirectories');
+      await ensureChatsRootDirectory();
+      useConfigStore.setState({ chatsDefaultModel: undefined, chatsDefaultVariant: undefined, chatsDefaultAgent: undefined });
+    });
+
+    test('a chat folder starts on the Chats defaults, and a project folder still on its own', () => {
+      projectsState.projects[0] = { ...projectsState.projects[0], defaultModel: 'live/live-model', defaultAgent: 'build' };
+      useConfigStore.setState({
+        activeDirectoryKey: CHAT_DIR,
+        providers: [provider('chat', 'chat-model', ['high', 'low']), provider('live')],
+        agents: [testAgent('build'), testAgent('plan')],
+        settingsDefaultModel: 'live/live-model',
+        settingsDefaultAgent: 'build',
+        chatsDefaultModel: 'chat/chat-model',
+        chatsDefaultVariant: 'high',
+        chatsDefaultAgent: 'plan',
+      });
+
+      useConfigStore.getState().applyDefaultModelAgentSelection();
+      expect(useConfigStore.getState()).toMatchObject({ currentProviderId: 'chat', currentModelId: 'chat-model', currentVariant: 'high', currentAgentName: 'plan' });
+
+      useConfigStore.setState({ activeDirectoryKey: DIRECTORY });
+      useConfigStore.getState().applyDefaultModelAgentSelection();
+      expect(useConfigStore.getState()).toMatchObject({ currentProviderId: 'live', currentModelId: 'live-model', currentAgentName: 'build' });
+    });
+
+    test('a Chats root inside a registered checkout never takes that project\'s defaults', () => {
+      projectsState.projects.push({ id: 'home', path: '/workspace', label: 'Home', defaultModel: 'live/live-model', defaultAgent: 'plan' });
+      useConfigStore.setState({
+        activeDirectoryKey: CHAT_DIR,
+        providers: [provider('chat', 'chat-model'), provider('live')],
+        agents: [testAgent('build'), testAgent('plan'), testAgent('review')],
+        chatsDefaultModel: 'chat/chat-model',
+        chatsDefaultAgent: 'review',
+      });
+
+      useConfigStore.getState().applyDefaultModelAgentSelection();
+      expect(useConfigStore.getState()).toMatchObject({ currentModelId: 'chat-model', currentAgentName: 'review' });
+
+      useConfigStore.setState({ chatsDefaultModel: undefined, chatsDefaultAgent: undefined, settingsDefaultModel: 'chat/chat-model' });
+      useConfigStore.getState().applyDefaultModelAgentSelection();
+      expect(useConfigStore.getState()).toMatchObject({ currentModelId: 'chat-model', currentAgentName: 'build' });
+    });
+
+    test('a Chats agent with no model anywhere survives a settings load over a global agent', async () => {
+      useConfigStore.setState({
+        activeDirectoryKey: CHAT_DIR,
+        agents: [testAgent('build'), testAgent('plan')],
+        settingsDefaultAgent: 'build',
+        chatsDefaultAgent: 'plan',
+      });
+      useConfigStore.getState().applyDefaultModelAgentSelection();
+      expect(useConfigStore.getState().currentAgentName).toBe('plan');
+
+      persistedOpenChamberSettings = { defaultAgent: 'build', chatsDefaultAgent: 'plan' };
+      await useConfigStore.getState().loadSessionDefaults();
+
+      expect(useConfigStore.getState().currentAgentName).toBe('plan');
+    });
+
+    test('a chat folder that is not active reads the Chats thinking level and defaults', async () => {
+      persistedOpenChamberSettings = { defaultModel: 'chat/global-model', defaultVariant: 'low', defaultAgent: 'build', chatsDefaultModel: 'chat/chat-model', chatsDefaultVariant: 'high', chatsDefaultAgent: 'plan' };
+      await useConfigStore.getState().loadSessionDefaults();
+      getProvidersForConfigImpl = async () => ({
+        providers: [providerInfo('chat')],
+        models: [model('chat', 'chat-model', ['high', 'low']), model('chat', 'global-model')],
+        default: { providerID: 'chat', id: 'global-model' },
+      });
+      listAgentsImpl = async () => [testAgent('build'), testAgent('plan')];
+
+      expect(useConfigStore.getState().getDefaultVariantForModel('chat', 'chat-model', CHAT_DIR)).toBe('high');
+      expect(await useConfigStore.getState().resolveDirectoryDefaultSelection(CHAT_DIR))
+        .toEqual({ agentName: 'plan', providerId: 'chat', modelId: 'chat-model', variant: 'high' });
+    });
+
+    test('switching to an agent with no model of its own keeps the scope default model over the global one', () => {
+      projectsState.projects[0] = { ...projectsState.projects[0], defaultModel: 'project/project-model' };
+      useConfigStore.setState({
+        activeDirectoryKey: CHAT_DIR,
+        providers: [provider('chat', 'chat-model'), provider('live'), provider('project', 'project-model')],
+        agents: [testAgent('build'), testAgent('plan')],
+        settingsDefaultModel: 'live/live-model',
+        chatsDefaultModel: 'chat/chat-model',
+      });
+      useConfigStore.getState().applyDefaultModelAgentSelection();
+      useConfigStore.getState().setAgent('plan');
+      expect(useConfigStore.getState()).toMatchObject({ currentModelId: 'chat-model', currentAgentName: 'plan' });
+
+      useConfigStore.setState({ activeDirectoryKey: DIRECTORY, currentAgentName: 'build', agentSelectionSource: 'auto' });
+      useConfigStore.getState().applyDefaultModelAgentSelection();
+      useConfigStore.getState().setAgent('plan');
+      expect(useConfigStore.getState()).toMatchObject({ currentModelId: 'project-model', currentAgentName: 'plan' });
+    });
+
+    test('switching agents in an existing session still falls back to the New sessions model', () => {
+      useConfigStore.setState({
+        activeDirectoryKey: CHAT_DIR,
+        providers: [provider('chat', 'chat-model'), provider('live')],
+        agents: [testAgent('build'), testAgent('plan')],
+        settingsDefaultModel: 'live/live-model',
+        chatsDefaultModel: 'chat/chat-model',
+        currentAgentName: 'build',
+        agentSelectionSource: 'auto',
+        selectionSource: 'auto',
+      });
+      useSessionUIStore.setState({ currentSessionId: 'ses_existing_chat' });
+      try {
+        useConfigStore.getState().setAgent('plan');
+        expect(useConfigStore.getState()).toMatchObject({ currentModelId: 'live-model', currentAgentName: 'plan' });
+      } finally {
+        useSessionUIStore.setState({ currentSessionId: null });
+      }
+    });
+
+    test('an empty Chats thinking level falls back to the New sessions one only for the same model', () => {
+      // With no level named, this fork inherits the model's highest listed one,
+      // high here, so the New sessions level (low) is only ever taken over.
+      useConfigStore.setState({
+        activeDirectoryKey: CHAT_DIR,
+        providers: [provider('chat', 'chat-model', ['low', 'high']), provider('live', 'live-model', ['high', 'low'])],
+        agents: [testAgent('build')],
+        settingsDefaultModel: 'chat/chat-model',
+        settingsDefaultVariant: 'low',
+        chatsDefaultModel: 'chat/chat-model',
+      });
+      useConfigStore.getState().applyDefaultModelAgentSelection();
+      expect(useConfigStore.getState()).toMatchObject({ currentModelId: 'chat-model', currentVariant: 'low' });
+
+      useConfigStore.setState({ settingsDefaultModel: 'live/live-model' });
+      useConfigStore.getState().applyDefaultModelAgentSelection();
+      expect(useConfigStore.getState()).toMatchObject({ currentModelId: 'chat-model', currentVariant: 'high' });
+    });
+
+    test('switching agents keeps the New sessions thinking level an empty Chats level inherits', () => {
+      useConfigStore.setState({
+        activeDirectoryKey: CHAT_DIR,
+        providers: [provider('chat', 'chat-model', ['high', 'low'])],
+        agents: [testAgent('build'), testAgent('plan')],
+        settingsDefaultModel: 'chat/chat-model',
+        settingsDefaultVariant: 'high',
+        chatsDefaultModel: 'chat/chat-model',
+      });
+      useConfigStore.getState().applyDefaultModelAgentSelection();
+      expect(useConfigStore.getState()).toMatchObject({ currentModelId: 'chat-model', currentVariant: 'high' });
+      useConfigStore.getState().setAgent('plan');
+      expect(useConfigStore.getState()).toMatchObject({ currentModelId: 'chat-model', currentAgentName: 'plan', currentVariant: 'high' });
+    });
+
+    test('a Chats thinking level change reaches a draft that picked the Chats model by hand', () => {
+      useConfigStore.setState({
+        activeDirectoryKey: CHAT_DIR,
+        providers: [provider('chat', 'chat-model', ['high', 'low']), provider('live', 'live-model', ['high', 'low'])],
+        agents: [testAgent('build')],
+        chatsDefaultModel: 'chat/chat-model',
+        chatsDefaultVariant: 'high',
+      });
+      const draftBefore = useSessionUIStore.getState().newSessionDraft;
+      useSessionUIStore.setState({ currentSessionId: null, newSessionDraft: { ...draftBefore, open: true, target: 'chat' } });
+      try {
+        useConfigStore.getState().applyDefaultModelAgentSelection();
+        useConfigStore.getState().setProvider('live');
+        useConfigStore.getState().setProvider('chat');
+        useConfigStore.getState().setModel('chat-model');
+        useConfigStore.getState().setChatsDefaultVariant('low');
+        expect(useConfigStore.getState()).toMatchObject({ currentModelId: 'chat-model', selectionSource: 'manual', currentVariant: 'low' });
+
+        useConfigStore.getState().setCurrentVariantOverride('high', 'low');
+        useConfigStore.getState().setChatsDefaultVariant(undefined);
+        expect(useConfigStore.getState()).toMatchObject({ currentModelId: 'chat-model', currentVariant: 'high' });
+      } finally {
+        useSessionUIStore.setState({ newSessionDraft: draftBefore });
+      }
+    });
+
+    test('a Chats default change keeps the model, agent and thinking level picked in an open chat draft', () => {
+      useConfigStore.setState({
+        activeDirectoryKey: CHAT_DIR,
+        providers: [provider('chat', 'chat-model', ['high', 'low']), provider('live', 'live-model', ['high', 'low'])],
+        agents: [testAgent('build'), testAgent('plan'), testAgent('review')],
+        chatsDefaultModel: 'chat/chat-model',
+        chatsDefaultAgent: 'build',
+      });
+      const draftBefore = useSessionUIStore.getState().newSessionDraft;
+      useSessionUIStore.setState({ currentSessionId: null, newSessionDraft: { ...draftBefore, open: true, target: 'chat' } });
+      try {
+        useConfigStore.getState().applyDefaultModelAgentSelection();
+        useConfigStore.getState().setAgent('plan', { keepModel: true });
+        useConfigStore.getState().setChatsDefaultAgent('review');
+        useConfigStore.getState().setChatsDefaultModel('live/live-model');
+        expect(useConfigStore.getState()).toMatchObject({ currentAgentName: 'plan', agentSelectionSource: 'manual', currentModelId: 'live-model', selectionSource: 'auto' });
+
+        useConfigStore.getState().setCurrentVariantOverride('high', undefined);
+        useConfigStore.getState().setChatsDefaultVariant('low');
+        expect(useConfigStore.getState()).toMatchObject({ currentModelId: 'live-model', currentVariant: 'high', currentAgentName: 'plan' });
+
+        useConfigStore.getState().setProvider('chat');
+        useConfigStore.getState().setModel('chat-model');
+        useConfigStore.getState().setChatsDefaultModel('live/live-model');
+        useConfigStore.getState().setChatsDefaultAgent('build');
+        const state = useConfigStore.getState();
+        expect(state).toMatchObject({ currentProviderId: 'chat', currentModelId: 'chat-model', selectionSource: 'manual', currentAgentName: 'plan' });
+        expect(state.directoryScoped[CHAT_DIR]).toMatchObject({ currentModelId: 'chat-model', currentAgentName: 'plan' });
+      } finally {
+        useSessionUIStore.setState({ newSessionDraft: draftBefore });
+      }
+    });
+
+    test('an open chat draft takes the Chats defaults before its folder is active, and follows a Chats edit', async () => {
+      projectsState.projects[0] = { ...projectsState.projects[0], defaultModel: 'live/live-model', defaultAgent: 'build' };
+      useConfigStore.setState({
+        activeDirectoryKey: DIRECTORY,
+        providers: [provider('chat', 'chat-model'), provider('live')],
+        agents: [testAgent('build'), testAgent('plan')],
+        chatsDefaultModel: 'chat/chat-model',
+        chatsDefaultAgent: 'plan',
+      });
+      const draftBefore = useSessionUIStore.getState().newSessionDraft;
+      useSessionUIStore.setState({ currentSessionId: null, newSessionDraft: { ...draftBefore, open: true, target: 'chat' } });
+      try {
+        useConfigStore.getState().applyDefaultModelAgentSelection();
+        expect(useConfigStore.getState()).toMatchObject({ currentModelId: 'chat-model', currentAgentName: 'plan' });
+
+        useConfigStore.getState().setChatsDefaultModel('live/live-model');
+        expect(useConfigStore.getState().currentModelId).toBe('live-model');
+
+        useConfigStore.setState({ activeDirectoryKey: '__global__', currentModelId: '', currentAgentName: 'build' });
+        persistedOpenChamberSettings = { chatsDefaultModel: 'chat/chat-model', chatsDefaultAgent: 'plan' };
+        useConfigStore.getState().setSettingsDefaultModel(undefined);
+        await useConfigStore.getState().loadSessionDefaults();
+        expect(useConfigStore.getState()).toMatchObject({ currentModelId: 'chat-model', currentAgentName: 'plan' });
+
+        useSessionUIStore.setState({ newSessionDraft: { ...draftBefore, open: true, target: 'project' } });
+        useConfigStore.setState({ activeDirectoryKey: DIRECTORY });
+        useConfigStore.getState().applyDefaultModelAgentSelection();
+        useConfigStore.getState().setChatsDefaultModel('live/live-model');
+        expect(useConfigStore.getState()).toMatchObject({ currentModelId: 'live-model', currentAgentName: 'build', selectionSource: 'auto' });
+        useConfigStore.getState().setChatsDefaultModel('chat/chat-model');
+        expect(useConfigStore.getState().currentModelId).toBe('live-model');
+      } finally {
+        useSessionUIStore.setState({ newSessionDraft: draftBefore });
+      }
+    });
+  });
 });
 
 describe('ttsChunkedMode default', () => {
@@ -4285,6 +5125,13 @@ describe('getModelMetadata descriptive fallback', () => {
     expect(result?.reasoning).toBeUndefined();
     expect(result?.temperature).toBeUndefined();
     expect(result?.structured_output).toBeUndefined();
+  });
+
+  test('shows no price for a model whose cost holds only context tiers', () => {
+    const live = model('custom', 'tiered');
+    const tiered = { ...live, cost: [{ tier: { type: 'context' as const, size: 200000 }, input: 6, output: 22, cache: { read: 0, write: 0 } }] };
+    useConfigStore.setState({ providers: [{ ...provider('custom'), models: [tiered] }], modelsMetadata: new Map() });
+    expect(useConfigStore.getState().getModelMetadata('custom', 'tiered')?.cost).toBeUndefined();
   });
 
   test('uses provider canonical when the model has none', () => {
@@ -4846,5 +5693,48 @@ describe('voice endpoint path settings', () => {
 
     expect(useConfigStore.getState().sttEndpointPath).toBe('/speech_to_text');
     expect(localStorage.getItem('sttEndpointPath')).toBe('/speech_to_text');
+  });
+});
+
+describe('voice key provider settings', () => {
+  beforeEach(() => {
+    storage = new Map<string, string>();
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: makeStorage() });
+    useConfigStore.setState({ openaiCompatibleKeyProvider: undefined, sttKeyProvider: undefined });
+  });
+
+  test('starts with no choice, so the provider whose address matches can be selected', () => {
+    expect(useConfigStore.getState().openaiCompatibleKeyProvider).toBeUndefined();
+    expect(useConfigStore.getState().sttKeyProvider).toBeUndefined();
+  });
+
+  test('keeps the custom server choice in local storage, and none as a choice of its own', () => {
+    useConfigStore.getState().setOpenaiCompatibleKeyProvider('gateway');
+    expect(useConfigStore.getState().openaiCompatibleKeyProvider).toBe('gateway');
+    expect(localStorage.getItem('openaiCompatibleKeyProvider')).toBe('gateway');
+
+    useConfigStore.getState().setOpenaiCompatibleKeyProvider('');
+    expect(useConfigStore.getState().openaiCompatibleKeyProvider).toBe('');
+    expect(localStorage.getItem('openaiCompatibleKeyProvider')).toBe('');
+  });
+
+  test('keeps the stt choice in local storage, apart from the speech choice', () => {
+    useConfigStore.getState().setSttKeyProvider('gateway');
+
+    expect(useConfigStore.getState().sttKeyProvider).toBe('gateway');
+    expect(localStorage.getItem('sttKeyProvider')).toBe('gateway');
+    expect(useConfigStore.getState().openaiCompatibleKeyProvider).toBeUndefined();
+    expect(localStorage.getItem('openaiCompatibleKeyProvider')).toBeNull();
+  });
+
+  test('the stt choice of one instance, including None, does not carry over to an instance with no choice', () => {
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://stt-choice-a.example', runtimeKey: 'stt-choice-a' });
+    useConfigStore.getState().setSttKeyProvider('');
+    expect(useConfigStore.getState().sttKeyProvider).toBe('');
+
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://stt-choice-b.example', runtimeKey: 'stt-choice-b' });
+
+    expect(useConfigStore.getState().sttKeyProvider).toBeUndefined();
+    expect(localStorage.getItem('sttKeyProvider')).toBeNull();
   });
 });

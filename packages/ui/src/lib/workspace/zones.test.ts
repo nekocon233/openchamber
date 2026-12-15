@@ -90,6 +90,9 @@ describe('workspace zones', () => {
     for (const mode of ['git', 'diff', 'terminal', 'plugin:future-panel'] as const) {
       expect(zoneOfMode({}, mode, 'left')).toBe('left');
       expect(zoneOfMode({}, mode, 'right')).toBe('right');
+      // Classic bottom rail dock applies to classic layout only; editor stays left-docked.
+      expect(zoneOfMode({ '*': 'bottom' }, mode, 'right')).toBe('bottom');
+      expect(zoneOfMode({ '*': 'bottom' }, mode, 'left')).toBe('left');
       const placement: ContextZonePlacement = {};
       placement[mode] = 'right';
       expect(zoneOfMode(placement, mode, 'left')).toBe('right');
@@ -130,6 +133,12 @@ describe('workspace zones', () => {
     const next = reconcileZonePlacement(panel(), {}, 'left');
     expect(shownContextModes(next, {}, 'left').size).toBe(0);
     expect(next.tabs).toHaveLength(3);
+  });
+
+  test('placement saved with the rail at the bottom keeps the rail and the surfaces placed elsewhere', () => {
+    expect(zonePlacementSchema.parse({ '*': 'bottom', git: 'right', terminal: 'bottom', file: 'left' }))
+      .toEqual({ '*': 'bottom', git: 'right', terminal: 'bottom', file: 'left' });
+    expect(zonePlacementSchema.parse({ '*': 'left', git: 'left' })).toEqual({ git: 'left' });
   });
 
   test('stored zone views load closed when missing, malformed or pointing at a closed tab', () => {

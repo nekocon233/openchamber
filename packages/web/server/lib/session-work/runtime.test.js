@@ -65,14 +65,13 @@ const makeRuntime = ({
   const runtime = createSessionWorkRuntime({
     buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
     getOpenCodeAuthHeaders: () => ({}),
-    getSettings: () => ({ enabled: true, reviewOffer: true, ...settings }),
+    getSettings: () => ({ enabled: true, pinnedInWork: false, doneHint: true, reviewOffer: true, ...settings }),
     classifierEndpoint: async () => endpoint,
     jev,
     readMetadata,
     updateMetadata,
     isSessionArchived,
     isWorktreePinned,
-    nativeSessions,
     chatRoots: ['/home/me/.config/openchamber/chats'],
     lineage,
     nativeSessions,
@@ -174,6 +173,16 @@ describe('session work runtime: a message was sent', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(isWorktreePinned).toHaveBeenCalledWith('/repo-wt');
     expect(inPinnedWorktree.updateMetadata).not.toHaveBeenCalled();
+  });
+
+  it('opens a pinned session in a pinned worktree while pinned ones may be in work', async () => {
+    stubOpenCode({ session: { location: { directory: '/repo-wt' } } });
+    const { runtime, records, written } = makeRuntime({
+      metadata: { openchamber: { pinned: { at: 1 } } }, settings: { pinnedInWork: true }, isWorktreePinned: async () => true,
+    });
+    runtime.processPayload(sent());
+    await written;
+    expect(records.get('ses_1')).toMatchObject({ openchamber: { pinned: { at: 1 }, work: { state: 'open', openedBy: 'auto' } } });
   });
 
   it('opens the session on a message with only an attachment or attached context', async () => {
@@ -545,6 +554,78 @@ describe('session work runtime: a turn ended', () => {
     expect(records.get('ses_1').openchamber.work).not.toHaveProperty('suggestDoneAt');
     // One write for the hint, one to retire it: the second busy found nothing to retire.
     expect(updateMetadata).toHaveBeenCalledTimes(2);
+  });
+
+  it('classifies an opted-in notification with all composer hints off, and expires the verdict at the next turn', async () => {
+    stubOpenCode({ session: { location: { directory: '/home/me/.config/openchamber/chats/my-chat' } } });
+    const { runtime, jev, records } = makeRuntime({
+      settings: { enabled: false, reviewOffer: false },
+      answers: { ...looksDone, waits_reader: { noul: 0.95 } },
+    });
+    const onVerdict = vi.fn();
+    await runtime.evaluateTurnEnd({
+      sessionId: 'ses_1', directory: '/home/me/.config/openchamber/chats/my-chat',
+      assist: { recap: false, suggestion: false },
+      notifications: { workDone: true, waitingOnYou: true },
+      notificationReplyId: 'msg_a2',
+      onVerdict,
+    });
+    expect(jev.ask).toHaveBeenCalledTimes(1);
+    expect(jev.ask.mock.calls[0][0].questions).toHaveProperty('waits_reader');
+    expect(jev.ask.mock.calls[0][0].state).toEqual({ request: '', history: [], answer: 'Done, try it.' });
+    expect(onVerdict).toHaveBeenCalledWith(expect.objectContaining({ kind: 'waitingOnYou', messageId: 'msg_a2' }));
+    const [verdict] = onVerdict.mock.calls[0];
+    expect(verdict.isCurrent()).toBe(true);
+    runtime.processPayload(busy);
+    expect(verdict.isCurrent()).toBe(false);
+    expect(records.get('ses_1')).toEqual({});
+  });
+
+  it('never sends the next reply as the answer to an older turn check', async () => {
+    stubOpenCode();
+    const { runtime, jev } = makeRuntime();
+    await runtime.evaluateTurnEnd({
+      sessionId: 'ses_1', directory: '/repo',
+      assist: { recap: true, suggestion: true },
+      notifications: { workDone: true, waitingOnYou: true },
+      notificationReplyId: 'msg_a1',
+    });
+    expect(jev.ask).not.toHaveBeenCalled();
+  });
+
+  it('leaves the end of the work unasked when the done hint is off, and still offers the review', async () => {
+    vi.useFakeTimers();
+    stubOpenCode();
+    const { runtime, jev, records } = makeRuntime({
+      metadata: { openchamber: { work: { state: 'open', openedAt: 1 } } },
+      answers: { ...looksDone, review_ready: { noul: 0.9 } },
+      settings: { doneHint: false },
+    });
+
+    await runtime.evaluateTurnEnd({ sessionId: 'ses_1', directory: '/repo', assist: { recap: false, suggestion: false } });
+
+    expect(Object.keys(jev.ask.mock.calls[0][0].questions)).toEqual(['review_ready']);
+    expect(records.get('ses_1').openchamber.reviewOffer.at).toBeTypeOf('number');
+    await vi.advanceTimersByTimeAsync(DONE_HINT_DELAY_MS);
+    expect(records.get('ses_1').openchamber.work).not.toHaveProperty('suggestDoneAt');
+  });
+
+  it('drops a pending done hint when the setting turns off before the pause ends', async () => {
+    vi.useFakeTimers();
+    stubOpenCode();
+    const settings = { doneHint: true, reviewOffer: false };
+    const { runtime, records } = makeRuntime({
+      metadata: { openchamber: { work: { state: 'open', openedAt: 1 } } },
+      answers: looksDone,
+      settings,
+      doneHintDelayMs: 20,
+    });
+
+    await runtime.evaluateTurnEnd({ sessionId: 'ses_1', directory: '/repo', assist: { recap: false, suggestion: false } });
+    settings.doneHint = false;
+    await vi.advanceTimersByTimeAsync(20);
+
+    expect(records.get('ses_1').openchamber.work).not.toHaveProperty('suggestDoneAt');
   });
 
   it('offers a review at once, and looks done replaces it after the quiet pause', async () => {

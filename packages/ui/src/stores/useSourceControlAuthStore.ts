@@ -4,9 +4,14 @@ import type { SourceControlAPI, SourceControlAuthStatus, SourceControlIdentity, 
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { accountUsableByIdentity } from '@/lib/source-control/identity';
 import { useSourceControlProviderRegistry } from '@/lib/source-control/providers/registry';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 
-export const getSourceControlAuthKey = (identity: { provider: string; instance: string }): string =>
-  JSON.stringify([getRuntimeKey(), identity.provider, identity.instance]);
+type ScopedIdentity = SourceControlIdentity & { directory?: string };
+
+export const getSourceControlAuthKey = (identity: { provider: string; instance: string; directory?: string }): string => {
+  const node = nodeIdOfLocation(identity.directory);
+  return JSON.stringify(node ? [getRuntimeKey(), identity.provider, identity.instance, node] : [getRuntimeKey(), identity.provider, identity.instance]);
+};
 
 export const hasConnectedProviderInAuthEntries = (
   entries: Record<string, SourceControlAuthEntry>,
@@ -43,6 +48,9 @@ type SourceControlAuthEntry = {
   hasChecked: boolean;
 };
 
+export const hasConnectedSourceControlAccount = (entries: Record<string, SourceControlAuthEntry>, directory?: string) =>
+  Object.entries(entries).some(([key, { status }]) => status?.connected && key === getSourceControlAuthKey({ ...status, directory }));
+
 type SourceControlReadContextAuthState = {
   authChecked: boolean;
   connected: boolean;
@@ -73,7 +81,7 @@ type SourceControlAuthStore = {
   setStatus: (identity: SourceControlIdentity, status: SourceControlAuthStatus | null) => void;
   refreshStatus: (
     sourceControl: Pick<SourceControlAPI, 'authStatus'>,
-    identity: SourceControlIdentity,
+    identity: ScopedIdentity,
     options?: { force?: boolean },
   ) => Promise<SourceControlAuthStatus | null>;
   resetForRuntimeSwitch: () => void;
@@ -155,7 +163,7 @@ export const useSourceControlAuthStore = create<SourceControlAuthStore>((set, ge
     const targets: SourceControlIdentity[] = [];
     for (const entry of identities) {
       if (!entry) continue;
-      const identity = { provider: entry.provider, instance: entry.instance };
+      const identity = entry;
       const key = getSourceControlAuthKey(identity);
       if (seen.has(key)) continue;
       seen.add(key);
@@ -192,7 +200,9 @@ export const useSourceControlAuthStore = create<SourceControlAuthStore>((set, ge
     const superseded = () => inFlight.get(key) ?? (requestGeneration === generation ? get().entries[key]?.status ?? null : null);
     const request = (async () => {
       try {
-        const status = await sourceControl.authStatus(identity);
+        const status = nodeIdOfLocation(identity.directory)
+          ? await sourceControl.authStatus(identity, identity.directory)
+          : await sourceControl.authStatus(identity);
         if (!isCurrent()) return superseded();
         set((state) => ({
           entries: {

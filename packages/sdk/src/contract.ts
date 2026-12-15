@@ -3,10 +3,20 @@ import type { GuestServiceSocketMessage, HostServiceSocketMessage } from './serv
 import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-version.ts';
 import type { FileEditorChange, FileEditorDocument, FileSnapshotRequest, FileSnapshotResultPayload } from './file-editor.ts';
 import type { GuestMicrophoneEndReason, MicrophoneOpenRequest, MicrophoneOpenResult } from './microphone.ts';
+import type { GuestModelPickerFeatures, GuestPickModelMessage, PickModelResult } from './model-picker.ts';
+import type { OpenCommitRequest, OpenSurfaceOptions, OpenWalkthroughRequest } from './navigation.ts';
+import type { GuestSessionLinkFeatures, GuestSessionLinkMessages } from './session-links.ts';
+import type { GuestServiceRequest, GuestServiceResult } from './service-bytes.ts';
 import type { GuestRunningShellsSnapshot, GuestShellOutputRequest, GuestShellOutputResult, GuestShellStopResult, GuestShellsSubscription } from './shells.ts';
-import type { GuestSessionWorktree, GuestStorageRequest, GuestStorageResult, GuestWorkspaceQuery, GuestWorkspaceSnapshot, GuestWorkspaceSubscription, GuestWorkspaceUpdate, GuestWorktree } from './workspace.ts';
+import type { GuestKnowledgeMessage, GuestKnowledgeResult, HostKnowledgeMessage } from './knowledge.ts';
+import type { SessionSnapshot, GuestProjectIcon, GuestSessionWorktree, GuestStorageRequest, GuestStorageResult, GuestWorkspaceQuery, GuestWorkspaceSnapshot, GuestWorkspaceSubscription, GuestWorkspaceUpdate, GuestWorktree } from './workspace.ts';
+import type { Envelope, GuestCall } from './wire.ts';
+export type { GuestCall } from './wire.ts';
+export type { SessionSnapshot } from './workspace.ts';
 import type { GuestStatusControl, GuestStatusControlEvent } from './status-controls.ts';
 import type { GuestPopoverClosedEvent, GuestPopoverContext, GuestPopoverRequest } from './popover.ts';
+import type { ActionResultPayload, GuestActionItem, GuestItem } from './items.ts';
+import type { GuestTrackerMessage, GuestTrackerResult } from './tracker-reads.ts';
 
 export type HostThemeMode = 'light' | 'dark';
 
@@ -57,14 +67,6 @@ export type HostTheme = {
 export const START_SESSION_SENT = ['sent', 'no-model', 'skipped', 'failed'] as const;
 
 export type StartSessionSent = (typeof START_SESSION_SENT)[number];
-
-export type SessionSnapshot = {
-  id: string;
-  title: string;
-  busy: boolean;
-  model?: string;
-  agent?: string;
-};
 
 export type GuestHostSurface = 'panel' | 'dialog' | 'page' | 'background' | 'status' | 'file' | 'popover' | 'block';
 
@@ -165,10 +167,10 @@ export type LateGenerateResult = { request: GenerateRequest } & (
 
 export type HostResultPayload =
   | GuestStorageResult
-  | GuestWorkspaceSnapshot
+  | GuestWorkspaceSnapshot | GuestProjectIcon | GuestKnowledgeResult
   | GuestShellOutputResult
   | GuestShellStopResult
-  | GuestRequestResult
+  | GuestServiceResult
   | StartSessionResult
   | PromptResult
   | ServiceStatusResult
@@ -177,7 +179,9 @@ export type HostResultPayload =
   | FileListResult
   | FileStatResult
   | GenerateResult
-  | MicrophoneOpenResult;
+  | MicrophoneOpenResult
+  | PickModelResult
+  | GuestTrackerResult;
 
 export const isStartSessionResult = (
   value: HostResultPayload | undefined,
@@ -203,16 +207,9 @@ export type HostReadyContext = {
   item: GuestItem | null;
   block?: GuestBlockCall;
   popover?: GuestPopoverContext;
-  features?: {
-    deviceStorage?: true;
-    statusControls?: true;
-    popovers?: true;
-    lateGenerateResults?: true;
-    microphone?: true;
-    browserTabs?: true;
-    serviceSockets?: true;
-    pages?: true;
-  };
+  features?: GuestSessionLinkFeatures & GuestModelPickerFeatures & Partial<Record<
+    'deviceStorage' | 'statusControls' | 'popovers' | 'lateGenerateResults' | 'microphone' | 'openSessionAnchor' | 'serviceBytes' | 'urlSchemes' | 'browserTabs' | 'serviceSockets' | 'pages', true
+  >>;
   device?: HostDevice;
 };
 
@@ -226,90 +223,8 @@ export type HostDevice = {
   keyboard: number;
 };
 
-export type GuestItemRole = 'user' | 'assistant';
+export * from './items.ts';
 
-export type GuestMessageItem = {
-  kind: 'message';
-  action: string;
-  sessionId: string;
-  sessionTitle: string;
-  directory: string | null;
-  messageId: string;
-  role: GuestItemRole;
-  text: string;
-};
-
-export type GuestSessionItemMessage = {
-  id: string;
-  role: GuestItemRole;
-  text: string;
-  createdAt: number;
-};
-
-export type GuestSessionItem = {
-  kind: 'session';
-  action: string;
-  sessionId: string;
-  sessionTitle: string;
-  directory: string | null;
-  messages?: GuestSessionItemMessage[];
-  truncated?: boolean;
-};
-
-export type GuestSelectionItem = {
-  kind: 'selection';
-  action: string;
-  sessionId: string;
-  directory: string | null;
-  messageId: string;
-  text: string;
-};
-
-export type GuestFileItem = {
-  kind: 'file';
-  action: string;
-  directory: string | null;
-  path: string;
-  isDirectory: boolean;
-};
-
-export type GuestDiffItem = {
-  kind: 'diff';
-  action: string;
-  directory: string | null;
-  path: string;
-  startLine: number;
-  endLine: number;
-  side?: 'additions' | 'deletions';
-};
-
-export type GuestLinkItem = {
-  kind: 'link';
-  identifier: string;
-  url?: string;
-};
-
-export type GuestItem = AttachIssueRequest | GuestMessageItem | GuestSessionItem | GuestSelectionItem | GuestFileItem | GuestDiffItem | GuestLinkItem;
-
-export type GuestActionItem = GuestMessageItem | GuestSessionItem | GuestSelectionItem | GuestFileItem | GuestDiffItem;
-
-export type ActionResultPayload = { ok: true } | { ok: false; error: string };
-
-export const isGuestMessageItem = (item: GuestItem | null): item is GuestMessageItem => (
-  item !== null && item.kind === 'message'
-);
-
-export const isGuestSessionItem = (item: GuestItem | null): item is GuestSessionItem => (
-  item !== null && item.kind === 'session'
-);
-
-export const isGuestLinkItem = (item: GuestItem | null): item is GuestLinkItem => (
-  item !== null && item.kind === 'link'
-);
-
-export const isGuestAttachItem = (item: GuestItem | null): item is AttachIssueRequest => (
-  item !== null && (item.kind === undefined || item.kind === 'issue' || item.kind === 'pull')
-);
 
 export type ResolveRequest = {
   command: string;
@@ -323,14 +238,6 @@ export type ResolveResultPayload =
 export type BadgeRequest = {
   count: number | null;
 };
-
-export type OpenCommitRequest = {
-  sha: string;
-};
-
-export const GUEST_COMMIT_SHA = /^[0-9a-f]{7,64}$/i;
-
-export const isGuestCommitSha = (value: string): boolean => GUEST_COMMIT_SHA.test(value);
 
 export type ResizeRequest = {
   height: number;
@@ -411,6 +318,11 @@ export const GUEST_ITEM_SESSION_MAX = 2_000_000;
 export const GUEST_BADGE_MAX = 999;
 export const GUEST_FRAME_HEIGHT_MAX = 10_000;
 export const GUEST_RESOLVE_ERROR_MAX = 500;
+export const GUEST_TRACKER_ID_MAX = 1_024;
+export const GUEST_TRACKER_QUERY_MAX = 512;
+export const GUEST_TRACKER_CURSOR_MAX = 2_048;
+export const GUEST_TRACKER_STATE_MAX = 32;
+export const GUEST_TRACKER_TIMEOUT_MS = 120_000;
 
 export const HOST_REQUEST_ERROR_CODES = [
   'HOST_UNAVAILABLE',
@@ -563,11 +475,6 @@ export const isGuestRequestPath = (value: string): boolean => {
 };
 
 
-type Envelope = {
-  channel: typeof OPENCHAMBER_SDK_CHANNEL;
-  v: typeof OPENCHAMBER_SDK_API_VERSION;
-};
-
 export type HostReadyMessage = Envelope & { type: 'ready'; payload: HostReadyContext };
 export type HostDirectoryMessage = Envelope & { type: 'directory'; payload: { directory: string | null } };
 export type HostSessionMessage = Envelope & { type: 'session'; payload: { session: SessionSnapshot | null } };
@@ -598,6 +505,7 @@ export type HostMessage =
   | (Envelope & HostServiceSocketMessage)
   | (Envelope & { type: 'workspace'; payload: GuestWorkspaceUpdate })
   | HostShellsMessage
+  | HostKnowledgeMessage
   | HostMicrophoneAudioMessage
   | HostMicrophoneEndedMessage
   | HostReadyMessage
@@ -618,28 +526,23 @@ export type HostMessage =
   | HostGenerateLateMessage
   | HostResultMessage;
 
-type GuestCall<Type extends string, Payload = never> = Envelope & { type: Type; id: string } & (
-  [Payload] extends [never] ? object : { payload: Payload }
-);
-
 export type GuestHelloMessage = Envelope & { type: 'hello' };
 export type GuestToastMessage = GuestCall<'toast', ToastRequest>;
 export type GuestOpenUrlMessage = GuestCall<'open-url', { url: string }>;
 export type GuestOpenPageMessage = GuestCall<'open-page'>;
 export type GuestOpenBrowserMessage = GuestCall<'open-browser', { url: string }>;
-export type GuestOpenSurfaceMessage = GuestCall<'open-surface', { surfaceId: string }>;
+export type GuestOpenSurfaceMessage = GuestCall<'open-surface', { surfaceId: string; options?: OpenSurfaceOptions | null }>;
 export type GuestBlockAnswerMessage = GuestCall<'block-answer', { text: string }>;
 export type GuestClipboardWriteMessage = GuestCall<'clipboard-write', { text: string }>;
 export type GuestComposeMessage = GuestCall<'compose', ComposeRequest>;
 export type GuestAttachMessage = GuestCall<'attach', AttachIssueRequest>;
 export type GuestStartSessionMessage = GuestCall<'start-session', StartSessionRequest>;
 export type GuestPromptMessage = GuestCall<'prompt', PromptRequest>;
-export type GuestSessionLinkMessage = GuestCall<'session-link', AttachIssueRequest>;
 export type GuestCloseMessage = GuestCall<'close'>;
 export type GuestOauthStartMessage = GuestCall<'oauth-start'>;
 export type GuestOauthDisconnectMessage = GuestCall<'oauth-disconnect'>;
 export type GuestRequestMessage = GuestCall<'request', GuestRequest>;
-export type GuestServiceRequestMessage = GuestCall<'service-request', GuestRequest>;
+export type GuestServiceRequestMessage = GuestCall<'service-request', GuestServiceRequest>;
 export type GuestServiceStatusMessage = GuestCall<'service-status'>;
 export type GuestFileReadMessage = GuestCall<'file-read', FileReadRequest>;
 export type GuestFileWriteMessage = GuestCall<'file-write', FileWriteRequest>;
@@ -649,6 +552,7 @@ export type GuestGenerateMessage = GuestCall<'generate', GenerateRequest>;
 export type GuestBadgeMessage = GuestCall<'badge', BadgeRequest>;
 export type GuestResizeMessage = GuestCall<'resize', ResizeRequest>;
 export type GuestOpenCommitMessage = GuestCall<'open-commit', OpenCommitRequest>;
+export type GuestOpenWalkthroughMessage = GuestCall<'open-walkthrough', OpenWalkthroughRequest>;
 export type GuestStatusControlsMessage = GuestCall<'status-controls', { controls: GuestStatusControl[] }>;
 export type GuestPopoverOpenMessage = GuestCall<'popover-open', GuestPopoverRequest>;
 export type GuestPopoverCloseMessage = GuestCall<'popover-close', { id: string; reason?: 'closed' | 'escape' }>;
@@ -677,10 +581,12 @@ export type GuestMessage =
   | GuestShellsUnsubscribeMessage
   | GuestShellOutputMessage
   | GuestShellStopMessage
+  | GuestKnowledgeMessage
   | GuestMicrophoneOpenMessage
   | GuestMicrophoneCloseMessage
+  | GuestPickModelMessage
   | GuestCall<'storage', GuestStorageRequest>
-  | GuestCall<'open-session', { sessionId: string }>
+  | GuestCall<'open-session', { sessionId: string; messageId?: string }>
   | GuestHelloMessage
   | GuestToastMessage
   | GuestOpenUrlMessage
@@ -693,13 +599,13 @@ export type GuestMessage =
   | GuestAttachMessage
   | GuestStartSessionMessage
   | GuestPromptMessage
-  | GuestSessionLinkMessage
+  | GuestSessionLinkMessages
   | GuestCloseMessage
   | GuestOauthStartMessage
   | GuestOauthDisconnectMessage
   | GuestRequestMessage
   | GuestServiceRequestMessage
-  | GuestServiceStatusMessage
+  | GuestServiceStatusMessage | GuestCall<'project-icon', { projectId: string }>
   | GuestFileReadMessage
   | GuestFileWriteMessage
   | GuestFileListMessage
@@ -708,6 +614,7 @@ export type GuestMessage =
   | GuestBadgeMessage
   | GuestResizeMessage
   | GuestOpenCommitMessage
+  | GuestOpenWalkthroughMessage
   | GuestStatusControlsMessage
   | GuestPopoverOpenMessage
   | GuestPopoverCloseMessage
@@ -718,17 +625,14 @@ export type GuestMessage =
   | GuestFileChangeMessage
   | GuestFileSaveMessage
   | GuestFileUnsupportedMessage
-  | GuestGenerateLateListenMessage;
+  | GuestGenerateLateListenMessage
+  | GuestTrackerMessage;
 
 const serviceStatusSet: ReadonlySet<string> = new Set(SERVICE_STATUS_VALUES);
 
 export const isServiceStatusResult = (
   value: HostResultPayload | undefined,
 ): value is ServiceStatusResult => Boolean(value && 'status' in value && serviceStatusSet.has(String(value.status)) && !('body' in value));
-
-export const isGuestRequestResult = (
-  value: HostResultPayload | undefined,
-): value is GuestRequestResult => Boolean(value && 'status' in value && 'body' in value && Number.isInteger(value.status));
 
 export const isFileReadResult = (
   value: HostResultPayload | undefined,
@@ -756,8 +660,7 @@ export const isGenerateResult = (
 
 const HOST_PUSH_TYPES: ReadonlySet<string> = new Set([
   'service-ws-open', 'service-ws-message', 'service-ws-closed',
-  'workspace',
-  'shells',
+  'workspace', 'shells', 'knowledge',
   'ready', 'directory', 'session', 'connection', 'settings', 'session-lifecycle', 'item', 'resolve', 'action', 'service-event',
   'status-control-event', 'popover-closed',
   'file-open', 'file-snapshot', 'file-saved',

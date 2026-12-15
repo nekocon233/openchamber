@@ -53,6 +53,7 @@ type ReviewInputs = {
   '/pr/review/comment/delete': StandardMutationInput & { commentId: string };
   '/pr/review/discard': StandardMutationInput;
   '/pr/comment': StandardMutationInput & { body: string };
+  '/pr/thread/reply': StandardMutationInput & { threadId: string; body: string };
   '/pr/state': StandardMutationInput & { state: 'open' | 'closed' };
   '/pr/reviewers': StandardMutationInput & { names: string[] };
 };
@@ -111,6 +112,10 @@ function mutationOperations(): Operations {
       perform: (service, normalized, resolved) => service.comment({ ...call(resolved), body: normalized.body }),
       reconcile: unknownOutcome,
     },
+    '/pr/thread/reply': {
+      perform: (service, normalized, resolved) => service.replyToThread({ ...call(resolved), threadId: normalized.threadId, body: normalized.body }),
+      reconcile: unknownOutcome,
+    },
     '/pr/state': {
       perform: (service, normalized, resolved) => service.setState({ ...call(resolved), state: normalized.state }),
       reconcile: (service, resolved, normalized) => service.reconcileStateMutation(resolved.providerTarget, normalized.state),
@@ -153,7 +158,7 @@ export function createProvider(options: GerritProviderOptions) {
     const client = createClient({
       origin: session.instance, login: accounts.loginFor(session), password: accounts.tokenFor(session), fetch: fetchImpl, timeoutMs,
     });
-    const options: ResourceOptions = { origin: session.instance, client };
+    const options: ResourceOptions = { origin: session.instance, client, reviewThreads: descriptor.capabilities.reviewThreads };
     if (resolveProjects) options.resolveProjects = resolveProjects;
     if (readLocalRevision) options.readLocalRevision = readLocalRevision;
     if (readUpstreamBranch) options.readUpstreamBranch = readUpstreamBranch;
@@ -194,8 +199,8 @@ export function createProvider(options: GerritProviderOptions) {
     transport: Object.freeze({ readCredential: accounts.readCredential }),
     resources: Object.freeze({
       changeRequestStatus: ({ session, directory, branch, remote }: ReadInput & { branch: string }) => serviceFor(session).changeRequestStatus(directory, branch, remote),
-      listChangeRequests: ({ session, directory, page, query, state, people, remote }: ReadInput & NonNullable<Parameters<Service['listChangeRequests']>[1]>) => serviceFor(session)
-        .listChangeRequests(directory, { page, query, state, people, remote }),
+      listChangeRequests: ({ session, directory, page, query, state, people, labels, remote }: ReadInput & NonNullable<Parameters<Service['listChangeRequests']>[1]>) => serviceFor(session)
+        .listChangeRequests(directory, { page, query, state, people, labels, remote }),
       reviewState: ({ session, directory, project, number, remote }: NumberedRead) => serviceFor(session).reviewState(directory, number, project, remote),
       changeRequestContext: ({ session, context, directory, number, project, remote, includeDiff, includeTimeline, revision }: NumberedRead & NonNullable<Parameters<Service['changeRequestContext']>[2]> & { context?: Pick<ProviderReadContext, 'linked'> }) => serviceFor(session)
         .changeRequestContext(directory, number, { includeDiff, includeTimeline, project, remote, revision, linked: context?.linked }),

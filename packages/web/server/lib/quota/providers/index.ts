@@ -25,8 +25,6 @@ import * as cursor from './cursor.js';
 import * as deepinfra from './deepinfra.js';
 import * as deepseek from './deepseek.js';
 import * as exeDev from './exe-dev.js';
-import * as google from './google/index.js';
-import * as antigravity from './antigravity/index.js';
 import * as hyper from './hyper.js';
 import * as kimi from './kimi.js';
 import * as mistral from './mistral.js';
@@ -90,18 +88,6 @@ const registry: QuotaProviderRegistry = {
     providerName: exeDev.providerName,
     isConfigured: exeDev.isConfigured,
     fetchQuota: exeDev.fetchQuota
-  },
-  google: {
-    providerId: google.providerId,
-    providerName: google.providerName,
-    isConfigured: google.isConfigured,
-    fetchQuota: google.fetchGoogleQuota
-  },
-  antigravity: {
-    providerId: antigravity.providerId,
-    providerName: antigravity.providerName,
-    isConfigured: antigravity.isConfigured,
-    fetchQuota: antigravity.fetchQuota
   },
   hyper: {
     providerId: hyper.providerId,
@@ -305,8 +291,6 @@ export const fetchQuotaForProvider = (providerId: string | null, { claudeCacheSc
 export const fetchClaudeQuota = claude.fetchQuota;
 export const readCachedClaudeQuota = claude.readCachedQuota;
 export const fetchOpenaiQuota = openai.fetchQuota;
-export const fetchGoogleQuota = google.fetchGoogleQuota;
-export const fetchAntigravityQuota = antigravity.fetchQuota;
 export const fetchCodexQuota = codex.fetchQuota;
 export const fetchCursorQuota = cursor.fetchQuota;
 export const fetchDeepinfraQuota = deepinfra.fetchQuota;

@@ -313,7 +313,6 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions): Rela
     if (reconnectTimer !== null) {
       if (isOfflineOrHidden()) return;
       clearReconnectTimer();
-      removeWakeListeners();
       void connect();
       return;
     }
@@ -322,13 +321,14 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions): Rela
 
   const retryTerminal = (): void => {
     if (closed || terminalError === null) return;
-    removeWakeListeners();
     terminalError = null;
     void connect();
   };
 
   const onVisibilityWake = (): void => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'visible') onWake();
+    if (typeof document === 'undefined' || document.visibilityState !== 'visible') return;
+    consecutiveFailures = 0;
+    onWake();
   };
 
   const addWakeListeners = (): void => {
@@ -354,7 +354,6 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions): Rela
     addWakeListeners();
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
-      removeWakeListeners();
       void connect();
     }, delay);
   };
@@ -525,6 +524,7 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions): Rela
       channel = channelObj;
       activeChannel = channelObj;
       consecutiveFailures = 0;
+      removeWakeListeners();
       lastReceivedAt = Date.now();
       setStatus({ state: 'connected' });
       resolveWaiters(channelObj);
@@ -626,7 +626,7 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions): Rela
             if (settled || generation !== attemptGeneration) return;
             const action = await handshake.handleText(data);
             if (action.type === 'established') {
-              if (cryptoChannel) return;
+              if (cryptoChannel || settled || generation !== attemptGeneration) return;
               establish(action.channel, action.batch, action.flowControl);
             } else if (action.type === 'fail') {
               failAttemptLocal(new Error(`relay handshake failed: ${action.reason}`));

@@ -1,11 +1,11 @@
 ---
 title: Tunnels desktop
-description: Créez des tunnels Cloudflare, Ngrok ou FRPC depuis l’application desktop.
+description: Créez des tunnels Cloudflare, Ngrok, Tailscale ou FRPC depuis l’application desktop.
 ---
 
 # Tunnels desktop
 
-L’application desktop peut créer un tunnel depuis **Paramètres → OpenChamber → Tunnel**. Vous n’avez pas besoin de démarrer OpenChamber depuis la CLI pour ce chemin.
+Ouvrez **Paramètres → Tunnel externe** pour accéder à l'application de bureau depuis un autre appareil. Pour utiliser les sessions d'autres ordinateurs, consultez [Machines](/fr/remote-instances/).
 
 ## Installer un fournisseur
 
@@ -22,16 +22,18 @@ Cloudflare utilise `cloudflared`. Ngrok nécessite un compte ngrok et un authtok
 ngrok config add-authtoken <your-ngrok-token>
 ```
 
+Pour Tailscale, installez l’[app Tailscale](https://tailscale.com/download) et connectez-vous.
+
 FRPC ne nécessite aucune installation manuelle. OpenChamber télécharge et gère automatiquement FRPC 0.70.0.
 
 ## Démarrer depuis l’application
 
-1. Ouvrez **Paramètres → OpenChamber → Tunnel**.
-2. Choisissez **Cloudflare**, **Ngrok** ou **FRPC**.
-3. Démarrez un tunnel rapide avec Cloudflare ou Ngrok, ou configurez FRPC.
+1. Ouvrez **Paramètres → Tunnel externe**.
+2. Choisissez **Cloudflare**, **Ngrok**, **Tailscale** ou **FRPC**.
+3. Choisissez le type de tunnel et sélectionnez **Démarrer le tunnel**.
 4. Scannez le QR code généré depuis votre téléphone.
 
-Ngrok prend actuellement en charge les tunnels rapides. Cloudflare prend en charge les tunnels rapides et les modes Cloudflare gérés. FRPC prend en charge les endpoints TCP et hôte virtuel HTTP en mode `managed-remote` via votre serveur FRPS.
+Ngrok prend actuellement en charge les tunnels rapides. Cloudflare prend en charge les tunnels rapides et les modes Cloudflare gérés. Tailscale propose **Serve**, que seuls les appareils de votre tailnet peuvent ouvrir, et **Funnel**, que n’importe qui sur internet peut ouvrir. Si Tailscale doit d’abord activer HTTPS ou Funnel pour votre tailnet, un bouton **Ouvrir la page d’approbation** apparaît à côté de l’erreur ; approuvez-y puis redémarrez. FRPC prend en charge les endpoints TCP et hôte virtuel HTTP en mode `managed-remote` via votre serveur FRPS.
 
 ## Configurer FRPC
 
@@ -48,5 +50,5 @@ Même lorsque l’URL du fournisseur est publique, OpenChamber protège toujours
 
 ## Pages liées
 
-- [Tunnels](/tunnels/) — utilisation des tunnels CLI et modes gérés Cloudflare et FRPC
-- [PWA et mobile](/mobile/) — joindre OpenChamber depuis votre téléphone
+- [Tunnels](/fr/tunnels/) — utilisation des tunnels CLI et modes gérés Cloudflare et FRPC
+- [PWA et mobile](/fr/mobile/) — joindre OpenChamber depuis votre téléphone

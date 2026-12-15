@@ -9,8 +9,9 @@ import { useTerminalStore } from '@/stores/useTerminalStore';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { useObserveProjectActionRuns, useProjectActions } from './projectActionsRunnerContext';
-import { ProjectActionRunIndicator } from './ProjectActionRunIndicator';
-import { resolveProjectActionIconName, showsProjectActionRunShortcut } from '@/lib/projectActions';
+import { ProjectActionAgentBadge, ProjectActionRunIndicator } from './ProjectActionRunIndicator';
+import { useRunStartedByAgent } from './useRunStartedByAgent';
+import { AUTO_DISCOVER_ACTION_ID, resolveProjectActionIconName, showsProjectActionRunShortcut } from '@/lib/projectActions';
 import { OpenInAppButton } from '@/components/desktop/OpenInAppButton';
 import { useProjectActionsContext } from '@/hooks/useProjectActionsContext';
 
@@ -25,6 +26,7 @@ const HeaderProjectActionComponent: React.FC<{ buttonClassName: string }> = ({ b
   const shown = runner?.available ? runner.shown : null;
   const shownRun = shown && runner ? runner.runOf(shown) : null;
   useObserveProjectActionRuns(true);
+  const shownRunStartedByAgent = useRunStartedByAgent(shownRun);
   const previewUrl = useTerminalStore((state) => {
     if (!shownRun) return null;
     return state.getDirectoryState(shownRun.directory)?.tabs.find((tab) => tab.id === shownRun.tabId)?.previewUrl ?? null;
@@ -36,7 +38,7 @@ const HeaderProjectActionComponent: React.FC<{ buttonClassName: string }> = ({ b
 
   const label = shownRun
     ? t('projectActions.actions.stopNamedAria', { name: shown.name })
-    : t('projectActions.actions.runNamedAria', { name: shown.name });
+    : shown.id === AUTO_DISCOVER_ACTION_ID ? shown.name : t('projectActions.actions.runNamedAria', { name: shown.name });
 
   return (
     <>
@@ -75,6 +77,9 @@ const HeaderProjectActionComponent: React.FC<{ buttonClassName: string }> = ({ b
           <TooltipContent side="bottom">
             <div className="flex flex-col gap-0.5">
               <span>{label}</span>
+              {shownRunStartedByAgent ? (
+                <span className="typography-micro text-muted-foreground">{t('projectActions.run.startedByAgent')}</span>
+              ) : null}
               <span className="typography-micro text-muted-foreground">
                 <TooltipLabelWithShortcut label={t('projectActions.header.allActions')} shortcut={allActionsShortcut} />
               </span>
@@ -103,6 +108,7 @@ const HeaderProjectActionComponent: React.FC<{ buttonClassName: string }> = ({ b
                   {t('projectActions.menu.sharedBadge')}
                 </span>
               ) : null}
+              <ProjectActionAgentBadge run={runner.runOf(entry)} />
               <ProjectActionRunIndicator run={runner.runOf(entry)} className="ms-auto" />
             </ContextMenuItem>
           ))}

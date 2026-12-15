@@ -44,7 +44,7 @@ export const useGuestsStore = create<GuestsState>((set, get) => ({
   runtimeKey: '',
   markLoading: () => {
     if (get().status === 'ready') return;
-    set({ status: 'loading', failure: null });
+    set({ status: 'loading' });
   },
   replaceCatalog: (guests, runtimeKey, unreadable = [], opencodePluginsOrPlatform = null, hostPlatform) => {
     if (get().runtimeKey !== runtimeKey) return;

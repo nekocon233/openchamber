@@ -1,13 +1,18 @@
 import { deliverableDevices } from './registered-devices.js';
 import { pairedSessionKey } from './session-key.js';
 import { parsePushKey, sealPushContent } from './push-seal.js';
+import { createAccountPushDelivery, parseAccountDeviceIds } from './account-push-delivery.js';
+import { describeRelayError, normalizePem, postToRelay, trimmedEnv } from './apns-relay-post.js';
+import type { AccountPush } from '../openchamber-account/push.js';
 import {
+  deriveServerId,
   getOrCreateRelaySigningKeypair,
   signRelayMessage as signRelayMessageShared,
 } from '../relay/signing-key.js';
 import {
   type NotificationAuth,
   type NotificationRegistrationFilter,
+  createUiSessionNotificationAuth,
   normalizeNotificationAuth,
   notificationAuthMatchesSelector,
   parseNotificationRegistrationAuth,
@@ -18,8 +23,9 @@ import type { RelayKeyStore, RelayPublicJwk } from '../relay/key-store.js';
 import type { RelaySigningKeypair } from '../relay/signing-key.js';
 import type { JsonValue } from './contracts.js';
 import type { PushContent } from './push-seal.js';
-import { hasErrorProperties, isIncludesMessage, isJsonObject, isMissingFile, isNumber, isString } from './inputs.js';
-import type { NotificationFailure } from './inputs.js';
+import { beforePushDeadline } from './push-deadline.js';
+import type { PushDeadline } from './push-deadline.js';
+import { hasErrorProperties, isJsonObject, isMissingFile, isNumber, isString } from './inputs.js';
 
 type ApnsEnvironment = 'sandbox' | 'production';
 
@@ -41,6 +47,7 @@ type ApnsDevice = {
   platform: 'android' | 'ios';
   environment: ApnsEnvironment;
   pushKey: string | undefined;
+  accountDeviceIds: string[];
 };
 
 export interface ApnsPayload {
@@ -68,6 +75,7 @@ interface ApnsConfig {
 interface RelayConfig {
   url: string;
   registerUrl: string;
+  unregisterUrl: string;
   clearUrl: string;
   environment: ApnsEnvironment | null;
 }
@@ -87,6 +95,8 @@ interface ApnsDependencies {
   readSettingsFromDiskMigrated: () => Promise<{ apnsConfig?: JsonValue }>;
   relayKeyStore: RelayKeyStore;
   getInvalidSessionKeys?: () => Promise<Set<string>>;
+  accountPush?: AccountPush;
+  accountDeviceIdsBySession?: () => Promise<Map<string, string>>;
 }
 
 const APNS_TOKENS_VERSION = 2;
@@ -100,56 +110,6 @@ const MAX_TOKENS_PER_SESSION = 10;
 const MAX_CLEAR_TAGS = 20;
 const MAX_CLEAR_ENTRY_LENGTH = 100;
 const DEAD_TOKEN_REASONS = new Set(['BadDeviceToken', 'Unregistered', 'DeviceTokenNotForTopic']);
-const RELAY_TIMEOUT_MS = 15_000;
-const RELAY_RETRY_DELAY_MS = 5_000;
-const RELAY_NOT_SENT_CODES = new Set([
-  'ECONNREFUSED',
-  'ENOTFOUND',
-  'EAI_AGAIN',
-  'ENETUNREACH',
-  'EHOSTUNREACH',
-  'UND_ERR_CONNECT_TIMEOUT',
-]);
-const relayErrorCode = (error: NotificationFailure | undefined) =>
-  (hasErrorProperties(error?.cause) ? error.cause.code : undefined) ?? error?.code;
-
-const describeRelayError = (error: NotificationFailure) => {
-  if (error?.name === 'TimeoutError') {
-    return `no answer in ${RELAY_TIMEOUT_MS / 1000} s, not retried`;
-  }
-  const code = relayErrorCode(error);
-  const message = error?.message ?? String(error);
-  if (!code) return message;
-  if (!isIncludesMessage(message)) throw new TypeError('message.includes is not a function');
-  const included: unknown = Function.prototype.call.call(message.includes, message, code);
-  return !included ? `${message} (${code})` : message;
-};
-
-const postToRelay = async (url: string, body: string, label: string) => {
-  const attempt = () =>
-    fetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body,
-      signal: AbortSignal.timeout(RELAY_TIMEOUT_MS),
-    });
-  try {
-    return await attempt();
-  } catch (error) {
-    const code = relayErrorCode(hasErrorProperties(error) ? error : undefined);
-    if (!isString(code) || !RELAY_NOT_SENT_CODES.has(code)) throw error;
-    console.warn(`${label} unreachable (${code}), retrying in ${RELAY_RETRY_DELAY_MS / 1000} s`);
-    await new Promise((resolve) => setTimeout(resolve, RELAY_RETRY_DELAY_MS));
-    return attempt();
-  }
-};
-
-const trimmedEnv = (name: string) => {
-  const value = process.env[name];
-  return isString(value) && value.trim().length > 0 ? value.trim() : null;
-};
-
-const normalizePem = (value: string) => (value.replace(/\\n/g, '\n').trim());
 
 export const createApnsRuntime = (deps: ApnsDependencies) => {
   const {
@@ -161,7 +121,9 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
     readSettingsFromDiskMigrated,
     relayKeyStore,
     getInvalidSessionKeys = async () => new Set<string>(),
+    accountDeviceIdsBySession = async () => new Map<string, string>(),
   } = deps;
+  const accountDelivery = createAccountPushDelivery(deps.accountPush);
 
   let persistLock: Promise<void | ApnsStore> = Promise.resolve();
   let cachedJwt: { token: string; issuedAtMs: number; keyId: string } | null = null;
@@ -179,6 +141,8 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
   };
 
   const signRelayMessage = (privateKey: KeyObject, message: string) => signRelayMessageShared({ crypto }, privateKey, message);
+
+  const getServerId = async () => deriveServerId({ crypto }, (await getOrCreateRelayKeypair()).publicJwk);
 
   const relayPublicJwk = (publicJwk: RelayPublicJwk) => ({
     kty: publicJwk.kty,
@@ -205,6 +169,33 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
     }
   };
 
+
+  let warnedRelayCannotUnregister = false;
+
+  const unregisterTokenFromRelay = async (token: string) => {
+    const relay = resolveRelayConfig();
+    if (!relay) return;
+    try {
+      const { privateKey, publicJwk } = await getOrCreateRelayKeypair();
+      const ts = Date.now();
+      const sig = signRelayMessage(privateKey, `unregister.${ts}.${token}`);
+      const res = await postToRelay(
+        relay.unregisterUrl,
+        JSON.stringify({ token, publicKeyJwk: relayPublicJwk(publicJwk), ts, sig }),
+        '[Push relay] unregister-token',
+      );
+      if (res.status === 404) {
+        if (!warnedRelayCannotUnregister) {
+          warnedRelayCannotUnregister = true;
+          console.warn('[Push relay] the relay cannot unregister tokens yet; the binding stays until the token dies');
+        }
+        return;
+      }
+      if (!res.ok) console.warn(`[Push relay] unregister-token failed status=${res.status}`);
+    } catch (error) {
+      console.warn('[Push relay] unregister-token request failed:', hasErrorProperties(error) ? describeRelayError(error) : String(error));
+    }
+  };
 
   const emptyStore = (): ApnsStore => ({ version: APNS_TOKENS_VERSION, registrationsByIdentity: {} });
 
@@ -280,6 +271,7 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
           platform: entry.platform === 'android' ? 'android' : 'ios',
           environment: entry.environment === 'sandbox' ? 'sandbox' : 'production',
           pushKey: parsePushKey(entry.pushKey) ?? undefined,
+          accountDeviceIds: parseAccountDeviceIds(entry.accountDeviceIds),
         };
       })
       .filter((entry) => entry !== null);
@@ -299,7 +291,15 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
 
   const normalizeEnvironment = (environment: string | undefined) => (environment === 'sandbox' ? 'sandbox' : 'production');
 
-  const addOrUpdateApnsToken = async (authValue: Parameters<typeof parseNotificationRegistrationAuth>[0], deviceToken: string, userAgent?: string, platform?: string, environment?: string, pushKey?: JsonValue) => {
+  const addOrUpdateApnsToken = async (
+    authValue: Parameters<typeof parseNotificationRegistrationAuth>[0],
+    deviceToken: string,
+    userAgent?: string,
+    platform?: string,
+    environment?: string,
+    pushKey?: JsonValue,
+    accountDeviceIds?: JsonValue,
+  ) => {
     const auth = parseNotificationRegistrationAuth(authValue);
     if (!auth || !isString(deviceToken) || deviceToken.trim().length === 0) return;
     const token = deviceToken.trim();
@@ -320,6 +320,7 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
         platform: tokenPlatform,
         environment: tokenEnvironment,
         pushKey: parsePushKey(pushKey) ?? undefined,
+        accountDeviceIds: parseAccountDeviceIds(accountDeviceIds),
       });
       registrationsByIdentity[auth.identity] = {
         auth,
@@ -332,22 +333,38 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
   };
 
   const removeApnsToken = async (authOrSelector: NotificationRegistrationFilter, deviceToken?: string) => {
-    if (!authOrSelector) return;
-    await persistTokenUpdate((current) => {
+    const selector: NotificationRegistrationFilter = isString(authOrSelector) && !authOrSelector.startsWith('notify:')
+      ? createUiSessionNotificationAuth(authOrSelector)
+      : authOrSelector;
+    if (!selector) return;
+    const removedTokens = new Set<string>();
+    const next = await persistTokenUpdate((current) => {
       const registrationsByIdentity = { ...(current.registrationsByIdentity || {}) };
       for (const [identity, rawRegistration] of Object.entries(registrationsByIdentity)) {
         const registration = normalizeRegistration(rawRegistration);
-        if (!registration || !notificationAuthMatchesSelector(registration.auth, authOrSelector)) continue;
+        if (!registration || !notificationAuthMatchesSelector(registration.auth, selector)) continue;
         if (!deviceToken) {
+          for (const entry of registration.tokens) removedTokens.add(entry.deviceToken);
           delete registrationsByIdentity[identity];
           continue;
         }
         const filtered = registration.tokens.filter((entry) => entry.deviceToken !== deviceToken);
+        if (filtered.length < registration.tokens.length) removedTokens.add(deviceToken);
         if (filtered.length === 0) delete registrationsByIdentity[identity];
         else registrationsByIdentity[identity] = { auth: registration.auth, tokens: filtered };
       }
       return { version: APNS_TOKENS_VERSION, registrationsByIdentity };
     });
+    if (removedTokens.size === 0) return;
+    const remainingTokens = new Set<string>();
+    for (const rawRegistration of Object.values(next.registrationsByIdentity)) {
+      const registration = normalizeRegistration(rawRegistration);
+      if (!registration) continue;
+      for (const entry of registration.tokens) remainingTokens.add(entry.deviceToken);
+    }
+    for (const token of removedTokens) {
+      if (!remainingTokens.has(token)) await unregisterTokenFromRelay(token);
+    }
   };
 
   const removeApnsTokenFromAllSessions = async (deviceToken: JsonValue | undefined) => {
@@ -483,7 +500,7 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
   });
 
   const sendOne = (client: ClientHttp2Session, deviceToken: string, body: string, jwt: string, config: ApnsConfig & Omit<DirectRequest, 'body'>) =>
-    new Promise<void>((resolve) => {
+    new Promise<boolean>((resolve) => {
       const background = config.pushType === 'background';
       const headers: OutgoingHttpHeaders = {
         ':method': 'POST',
@@ -501,7 +518,7 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
         req = client.request(headers);
       } catch (error) {
         console.warn('[APNs] request open failed:', hasErrorProperties(error) ? error.message ?? error : error);
-        resolve();
+        resolve(false);
         return;
       }
 
@@ -516,7 +533,7 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
       });
       req.on('end', async () => {
         if (status === 200) {
-          resolve();
+          resolve(true);
           return;
         }
         let reason: JsonValue | undefined = '';
@@ -531,11 +548,11 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
         } else {
           console.warn(`[APNs] push failed status=${status} reason=${reason || 'unknown'}`);
         }
-        resolve();
+        resolve(false);
       });
       req.on('error', (error) => {
         console.warn('[APNs] request error:', error?.message ?? error);
-        resolve();
+        resolve(false);
       });
       req.end(body);
     });
@@ -547,12 +564,13 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
     return {
       url,
       registerUrl: url.replace(/\/send$/, '/register-token'),
+      unregisterUrl: url.replace(/\/send$/, '/unregister-token'),
       clearUrl: url.replace(/\/send$/, '/clear'),
       environment: override === 'sandbox' ? 'sandbox' : override === 'production' ? 'production' : null,
     };
   };
 
-  const sendViaRelay = async (deviceTokens: string[], payload: ApnsPayload, relay: RelayConfig, environment: ApnsEnvironment) => {
+  const sendViaRelay = async (deviceTokens: string[], payload: ApnsPayload, relay: RelayConfig, environment: ApnsEnvironment, deadline: PushDeadline = {}) => {
     const tokens = deviceTokens.slice(0, 100);
     const title = payload?.title && payload.title.length > 0 ? payload.title : 'OpenChamber';
     const { privateKey, publicJwk } = await getOrCreateRelayKeypair();
@@ -570,11 +588,12 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
       ts,
       sig,
     });
+    if (!beforePushDeadline(deadline)) return false;
     try {
-      const res = await postToRelay(relay.url, requestBody, '[APNs relay]');
+      const res = await postToRelay(relay.url, requestBody, '[APNs relay]', deadline);
       if (!res.ok) {
         console.warn(`[APNs relay] send failed status=${res.status}`);
-        return;
+        return false;
       }
       const data: JsonValue = await res.json().catch(() => null);
       const results = isJsonObject(data) && Array.isArray(data.results) ? data.results : [];
@@ -583,12 +602,14 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
           await removeApnsTokenFromAllSessions(result.token);
         }
       }
+      return results.some((result) => isJsonObject(result) && result.ok === true);
     } catch (error) {
       console.warn('[APNs relay] request failed:', hasErrorProperties(error) ? describeRelayError(error) : String(error));
+      return false;
     }
   };
 
-  const sendViaDirectApns = async (tokenGroups: Map<ApnsEnvironment, string[]>, { body, tag, pushType }: DirectRequest) => {
+  const sendViaDirectApns = async (tokenGroups: Map<ApnsEnvironment, string[]>, { body, tag, pushType }: DirectRequest, deadline: PushDeadline = {}): Promise<boolean> => {
     const config = await resolveApnsConfig();
     if (!config) {
       if (!warnedUnconfigured) {
@@ -597,16 +618,18 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
           '[APNs] Relay disabled and no direct config; set OPENCHAMBER_APNS_KEY_ID / OPENCHAMBER_APNS_TEAM_ID / OPENCHAMBER_APNS_P8 for direct send.',
         );
       }
-      return;
+      return false;
     }
 
     const jwt = getJwt(config);
     const sendConfig = { ...config, tag, pushType };
+    let sent = false;
 
     for (const [environment, deviceTokens] of tokenGroups) {
       const effectiveEnvironment = config.environment ?? environment;
       const host = effectiveEnvironment === 'sandbox' ? APNS_HOST_SANDBOX : APNS_HOST_PRODUCTION;
 
+      if (!beforePushDeadline(deadline)) break;
       let client;
       try {
         client = http2.connect(host);
@@ -633,19 +656,32 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
         });
         Promise.all(
           deviceTokens.map((token) => sendOne(client, token, body, jwt, sendConfig)),
-        ).finally(finish);
+        ).then((results) => { sent ||= results.includes(true); }).finally(finish);
       });
     }
+    return sent;
   };
 
-  const readDeliverableDevices = async () => {
+  const readDeliverableDevices = async (invalidSessionKeys: Set<string>, accountDelivered: Set<string> = new Set()) => {
     const store = await readTokensFromDisk();
-    const invalidSessionKeys = await getInvalidSessionKeys();
     const registrations = Object.values(store.registrationsByIdentity).flatMap((raw) => {
       const registration = normalizeRegistration(raw);
       return registration ? [{ auth: registration.auth, devices: registration.tokens }] : [];
     });
-    return deliverableDevices(registrations, invalidSessionKeys, (device) => device.deviceToken, removeApnsToken);
+    const devices = await deliverableDevices(registrations, invalidSessionKeys, (device) => device.deviceToken, removeApnsToken);
+    if (accountDelivered.size === 0) return devices;
+    const coveredByAccount = new Set<string>();
+    const bySession = await accountDeviceIdsBySession();
+    for (const { auth, devices: registered } of registrations) {
+      const sessionKey = pairedSessionKey(auth);
+      const sessionDeviceId = sessionKey ? bySession.get(sessionKey) : undefined;
+      for (const entry of registered) {
+        if ((sessionDeviceId && accountDelivered.has(sessionDeviceId)) || entry.accountDeviceIds.some((id) => accountDelivered.has(id))) {
+          coveredByAccount.add(entry.deviceToken);
+        }
+      }
+    }
+    return devices.filter((device) => !coveredByAccount.has(device.deviceToken));
   };
 
   const groupByEnvironment = (devices: ApnsDevice[]) => {
@@ -664,30 +700,50 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
     pushType: 'alert',
   });
 
-  const sendApnsToAllUiSessions = async ({ sealed, ...payload }: ApnsPayload = {}, _options = {}) => {
+  const withServerId = (payload: ApnsPayload, serverId: string): ApnsPayload => ({
+    ...payload,
+    data: { ...payload.data, serverId },
+  });
+
+  const sendApnsToAllUiSessions = async ({ sealed, ...payload }: ApnsPayload = {}, deadline: PushDeadline = {}) => {
     const sealedContent = sealed ?? { title: payload.title, body: payload.body };
-    const devices = await readDeliverableDevices();
-    if (devices.length === 0) return;
+    const invalidSessionKeys = await getInvalidSessionKeys();
+    const accountTargets = await accountDelivery.targets();
+    const sessionId = payload.data?.sessionId;
+    const delivered = accountTargets
+      ? await accountDelivery.send(accountTargets, isString(sessionId) ? { ...sealedContent, sessionId } : sealedContent, payload)
+      : new Set<string>();
+    const sent = await sendToRegisteredDevices(await readDeliverableDevices(invalidSessionKeys, delivered), payload, sealedContent, deadline);
+    return sent || delivered.size > 0;
+  };
+
+  const sendToRegisteredDevices = async (devices: ApnsDevice[], payload: ApnsPayload, sealedContent: PushContent, deadline: PushDeadline): Promise<boolean> => {
+    if (devices.length === 0) return false;
+    const serverId = await getServerId().catch(() => null);
+    const routedPayload = serverId ? withServerId(payload, serverId) : payload;
     const sealedDevices = devices.filter((entry): entry is ApnsDevice & { pushKey: string } => Boolean(entry.pushKey));
     const tokensByEnvironment = groupByEnvironment(devices.filter((entry) => !entry.pushKey));
 
     const relay = resolveRelayConfig();
     if (relay) {
-      await Promise.all([
+      const sent = await Promise.all([
         ...[...tokensByEnvironment].map(([environment, deviceTokens]) =>
-          sendViaRelay(deviceTokens, payload, relay, relay.environment ?? environment)),
+          sendViaRelay(deviceTokens, routedPayload, relay, relay.environment ?? environment, deadline)),
         ...sealedDevices.map((entry) =>
-          sendViaRelay([entry.deviceToken], sealedPayloadFor(payload, sealedContent, entry.pushKey), relay, relay.environment ?? entry.environment)),
+          sendViaRelay([entry.deviceToken], sealedPayloadFor(routedPayload, sealedContent, entry.pushKey), relay, relay.environment ?? entry.environment, deadline)),
       ]);
-      return;
+      return sent.includes(true);
     }
-    await sendViaDirectApns(tokensByEnvironment, directAlertRequest(payload));
+    let sent = await sendViaDirectApns(tokensByEnvironment, directAlertRequest(routedPayload), deadline);
     for (const entry of sealedDevices) {
-      await sendViaDirectApns(
+      const sealedSent = await sendViaDirectApns(
         new Map([[entry.environment, [entry.deviceToken]]]),
-        directAlertRequest(sealedPayloadFor(payload, sealedContent, entry.pushKey)),
+        directAlertRequest(sealedPayloadFor(routedPayload, sealedContent, entry.pushKey)),
+        deadline,
       );
+      sent ||= sealedSent;
     }
+    return sent;
   };
 
   let warnedRelayCannotClear = false;
@@ -732,21 +788,29 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
 
   const clearApnsNotifications = async ({ tags, badge }: ApnsClearRequest = {}) => {
     const clearTags = (Array.isArray(tags) ? tags : [])
-      .filter((tag) => tag && tag.length <= MAX_CLEAR_ENTRY_LENGTH)
-      .slice(0, MAX_CLEAR_TAGS);
+      .filter((tag) => tag && tag.length <= MAX_CLEAR_ENTRY_LENGTH);
     if (clearTags.length === 0) return;
-    const devices = await readDeliverableDevices();
+    const accountTargets = await accountDelivery.targets();
+    const devices = await readDeliverableDevices(await getInvalidSessionKeys());
+    await Promise.all([
+      accountTargets && accountDelivery.clear(accountTargets, clearTags, badge),
+      clearRegisteredDevices(devices, clearTags, badge),
+    ]);
+  };
+
+  const clearRegisteredDevices = async (devices: ApnsDevice[], clearTags: string[], badge: number | undefined) => {
     if (devices.length === 0) return;
     const tokensByEnvironment = groupByEnvironment(devices);
-    const request = { tags: clearTags, badge };
-
     const relay = resolveRelayConfig();
-    if (relay) {
-      await Promise.all([...tokensByEnvironment].map(([environment, deviceTokens]) =>
-        clearViaRelay(deviceTokens, request, relay, relay.environment ?? environment)));
-      return;
+    for (let offset = 0; offset < clearTags.length; offset += MAX_CLEAR_TAGS) {
+      const request = { tags: clearTags.slice(offset, offset + MAX_CLEAR_TAGS), badge };
+      if (relay) {
+        await Promise.all([...tokensByEnvironment].map(([environment, deviceTokens]) =>
+          clearViaRelay(deviceTokens, request, relay, relay.environment ?? environment)));
+      } else {
+        await sendViaDirectApns(tokensByEnvironment, { body: buildClearBody(request), pushType: 'background' });
+      }
     }
-    await sendViaDirectApns(tokensByEnvironment, { body: buildClearBody(request), pushType: 'background' });
   };
 
   const sealedPayloadFor = (payload: ApnsPayload, content: PushContent, pushKey: string) => ({
@@ -754,7 +818,7 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
     body: '',
     data: {
       ...payload?.data,
-      enc: sealPushContent(pushKey, { title: content.title, body: content.body }),
+      enc: sealPushContent(pushKey, content),
     },
   });
 

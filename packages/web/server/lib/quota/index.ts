@@ -8,7 +8,6 @@ export {
   fetchClaudeQuota,
   readCachedClaudeQuota,
   fetchOpenaiQuota,
-  fetchGoogleQuota,
   fetchCodexQuota,
   fetchCursorQuota,
   fetchDeepseekQuota,

@@ -6,6 +6,7 @@ import { registerProviderRoutes } from './provider-routes.js';
 import { createProviderDescriptors } from './provider-descriptors.js';
 import { createSourceControlProviders } from './provider-registry.js';
 import { gitlabDescriptor } from '../gitlab/descriptor.js';
+import { gitlabReviewMethods } from '../gitlab/review-summaries.js';
 
 /**
  * GitLab served by the shared route shell, with the options the GitLab routes
@@ -530,6 +531,27 @@ describe('GitLab routes', () => {
     expect(setup.calls.comment).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    ['the viewer is no longer an approver', false, 200, 'succeeded'],
+    ['the viewer is still approved', true, 409, 'outcome-unknown'],
+  ])('records an approval withdrawal from the read back when %s', async (_case, stillApproved, status, recorded) => {
+    const unapprove = vi.fn(async () => ({}));
+    const showConfiguration = vi.fn(async () => ({ user_has_approved: stillApproved }));
+    const store = makeMutationStore();
+    const setup = canonicalMutationOptions({ mutationExecutor: createMutationExecutor({ store }) });
+    const client = { MergeRequestApprovals: { unapprove, showConfiguration } };
+    setup.options.createResourceService = vi.fn(() => ({ ...setup.service, ...gitlabReviewMethods(client) }));
+
+    // GitLab answers unapprove with success either way, so only the read back may record success.
+    const response = await request(appWith(setup.options)).post('/api/source-control/gitlab/pr/review/dismiss')
+      .send(mutationBody({ idempotencyKey: 'withdraw-one', target: { project: { owner: 'team', name: 'repo' }, number: 5 } }));
+
+    expect(response.status).toBe(status);
+    expect(unapprove).toHaveBeenCalledWith('2', 5);
+    expect(showConfiguration).toHaveBeenCalledWith('2', { mergerequestIId: 5 });
+    expect(store.records.get('withdraw-one')).toMatchObject({ kind: 'change-request-review-dismiss', state: recorded });
+  });
+
   it('edits and deletes conversation comments through the canonical executor', async () => {
     const mutationStore = makeMutationStore();
     const setup = canonicalMutationOptions({ mutationExecutor: createMutationExecutor({ store: mutationStore }) });
@@ -670,6 +692,57 @@ describe('GitLab routes', () => {
     await request(app).post('/api/source-control/gitlab/issues/update')
       .send({ ...issue, idempotencyKey: 'issue-update-two', title: ' ' }).expect(400);
     expect(setup.calls.updateIssue).toHaveBeenCalledOnce();
+  });
+
+  it('refuses a rebase built on a stale head before the provider, and writes on a matching head', async () => {
+    const actualHeadSha = 'a'.repeat(40);
+    const setup = canonicalMutationOptions();
+    setup.service.resolveChangeRequestMutation = vi.fn(async (context) => ({
+      providerTarget: { projectId: '2', number: context.target.number },
+      target: { ...setup.target, number: context.target.number, headSha: actualHeadSha },
+    }));
+    const rebase = vi.fn(async () => ({}));
+    setup.service.rebaseChangeRequest = rebase;
+    setup.service.reconcileRebaseMutation = vi.fn(async () => ({ state: 'outcome-unknown' }));
+    const app = appWith(setup.options);
+    const target = { project: { owner: 'team', name: 'repo' }, number: 3 };
+
+    const stale = mutationBody({ idempotencyKey: 'rebase-stale', target });
+    const refused = await request(app).post('/api/source-control/gitlab/pr/rebase')
+      .send({ ...stale, expectedHeadSha: 'b'.repeat(40) }).expect(409);
+    expect(refused.body.error).toBe('GitLab merge request head changed');
+    expect(rebase).not.toHaveBeenCalled();
+
+    const fresh = mutationBody({ idempotencyKey: 'rebase-fresh', target });
+    await request(app).post('/api/source-control/gitlab/pr/rebase')
+      .send({ ...fresh, expectedHeadSha: actualHeadSha }).expect(200);
+    expect(rebase).toHaveBeenCalledOnce();
+  });
+
+  it('leaves an interrupted rebase outcome-unknown even when the head moved', async () => {
+    const actualHeadSha = 'a'.repeat(40);
+    const target = { project: { owner: 'team', name: 'repo' }, number: 3 };
+    const setup = canonicalMutationOptions();
+    const resolved = { ...setup.target, number: 3, headSha: actualHeadSha };
+    setup.service.resolveChangeRequestMutation = vi.fn(async () => ({ providerTarget: { projectId: '2', number: 3 }, target: resolved }));
+    const rebase = vi.fn(async () => ({}));
+    setup.service.rebaseChangeRequest = rebase;
+    setup.service.reconcileRebaseMutation = vi.fn(async () => ({ state: 'outcome-unknown' }));
+    const store = makeMutationStore();
+    const app = appWith({ ...setup.options, mutationExecutor: createMutationExecutor({ store }) });
+    const body = mutationBody({ idempotencyKey: 'rebase-record', target });
+
+    await request(app).post('/api/source-control/gitlab/pr/rebase')
+      .send({ ...body, expectedHeadSha: actualHeadSha }).expect(200);
+    const record = store.records.get('rebase-record');
+    record.state = 'running';
+    delete record.result;
+
+    const response = await request(app).post('/api/source-control/gitlab/pr/rebase')
+      .send({ ...body, expectedHeadSha: actualHeadSha }).expect(409);
+    expect(response.body.code).toBe('SOURCE_CONTROL_MUTATION_OUTCOME_UNKNOWN');
+    expect(rebase).toHaveBeenCalledOnce();
+    expect(store.records.get('rebase-record').state).toBe('outcome-unknown');
   });
 
   it('records an issue edit refusal as a definite failure', async () => {
@@ -1008,6 +1081,7 @@ describe('GitLab routes', () => {
       includeDiff: true,
       includeCIDetails: true,
       includeTimeline: false,
+      includeReferences: false,
       project: { owner: 'team', name: 'repo' },
       remote: 'upstream',
       constrainToPrimary: true,
@@ -1082,7 +1156,7 @@ describe('GitLab routes', () => {
     expect(createClient).toHaveBeenCalledWith({ origin, token: 'bound-token', tokenType: 'oauth' });
     expect(createResourceService).toHaveBeenCalledWith(expect.objectContaining({ canonicalReads: true }));
     expect(listIssues).toHaveBeenCalledWith('/repo', { page: 2, query: 'bug', state: 'open', people: 'any', remote: 'upstream' });
-    expect(getIssue).toHaveBeenCalledWith('/repo', 3, { owner: 'team', name: 'repo' }, 'upstream', { linked: undefined });
+    expect(getIssue).toHaveBeenCalledWith('/repo', 3, { owner: 'team', name: 'repo' }, 'upstream', { linked: undefined, includeReferences: false });
     expect(issueComments).toHaveBeenCalledWith('/repo', 3, { owner: 'team', name: 'repo' }, 'upstream', { linked: undefined });
     expect(projectUpstream).toHaveBeenCalledWith('/repo', 'upstream');
     expect(projectBranches).toHaveBeenCalledWith('/repo', { owner: 'team', name: 'repo' }, 'upstream');
@@ -1167,6 +1241,33 @@ describe('GitLab routes', () => {
     // a bad token from a server they cannot reach.
     expect(response.body.code).toBe('INVALID_TOKEN');
     expect(store.setAccount).not.toHaveBeenCalled();
+  });
+
+  it('reaches a plain-HTTP private-network instance only once the user allowed it', async () => {
+    const lan = 'http://192.168.1.20:8080';
+    const store = { ...makeStore(), listInstances: vi.fn(async () => []) };
+    const fetch = vi.fn(async () => userResponse());
+    const app = appWith({ store, fetch });
+    const connect = (instance, query = {}) => request(app).post('/api/source-control/gitlab/auth/token')
+      .query({ instance, ...query }).send({ token: 'pat-token' });
+
+    const refused = await connect(lan).expect(403);
+    expect(refused.body.code).toBe('SOURCE_CONTROL_INSECURE_HTTP_UNCONFIRMED');
+    await request(app).get('/api/source-control/gitlab/capabilities').query({ instance: lan }).expect(403);
+    await request(app).post('/api/source-control/gitlab/auth/start').query({ instance: lan }).expect(403);
+    // A public host over HTTP stays refused, confirmation or not.
+    await connect('http://93.184.216.34', { allowInsecureHttp: '1' }).expect(400);
+    expect(fetch).not.toHaveBeenCalled();
+
+    await connect(lan, { allowInsecureHttp: '1' }).expect(200);
+    expect(fetch).toHaveBeenCalledWith(`${lan}/api/v4/user`, expect.anything());
+    expect(store.setAccount).toHaveBeenCalledWith(lan, expect.objectContaining({ token: 'pat-token' }));
+
+    // Once stored, the instance needs no confirmation; the allowance is that exact origin.
+    store.listInstances.mockResolvedValue([lan]);
+    await request(app).get('/api/source-control/gitlab/auth/accounts').query({ instance: lan }).expect(200);
+    await request(app).get('/api/source-control/gitlab/auth/accounts').query({ instance: 'http://192.168.1.20:8081' }).expect(403);
+    await connect('http://192.168.1.20').expect(403);
   });
 
   it('verifies PATs before persistence and uses them for resource operations', async () => {

@@ -6,28 +6,33 @@ titles only, so the server keeps its own index.
 ## What is indexed
 
 User messages and the text of settled agent replies, for root sessions. Tool
-calls and their output, attached context records and subagent sessions stay
-out (maintainer decision, 2026-10-01).
+calls and their output, agent reasoning, attached context records and subagent
+sessions stay out (maintainer decisions, 2026-10-01 and 2026-11-28). Schema 5
+drops any `role = 'reasoning'` rows and `meta.reasoning` left by earlier
+versions and runs `VACUUM` when reasoning was present.
 
-Agent reasoning is opt-in (`messageSearchReasoningEnabled`, off by
-default: models that think at length can make the index several times
-bigger). Reasoning is stored as its own row (`role = 'reasoning'`, row id
-`<messageId>:reasoning`, `message_id` = the message), so it is filtered and
-dropped without touching replies, and a hit still leads to its message. The
-file records whether it holds reasoning (`meta.reasoning`): turning it on
-clears every session's agent cursor so the next walk reads agent records
-again; turning it off deletes the reasoning rows at once. The UI asks without
-reasoning (`reasoning=0`) while the reader hides reasoning traces. On the maintainer's machine
-that is ~3 MB of text in ~13 MB of index; tool output alone would be ~200 MB.
+### Why SQLite runs in a worker thread
 
-### Why the reasoning switch is read per record and dropped on every start
+`node:sqlite` operations are synchronous, and on a large trigram index (hundreds
+of megabytes) backfill writes, schema migrations, `VACUUM`, and FTS queries can
+stall Electron's main-process event loop. `worker-store.ts` spawns
+`store-worker.ts` (compiled to `store-worker.js` in production builds) via
+`node:worker_threads` and proxies every store call over `postMessage`. In
+uncompiled Node test runners where `.ts` files import `.js` specifiers, it falls
+back to the in-process store.
 
-`includeReasoning` is a function rather than a value captured at startup, so
-a change applies from the next record read instead of the next restart. While
-the switch is off, every start deletes the reasoning rows again, not only a
-start that saw the switch change: a session read while it flipped off can
-leave a stray row behind. A query with reasoning off filters those rows out
-as well, so a row written just before the switch took effect stays hidden.
+### Why the worker closes after ten quiet minutes
+
+The desktop server keeps running after the app quits, often overnight with
+nothing to index. The worker's isolate, its SQLite cache and the open file cost
+about 10 MB. `createIdleClosingStore` closes the worker once no call ran for
+ten minutes and opens it again for the next call; a call in flight always keeps
+it open, and a reopen waits for the previous close. The first open still
+happens when search starts, so a broken index is reported at once.
+
+### Why the worker checks its input without zod
+
+`store-worker.ts` is its own isolate for as long as search is on, and anything it imports is loaded a second time there. zod alone took that isolate's heap from about 4 MB to 7 MB, for one check that `indexPath` is a non-empty string; a plain type check does the same.
 
 ### Why user text drops a trailing terminal context
 
@@ -263,7 +268,10 @@ the reader hides them), `order` (`desc`, newest first, or `asc`), `before`
 (a previous answer's `next`, `<createdAt>:<id>`) and `limit` (1..200, default
 20). It answers `{ status: 'ok', hits, next, index }` or
 `{ status: 'query-too-short', hits: [] }`, and 503 when no index runs: search
-is off, or this server has no SQLite.
+is off, or this server has no SQLite. Each hit carries `matchCount`, how many
+times the query's words occur in its text (each word counted on its own, in
+any case, without overlap), which the chat's search bar counts and steps
+through.
 
 `GET .../message-search/sessions` groups hits by session. It requires `q` and
 takes the same `directory`, `role`, `reasoning`, `lifecycle` and `before`,
@@ -278,3 +286,13 @@ afterwards; while search is on a new one starts at once.
 
 Repeated query keys arrive as arrays, so every field accepts the shape it may
 take.
+
+## Storage hygiene
+
+When backfill in `indexer.ts` deletes dropped sessions, it calls `optimizeFts()` (`INSERT INTO messages_fts(messages_fts) VALUES('optimize')`) once after the deletion pass. When `store.ts` closes, it checkpoints WAL (`PRAGMA wal_checkpoint(TRUNCATE)`) and runs `PRAGMA optimize` unless `skipMaintenance` is set (used by `deleteIndex()` right before unlinking the database).
+
+Freed pages go back to the disk only on the idle close (`close({ reclaimSpace: true })` from `createIdleClosingStore`), when at least 1024 pages are free. A new index file is created with `auto_vacuum = INCREMENTAL`, and the idle close gives back at most 8192 pages (32 MB at the default page size) with `PRAGMA incremental_vacuum`. An older file without that mode is rewritten once with `VACUUM` into it, and only when a quarter of it is free; the schema 5 migration's `VACUUM` converts it as well.
+
+### Why space comes back incrementally on the idle close and not with VACUUM on every close
+
+`store.close()` also runs on server shutdown and when search is toggled off, where a user waits for it, so those closes never reclaim. A full `VACUUM` rewrites the whole file: 0.3 s on a 116 MB index on an M-series Mac (measured 2026-12-09), seconds on a 560 MB index or a slow disk, and a call arriving meanwhile waits for it. An incremental step frees 32 MB in about 80 ms without the rewrite, and the next idle close continues. In practice the waste stays small, since new messages reuse freed pages (a long-lived real index measured 0.2% free), so the one-time rewrite of an older file waits until deletions leave a quarter of it unused. Settings had no compaction button added: it would sit beside Rebuild for a problem users rarely have.

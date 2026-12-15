@@ -4,17 +4,22 @@ import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { MOBILE_HEADER_BUTTON_CLASS } from '@/components/ui/mobileHeader';
 import { useI18n } from '@/lib/i18n';
+import type { Session } from '@/lib/opencode/model';
 import { cn } from '@/lib/utils';
 import { useMultiRunTitle } from '@/lib/multirun/useMultiRuns';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useGitStore, useIsGitRepo } from '@/stores/useGitStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { useSession } from '@/sync/sync-context';
+import { useSessionSelector } from '@/sync/sync-context';
 
 import { SpaceAccessButton } from '@/components/session/spaces/SpaceAccessButton';
 
 import { MobileSessionSwitcher } from './MobileSessionSwitcher';
+
+const selectSessionTitle = (session: Session | undefined) => session?.title?.trim() || null;
+const selectLiveSessionTitle = (session: Session | undefined) => (session ? session.title?.trim() ?? '' : null);
 
 export const MobileHeader: React.FC<{
   onOpenSessions: () => void;
@@ -32,7 +37,7 @@ export const MobileHeader: React.FC<{
     React.useCallback((state) => (currentSessionId ? state.getDirectoryForSession(currentSessionId) : null), [currentSessionId]),
   );
   const effectiveDirectory = currentSessionDirectory || currentDirectory;
-  const currentSession = useSession(currentSessionId, effectiveDirectory || undefined);
+  const liveSessionTitle = useSessionSelector(currentSessionId, effectiveDirectory || undefined, selectLiveSessionTitle);
   const isGitRepo = useIsGitRepo(effectiveDirectory || null);
   const hasUncommittedChanges = useGitStore((state) => {
     if (!effectiveDirectory || isGitRepo !== true) return false;
@@ -42,9 +47,14 @@ export const MobileHeader: React.FC<{
 
   const runOverviewKey = useUIStore((state) => state.runOverviewKey);
   const runTitle = useMultiRunTitle(runOverviewKey);
-  const sessionTitle = currentSession?.title?.trim();
+  const globalSessionTitle = useGlobalSessionsStore((state) => (
+    currentSessionId && liveSessionTitle === null && !runOverviewKey
+      ? selectSessionTitle(state.entityById.get(currentSessionId))
+      : null
+  ));
   const primaryLabel = (runOverviewKey ? runTitle : null)
-    || sessionTitle
+    || liveSessionTitle
+    || globalSessionTitle
     || (currentSessionId ? t('mobile.sessions.untitled') : t('sessions.switcher.draftTitle'));
 
   React.useEffect(() => {
@@ -63,6 +73,7 @@ export const MobileHeader: React.FC<{
   return (
     <>
       <header
+        data-theme-part="header"
         className="oc-mobile-header relative z-30 flex shrink-0 items-center gap-1 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80"
         style={{ paddingTop: 'var(--oc-safe-area-top, 0px)' }}
       >

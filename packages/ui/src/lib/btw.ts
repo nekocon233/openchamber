@@ -1,15 +1,15 @@
 import { useUIStore } from '@/stores/useUIStore';
 import { permissionModeForNewSession, type PermissionMode } from '@/stores/utils/permissionAutoAccept';
-import { isSpaceDirectory } from '@/lib/spaces/space-route';
+import { traitsOf } from '@/lib/locations/traits';
 import type { Message, Part, Session } from '@/lib/opencode/model';
 import { opencodeClient, type SkillMentions } from '@/lib/opencode/client';
 import * as sessionActions from '@/sync/session-actions';
+import { insertLiveSession } from '@/sync/live-session-writes';
 import { withBtwSessionLink, withBtwSessionMarker, withoutBtwSessionLink, withoutBtwSessionMarker } from '@/lib/sessionBtwMetadata';
 import { useBtwStore } from '@/stores/useBtwStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useSelectionStore } from '@/sync/selection-store';
-import { getSyncChildStores, getSyncMessages, getSyncSessionStatus, registerSessionDirectory } from '@/sync/sync-refs';
-import { Binary } from '@/sync/binary';
+import { getSyncMessages, getSyncSessionStatus, registerSessionDirectory } from '@/sync/sync-refs';
 import type { ContextPartMetadata } from '@/lib/messages/contextParts';
 import type { AttachedFile } from '@/stores/types/sessionTypes';
 import { getRuntimeKey } from '@/lib/runtime-switch';
@@ -153,19 +153,6 @@ export const findNativeBtwForkPoint = (messages: readonly Message[], parentBusy:
 
 export const btwSessionTitle = (question: string): string => `btw: ${question}`;
 
-function insertForkIntoDirectoryStore(session: Session, directory: string): void {
-  // external: https://github.com/anomalyco/opencode/tree/v2.3.0/packages/core/src/session Forks publish no session.created event, so the normalized directory store needs an explicit insert.
-  const store = getSyncChildStores().getChild(directory);
-  if (!store) return;
-  const current = store.getState();
-  const sessions = [...current.session];
-  const searchResult = Binary.search(sessions, session.id, (s) => s.id);
-  if (!searchResult.found) {
-    sessions.splice(searchResult.index, 0, session);
-    store.setState({ session: sessions });
-  }
-}
-
 export async function preparePendingBtwSend(
   parentSessionId: string,
   expectedRuntimeKey: string,
@@ -231,7 +218,7 @@ export async function startBtwSession(input: StartBtwInput): Promise<Session> {
       // A native CLI session approves everything itself.
       const permissionMode = permissionModeForNewSession(
         input.permissionMode,
-        isSpaceDirectory(sessionDirectory),
+        traitsOf(sessionDirectory).isolated,
         useUIStore.getState().permissionDefaultMode,
       );
       if (!native && permissionMode !== undefined) {
@@ -254,9 +241,7 @@ export async function startBtwSession(input: StartBtwInput): Promise<Session> {
 
       const marked = await sessionActions.patchSessionMetadata(forked.id, sessionDirectory, (metadata) =>
         withBtwSessionMarker(metadata, input.parentSessionId, boundaryMessageID), runtimeContext);
-      // patchSessionMetadata already upserted the marked fork into the global
-      // store; the directory child store still needs the explicit insert.
-      insertForkIntoDirectoryStore(marked, sessionDirectory);
+      insertLiveSession(marked, sessionDirectory);
       void sessionActions.updateSessionTitle(forked.id, btwSessionTitle(input.question), {
         directory: sessionDirectory,
         expectedRuntimeKey,

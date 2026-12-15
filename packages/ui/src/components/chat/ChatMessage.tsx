@@ -1,8 +1,10 @@
+import React from 'react';
+import { z } from 'zod';
 import { useSnippetsStore } from '@/stores/useSnippetsStore';
 import { useSourceControlDescriptorOf } from '@/lib/source-control/providers/registry';
-import React from 'react';
 import { modelVariantNames } from '@/lib/modelVariants';
-import { findCatalogModel, type Message, type Part } from '@/lib/opencode/model';
+import { findCatalogModel, isWaitingSteer, type Message, type Part } from '@/lib/opencode/model';
+import { readPromptOrigin } from '@/lib/opencode/prompt-origin';
 import { useShallow } from 'zustand/react/shallow';
 
 import { MessageFreshnessDetector } from '@/lib/messageFreshness';
@@ -26,13 +28,14 @@ import { deriveMessageRole } from './message/messageRole';
 import { filterVisibleParts, normalizeParts } from './message/partUtils';
 import { MessageSliceContext } from './message/messageSliceContext';
 import { normalizeUserDisplayParts } from './message/normalizeUserDisplayParts';
-import { isHiddenUserMessage } from './message/hiddenUserMessage';
+import { hasVisibleUserMessageContent, isHiddenUserMessage } from './message/hiddenUserMessage';
 import { flattenAssistantTextParts, flattenUserTextParts } from '@/lib/messages/messageText';
 import { isLikelyProviderAuthFailure, PROVIDER_AUTH_FAILURE_MESSAGE } from '@/lib/messages/providerAuthError';
 import { getClaudeModelEffort, getProviderModelDisplayName } from '@/lib/modelDisplay';
 import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
 import type { TurnGroupingContext } from './lib/turns/types';
-import { copyMarkdownToClipboard, copyTextToClipboard } from '@/lib/clipboard';
+import { copyTextToClipboard } from '@/lib/clipboard';
+import { copyAssistantText } from './message/copyAssistantText';
 import { FadeInOnReveal } from './message/FadeInOnReveal';
 import { CompactionMarker, CompactionSummary } from './message/CompactionMarker';
 import { getCompactionKind } from './lib/messageDisplayNormalization';
@@ -47,59 +50,21 @@ import { sessionActionSupport } from '@/lib/native-agents/capabilities';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { getContextObligatoryMessages } from '@/lib/contextObligatoryMessages';
 import { setContextObligatoryMessage } from '@/sync/session-actions';
+import { isCachedTranscriptRecord } from '@/sync/transcript-cache';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { useChatColumnActions } from './chatColumnSession';
 import { MessageSelectionMark } from './messageSelection/MessageSelectionMark';
 import { MESSAGE_SELECT_UNIT_ATTRIBUTE } from './messageSelection/useMessageSelectionClicks';
 import { useMessageSelectionEntry } from './messageSelection/useMessageSelectionEntry';
+import { useShownSteerWait } from '@/hooks/useShownSteerWait';
+import { SteerWaitOutline } from './message/SteerWaitOutline';
+import { useConsumeUserAnimation, useExpandedTools, useHasEverStreamedMessage, useStartedStreamingHeader, useStickyDisplayValue } from '@/hooks/useChatMessagePresentation';
+import { afterDelay } from '@/lib/timing/afterDelay';
+import { onNextFrame } from '@/lib/timing/onNextFrame';
 
 const ToolOutputDialog = lazyWithChunkRecovery(() => import('./message/ToolOutputDialog'));
 
-const EXPANDED_TOOLS_CACHE_MAX = 4000;
-const expandedToolsStateCache = new Map<string, Set<string>>();
-
-const readExpandedToolsCache = (messageId: string): Set<string> => {
-    const cached = expandedToolsStateCache.get(messageId);
-    return cached ? new Set(cached) : new Set();
-};
-
-const writeExpandedToolsCache = (messageId: string, value: Set<string>): void => {
-    if (expandedToolsStateCache.size >= EXPANDED_TOOLS_CACHE_MAX && !expandedToolsStateCache.has(messageId)) {
-        const oldest = expandedToolsStateCache.keys().next().value;
-        if (typeof oldest === 'string') {
-            expandedToolsStateCache.delete(oldest);
-        }
-    }
-    expandedToolsStateCache.set(messageId, new Set(value));
-};
-
-function useStickyDisplayValue<T>(value: T | null | undefined): T | null | undefined {
-    const [stickyValue, setStickyValue] = React.useState<T | null | undefined>(value);
-
-    React.useEffect(() => {
-        if (value !== undefined && value !== null) {
-            setStickyValue(value);
-        }
-    }, [value]);
-
-    return value ?? stickyValue;
-}
-
-const copyAssistantText = async (text: string) => {
-    const { renderMarkdownForExport } = await import('./markdown/renderMarkdownForExport');
-    const root = await renderMarkdownForExport(text, { purpose: 'copy' });
-    const plainText = useUIStore.getState().copyMessagesAsPlainText
-        ? (await import('./markdown/selectionMarkdown')).serializeRenderedMarkdown(root, 'plain')
-        : undefined;
-    return copyMarkdownToClipboard(text, root.innerHTML, { plainText });
-};
-
-const getMessageInfoProp = (info: unknown, key: string): unknown => {
-    if (typeof info === 'object' && info !== null) {
-        return (info as Record<string, unknown>)[key];
-    }
-    return undefined;
-};
+const agentMentionSource = z.object({ value: z.string() });
 
 interface ChatMessageProps {
     message: {
@@ -133,6 +98,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
 }) => {
     const { t } = useI18n();
     const messageSlice = React.useContext(MessageSliceContext);
+    const sliceName = messageSlice?.from ? `${messageSlice.from.partId}:${messageSlice.from.offset}` : undefined;
     const isFirstSlice = !messageSlice?.from;
     const isLastSlice = !messageSlice?.to;
     const actionSupport = useGlobalSessionsStore(
@@ -161,21 +127,18 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
     const [copiedCode, setCopiedCode] = React.useState<string | null>(null);
     const [copiedMessage, setCopiedMessage] = React.useState(false);
     const handleCopyLink = useCopyMessageLink(message.info.sessionID, message.info.id);
-    const [expandedTools, setExpandedTools] = React.useState<Set<string>>(() => readExpandedToolsCache(message.info.id));
+    const sliceBounds = messageSlice ? `${sliceName ?? ''}-${messageSlice.to?.partId ?? ''}:${messageSlice.to?.offset ?? ''}` : '';
+    const { expandedTools, toggleTool: handleToggleTool } = useExpandedTools(message.info.id, sliceBounds);
     const [popupContent, setPopupContent] = React.useState<ToolPopupContent>({
         open: false,
         title: '',
         content: '',
     });
 
-    React.useEffect(() => {
-        setExpandedTools(readExpandedToolsCache(message.info.id));
-    }, [message.info.id]);
-
-
-
     const messageRole = React.useMemo(() => deriveMessageRole(message.info), [message.info]);
     const isUser = messageRole.isUser;
+    const isPending = isWaitingSteer(message.info);
+    const historyActionsLocked = isPending || isCachedTranscriptRecord(message.info);
     const chatSurfaceMode = useChatSurfaceMode();
 
     const sessionId = message.info.sessionID;
@@ -280,15 +243,9 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
     const headerProviderID = displayProviderIDValue ?? null;
     const headerModelName = displayModelName ?? undefined;
 
-    const messageCompletedAt = React.useMemo(() => {
-        const timeInfo = message.info.time as { completed?: number } | undefined;
-        return typeof timeInfo?.completed === 'number' ? timeInfo.completed : null;
-    }, [message.info.time]);
-
-    const messageCreatedAt = React.useMemo(() => {
-        const timeInfo = message.info.time as { created?: number } | undefined;
-        return typeof timeInfo?.created === 'number' ? timeInfo.created : null;
-    }, [message.info.time]);
+    const messageCompletedAt = message.info.time && 'completed' in message.info.time ? message.info.time.completed ?? null : null;
+    const messageCreatedAt = message.info.time?.created ?? null;
+    const showSteerWait = useShownSteerWait(isPending, messageCreatedAt);
     const { focusInput: focusColumnInput } = useChatColumnActions();
     const isPinnedIntoContext = useGlobalSessionsStore((state) => {
         const session = state.entityById.get(sessionId);
@@ -305,7 +262,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                 createdAt: messageCreatedAt,
                 role: isUser ? 'user' : 'assistant',
             }, !isPinnedIntoContext);
-            requestAnimationFrame(focusColumnInput);
+            onNextFrame(focusColumnInput);
         } catch (error) {
             console.error('[chat-message] failed to update context pin', error);
             toast.error(t('chat.messageBody.actions.contextPinFailed'));
@@ -319,10 +276,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
         return Boolean(messageCompletedAt && messageCompletedAt > 0);
     }, [isUser, messageCompletedAt]);
 
-    const messageFinish = React.useMemo(() => {
-        const finish = (message.info as { finish?: string }).finish;
-        return typeof finish === 'string' ? finish : undefined;
-    }, [message.info]);
+    const messageFinish = 'finish' in message.info ? message.info.finish : undefined;
 
     const visibleParts = React.useMemo(
         () =>
@@ -332,6 +286,8 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
         [normalizedParts, showReasoningTraces]
     );
 
+    const promptOrigin = React.useMemo(() => readPromptOrigin(message.info), [message.info]);
+
     const agentMention = React.useMemo(() => {
         if (!isUser) {
             return undefined;
@@ -340,20 +296,18 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
         if (!mentionPart) {
             return undefined;
         }
-        const partWithName = mentionPart as { name?: string; source?: { value?: string } };
-        const name = typeof partWithName.name === 'string' ? partWithName.name : undefined;
+        const { name } = mentionPart;
         if (!name) {
             return undefined;
         }
-        const rawValue = partWithName.source && typeof partWithName.source.value === 'string' && partWithName.source.value.trim().length > 0
-            ? partWithName.source.value
-            : `@${name}`;
+        const source = 'source' in mentionPart ? agentMentionSource.safeParse(mentionPart.source).data : undefined;
+        const rawValue = source?.value.trim() ? source.value : `@${name}`;
         return { name, token: rawValue } satisfies AgentMentionInfo;
     }, [isUser, normalizedParts]);
 
-    const shouldHideUserMessage = isUser && visibleParts.length === 0;
     // A compaction shows as a divider, and the summary it left stays folded.
     const compactionKind = isUser ? getCompactionKind(message) : null;
+    const shouldHideUserMessage = isUser && !compactionKind && !hasVisibleUserMessageContent(visibleParts, Boolean(promptOrigin));
     const isCompactionSummary = !isUser && message.info.role === 'assistant' && message.info.summary === true;
     const AssistantFold = isCompactionSummary ? CompactionSummary : PassThrough;
 
@@ -363,7 +317,6 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
         return freshnessDetector.shouldAnimateMessage(message.info, message.info.sessionID);
     }, [message.info, isUser]);
 
-    const [hasStartedStreamingHeader, setHasStartedStreamingHeader] = React.useState(false);
 
     const nextRole = React.useMemo(() => {
         if (!nextMessage) return null;
@@ -397,28 +350,9 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
         return 'completed';
     }, [activeStreamingPhase, isInActiveTurn, isMessageCompleted]);
 
-    React.useEffect(() => {
-        if (!isUser || !animateUserOnMount) {
-            return;
-        }
-        onUserAnimationConsumed?.(message.info.id);
-    }, [animateUserOnMount, isUser, message.info.id, onUserAnimationConsumed]);
-
-    React.useEffect(() => {
-        setHasStartedStreamingHeader(false);
-    }, [message.info.id]);
-
-    React.useEffect(() => {
-        const headerMessageId = assistantHeaderMessageId ?? turnGroupingContext?.headerMessageId;
-        if (isUser || !headerMessageId || headerMessageId !== message.info.id) {
-            return;
-        }
-
-        const isCurrentlyStreaming = streamPhase === 'streaming' || streamPhase === 'cooldown';
-        if (isCurrentlyStreaming) {
-            setHasStartedStreamingHeader(true);
-        }
-    }, [assistantHeaderMessageId, isUser, message.info.id, streamPhase, turnGroupingContext?.headerMessageId]);
+    useConsumeUserAnimation(message.info.id, isUser && animateUserOnMount, onUserAnimationConsumed);
+    const headerMessageId = assistantHeaderMessageId ?? turnGroupingContext?.headerMessageId;
+    const hasStartedStreamingHeader = useStartedStreamingHeader(message.info.id, !isUser && headerMessageId === message.info.id, streamPhase);
 
     const shouldShowHeader = React.useMemo(() => {
         if (isUser) return true;
@@ -448,7 +382,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                 return;
             }
             setCopiedCode(code);
-            setTimeout(() => setCopiedCode(null), 2000);
+            afterDelay(2000, () => setCopiedCode(null));
         });
     }, []);
 
@@ -505,11 +439,16 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
             return flattenUserTextParts(visibleParts);
         }
 
+        const text = flattenAssistantTextParts(visibleParts);
+        if (text.length > 0) {
+            return text;
+        }
+
         if (assistantErrorText && assistantErrorText.trim().length > 0) {
             return assistantErrorText;
         }
 
-        return flattenAssistantTextParts(visibleParts);
+        return '';
     }, [assistantErrorText, visibleParts, isUser]);
 
     const hasTextContent = messageTextContent.length > 0;
@@ -528,7 +467,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
         }
         if (isUser) {
             setCopiedMessage(true);
-            setTimeout(() => setCopiedMessage(false), 2000);
+            afterDelay(2000, () => setCopiedMessage(false));
         }
         return true;
     }, [isUser, messageTextContent]);
@@ -545,7 +484,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
 
     const handleRevert = React.useCallback(() => {
         if (!sessionId || !message.info.id) return;
-        useSessionUIStore.getState().revertToMessage(sessionId, message.info.id);
+        void useSessionUIStore.getState().revertToMessage(sessionId, message.info.id).catch(() => undefined);
     }, [sessionId, message.info.id]);
 
     const guestActionEntries = useGuestActions();
@@ -577,45 +516,17 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
         useSessionUIStore.getState().forkFromMessage(sessionId, message.info.id);
     }, [sessionId, message.info.id]);
 
-    const handleToggleTool = React.useCallback((toolId: string) => {
-        setExpandedTools((prev) => {
-            const next = new Set(prev);
-            if (next.has(toolId)) {
-                next.delete(toolId);
-            } else {
-                next.add(toolId);
-            }
-            writeExpandedToolsCache(message.info.id, next);
-            return next;
-        });
-    }, [message.info.id]);
+    const isStreamingPhase = streamPhase === 'streaming' || streamPhase === 'cooldown';
+    const hasEverStreamed = useHasEverStreamedMessage(message.info.id, isStreamingPhase);
 
-    const hasEverStreamedRef = React.useRef(false);
-
-    React.useEffect(() => {
-        hasEverStreamedRef.current = false;
-    }, [message.info.id]);
-
-    const setImagePreviewOpen = useUIStore((state) => state.setImagePreviewOpen);
-
-    const handleShowPopup = React.useCallback((content: ToolPopupContent) => {
-        setPopupContent(content);
-        setImagePreviewOpen(true);
-    }, [setImagePreviewOpen]);
+    const handleShowPopup = setPopupContent;
 
     const handlePopupChange = React.useCallback((open: boolean) => {
         setPopupContent((prev) => ({ ...prev, open }));
-        setImagePreviewOpen(open);
-    }, [setImagePreviewOpen]);
+    }, []);
 
-    const isAnimationSettled = Boolean(getMessageInfoProp(message.info, 'animationSettled'));
-    const isStreamingPhase = streamPhase === 'streaming' || streamPhase === 'cooldown';
-
-    if (isStreamingPhase) {
-        hasEverStreamedRef.current = true;
-    }
-
-    const allowAnimation = shouldAnimateMessage && !isAnimationSettled && !isStreamingPhase && !hasEverStreamedRef.current;
+    const isAnimationSettled = 'animationSettled' in message.info && Boolean(message.info.animationSettled);
+    const allowAnimation = shouldAnimateMessage && !isAnimationSettled && !isStreamingPhase && !hasEverStreamed;
 
     if (shouldHideUserMessage) {
         return null;
@@ -633,15 +544,16 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                 )}
                 id={isFirstSlice ? `message-${message.info.id}` : undefined}
                 data-message-id={message.info.id}
-                data-message-slice={messageSlice?.from ? `${messageSlice.from.partId}:${messageSlice.from.offset}` : undefined}
+                data-message-slice={sliceName}
                 data-message-continues={messageSlice?.to ? '' : undefined}
+                data-message-row={messageSlice ? `${messageSlice.index}/${messageSlice.count}` : undefined}
                 ref={messageContainerRef}
             >
                 <div className="chat-message-column relative">
                     {isUser ? (
                         compactionKind ? (
                             <CompactionMarker kind={compactionKind} />
-                        ) : visibleParts.length === 0 ? null : (
+                        ) : visibleParts.length === 0 && !promptOrigin ? null : (
                             <FadeInOnReveal
                                 forceAnimation
                                 skipAnimation={!animateUserOnMount}
@@ -654,19 +566,26 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                                 >
                                     <MessageSelectionMark sessionId={sessionId} unitKey={promptUnitKey} kind="prompt" />
                                     <div className={cn('max-w-[85%]', chatSurfaceMode === 'peek' ? 'pb-3' : undefined)}>
+                                        {isPending ? (
+                                            <span role="status" className="sr-only">{showSteerWait ? t('chat.messageBody.status.waitingForAgent') : null}</span>
+                                        ) : null}
                                         <div
                                             style={{
                                                 backgroundColor: 'var(--chat-user-message-bg)',
                                                 borderRadius: userMessageRadius,
                                                 borderBottomRightRadius: 'var(--radius-sm)',
                                             }}
-                                            className="px-5 py-3 shadow-none border border-primary/5"
+                                            className={cn('px-5 py-3 shadow-none border', showSteerWait ? 'relative border-transparent' : 'border-primary/5')}
                                             data-user-message-bubble=""
+                                            data-theme-part="user-message"
+                                            data-user-message-waiting={showSteerWait ? '' : undefined}
                                         >
+                                            {showSteerWait ? <SteerWaitOutline /> : null}
                                             <MessageBody
                                                 messageId={message.info.id}
                                                 parts={visibleParts}
                                                 isUser={isUser}
+                                                isPending={isPending}
                                                 isMessageCompleted={isMessageCompleted}
                                                 messageFinish={messageFinish}
                                                 messageCreatedAt={messageCreatedAt ?? undefined}
@@ -689,14 +608,15 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                                                 onSelectMessages={onSelectMessages}
                                                 showReasoningTraces={showReasoningTraces}
                                                 agentMention={agentMention}
-                                                onRevert={canRevert ? handleRevert : undefined}
-                                                onFork={isUser && canFork ? handleFork : undefined}
+                                                onRevert={canRevert && !historyActionsLocked ? handleRevert : undefined}
+                                                onFork={isUser && canFork && !historyActionsLocked ? handleFork : undefined}
                                                 contextPinned={isPinnedIntoContext}
                                                 contextPinPending={pinPending}
-                                                onToggleContextPin={canPinIntoContext && messageCreatedAt ? handleToggleContextPin : undefined}
+                                                onToggleContextPin={!historyActionsLocked && canPinIntoContext && messageCreatedAt ? handleToggleContextPin : undefined}
                                                 errorMessage={assistantErrorText}
                                                 errorResponseBody={assistantErrorResponseBody}
                                                 extraActions={guestMessageActions}
+                                                promptOrigin={promptOrigin}
                                             />
                                         </div>
                                     </div>
@@ -704,6 +624,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                                         messageId={message.info.id}
                                         parts={visibleParts}
                                         isUser={isUser}
+                                        isPending={isPending}
                                         isMessageCompleted={isMessageCompleted}
                                         messageFinish={messageFinish}
                                         messageCreatedAt={messageCreatedAt ?? undefined}
@@ -726,11 +647,11 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                                         onSelectMessages={onSelectMessages}
                                         showReasoningTraces={showReasoningTraces}
                                         agentMention={agentMention}
-                                        onRevert={canRevert ? handleRevert : undefined}
-                                        onFork={isUser && canFork ? handleFork : undefined}
+                                        onRevert={canRevert && !historyActionsLocked ? handleRevert : undefined}
+                                        onFork={isUser && canFork && !historyActionsLocked ? handleFork : undefined}
                                         contextPinned={isPinnedIntoContext}
                                         contextPinPending={pinPending}
-                                        onToggleContextPin={canPinIntoContext && messageCreatedAt ? handleToggleContextPin : undefined}
+                                        onToggleContextPin={!historyActionsLocked && canPinIntoContext && messageCreatedAt ? handleToggleContextPin : undefined}
                                         errorMessage={assistantErrorText}
                                         errorResponseBody={assistantErrorResponseBody}
                                         userMessagePart="actions"

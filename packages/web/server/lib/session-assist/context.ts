@@ -2,7 +2,9 @@ import { z } from 'zod';
 import type { SessionMessageAssistant, SessionMessagesResponse } from '@opencode/client';
 import type { JsonObject } from '../shared/json-values.js';
 import { isRecord, isString } from '../shared/guards.js';
-import type { AssistContext, AssistMessage, AssistTurn, CompletedAssistTurns } from './contracts.js';
+import { readActivity, readBackgroundResult, STARTED } from './activity.js';
+import type { AssistContentPart } from './activity.js';
+import type { AssistContext, AssistMessage, AssistTurn, BackgroundResult, CompletedAssistTurns } from './contracts.js';
 
 const TURN_LIMIT = 3;
 const PAGE_SIZE = 50;
@@ -35,7 +37,7 @@ type AssistRecord = Pick<SessionMessageAssistant, 'id' | 'metadata'> & {
   outcome?: string;
   text?: string;
   model?: SessionMessageAssistant['model'];
-  content?: ReadonlyArray<{ type: string; text?: string }>;
+  content?: readonly AssistContentPart[];
   snapshot?: SessionMessageAssistant['snapshot'];
   finish?: SessionMessageAssistant['finish'];
   error?: SessionMessageAssistant['error'];
@@ -145,6 +147,7 @@ function readMessage(message: AssistRecord): AssistMessage {
   const role = message.type;
   const blocks = [];
   const authored = [];
+  let activity: AssistMessage['activity'] = [];
 
   if (role === 'user') {
     const attached = attachedText(message);
@@ -160,6 +163,7 @@ function readMessage(message: AssistRecord): AssistMessage {
     for (const part of content) {
       if (part?.type === 'text' && isString(part.text)) blocks.push(part.text);
     }
+    activity = readActivity(content);
   } else if (role === 'synthetic') {
     const attached = attachedText(message);
     if (attached) {
@@ -184,6 +188,8 @@ function readMessage(message: AssistRecord): AssistMessage {
       && message.finish === 'stop'
       && Boolean(message.time?.completed)
       && !message.error,
+    activity,
+    backgroundResult: role === 'synthetic' ? readBackgroundResult(message.metadata ?? {}) : null,
     text: excerpt(blocks.join('\n\n').trim(), role === 'user' ? USER_CHAR_LIMIT : ANSWER_CHAR_LIMIT),
     authored: excerpt(authored.filter(Boolean).join('\n\n').trim(), USER_CHAR_LIMIT),
   };
@@ -218,12 +224,20 @@ function readNativeMessage({ info, parts }: NativeAssistRecord): AssistMessage {
     snapshotFiles: null,
     complete: info.role === 'assistant' && info.finish === 'stop' && Boolean(info.time?.completed) && !info.error && !info.summary,
     summary: Boolean(info.summary),
+    activity: [],
+    backgroundResult: null,
     text: excerpt(blocks.join('\n\n').trim(), info.role === 'user' ? USER_CHAR_LIMIT : ANSWER_CHAR_LIMIT),
     authored: excerpt(authored.filter(Boolean).join('\n\n').trim(), USER_CHAR_LIMIT),
   };
 }
 
-function collectTurns(messages: AssistMessage[]) {
+function settleJob(turns: AssistTurn[], { jobID, outcome }: BackgroundResult) {
+  for (const turn of turns) {
+    for (const entry of turn.activity) if (entry.jobID === jobID && entry.outcome === STARTED) entry.outcome = outcome;
+  }
+}
+
+function collectTurns(messages: AssistMessage[], native: boolean) {
   const turns: AssistTurn[] = [];
   let active: AssistTurn | null = null;
   let parents = new Set<string>();
@@ -231,18 +245,19 @@ function collectTurns(messages: AssistMessage[]) {
   for (const message of messages) {
     if (message.transparent) continue;
     if (message.role === 'synthetic') {
-      if (message.text) attached.push(message);
+      if (message.backgroundResult) settleJob(turns, message.backgroundResult);
+      else if (message.text) attached.push(message);
       continue;
     }
     if (message.role === 'user') {
       const text = [...attached.map((entry) => entry.text), message.text].filter(Boolean).join('\n\n');
       const authored = [...attached.map((entry) => entry.authored), message.authored].filter(Boolean).join('\n\n');
       attached = [];
-      if (!text) {
+      if (!text && native) {
         if (active) parents.add(message.id);
         continue;
       }
-      active = { user: { ...message, text, authored }, assistant: null, complete: false, changedFiles: null };
+      active = { user: { ...message, text: text || '[No text in user message]', authored }, assistant: null, complete: false, changedFiles: null, activity: [] };
       parents = new Set([message.id]);
       turns.push(active);
       continue;
@@ -251,6 +266,7 @@ function collectTurns(messages: AssistMessage[]) {
     if (!active || message.role !== 'assistant' || message.summary) continue;
     if (message.parentID && !parents.has(message.parentID)) continue;
     if (message.snapshotFiles) active.changedFiles = new Set([...(active.changedFiles ?? []), ...message.snapshotFiles]);
+    active.activity.push(...message.activity);
     if (message.text) active.assistant = message;
     active.complete = message.complete && Boolean(message.text);
   }
@@ -301,7 +317,7 @@ export async function loadAssistContext(reader: PageReader): Promise<AssistConte
       if (!next || pageNumber === MAX_PAGES - 1) return null;
     } else {
       if (!last.complete || !last.text) return null;
-      const turns = collectTurns(messages);
+      const turns = collectTurns(messages, Boolean(reader.native));
       if (turns.length === TURN_LIMIT || !next || pageNumber === MAX_PAGES - 1) {
         if (!hasCompletedTail(turns, last)) return null;
         return { turns, last };

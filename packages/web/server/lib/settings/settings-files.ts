@@ -4,8 +4,15 @@ import type pathModule from 'node:path';
 import type { SettingsDocument } from './settings-helpers.js';
 import type { Query } from '../shared/http-contracts.js';
 import { isString } from '../shared/object-guards.js';
+import { parseJsonFileText } from '../shared/json-values.js';
 
-const registry: { fields: Record<string, { scope?: string; perSurface?: boolean }> } = createRequire(import.meta.url)('./settings-registry.json');
+const registry: { fields: Record<string, {
+  scope?: string;
+  perSurface?: boolean;
+  owner?: string;
+  computed?: boolean;
+  secret?: boolean;
+}> } = createRequire(import.meta.url)('./settings-registry.json');
 
 export type SettingsSurface = 'web' | 'desktop' | 'vscode' | 'mobile';
 export interface PreferenceField {
@@ -25,8 +32,26 @@ const PREFERENCES_DOCUMENT_VERSION = 1;
 
 const getSettingsScope = (key: string) => registry.fields[key]?.scope ?? null;
 
+export type PreferenceReadResult =
+  | { status: 'missing'; revision?: number }
+  | { status: 'failed'; fields?: PreferenceFields | undefined; revision?: number }
+  | { status: 'ok'; fields: PreferenceFields; revision: number; missing: boolean | undefined };
+
+const TEMP_FILE_IN_USE_MS = 60_000;
+
+export const isAbandonedSettingsTempFile = (name: string, now: number) => {
+  const match = /^(?:settings|preferences)\.json\.tmp-(?:\d+-(\d+)-)?/.exec(name);
+  return match !== null && now - Number(match[1] ?? 0) > TEMP_FILE_IN_USE_MS;
+};
+
+export const isBlankSettingsText = (text: string) => /^[\s\0]*$/.test(text);
+
 export const isProfileSettingsKey = (key: string) => getSettingsScope(key) === 'profile';
 export const isDeviceSettingsKey = (key: string) => getSettingsScope(key) === 'device';
+export const isNotifiableSettingsKey = (key: string) => {
+  const field = Object.hasOwn(registry.fields, key) ? registry.fields[key] : null;
+  return Boolean(field && field.scope !== 'device' && field.owner !== 'desktop-shell' && !field.computed && !field.secret);
+};
 
 const isPerSurfaceSettingsKey = (key: string) => registry.fields[key]?.perSurface === true;
 
@@ -58,7 +83,7 @@ const parseStamp = (value: SettingsDocument[string]) => (isFiniteNumber(value) ?
 export const parsePreferencesDocument = (raw: string): PreferencesParseResult => {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = parseJsonFileText(raw);
   } catch (error) {
     return { ok: false, reason: `invalid JSON: ${error instanceof Error ? error.message : String(error)}` };
   }
@@ -67,6 +92,7 @@ export const parsePreferencesDocument = (raw: string): PreferencesParseResult =>
   }
   const fields: PreferenceFields = {};
   for (const [key, entry] of Object.entries(parsed.fields)) {
+    if (isPlainObject(entry) && !('value' in entry) && !('surfaces' in entry)) continue;
     if (!isPlainObject(entry) || (!('value' in entry) && !isPlainObject(entry.surfaces))) {
       return { ok: false, reason: `field "${key}" is not a { value, updatedAt } entry` };
     }
@@ -91,6 +117,7 @@ export const serializePreferencesDocument = (fields: PreferenceFields) => JSON.s
 export const flattenPreferences = (fields: PreferenceFields, surface: SettingsSurface | null = null) => {
   const values: SettingsDocument = {};
   for (const [key, entry] of Object.entries(fields)) {
+    if (!isProfileSettingsKey(key)) continue;
     const own = surface && entry.surfaces ? entry.surfaces[surface] : undefined;
     if (own) {
       values[key] = own.value;
@@ -104,6 +131,11 @@ export const flattenPreferences = (fields: PreferenceFields, surface: SettingsSu
 export const buildPreferencesFields = (previousFields: PreferenceFields, document: SettingsDocument, now: number, { surface = null, changedKeys = null }: PreferencesWriteOptions = {}) => {
   const fields: PreferenceFields = {};
   const changed = changedKeys ? new Set(changedKeys) : null;
+  if (surface && changed) {
+    for (const [key, previous] of Object.entries(previousFields)) {
+      if (isPerSurfaceSettingsKey(key) && !changed.has(key)) fields[key] = previous;
+    }
+  }
   for (const [key, value] of Object.entries(document)) {
     if (value === undefined || !isProfileSettingsKey(key)) continue;
     const previous = previousFields[key];
@@ -165,7 +197,7 @@ export const readMergedSettingsSync = ({ fs, path, settingsFilePath }: {
 }) => {
   let settings: SettingsDocument = {};
   try {
-    const parsed: unknown = JSON.parse(fs.readFileSync(settingsFilePath, 'utf8'));
+    const parsed: unknown = parseJsonFileText(fs.readFileSync(settingsFilePath, 'utf8'));
     if (isPlainObject(parsed)) settings = parsed;
   } catch {
     settings = {};

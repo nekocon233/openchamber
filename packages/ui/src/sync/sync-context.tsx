@@ -47,12 +47,13 @@ import {
 } from "@/stores/messageQueueStore"
 import { subscribeMessageQueueSync } from "./message-queue-sync"
 import { useConfigStore } from "@/stores/useConfigStore"
-import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
-import { spaceIdOfDirectory } from "@/lib/spaces/space-route"
+import { areChildSessionsWindowed, learnChildSessionsWindow, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
+import { spaceIdOfLocation, upstreamKeyOf, type UpstreamKey } from "@/lib/locations/location"
+import { isDirectoryOffline } from "@/lib/locations/liveness"
+import { followUpstreamStream } from "./upstream-stream-follow"
+import { traitsOf } from "@/lib/locations/traits"
 import {
   isDirectoryOfKnownSpace,
-  isSpaceDirectoryStopped,
-  isSpaceStopped,
   knownSpaceIds,
   refreshSpacesJourney,
   spaceIdsGone,
@@ -60,7 +61,7 @@ import {
   useSpacesStore,
 } from "@/lib/spaces/spaces-store"
 import { toast } from "@/components/ui"
-import { setSessionParentResolver, useGlobalSessionStatusStore } from "./global-session-status"
+import { useGlobalSessionStatusStore } from "./global-session-status"
 import { settledPageKeys, useGlobalBlockingRequestsStore } from "./global-blocking-requests"
 import { requestHostTurnStarts } from "./host-session-status-seed"
 import { setHostTurnStartRequester } from "./session-activity-timing"
@@ -97,7 +98,6 @@ import { subscribeSessionWarmingSync } from "./session-warming-sync"
 import { subscribeSessionTodosSync } from "./session-todos-sync"
 import { subscribeSessionFoldersSync } from "./session-folders-sync"
 import { subscribeSessionDraftsSync } from "./session-drafts-sync"
-import { subscribePermissionPolicySync, subscribeSpacePermissionModes } from "./permission-mode-sync"
 import { subscribeControlStreamSync } from "./control-stream-sync"
 import { subscribeSpaceCatalogs } from "./space-catalog-sync"
 import { subscribeSpaceSessionProject } from "./space-session-project"
@@ -122,7 +122,7 @@ import {
   ACTIVE_SESSION_STATUS_POLL_INTERVAL_MS,
   ACTIVE_SESSION_STATUS_POLL_MAX_BACKOFF_MS,
   CHILD_SESSION_DISCOVERY_WAIT_MS,
-  ACTIVE_SESSION_STALE_EVENT_MS,
+  messageStreamStaleAfterMs,
   ACTIVE_SESSION_STATUS_POLL_HEALTHY_INTERVAL_MS,
   shouldTriggerStaleResync,
   ACTIVE_SESSION_WATCHDOG_INTERVAL_MS,
@@ -137,10 +137,12 @@ import {
   needsSnapshotAfterStatusPoll,
   getActiveSessionCandidateIds,
   getLiveSessionCandidateIds,
-  } from "./session-status-recovery"
+  pollMachineStatuses,
+  retireStatusPolls,
+} from "./session-status-recovery"
 import { getActiveSession, isDirectoryExternallyViewed, isSessionCacheViewed } from "./viewed-sessions"
-import { resyncDirectoryAfterReconnect, reconcileActivityAfterGap } from "./session-reconnect-recovery"
-import { resyncBlockingRequestsForActiveDirectory } from "./blocking-request-recovery"
+import { recoverDirectoriesAfterGap, resyncDirectoryAfterReconnect, reconcileActivityAfterGap } from "./session-reconnect-recovery"
+import { resyncBlockingRequestsForActiveDirectory, resyncDetachedChildRequests } from "./blocking-request-recovery"
 import { dormantLocations, wakeDormantLocations } from "./dormant-locations"
 import { isUiFocused } from "./surface-notifications"
 import { handleEvent } from "./sync-event-dispatch"
@@ -164,8 +166,6 @@ useGlobalBlockingRequestsStore.subscribe((state, previous) => {
     if (shown.has(`page-${key}`)) toast.dismiss(`page-${key}`)
   }
 })
-
-setSessionParentResolver((sessionId) => useGlobalSessionsStore.getState().entityById.get(sessionId)?.parentID)
 
 setHostTurnStartRequester(requestHostTurnStarts)
 
@@ -196,7 +196,7 @@ const dispatchOpenCodeUpdateAvailable = (payload: { version: string }) => {
 const followCurrentChatToArchive = (goneIds: ReadonlySet<string>): boolean => {
   const ui = useSessionUIStore.getState()
   const current = normalizePath(ui.currentSessionDirectory)
-  const spaceId = spaceIdOfDirectory(current)
+  const spaceId = spaceIdOfLocation(current)
   if (!ui.currentSessionId || spaceId === null || !goneIds.has(spaceId)) return true
   const archived = normalizePath(useGlobalSessionsStore.getState().entityById.get(ui.currentSessionId)?.directory)
   if (!archived || archived === current) return false
@@ -408,7 +408,7 @@ export function SyncProvider(props: {
   }, [childStores])
 
   useEffect(() => {
-    void usePermissionStore.getState().hydrate().catch(() => undefined)
+    if (isVSCodeRuntime()) void usePermissionStore.getState().hydrate().catch(() => undefined)
     void useMessageQueueStore.getState().hydrate().catch(() => undefined)
     if (isAutoReviewAvailable()) void useAutoReviewStore.getState().hydrate().catch(() => undefined)
   }, [props.sdk])
@@ -468,7 +468,7 @@ export function SyncProvider(props: {
               // Native CLI sessions are listed by their own backends, in
               // parallel; a backend that fails keeps the sessions it had.
               const nativeAgents = getRegisteredRuntimeAPIs()?.nativeAgents
-              const nativePartition = nativeAgents?.supported && !spaceIdOfDirectory(dir) ? fetchNativePartition(nativeAgents, dir) : null
+              const nativePartition = nativeAgents?.supported && !traitsOf(dir).ownServer ? fetchNativePartition(nativeAgents, dir) : null
               // One list covers the directory: v2 has no roots or archived
               // filter, so roots and child sessions (sub-agent delegations)
               // arrive together and are split here. Children must be present
@@ -477,6 +477,7 @@ export function SyncProvider(props: {
                 await listGlobalSessionPages(listSessionPage, {
                   directory: dir,
                   pageSize: 500,
+                  rootsOnly: await learnChildSessionsWindow(),
                   onPage: (page) => {
                     if (!isCurrent()) return
                     const { active } = splitGlobalSessionsByArchived(page)
@@ -507,9 +508,14 @@ export function SyncProvider(props: {
                 ? resolveNativeSessions(current.session, new Map([[normalizePath(dir) ?? dir, nativeSnapshot]]))
                 : current.session.filter((session) => isNativeSessionId(session.id))
               const nativeChildren = nativeSessions.filter((session) => Boolean(session.parentID))
+              const baseChildren = areChildSessionsWindowed() && traitsOf(dir).windowedChildren ? null : allSessions
               const { sessions, rootCount } = mergeBootstrapSessions(
                 [...rootSessions, ...nativeSessions.filter((session) => !session.parentID)],
-                allSessions === null ? null : [...allSessions, ...nativeChildren],
+                baseChildren === null
+                  ? (nativeChildren.length > 0
+                    ? [...current.session.filter((session) => Boolean(session.parentID) && !isNativeSessionId(session.id)), ...nativeChildren]
+                    : null)
+                  : [...baseChildren, ...nativeChildren],
                 current.session,
                 {
                   baselineRevision,
@@ -527,9 +533,9 @@ export function SyncProvider(props: {
               ingestDirectoryStateIntoRoutingIndex(routingIndex, directory, store.getState())
             },
           })
-          context.trackInitialization(bootstrap.environment.then((result) => {
-            if (result === "failed") return failBootstrap()
-          }))
+          context.trackInitialization(bootstrap.environment.then((result) => (
+            result === "failed" ? failBootstrap() : void resyncDetachedChildRequests(directory, store)
+          )))
           const result = await bootstrap.sessions
           if (!isCurrent()) return "stale"
           if (result !== "complete") return result
@@ -581,7 +587,7 @@ export function SyncProvider(props: {
       if (gone.length === 0) return
       const goneIds = new Set(gone)
       for (const directory of Array.from(childStores.children.keys())) {
-        const spaceId = spaceIdOfDirectory(directory)
+        const spaceId = spaceIdOfLocation(directory)
         if (spaceId !== null && goneIds.has(spaceId)) childStores.forgetDirectory(directory)
       }
       if (followCurrentChatToArchive(goneIds)) return
@@ -636,11 +642,6 @@ export function SyncProvider(props: {
     const unsubscribeSessionTodos = subscribeSessionTodosSync(runtimeKey)
     const unsubscribeFolderEvents = subscribeSessionFoldersSync(runtimeKey)
     const unsubscribeDraftEvents = subscribeSessionDraftsSync(runtimeKey)
-    const unsubscribeSpaceModes = subscribeSpacePermissionModes(runtimeKey)
-    const unsubscribePermissionPolicy = subscribePermissionPolicySync(
-      runtimeKey,
-      (event) => handleEvent("global", event, childStores, routingIndex, runtimeKey),
-    )
     const unsubscribeControlStream = subscribeControlStreamSync(runtimeKey, (event) => {
       if (event.type === "session.patched") handleEvent("global", event, childStores, routingIndex, runtimeKey)
       else applyControlStreamOnlyEvent(event)
@@ -651,16 +652,16 @@ export function SyncProvider(props: {
       // Native catalogs are runtime-wide and may have changed while disconnected.
       // Refresh once here; directory reloads otherwise reuse the old effort list.
       void useConfigStore.getState().refreshNativeProviders()
+      retireStatusPolls()
       // Cached transcripts may have missed events too; each revalidates its
       // tail the next time it is opened. Mark first so the active sessions'
       // tail refreshes below count as that revalidation.
       messageLoader.markHistoryStale()
       const gapEndedAt = Date.now()
-      for (const dir of childStores.children.keys()) {
+      recoverDirectoriesAfterGap(childStores, (dir) => {
         triggerDirectoryResync(dir, reason)
         childDiscoveryDueAtByDirectoryRef.current.set(dir, gapEndedAt)
-      }
-      void reconcileActivityAfterGap(childStores)
+      })
       notifyStreamGap(runtimeKey)
     }
     const pipeline = createEventPipeline({
@@ -691,23 +692,16 @@ export function SyncProvider(props: {
           publishDirectoryEventBatch(batch)
         }
       },
-      onSpaceStream: ({ spaceId, status }) => {
-        useSpacesStore.getState().noteStream(spaceId, status)
-        if (status === "connected" && isSpaceStopped(spaceId)) {
-          void refreshSpacesJourney().catch(() => undefined)
+      onUpstreamStream: (stream) => {
+        followUpstreamStream(stream, runtimeKey)
+        if (stream.status !== "gap" && !(stream.status === "connected" && stream.wasReady)) return
+        const owner: UpstreamKey = stream.kind === "node" ? `node:${stream.nodeId}` : `space:${stream.spaceId}`
+        retireStatusPolls(owner)
+        void reconcileActivityAfterGap(childStores, owner)
+        messageLoader.markHistoryStale(dir => upstreamKeyOf(dir) === owner)
+        for (const dir of childStores.children.keys()) {
+          if (upstreamKeyOf(dir) === owner) triggerDirectoryResync(dir, "stream-reconnect")
         }
-        if (status !== "connected") {
-          if (useSpacesStore.getState().journey?.get(spaceId)?.state === "running") {
-            void refreshSpacesJourney().catch(() => undefined)
-          }
-          return
-        }
-        const directories = Array.from(useGlobalSessionsStore.getState().sessionsByDirectory.keys())
-          .filter((directory) => spaceIdOfDirectory(directory) === spaceId)
-        const spaceDirectory = useSpacesStore.getState().spaces.get(spaceId)?.directory
-        if (spaceDirectory) directories.push(spaceDirectory)
-        if (directories.length === 0) return
-        void useGlobalSessionsStore.getState().refreshSessionsForDirectories(directories).catch(() => undefined)
       },
       onSpaceProgress: (progress) => {
         const known = useSpacesStore.getState().noteProgress(progress)
@@ -720,10 +714,6 @@ export function SyncProvider(props: {
       },
       onSpaceSetup: () => {
         void refreshSpacesJourney().catch(() => undefined)
-      },
-      onSpacePermissionStream: (spaceId) => {
-        if (runtimeKey !== getRuntimeKey()) return
-        void usePermissionStore.getState().refreshSpaceModes(spaceId)
       },
       onReconnect: ({ replayReset, replayed }) => {
         if (useUIStore.getState().isolatedSpacesEnabled && !isVSCodeRuntime()) {
@@ -752,8 +742,7 @@ export function SyncProvider(props: {
         if (!replayReset && !shouldResync) return
         if (!replayReset && isRecentBoot()) return
         if (replayed) {
-          for (const dir of childStores.children.keys()) triggerDirectoryResync(dir, "stream-replayed")
-          void reconcileActivityAfterGap(childStores)
+          recoverDirectoriesAfterGap(childStores, (dir) => triggerDirectoryResync(dir, "stream-replayed"))
           return
         }
         resyncAfterStreamGap("stream-reconnect")
@@ -811,8 +800,6 @@ export function SyncProvider(props: {
       unsubscribeSessionTodos()
       unsubscribeFolderEvents()
       unsubscribeDraftEvents()
-      unsubscribeSpaceModes()
-      unsubscribePermissionPolicy()
       unsubscribeControlStream()
       unsubscribeSpaceCatalogs()
       unsubscribeSpaceSessionProject()
@@ -894,17 +881,18 @@ export function SyncProvider(props: {
       }
       try {
         const before = store.getState()
-        const snapshot = await runBackgroundNetworkTask(() => (
-          resyncDirectorySessionStatuses(
-            directory,
-            store,
-            candidateSessionIds,
-            "monotonic",
-            () => stopped || controller.signal.aborted,
-            controller.signal,
-          )
-        ), "active-session")
-        if (snapshot === undefined || stopped || controller.signal.aborted || childStores.getChild(directory) !== store) return
+        // pollMachineStatuses takes the active-session network slot itself.
+        // Holding a second slot around it deadlocks the lane once two polls
+        // fill it, and stalls a poll behind any other background read.
+        const snapshot = await resyncDirectorySessionStatuses(
+          directory,
+          store,
+          candidateSessionIds,
+          "monotonic",
+          () => stopped || controller.signal.aborted || childStores.getChild(directory) !== store,
+          { signal: controller.signal, readOpenCode: pollMachineStatuses },
+        )
+        if (stopped || controller.signal.aborted || childStores.getChild(directory) !== store) return
         if (snapshot === null) { recordFailure(); return }
         statusPollBackoff.delete(directory)
         const needsSnapshot = candidateSessionIds.some((sessionId) => (
@@ -930,7 +918,7 @@ export function SyncProvider(props: {
           if (stopped) return
           const now = Date.now()
           for (const [directory, store] of childStores.children.entries()) {
-            if (isSpaceDirectoryStopped(directory)) continue
+            if (isDirectoryOffline(directory)) continue
             const state = store.getState()
             const candidateSessionIds = getActiveSessionCandidateIds(directory, state)
             if (candidateSessionIds.length === 0) {
@@ -948,7 +936,7 @@ export function SyncProvider(props: {
 
             const liveSessionIds = getLiveSessionCandidateIds(state)
             const lastStatusPollAt = lastStatusPollAtByDirectoryRef.current.get(directory) ?? 0
-            const streamHealthy = now - lastStreamActivityAtRef.current < ACTIVE_SESSION_STALE_EVENT_MS
+            const streamHealthy = now - lastStreamActivityAtRef.current < messageStreamStaleAfterMs()
             const statusPollInterval = statusPollBackoff.get(directory)
               ?? (streamHealthy ? ACTIVE_SESSION_STATUS_POLL_HEALTHY_INTERVAL_MS : ACTIVE_SESSION_STATUS_POLL_INTERVAL_MS)
             if (liveSessionIds.length > 0 && now - lastStatusPollAt >= statusPollInterval) {
@@ -1126,8 +1114,8 @@ export { wakeDormantLocations } from "./dormant-locations"
 export { handleEvent } from "./sync-event-dispatch"
 export { interruptedTurnToolParts, markRecordedInterruptedTurn } from "./interrupted-turn-recovery"
 export { useDirectoryStore, useSessionMessageLoader, useSessionMessageLoadState, useDirectorySync, useSyncDirectory, useChildStoreManager } from "./directory-sync-hooks"
-export { useSessionMessages, useSessionMessagesSelector, useSessionMessagesResolved, useSessionPartsForMessages, useSessionRenderable, useUserMessageHistory } from "./session-message-hooks"
-export { useSessionStatus, useSessionStatusSnapshotReady, useSessionPermissions, useSessionBlockingRequests, collectComposerForms, useScopedBlockingPermissions, useScopedBlockingForms, useRecoveredQuestions } from "./session-request-hooks"
+export { useSessionMessages, useSessionMessagesSelector, useSessionMessagesResolved, useSessionPartsForMessages, useSessionRenderable, useTranscriptHistory } from "./session-message-hooks"
+export { useSessionStatus, useSessionStatusSnapshotReady, useSessionPermissions, useSessionBlockingRequests, findBlockingRequestTarget, openBlockingRequestTarget, collectComposerForms, useScopedBlockingPermissions, useScopedBlockingForms, useRecoveredQuestions } from "./session-request-hooks"
 export { buildSessionMessageRecordsSnapshot, readSessionMessageRecordsSnapshot, useSessionMessageRecords } from "./session-message-records"
 
 export { useResolvedSessionStatusType } from "./live-session-hooks"

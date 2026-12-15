@@ -1,14 +1,24 @@
-import { type ConfigSlice, type DirectoryScopedConfig, type CurrentVariantSelection } from './types';
-import { isUnchangedSelection, resolveVariantFromSelection, defaultModelVariant } from './selectionResolution';
+import { type ConfigSlice, type DirectoryScopedConfig, type CurrentVariantSelection, type SetAgentOptions } from './types';
+import {
+    isUnchangedSelection,
+    resolveVariantFromSelection,
+    defaultModelVariant,
+    findProviderModel,
+    modelHasVariant,
+    parseModelString,
+    resolveInheritedDefaultVariant,
+} from './selectionResolution';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useSelectionStore } from '@/sync/selection-store';
-import { findProviderModel, modelHasVariant, parseModelString } from './selectionResolution';
+import { useUIStore } from '@/stores/useUIStore';
 import { modelVariantNames, configuredVariantForModel } from '@/lib/modelVariants';
 import { resolveEffortChoice, readRememberedEffort } from '@/lib/modelEfforts';
 import { findCatalogModel } from '@/lib/opencode/model';
+import { fromDirectoryKey } from './directories';
+import { getProjectDefaultsForConfigDirectory } from './projectDefaults';
 
 export const createAgentSelection: ConfigSlice<'setAgent'> = (set, get) => ({
-    setAgent: (agentName: string | undefined, options?: { keepModel?: boolean }) => {
+    setAgent: (agentName: string | undefined, options?: SetAgentOptions) => {
         const {
             agents,
             providers,
@@ -141,6 +151,7 @@ export const createAgentSelection: ConfigSlice<'setAgent'> = (set, get) => ({
             const resolveVariantSelectionForModel = (
                 providerId: string,
                 modelId: string,
+                includeSaved = true,
             ): CurrentVariantSelection => {
                 const model = findProviderModel(providers, providerId, modelId);
                 const variantOptions = model ? modelVariantNames(model) : undefined;
@@ -158,15 +169,31 @@ export const createAgentSelection: ConfigSlice<'setAgent'> = (set, get) => ({
                 // With neither the agent nor the settings naming a
                 // level, the model uses its preferred default.
                 const agentVariant = agent?.model?.providerID === providerId && agent.model.id === modelId
-                    ? agent.model.variant : undefined;
-                const settingsVariant = get().getDefaultVariantForModel(providerId, modelId)
+                    ? agent.model.variant
+                    : undefined;
+                const configuredVariant = get().getDefaultVariantForModel(providerId, modelId)
                     ?? configuredVariantForModel({ defaultModel: settingsDefaultModel, defaultVariant: get().settingsDefaultVariant, providerId, modelId, model });
-                const configured = [agentVariant, settingsVariant];
+                const inheritedDefault = resolveInheritedDefaultVariant({
+                    ...getProjectDefaultsForConfigDirectory(fromDirectoryKey(get().activeDirectoryKey)),
+                    settingsDefaultModel: get().settingsDefaultModel,
+                    settingsDefaultVariant: get().settingsDefaultVariant,
+                }, providerId, modelId);
+                const configured = [agentVariant, configuredVariant];
                 const remembered = readRememberedEffort(providerId, model?.modelID ?? modelId);
-                const inherited = model && variantOptions
-                    ? resolveEffortChoice([...configured, remembered,
-                        configured.every((value) => value === undefined) ? defaultModelVariant(model, modelId) : undefined], variantOptions)
-                    : configured.find(isAvailable) ?? remembered;
+                const inherited = variantOptions
+                    ? resolveEffortChoice(
+                        [
+                            ...configured,
+                            remembered,
+                            inheritedDefault,
+                            model && configured.every((value) => value === undefined) && inheritedDefault === undefined
+                                ? defaultModelVariant(model, modelId)
+                                : undefined,
+                        ],
+                        variantOptions,
+                    )
+                    : [...configured, inheritedDefault].find(isAvailable) ?? remembered;
+                if (!includeSaved) return { override: undefined, inherited };
 
                 const savedVariant = currentSessionId
                     ? useSelectionStore.getState().getAgentModelVariantForSession(
@@ -195,21 +222,55 @@ export const createAgentSelection: ConfigSlice<'setAgent'> = (set, get) => ({
                 return { override: undefined, inherited };
             };
 
-            // Only a live unsent pick overrides both an older per-agent
-            // choice and a pinned model, including discovery gaps.
-            const livePick = currentSessionId
-                ? useSelectionStore.getState().getSessionModelPick(currentSessionId)
-                : null;
-            const hasLiveModelPick = currentSessionId
-                ? livePick?.providerId === currentProviderId && livePick.modelId === currentModelId
-                : hadManualSelection && Boolean(currentProviderId && currentModelId);
-            if (hasLiveModelPick) {
-                if (currentSessionId) {
+            const livePick = currentSessionId ? useSelectionStore.getState().getSessionModelPick(currentSessionId) : null;
+            const hasLiveSessionPick = Boolean(
+                currentSessionId
+                && livePick?.providerId === currentProviderId
+                && livePick.modelId === currentModelId
+            );
+            if (hasLiveSessionPick && currentSessionId && currentAgentName && livePick) {
+                useSelectionStore.getState().saveAgentModelForSession(currentSessionId, currentAgentName, livePick.providerId, livePick.modelId);
+            }
+
+            const targetPin = agent?.model?.providerID && agent.model.id ? agent.model : undefined;
+            const targetPinListed = Boolean(targetPin && findCatalogModel(
+                providers.find((provider) => provider.id === targetPin.providerID)?.models,
+                targetPin.id,
+            ));
+            const pickKeepsModel = Boolean(options?.pick && useUIStore.getState().keepModelOnAgentSwitch);
+            const keepsShownModel = pickKeepsModel && !targetPinListed && Boolean(currentProviderId && currentModelId);
+            const appliesPinFirst = pickKeepsModel && targetPinListed;
+
+            const keepShownModel = (): void => {
+                const live = get();
+                const { inherited } = resolveVariantSelectionForModel(currentProviderId, currentModelId, false);
+                const liveOverride = live.currentVariantSelection.override;
+                const override = liveOverride !== undefined
+                    ? liveOverride
+                    : resolveVariantFromSelection({ override: undefined, inherited }) === live.currentVariant
+                        ? undefined
+                        : live.currentVariant ?? null;
+                applyResolvedModelSelection(currentProviderId, currentModelId, { override, inherited }, live.selectionSource);
+                if (!currentSessionId) return;
+                const selection = useSelectionStore.getState();
+                selection.pickSessionModel(currentSessionId, currentProviderId, currentModelId);
+                selection.saveSessionModelSelection(currentSessionId, currentProviderId, currentModelId);
+                selection.saveAgentModelForSession(currentSessionId, agentName, currentProviderId, currentModelId);
+                selection.saveAgentModelVariantForSession(currentSessionId, agentName, currentProviderId, currentModelId, override);
+            };
+
+            const resolveAgentModel = (): void => {
+                if (keepsShownModel) {
+                    keepShownModel();
+                    return;
+                }
+
+                // A live unsent session model pick carries into an unpinned target agent,
+                // along with its chosen effort override.
+                if (hasLiveSessionPick && currentSessionId && !targetPinListed) {
                     const selection = useSelectionStore.getState();
                     selection.saveSessionModelSelection(currentSessionId, currentProviderId, currentModelId);
                     selection.saveAgentModelForSession(currentSessionId, agentName, currentProviderId, currentModelId);
-                    // The next send uses the pending model's chosen effort.
-                    // Record it for the new agent before the picker restores its effort.
                     const { override } = get().currentVariantSelection;
                     if (override !== undefined && agentName !== currentAgentName) {
                         const model = findProviderModel(providers, currentProviderId, currentModelId);
@@ -217,94 +278,95 @@ export const createAgentSelection: ConfigSlice<'setAgent'> = (set, get) => ({
                             selection.saveAgentModelVariantForSession(currentSessionId, agentName, currentProviderId, currentModelId, override);
                         }
                     }
-                }
-                return;
-            }
-
-            // Prefer a session-level manual override for this agent over the
-            // agent's configured default. Re-applying setAgent after subtask
-            // completion / rematerialization must not clobber the override
-            // (issue #2404).
-            if (currentSessionId) {
-                const existingAgentModel = useSelectionStore.getState().getAgentModelForSession(currentSessionId, agentName);
-                if (existingAgentModel) {
-                    applyResolvedModelSelection(
-                        existingAgentModel.providerId,
-                        existingAgentModel.modelId,
-                        resolveVariantSelectionForModel(existingAgentModel.providerId, existingAgentModel.modelId),
-                        "manual",
-                    );
                     return;
                 }
-            }
 
-            // No session override — use the agent's configured/pinned model.
-            const agentModelSelection = agent?.model;
-            if (agentModelSelection?.providerID && agentModelSelection?.id) {
-                const { providerID, id: modelID } = agentModelSelection;
-                const agentProvider = providers.find((provider) => provider.id === providerID);
-                const agentModel = findCatalogModel(agentProvider?.models, modelID);
-
-                if (agentModel) {
-                    applyResolvedModelSelection(
-                        providerID,
-                        modelID,
-                        resolveVariantSelectionForModel(providerID, modelID),
-                        "auto",
-                    );
-                    return;
-                }
-            }
-
-            const prevAgent = agents.find((candidate) => candidate.name === currentAgentName);
-            const prevAgentHasPinnedModel = Boolean(
-                prevAgent?.model?.providerID
-                && prevAgent?.model?.id
-                && prevAgent.model.providerID === currentProviderId
-                && prevAgent.model.id === currentModelId
-            );
-            const targetHasPinnedModel = Boolean(agent?.model?.providerID && agent?.model?.id);
-
-            // The user has a live manual model selection and the target
-            // agent configures no model of its own. Switching modes or
-            // agents must not reset the selection to the settings default
-            // (issue #2531) — mode switches are not model changes.
-            if (
-                !targetHasPinnedModel
-                && !prevAgentHasPinnedModel
-                && hadManualSelection
-                && currentProviderId
-                && currentModelId
-            ) {
-                // Keeping the pair in memory is not enough: without a write
-                // the settings default wins again after a reload. The removed
-                // ModelControls path persisted here, so this must too.
-                if (currentSessionId) {
-                    const selection = useSelectionStore.getState();
-                    selection.saveSessionModelSelection(currentSessionId, currentProviderId, currentModelId);
-                    selection.saveAgentModelForSession(currentSessionId, agentName, currentProviderId, currentModelId);
-                }
-                return;
-            }
-
-            // If the agent has no preferred model, use settings default.
-            if (settingsDefaultModel) {
-                const parsed = parseModelString(settingsDefaultModel);
-                if (parsed) {
-                    const settingsProvider = providers.find((p) => p.id === parsed.providerId);
-                    if (findCatalogModel(settingsProvider?.models, parsed.modelId)) {
+                if (currentSessionId && !appliesPinFirst) {
+                    const existingAgentModel = useSelectionStore.getState().getAgentModelForSession(currentSessionId, agentName);
+                    if (existingAgentModel) {
                         applyResolvedModelSelection(
-                            parsed.providerId,
-                            parsed.modelId,
-                            resolveVariantSelectionForModel(parsed.providerId, parsed.modelId),
-                            "auto",
+                            existingAgentModel.providerId,
+                            existingAgentModel.modelId,
+                            resolveVariantSelectionForModel(existingAgentModel.providerId, existingAgentModel.modelId),
+                            "manual",
                         );
                         return;
                     }
                 }
-            }
 
-            // Otherwise keep the current valid model selection unchanged.
+                const agentModelSelection = agent?.model;
+                if (agentModelSelection?.providerID && agentModelSelection?.id) {
+                    const { providerID, id: modelID } = agentModelSelection;
+                    const agentProvider = providers.find((provider) => provider.id === providerID);
+                    const agentModel = findCatalogModel(agentProvider?.models, modelID);
+
+                    if (agentModel) {
+                        applyResolvedModelSelection(
+                            providerID,
+                            modelID,
+                            resolveVariantSelectionForModel(providerID, modelID),
+                            "auto",
+                        );
+                        if (appliesPinFirst && currentSessionId) {
+                            useSelectionStore.getState().saveAgentModelForSession(currentSessionId, agentName, providerID, modelID);
+                        }
+                        return;
+                    }
+                }
+
+                const prevAgent = agents.find((candidate) => candidate.name === currentAgentName);
+                const prevAgentHasPinnedModel = Boolean(
+                    prevAgent?.model?.providerID
+                    && prevAgent?.model?.id
+                    && prevAgent.model.providerID === currentProviderId
+                    && prevAgent.model.id === currentModelId
+                );
+                const targetHasPinnedModel = Boolean(agent?.model?.providerID && agent?.model?.id);
+
+                if (
+                    !targetHasPinnedModel
+                    && !prevAgentHasPinnedModel
+                    && hadManualSelection
+                    && currentProviderId
+                    && currentModelId
+                ) {
+                    if (currentSessionId) {
+                        const selection = useSelectionStore.getState();
+                        selection.saveSessionModelSelection(currentSessionId, currentProviderId, currentModelId);
+                        selection.saveAgentModelForSession(currentSessionId, agentName, currentProviderId, currentModelId);
+                    }
+                    return;
+                }
+
+                const scopeDefaultModel = currentSessionId
+                    ? undefined
+                    : getProjectDefaultsForConfigDirectory(fromDirectoryKey(get().activeDirectoryKey)).projectDefaultModel;
+                for (const configuredModel of [scopeDefaultModel, settingsDefaultModel]) {
+                    const parsed = configuredModel ? parseModelString(configuredModel) : null;
+                    if (parsed) {
+                        const settingsProvider = providers.find((p) => p.id === parsed.providerId);
+                        if (findCatalogModel(settingsProvider?.models, parsed.modelId)) {
+                            applyResolvedModelSelection(
+                                parsed.providerId,
+                                parsed.modelId,
+                                resolveVariantSelectionForModel(parsed.providerId, parsed.modelId),
+                                "auto",
+                            );
+                            return;
+                        }
+                    }
+                }
+            };
+
+            resolveAgentModel();
+
+            const { currentProviderId: nextProviderId, currentModelId: nextModelId } = get();
+            if (currentSessionId && livePick && nextProviderId && nextModelId
+                && (livePick.providerId !== nextProviderId || livePick.modelId !== nextModelId)) {
+                const selection = useSelectionStore.getState();
+                selection.captureSessionModelPickSettlement(currentSessionId, livePick.providerId, livePick.modelId)();
+                selection.saveSessionModelSelection(currentSessionId, nextProviderId, nextModelId);
+            }
         }
     },
 });

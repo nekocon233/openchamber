@@ -226,5 +226,43 @@ export const nativeMemoryI18n = {
     "nativeMemory.hostOnly": "請在伺服器所在電腦接入終端 CLI。",
     "nativeMemory.unavailable": "目前執行環境不支援記憶共享。",
     "nativeMemory.setupFailed": "部分 CLI hook 未能設定。請關閉記憶工具後重新開啟再試。"
+  },
+  "it": {
+    "nativeMemory.ended": "Turno terminato",
+    "nativeMemory.interrupted": "Turno interrotto",
+    "nativeMemory.title": "Condivisione memoria CLI",
+    "nativeMemory.hint": "Condividi preferenze e conoscenze del progetto. Ogni turno legge l'ultimo passaggio di consegne.",
+    "nativeMemory.connect": "Collega",
+    "nativeMemory.disconnect": "Scollega",
+    "nativeMemory.refresh": "Aggiorna",
+    "nativeMemory.notConnected": "Non collegato",
+    "nativeMemory.waiting": "In attesa del primo aggiornamento dell'hook",
+    "nativeMemory.ready": "Collegato",
+    "nativeMemory.review": "Esamina questo hook in Codex prima che possa essere eseguito.",
+    "nativeMemory.progress": "Passaggi di consegne recenti del progetto",
+    "nativeMemory.empty": "Nessun passaggio di consegne registrato per questo progetto.",
+    "nativeMemory.import": "Importa riferimento",
+    "nativeMemory.hostOnly": "Collega le CLI da terminale sul computer del server.",
+    "nativeMemory.unavailable": "La condivisione della memoria non è disponibile in questo runtime.",
+    "nativeMemory.setupFailed": "Impossibile configurare alcuni hook CLI. Disattiva e riattiva la memoria per riprovare."
+  },
+  "gl": {
+    "nativeMemory.ended": "Quenda rematada",
+    "nativeMemory.interrupted": "Quenda interrompida",
+    "nativeMemory.title": "Memoria compartida das CLI",
+    "nativeMemory.hint": "Comparte preferencias e coñecemento do proxecto. Cada quenda le o último traspaso.",
+    "nativeMemory.connect": "Conectar",
+    "nativeMemory.disconnect": "Desconectar",
+    "nativeMemory.refresh": "Actualizar",
+    "nativeMemory.notConnected": "Non conectado",
+    "nativeMemory.waiting": "Agardando a primeira actualización do hook",
+    "nativeMemory.ready": "Conectado",
+    "nativeMemory.review": "Revisa este hook en Codex antes de que se poida executar.",
+    "nativeMemory.progress": "Traspasos recentes do proxecto",
+    "nativeMemory.empty": "Non hai traspasos rexistrados para este proxecto.",
+    "nativeMemory.import": "Importar referencia",
+    "nativeMemory.hostOnly": "Conecta as CLI de terminal no equipo servidor.",
+    "nativeMemory.unavailable": "A memoria compartida non está dispoñible neste contorno de execución.",
+    "nativeMemory.setupFailed": "Non se puideron configurar algúns hooks de CLI. Desactiva e volve activar a memoria para tentalo de novo."
   }
 } as const;

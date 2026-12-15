@@ -4,6 +4,7 @@ import { type ConfigSlice, type DirectoryScopedConfig, type ConfigStore } from '
 import {
     isStaleAutoSelection,
     resolveProviderModelSelection,
+    scopeDefaultCandidates,
     inheritedDefaultsFor,
     readFallbackModelPrefs,
     resolveDefaultAgentModelSelection,
@@ -17,7 +18,7 @@ import {
     toDirectoryKey,
     toConfigDirectoryKey,
 } from './directories';
-import { getProjectDefaultsForConfigDirectory, readProjectDefaults, readDefaultCombinationMain, readGlobalModelDefaults } from './projectDefaults';
+import { getProjectDefaultsForConfigDirectory, readScopeDefaults, readDefaultCombinationMain, readGlobalModelDefaults } from './projectDefaults';
 import { hasLiveCatalog, createEmptyDirectoryScopedConfig } from './directorySnapshots';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useSelectionStore } from '@/sync/selection-store';
@@ -42,10 +43,11 @@ export const createDefaultSelection: ConfigSlice<
             providers: current.providers,
             defaultCombinationMain: readDefaultCombinationMain(projectDefaults.projectDefaultAgentCombinationId || (projectDefaults.projectDefaultModel ? undefined : current.settingsDefaultAgentCombinationId), fromDirectoryKey(current.activeDirectoryKey)),
             catalogLoaded: hasLiveCatalog(current, current.activeDirectoryKey),
-            configuredDefaults: [
-                { model: projectDefaults.projectDefaultModel, variant: projectDefaults.projectDefaultVariant },
-                { model: current.settingsDefaultModel, variant: current.settingsDefaultVariant },
-            ],
+            configuredDefaults: scopeDefaultCandidates({
+                ...projectDefaults,
+                settingsDefaultModel: current.settingsDefaultModel,
+                settingsDefaultVariant: current.settingsDefaultVariant,
+            }),
             inheritedDefaults: inheritedDefaultsFor(current.agents, current.currentAgentName, current.opencodeDefaultModel),
             allowFallback: true,
             fallbackPrefs: readFallbackModelPrefs(get().settingsDefaultsLoaded),
@@ -127,6 +129,7 @@ export const createDefaultSelection: ConfigSlice<
             modelId: resolvedModelId,
             variant: resolvedVariant,
         } = resolveDefaultAgentModelSelection({
+            directory: fromDirectoryKey(get().activeDirectoryKey),
             agents,
             providers,
             catalogLoaded: hasLiveCatalog(get(), get().activeDirectoryKey),
@@ -203,13 +206,13 @@ export const createDefaultSelection: ConfigSlice<
         const snapshot = state.directoryScoped[directoryKey];
         const isActive = state.activeDirectoryKey === directoryKey;
         const resolved = resolveDefaultAgentModelSelection({
+            directory: configDirectory,
             agents: isActive ? state.agents : (snapshot?.agents ?? []),
             providers: isActive ? state.providers : (snapshot?.providers ?? []),
             catalogLoaded: hasLiveCatalog(state, directoryKey),
-            ...readProjectDefaults(configDirectory),
+            ...readScopeDefaults(configDirectory),
             settingsDefaultAgent: state.settingsDefaultAgent,
-            settingsDefaultModel: state.settingsDefaultModel,
-            settingsDefaultVariant: state.settingsDefaultVariant,
+            ...readGlobalModelDefaults(state, configDirectory),
             opencodeDefaultAgent: config ? normalizeOptionalString(config.default_agent) : snapshot?.opencodeDefaultAgent,
             opencodeDefaultModel: config ? configModelIdentifier(config.model) : snapshot?.opencodeDefaultModel,
             allowFallback: state.settingsDefaultsLoaded,
@@ -281,6 +284,7 @@ export const createDefaultSelection: ConfigSlice<
             }
 
             const resolved = resolveDefaultAgentModelSelection({
+                directory: configDirectory,
                 agents,
                 providers,
                 catalogLoaded: hasLiveCatalog(state, directoryKey),

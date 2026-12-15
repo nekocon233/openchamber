@@ -23,6 +23,25 @@ export const getParentDirectoryPath = (path: string): string => {
   return parent;
 };
 
+export const expandedFoldersOnScreen = (root: string, expandedPaths: readonly string[]): string[] => {
+  const normalizedRoot = normalizePath(root);
+  if (!normalizedRoot) return [];
+  const rootPrefix = normalizedRoot.endsWith('/') ? normalizedRoot : `${normalizedRoot}/`;
+  const expanded = new Set<string>();
+  for (const path of expandedPaths) {
+    const normalized = normalizePath(path);
+    if (normalized !== normalizedRoot && normalized.startsWith(rootPrefix)) expanded.add(normalized);
+  }
+  const onScreen: string[] = [];
+  for (const path of expanded) {
+    let current = getParentDirectoryPath(path);
+    while (current !== normalizedRoot && expanded.has(current)) current = getParentDirectoryPath(current);
+    if (current === normalizedRoot) onScreen.push(path);
+  }
+  const depth = (path: string) => path.split('/').length;
+  return onScreen.sort((a, b) => depth(a) - depth(b));
+};
+
 export const sortNodes = (items: FileNode[]) =>
   items.slice().sort((a, b) => {
     if (a.type !== b.type) {
@@ -77,7 +96,7 @@ export const getAncestorPaths = (filePath: string, root: string): string[] => {
   let current = normalizedRoot;
 
   for (let i = 0; i < parts.length - 1; i++) {
-    current = current ? `${current}/${parts[i]}` : parts[i];
+    current = current.endsWith('/') ? `${current}${parts[i]}` : `${current}/${parts[i]}`;
     ancestors.push(current);
   }
   return ancestors;

@@ -2,6 +2,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { isDeepStrictEqual } from 'node:util';
 
 const ARCHIVE_FILE_NAME = 'sessions-archive.json';
 const METADATA_FILE_NAME = 'sessions-metadata.json';
@@ -28,22 +29,27 @@ export type SessionMetadataOnOpenCode = {
 
 export type SessionArchiveOnOpenCode = {
   setArchived: (sessionID: string, archived: boolean) => Promise<void>;
+  readArchivedAt: (sessionID: string) => Promise<number | null | undefined>;
+  remove: (sessionID: string, directory: string | undefined) => Promise<'removed' | 'missing'>;
+  stopShells: (sessionID: string) => void;
 };
 
 const ARCHIVE_CONCURRENCY = 6;
 
-const pushArchiveState = async (openCode: SessionArchiveOnOpenCode, ids: string[], archived: boolean): Promise<boolean[]> => {
-  const took: boolean[] = new Array(ids.length);
-  let next = 0;
-  const lane = async () => {
-    while (next < ids.length) {
-      const index = next;
-      next += 1;
-      took[index] = await openCode.setArchived(ids[index], archived).then(() => true, () => false);
+const createLimiter = () => {
+  let running = 0;
+  const waiting: Array<() => void> = [];
+  return async <Result>(work: () => Promise<Result>): Promise<Result> => {
+    if (running < ARCHIVE_CONCURRENCY) running += 1;
+    else await new Promise<void>((resolve) => waiting.push(resolve));
+    try {
+      return await work();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else running -= 1;
     }
   };
-  await Promise.all(Array.from({ length: Math.min(ARCHIVE_CONCURRENCY, ids.length) }, lane));
-  return took;
 };
 
 type SessionStateStoreOptions = {
@@ -129,6 +135,7 @@ export const createSessionStateStore = ({
   const metadataPath = path.join(dataDir, METADATA_FILE_NAME);
   const unreadBaselinePath = path.join(dataDir, UNREAD_BASELINE_FILE_NAME);
   let writeChain: Promise<unknown> = Promise.resolve();
+  const metadataWrites = new Map<string, Promise<unknown>>();
   let unreadBaseline: number | null = null;
 
   const readJsonObjectFile = async (filePath: string): Promise<JsonObject | null> => {
@@ -226,17 +233,80 @@ export const createSessionStateStore = ({
     }
   };
 
+  const sessionChains = new Map<string, Promise<void>>();
+  const runForSession = <Result>(id: string, work: () => Promise<Result>): Promise<Result> => {
+    const next = (sessionChains.get(id) ?? Promise.resolve()).then(work, work);
+    const settled = next.then(() => undefined, () => undefined);
+    sessionChains.set(id, settled);
+    void settled.then(() => {
+      if (sessionChains.get(id) === settled) sessionChains.delete(id);
+    });
+    return next;
+  };
+
+  let archiveFileChain: Promise<unknown> = Promise.resolve();
+  const forgetEntry = (id: string): Promise<boolean> => {
+    const run = () => forgetEntries([id]);
+    const next = archiveFileChain.then(run, run);
+    archiveFileChain = next.catch(() => undefined);
+    return next;
+  };
+
   const applyArchive = async (ids: string[], archivedAt: number | null, openCode: SessionArchiveOnOpenCode) => {
     const targets = asSessionIdList(ids);
-    if (targets.length === 0) return { applied: [] as string[], failedIds: [] as string[] };
-    const took = await pushArchiveState(openCode, targets, archivedAt !== null);
-    const onOpenCode = targets.filter((_, index) => took[index]);
-    const refused = targets.filter((_, index) => !took[index]);
+    const limit = createLimiter();
+    const held = await Promise.all(targets.map((id) => runForSession(id, () => limit(async () => {
+      const pushed = await openCode.setArchived(id, archivedAt !== null).then(() => true, () => false);
+      if (!pushed) return false;
+      if (archivedAt !== null) openCode.stopShells(id);
+      if (await forgetEntry(id)) return true;
+      const current = await readArchived();
+      return !(current && id in current);
+    }))));
+    return { applied: targets.filter((_, index) => held[index]), failedIds: targets.filter((_, index) => !held[index]) };
+  };
 
-    const forgotten = await forgetEntries(onOpenCode);
-    const current = forgotten ? null : await readArchived();
-    const stale = current ? onOpenCode.filter((id) => id in current) : [];
-    return { applied: onOpenCode.filter((id) => !stale.includes(id)), failedIds: [...stale, ...refused] };
+  const deleteIfArchivedBefore = (id: string, cutoff: number, directory: string | undefined, openCode: SessionArchiveOnOpenCode) => runForSession(id, async () => {
+    const overlay = await readArchived();
+    if (!overlay) throw new Error('session archive state is unavailable: its file could not be read');
+    const entry = Object.hasOwn(overlay, id) ? overlay[id] : undefined;
+    const at = entry !== undefined ? entry : await openCode.readArchivedAt(id);
+    if (at === undefined) return 'missing' as const;
+    if (at === null || at >= cutoff) return 'kept' as const;
+    const removed = await openCode.remove(id, directory);
+    if (removed === 'removed' && entry !== undefined) await forgetEntry(id);
+    return removed === 'removed' ? 'deleted' as const : 'missing' as const;
+  });
+
+  const updateMetadata = (sessionID: string, patch: SessionMetadata, openCode: SessionMetadataOnOpenCode, expected?: SessionMetadata) => {
+    const run = async () => {
+      const stored = await readMetadata();
+      if (!stored) throw new Error('session metadata is unavailable: its file could not be read');
+      const upstream = await openCode.read(sessionID);
+      if (!upstream) throw new Error(`session ${sessionID} was not found`);
+      const legacy = stored[sessionID];
+      const current = legacy ? { ...upstream, ...legacy } : upstream;
+      if (expected && !isDeepStrictEqual(current, expected)) return { metadata: current, conflict: true };
+      const merged = mergeMetadataPatch(current, patch);
+      await openCode.write(sessionID, merged);
+      if (legacy) {
+        const latest = await readMetadata();
+        if (latest && latest[sessionID]) {
+          const next = { ...latest };
+          delete next[sessionID];
+          await writeJsonObjectFile(metadataPath, next).catch((error) => {
+            console.warn('[openchamber-sessions] could not update the legacy metadata file:', describeError(error));
+          });
+        }
+      }
+      return { metadata: merged, conflict: false };
+    };
+    const next = (metadataWrites.get(sessionID) ?? Promise.resolve()).then(run, run);
+    metadataWrites.set(sessionID, next);
+    void next.finally(() => {
+      if (metadataWrites.get(sessionID) === next) metadataWrites.delete(sessionID);
+    }).catch(() => undefined);
+    return next;
   };
 
   return {
@@ -254,6 +324,7 @@ export const createSessionStateStore = ({
       const { applied, failedIds } = await applyArchive(ids, null, openCode);
       return { restored: applied.map((id) => ({ id, archivedAt: null })), failedIds };
     },
+    deleteIfArchivedBefore,
     getMetadata: async (sessionID: string, openCode: SessionMetadataOnOpenCode): Promise<SessionMetadata> => {
       const stored = await readMetadata();
       if (!stored) throw new Error('session metadata is unavailable: its file could not be read');
@@ -262,25 +333,10 @@ export const createSessionStateStore = ({
       return legacy ? { ...(upstream ?? {}), ...legacy } : upstream ?? {};
     },
     setMetadata: async (sessionID: string, patch: SessionMetadata, openCode: SessionMetadataOnOpenCode): Promise<SessionMetadata> => {
-      const stored = await readMetadata();
-      if (!stored) throw new Error('session metadata is unavailable: its file could not be read');
-      const upstream = await openCode.read(sessionID);
-      if (!upstream) throw new Error(`session ${sessionID} was not found`);
-      const legacy = stored[sessionID];
-      const merged = mergeMetadataPatch(legacy ? { ...upstream, ...legacy } : upstream, patch);
-      await openCode.write(sessionID, merged);
-      if (legacy) {
-        const latest = await readMetadata();
-        if (latest && latest[sessionID]) {
-          const next = { ...latest };
-          delete next[sessionID];
-          await writeJsonObjectFile(metadataPath, next).catch((error) => {
-            console.warn('[openchamber-sessions] could not update the legacy metadata file:', describeError(error));
-          });
-        }
-      }
-      return merged;
+      return (await updateMetadata(sessionID, patch, openCode)).metadata;
     },
+    compareAndSetMetadata: (sessionID: string, expected: SessionMetadata, patch: SessionMetadata, openCode: SessionMetadataOnOpenCode) =>
+      updateMetadata(sessionID, patch, openCode, expected),
   };
 };
 

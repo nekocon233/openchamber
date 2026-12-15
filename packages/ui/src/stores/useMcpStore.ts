@@ -25,6 +25,9 @@ const normalizeDirectory = (directory: string | null | undefined): string | null
 
 const toKey = (directory: string | null | undefined): string => normalizeDirectory(directory) ?? '__global__';
 
+const resolveDirectory = (directory?: string | null) =>
+  normalizeDirectory(directory === undefined ? useDirectoryStore.getState().currentDirectory : directory);
+
 type RefreshOptions = {
   directory?: string | null;
   silent?: boolean;
@@ -33,6 +36,15 @@ type RefreshOptions = {
 const ensureFreshInFlight = new Map<string, Promise<void>>();
 let mcpGeneration = 0;
 const forgetGenerations = new Map<string, number>();
+let statusRead = 0;
+const fullStatusReads = new Map<string, number>();
+const confirmedStatusReads = new WeakMap<McpServerStatus, number>();
+
+function directoryWasRetired(key: string) {
+  const generation = mcpGeneration;
+  const forgotten = forgetGenerations.get(key);
+  return () => generation !== mcpGeneration || forgotten !== forgetGenerations.get(key);
+}
 
 type TestConnectionResult = {
   status?: McpServerStatus;
@@ -55,6 +67,7 @@ interface McpStore {
   refreshIfHeld: (directory: string) => Promise<void>;
   forgetDirectory: (directory: string) => void;
   connect: (name: string, directory?: string | null) => Promise<void>;
+  reconnectSavedOAuth: (name: string, directory: string, integrationID: string, signal: AbortSignal) => Promise<void>;
   disconnect: (name: string, directory?: string | null) => Promise<void>;
   setEnabled: (name: string, enabled: boolean, directory?: string | null) => Promise<void>;
   testConnection: (name: string, directory?: string | null) => Promise<TestConnectionResult>;
@@ -72,6 +85,7 @@ export const useMcpStore = create<McpStore>()(
     resetForRuntimeSwitch: () => {
       mcpGeneration += 1;
       ensureFreshInFlight.clear();
+      fullStatusReads.clear();
       set({
         byDirectory: {},
         diagnosticsByDirectory: {},
@@ -82,22 +96,22 @@ export const useMcpStore = create<McpStore>()(
     },
 
     getStatusForDirectory: (directory) => {
-      const key = toKey(directory ?? useDirectoryStore.getState().currentDirectory);
+      const key = toKey(resolveDirectory(directory));
       return get().byDirectory[key] ?? EMPTY_STATUS;
     },
 
     getDiagnosticForDirectory: (directory) => {
-      const key = toKey(directory ?? useDirectoryStore.getState().currentDirectory);
+      const key = toKey(resolveDirectory(directory));
       return get().diagnosticsByDirectory[key] ?? EMPTY_DIAGNOSTICS;
     },
 
     getErrorForDirectory: (directory) => {
-      const key = toKey(directory ?? useDirectoryStore.getState().currentDirectory);
+      const key = toKey(resolveDirectory(directory));
       return get().lastErrorKeys[key] ?? null;
     },
 
     refresh: async (options) => {
-      const directory = normalizeDirectory(options?.directory ?? useDirectoryStore.getState().currentDirectory);
+      const directory = resolveDirectory(options?.directory);
       const key = toKey(directory);
 
       if (!options?.silent) {
@@ -107,13 +121,18 @@ export const useMcpStore = create<McpStore>()(
         }));
       }
 
-      const generation = mcpGeneration;
-      const forgetGeneration = forgetGenerations.get(key) ?? 0;
-      const isStale = () => generation !== mcpGeneration || (forgetGenerations.get(key) ?? 0) !== forgetGeneration;
+      const isStale = directoryWasRetired(key);
+      const read = ++statusRead;
       try {
         const servers = await opencodeClient.listMcpServers(directory);
-        if (isStale()) return;
-        const data: McpStatusMap = Object.fromEntries(servers.map((server) => [server.name, server]));
+        if (isStale() || read < (fullStatusReads.get(key) ?? 0)) return;
+        fullStatusReads.set(key, read);
+        const confirmed = Object.entries(get().byDirectory[key] ?? {})
+          .filter(([, status]) => (confirmedStatusReads.get(status) ?? 0) > read);
+        const data: McpStatusMap = Object.fromEntries([
+          ...servers.map((server) => [server.name, server] as const),
+          ...confirmed,
+        ]);
 
         set((state) => ({
           byDirectory: { ...state.byDirectory, [key]: data },
@@ -128,7 +147,7 @@ export const useMcpStore = create<McpStore>()(
           refreshedAtKeys: { ...state.refreshedAtKeys, [key]: Date.now() },
         }));
       } catch (error) {
-        if (isStale()) return;
+        if (isStale() || read < (fullStatusReads.get(key) ?? 0)) return;
         const message = error instanceof Error ? error.message : 'Failed to load MCP status';
         set((state) => ({
           loadingKeys: { ...state.loadingKeys, [key]: false },
@@ -138,7 +157,7 @@ export const useMcpStore = create<McpStore>()(
     },
 
     ensureFresh: async ({ maxAgeMs, ...options }) => {
-      const key = toKey(normalizeDirectory(options.directory ?? useDirectoryStore.getState().currentDirectory));
+      const key = toKey(resolveDirectory(options.directory));
       const refreshedAt = get().refreshedAtKeys[key];
       if (refreshedAt !== undefined && Date.now() - refreshedAt < maxAgeMs) return;
       const inFlight = ensureFreshInFlight.get(key);
@@ -162,6 +181,7 @@ export const useMcpStore = create<McpStore>()(
       const key = toKey(normalized);
       forgetGenerations.set(key, (forgetGenerations.get(key) ?? 0) + 1);
       ensureFreshInFlight.delete(key);
+      fullStatusReads.delete(key);
       const state = get();
       if (!(key in state.byDirectory) && !(key in state.loadingKeys)) return;
       const without = <T>(record: Record<string, T>) => {
@@ -179,11 +199,13 @@ export const useMcpStore = create<McpStore>()(
     },
 
     connect: async (name, directory) => {
-      const normalized = normalizeDirectory(directory ?? useDirectoryStore.getState().currentDirectory);
+      const normalized = resolveDirectory(directory);
       const key = toKey(normalized);
+      const isStale = directoryWasRetired(key);
       try {
         await opencodeClient.connectMcpServer(name, normalized);
       } catch (error) {
+        if (isStale()) return;
         const message = error instanceof Error ? error.message : 'Connection failed';
         set((state) => ({
           diagnosticsByDirectory: {
@@ -196,27 +218,65 @@ export const useMcpStore = create<McpStore>()(
         }));
         throw error;
       }
-      await get().refresh({ directory: normalized, silent: true });
+      if (!isStale()) await get().refresh({ directory: normalized, silent: true });
+    },
+
+    reconnectSavedOAuth: async (name, directory, integrationID, signal) => {
+      const key = toKey(directory);
+      const isStale = directoryWasRetired(key);
+      const read = ++statusRead;
+      const cached = get().byDirectory[key];
+      const matchesCached = !!cached && Object.hasOwn(cached, name) && cached[name]?.integrationID === integrationID;
+      const servers = await opencodeClient.listMcpServers(directory);
+      if (signal.aborted || isStale()) return;
+      const server = servers.find((entry) => entry.name === name && entry.integrationID === integrationID);
+      if (server?.status.status === 'connected') {
+        const statuses = get().byDirectory[key];
+        const current = statuses && Object.hasOwn(statuses, name) ? statuses[name] : undefined;
+        if (matchesCached && read > (fullStatusReads.get(key) ?? 0)
+          && (!current || read > (confirmedStatusReads.get(current) ?? 0))) {
+          confirmedStatusReads.set(server, read);
+          set((state) => ({
+            byDirectory: { ...state.byDirectory, [key]: { ...state.byDirectory[key], [name]: server } },
+          }));
+        }
+        return;
+      }
+      if (server?.status.status !== 'failed' && server?.status.status !== 'needs_auth') return;
+      const statuses = get().byDirectory[key];
+      const current = statuses && Object.hasOwn(statuses, name) ? statuses[name] : undefined;
+      const newerRead = read < (fullStatusReads.get(key) ?? 0)
+        || (current !== undefined && read < (confirmedStatusReads.get(current) ?? 0));
+      if (newerRead) {
+        const currentStatus = current?.status.status;
+        if (current?.integrationID !== integrationID
+          || (currentStatus !== 'failed' && currentStatus !== 'needs_auth')) return;
+      }
+      await get().connect(name, directory);
     },
 
     disconnect: async (name, directory) => {
-      const normalized = normalizeDirectory(directory ?? useDirectoryStore.getState().currentDirectory);
+      const normalized = resolveDirectory(directory);
+      const generation = mcpGeneration;
       await opencodeClient.disconnectMcpServer(name, normalized);
+      if (generation !== mcpGeneration) return;
       await get().refresh({ directory: normalized, silent: true });
     },
 
     setEnabled: async (name, enabled, directory) => {
-      const normalized = normalizeDirectory(directory ?? useDirectoryStore.getState().currentDirectory);
+      const normalized = resolveDirectory(directory);
       const configStore = useMcpConfigStore.getState();
       const generation = mcpGeneration;
-      if (!await configStore.loadMcpConfigs({ force: true, directory: normalized })) {
+      const loaded = await configStore.loadMcpConfigs({ force: true, directory: normalized });
+      if (generation !== mcpGeneration) return;
+      if (!loaded) {
         throw new Error('Failed to load MCP configs');
       }
-      if (generation !== mcpGeneration) return;
       const configured = useMcpConfigStore.getState().getMcpByName(name, normalized);
       const disabledInConfig = configured?.disabled === true;
       if (configured && disabledInConfig === enabled) {
-        await configStore.updateMcp(name, { disabled: !enabled }, normalized);
+        const result = await configStore.updateMcp(name, { disabled: !enabled }, normalized);
+        if (generation !== mcpGeneration || !result.ok) return;
       }
       if (enabled && !disabledInConfig) await get().connect(name, normalized);
       else if (!enabled) await get().disconnect(name, normalized);
@@ -224,7 +284,8 @@ export const useMcpStore = create<McpStore>()(
     },
 
     testConnection: async (name, directory) => {
-      const normalized = normalizeDirectory(directory ?? useDirectoryStore.getState().currentDirectory);
+      const generation = mcpGeneration;
+      const normalized = resolveDirectory(directory);
       const key = toKey(normalized);
       const previousStatus = get().getStatusForDirectory(normalized)[name];
       const wasDisabled = previousStatus?.status.status === 'disabled';
@@ -234,6 +295,7 @@ export const useMcpStore = create<McpStore>()(
       try {
         await opencodeClient.connectMcpServer(name, normalized);
       } catch (error) {
+        if (generation !== mcpGeneration) return {};
         errorMessage = error instanceof Error ? error.message : 'Connection failed';
         set((state) => ({
           diagnosticsByDirectory: {
@@ -246,7 +308,9 @@ export const useMcpStore = create<McpStore>()(
         }));
       }
 
+      if (generation !== mcpGeneration) return {};
       await get().refresh({ directory: normalized, silent: true });
+      if (generation !== mcpGeneration) return {};
       const currentStatus = get().getStatusForDirectory(normalized)[name];
       const observedStatus = currentStatus;
 
@@ -257,6 +321,7 @@ export const useMcpStore = create<McpStore>()(
           const message = error instanceof Error ? error.message : 'Disconnect failed';
           warningMessage = `Connection test succeeded, but cleanup disconnect failed: ${message}`;
         }
+        if (generation !== mcpGeneration) return {};
         await get().refresh({ directory: normalized, silent: true });
       }
 

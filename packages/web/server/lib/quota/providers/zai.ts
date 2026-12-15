@@ -1,9 +1,10 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { readOpenCodeCredentials } from '../../opencode/auth.js';
 import type { LegacyAuthFile } from '../../opencode/auth.js';
 import type { UsageWindow } from '../utils/contracts.js';
 import { asNonEmptyString } from '../../shared/guards.js';
 import { isString } from '../../shared/object-guards.js';
-import { envelopeError, formatCreditValueLabel, hasDataFields, hasPayloadFields, isCreditLimit, isLimitArray, isNumber, isTimeLimit } from './zhipuai-coding-plan.js';
+import { creditAmounts, envelopeError, formatCreditValueLabel, hasDataFields, hasPayloadFields, isCreditLimit, isLimitArray, isNumber, isTimeLimit } from './zhipuai-coding-plan.js';
 import {
   getAuthEntry,
   normalizeAuthEntry,
@@ -82,7 +83,7 @@ type ZaiWindow = UsageWindow & { giftReset?: GiftReset };
 
 const attachZaiGiftResets = async (windows: Record<string, ZaiWindow>, { apiKey }: { apiKey: unknown }) => {
   try {
-    const response = await fetch(ZAI_GIFT_RESET_URL, {
+    const response = await fetchWithOutboundProxy(ZAI_GIFT_RESET_URL, {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -176,7 +177,7 @@ export const fetchQuota = async () => {
   }
 
   try {
-    const response = await fetch('https://api.z.ai/api/monitor/usage/quota/limit', {
+    const response = await fetchWithOutboundProxy('https://api.z.ai/api/monitor/usage/quota/limit', {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -221,7 +222,8 @@ export const fetchQuota = async () => {
         usedPercent,
         windowSeconds,
         resetAt,
-        valueLabel: creditValueLabel
+        valueLabel: creditValueLabel,
+        credits: creditAmounts(limit)
       });
     }
 

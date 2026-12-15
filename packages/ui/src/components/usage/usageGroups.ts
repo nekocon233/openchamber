@@ -4,8 +4,8 @@ import { formatWindowLabel } from '@/lib/quota';
 import { getDisplayModelName } from '@/lib/quota/model-families';
 import { formatQuotaRefreshStatus } from '@/lib/quota/refreshStatus';
 import { formatMagpieError } from '@/lib/quota/magpie';
-import { useQuotaProviders, useQuotaStore } from '@/stores/useQuotaStore';
-import type { QuotaProviderId, UsageWindow } from '@/types';
+import { useQuotaDropdownProviderIds, useQuotaProviders, useQuotaScope, useQuotaStore, type QuotaMachine } from '@/stores/useQuotaStore';
+import type { ProviderResult, QuotaProviderId, UsageWindow } from '@/types';
 import type { QuotaAccount } from '@/types/quota';
 import { selectVisibleModelEntries } from './usageModelSelection';
 
@@ -21,11 +21,38 @@ export type UsageProviderGroup = {
   providerName: string;
   planLabel?: string | null;
   accountLabel?: string | null;
+  accountSource?: ProviderResult['accountSource'];
+  providers: string[];
   rows: UsageLimitRow[];
   accounts?: QuotaAccount[];
   /** Provider-level message: a fetch error, or "nothing reported". */
   status: string | null;
 };
+
+export function usageRows(
+  providerId: QuotaProviderId,
+  usage: ProviderResult['usage'] | undefined,
+  selectedModels: readonly string[],
+): UsageLimitRow[] {
+  const rows = Object.entries(usage?.windows ?? {}).map(([label, window]): UsageLimitRow =>
+    ({ key: `window-${label}`, label: formatWindowLabel(label), window }),
+  );
+  const modelEntries = Object.entries(usage?.models ?? {});
+  for (const [modelName, modelUsage] of selectVisibleModelEntries(providerId, modelEntries, selectedModels)) {
+    const entries = Object.entries(modelUsage.windows ?? {});
+    if (entries.length === 0) continue;
+    const visibleWindows = providerId === 'antigravity-cli' ? entries : entries.slice(0, 1);
+    for (const [label, window] of visibleWindows) {
+      rows.push({
+        key: `model-${modelName}-${label}`,
+        label: formatWindowLabel(label),
+        subtitle: getDisplayModelName(modelName),
+        window,
+      });
+    }
+  }
+  return rows;
+}
 
 /**
  * Quota windows grouped by provider, shaped for the compact usage list.
@@ -36,25 +63,26 @@ export type UsageProviderGroup = {
  * Include selected, configured providers and first-load failures whose
  * configuration is still unknown. Confirmed unconfigured providers stay hidden.
  */
-export const useUsageProviderGroups = (): UsageProviderGroup[] => {
+export const useUsageProviderGroups = (machine: QuotaMachine = null): UsageProviderGroup[] => {
   const { t } = useI18n();
-  const quotaResults = useQuotaStore((state) => state.results);
+  const quotaResults = useQuotaScope(machine, (scope) => scope.results);
   const nativeProviders = useQuotaStore((state) => state.nativeProviders);
-  const refreshErrors = useQuotaStore((state) => state.refreshErrors);
-  const dropdownProviderIds = useQuotaStore((state) => state.dropdownProviderIds);
+  const refreshErrors = useQuotaScope(machine, (scope) => scope.refreshErrors);
+  const dropdownProviderIds = useQuotaDropdownProviderIds(machine);
   const selectedQuotaModels = useQuotaStore((state) => state.selectedModels);
-  const providers = useQuotaProviders();
+  const providers = useQuotaProviders(machine);
 
   return React.useMemo<UsageProviderGroup[]>(() => {
+    const scopedNativeProviders = machine === null ? nativeProviders : [];
     const resultsByProvider = new Map(quotaResults.map((result) => [result.providerId, result]));
     const seenProviderIds = new Set<QuotaProviderId>();
     const allProviders = [
       ...providers.map((provider) => (
-        provider.id === 'kimi-for-coding' && nativeProviders.length > 0 && !provider.name.endsWith(' / OpenCode')
+        provider.id === 'kimi-for-coding' && scopedNativeProviders.length > 0 && !provider.name.endsWith(' / OpenCode')
           ? { ...provider, name: `${provider.name} / OpenCode` }
           : provider
       )),
-      ...nativeProviders,
+      ...scopedNativeProviders,
     ].filter((provider) => {
       if (seenProviderIds.has(provider.id)) return false;
       seenProviderIds.add(provider.id);
@@ -68,29 +96,7 @@ export const useUsageProviderGroups = (): UsageProviderGroup[] => {
       })
       .map((providerMeta) => {
         const result = resultsByProvider.get(providerMeta.id);
-        const rows: UsageLimitRow[] = [];
-
-        for (const [label, window] of Object.entries(result?.usage?.windows ?? {})) {
-          rows.push({ key: `window-${label}`, label: formatWindowLabel(label), window });
-        }
-
-        const modelEntries = Object.entries(result?.usage?.models ?? {});
-        const providerSelectedModels = selectedQuotaModels[providerMeta.id] ?? [];
-        const visibleModelEntries = selectVisibleModelEntries(providerMeta.id, modelEntries, providerSelectedModels);
-        for (const [modelName, modelUsage] of visibleModelEntries) {
-          const entries = Object.entries(modelUsage.windows ?? {});
-          if (entries.length === 0) continue;
-          const visibleWindows = providerMeta.id === 'antigravity-cli' ? entries : entries.slice(0, 1);
-          for (const [label, window] of visibleWindows) {
-            rows.push({
-              key: `model-${modelName}-${label}`,
-              label: formatWindowLabel(label),
-              subtitle: getDisplayModelName(modelName),
-              window,
-            });
-          }
-        }
-
+        const rows = usageRows(providerMeta.id, result?.usage, selectedQuotaModels[providerMeta.id] ?? []);
         const refreshError = refreshErrors[providerMeta.id];
         let status = formatQuotaRefreshStatus(result, t, refreshError);
         if (!status) {
@@ -112,10 +118,12 @@ export const useUsageProviderGroups = (): UsageProviderGroup[] => {
           providerName: providerMeta.name,
           planLabel: result?.planLabel,
           accountLabel: result?.accountLabel,
+          accountSource: result?.accountSource,
+          providers: 'providers' in providerMeta ? providerMeta.providers ?? [] : [],
           rows,
           accounts: result?.usage?.accounts,
           status,
         };
       });
-  }, [dropdownProviderIds, nativeProviders, providers, quotaResults, refreshErrors, selectedQuotaModels, t]);
+  }, [dropdownProviderIds, machine, nativeProviders, providers, quotaResults, refreshErrors, selectedQuotaModels, t]);
 };

@@ -11,10 +11,17 @@ import type { useComposerEditorState } from './useComposerEditorState';
 import type { useComposerDraftText } from './useComposerDraftText';
 import type { ComposerSendHandlers } from './composerSendHandlers';
 import React from 'react';
+import { isChatActionUnavailable } from '@/components/connection/connectionRecovery';
+import { getChatDraftIdentityKey } from '@/lib/chatDraftPersistence';
 import type { ResolvedStarter } from '../../useDraftStarters';
+import type { useComposerLanguage } from './useComposerLanguage';
+import { useComposerTextValue } from '../state/composerText';
+import { planLocalSlashCommand } from '../submit/slashCommands';
+import { routeGuestSlashCommand } from '../submit/guestCommands';
 
 type Dependencies = {
-    inlineContext: Pick<ReturnType<typeof useComposerInlineContext>, 'isMobileCommentOpen'>;
+    inlineContext: Pick<ReturnType<typeof useComposerInlineContext>, 'isMobileCommentOpen' | 'hasDrafts'>;
+    language: Pick<ReturnType<typeof useComposerLanguage>, 'guestCommands'>;
     sendAvailability: Pick<ReturnType<typeof useComposerSendAvailability>, 'pendingFirstSend' | 'getCurrentInputSnapshot' | 'isPageWaiting'>;
     sendHandlers: Pick<ComposerSendHandlers, 'handleSubmitRef'>;
     sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'isBtwActive' | 'inputMode' | 'currentSessionId' | 'btwSessionId'>;
@@ -23,12 +30,12 @@ type Dependencies = {
     queueState: Pick<ReturnType<typeof useComposerQueueState>, 'followUpBehavior'>;
     queueActions: Pick<ReturnType<typeof useComposerQueueActions>, 'handleQueueMessage'>;
     editorState: Pick<ReturnType<typeof useComposerEditorState>, 'composerRef'>;
-    draftText: Pick<ReturnType<typeof useComposerDraftText>, 'composerText'>;
+    draftText: Pick<ReturnType<typeof useComposerDraftText>, 'composerText' | 'setMessage' | 'currentChatDraftIdentityRef'>;
 };
 
 export function useComposerSendActions({
     inlineContext, sendAvailability, sendHandlers, sessionScope, sessionLifecycle, queueState,
-    queueActions, editorState, draftText, selection,
+    queueActions, editorState, draftText, selection, language,
 }: Dependencies) {
     const { isMobileCommentOpen } = inlineContext;
     const { pendingFirstSend, getCurrentInputSnapshot, isPageWaiting } = sendAvailability;
@@ -38,7 +45,11 @@ export function useComposerSendActions({
     const { followUpBehavior } = queueState;
     const { handleQueueMessage } = queueActions;
     const { composerRef } = editorState;
-    const { composerText } = draftText;
+    const { composerText, setMessage, currentChatDraftIdentityRef } = draftText;
+    const localCommand = useComposerTextValue(composerText, (text) => Boolean(
+        planLocalSlashCommand(text, inputMode, inlineContext.hasDrafts, Boolean(currentSessionId))
+        || routeGuestSlashCommand(text, inputMode, language.guestCommands),
+    ));
 
     const followUpDelivery = autoReviewRunning ? 'queue' : resolveNativeFollowUpDelivery({
         sessionId: isBtwActive ? sessionScope.btwSessionId : currentSessionId,
@@ -49,7 +60,7 @@ export function useComposerSendActions({
     }) ?? followUpBehavior;
 
     const handlePrimaryAction = React.useCallback(() => {
-        if (isMobileCommentOpen()) return;
+        if (isChatActionUnavailable() || isMobileCommentOpen()) return;
         if (pendingFirstSend) return;
         if (currentSessionId && isNativeSessionId(currentSessionId) && !isBtwActive) {
             void handleSubmitRef.current();
@@ -66,17 +77,25 @@ export function useComposerSendActions({
         }
     }, [inputMode, getCurrentInputSnapshot, currentSessionId, currentSessionPhase, autoReviewRunning, followUpDelivery, handleQueueMessage, isBtwActive, isPageWaiting, isMobileCommentOpen, pendingFirstSend, handleSubmitRef]);
 
-    const submitPresetPrompt = React.useCallback((text: string, type: 'command' | 'skill') => {
-        const draft = (composerRef.current?.getValue() ?? composerText.get()).trim();
-        const presetText = draft ? `${text}${type === 'command' ? ' ' : '\n'}${draft}` : text;
+    const submitPresetPrompt = React.useCallback(async (text: string, type: 'command' | 'skill') => {
+        const shownDraftKey = () => (currentChatDraftIdentityRef.current ? getChatDraftIdentityKey(currentChatDraftIdentityRef.current) : null);
+        const startedInDraft = shownDraftKey();
+        const input = await composerRef.current?.waitForPendingInput();
+        if (input === 'gone' || (input === 'read' && shownDraftKey() !== startedInDraft)) return;
+        const draft = composerRef.current?.getSettledValue() ?? composerText.get();
+        if (isChatActionUnavailable()) {
+            setMessage(draft ? `${text}${type === 'command' ? ' ' : '\n'}${draft}` : text);
+            return;
+        }
+        const presetText = draft.trim() ? `${text}${type === 'command' ? ' ' : '\n'}${draft.trim()}` : text;
         void handleSubmitRef.current({ presetText });
-    }, [composerText, composerRef, handleSubmitRef]);
+    }, [composerText, composerRef, currentChatDraftIdentityRef, handleSubmitRef, setMessage]);
 
     const handlePresetChipSubmit = React.useCallback((starter: ResolvedStarter) => {
-        submitPresetPrompt(starter.submitText, starter.ref.type);
+        void submitPresetPrompt(starter.submitText, starter.ref.type);
     }, [submitPresetPrompt]);
 
     return {
-        submitPresetPrompt, handlePrimaryAction, handlePresetChipSubmit, followUpDelivery,
+        submitPresetPrompt, handlePrimaryAction, handlePresetChipSubmit, followUpDelivery, localCommand,
     };
 }

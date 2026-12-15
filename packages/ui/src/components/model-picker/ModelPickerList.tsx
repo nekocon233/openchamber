@@ -15,9 +15,15 @@ import {
 } from '@dnd-kit/core';
 import { SortableContext, arrayMove, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { defaultRangeExtractor, observeElementRect, useVirtualizer, type Range, type VirtualItem } from '@tanstack/react-virtual';
+import { createIndexSelectionStore, type IndexSelectionStore } from './indexSelectionStore';
+import { ModelPickerSectionRail } from './ModelPickerSectionRail';
+import { pickRowTooltipPlacement, useModelPickerSectionRail } from './useModelPickerSectionRail';
+import type { SpaceModelPicker } from '@/lib/spaces/useSpaceModelPicker';
+import type { IconName } from '@/components/icon/icons';
 import { Icon } from '@/components/icon/Icon';
 import { Input } from '@/components/ui/input';
 import { PICKER_SEARCH_INPUT_CLASS } from '@/components/ui/MobileSheetList';
+import { Tooltip, TooltipContent } from '@/components/ui/tooltip';
 import { matchesRankQuery } from '@/lib/search/fuzzySearch';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
@@ -30,15 +36,12 @@ import { swallowGestureClick } from '@/lib/swallowGestureClick';
 import { modelPickerActionKey, modelPickerModelKey, orderPickerItems } from '@/lib/modelPickerOrder';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useModelPickerSectionsStore } from '@/stores/useModelPickerSectionsStore';
+import type { ModelMetadata } from '@/types';
 import type {
-  IndexSelectionStore,
   ModelPickerAction,
-  NavigationItem,
   SortableShell,
-  ModelPickerListProps,
 } from './ModelPickerRows';
-import { ModelPickerRowCard, ModelPickerRowHighlight, ModelPickerFooter, SortableRow } from './ModelPickerRows';
-import { createIndexSelectionStore, LEADING_ACTION_SLOT, entryOf } from './modelPickerNavigation';
+import { ModelPickerCardBody, ModelPickerRowHighlight, SortableRow } from './ModelPickerRows';
 
 type ProviderModel = Pick<Model, 'id' | 'name'> & Partial<Model>;
 
@@ -57,6 +60,10 @@ export type ModelPickerEntry = {
   | { kind: 'auto'; model: Pick<ProviderModel, 'id' | 'name'> }
 );
 
+type ModelPickerFavoriteEntry = ModelPickerEntry;
+
+type HiddenModel = { providerID: string; modelID: string };
+
 const getModelDisplayName = (model: Pick<ProviderModel, 'id' | 'name'>) => {
   return getSharedModelDisplayName({ id: model.id, name: model.name }, undefined, { maxLength: 40 });
 };
@@ -68,12 +75,94 @@ const formatModelContextTokens = (value?: number | null) => {
   return formatted.endsWith('.0') ? formatted.slice(0, -2) : formatted;
 };
 
+const hasTooltipMetadata = (metadata?: ModelMetadata) => {
+  if (!metadata) return false;
+  return Boolean(
+    metadata.tool_call ||
+    metadata.reasoning ||
+    metadata.cost?.input !== undefined ||
+    metadata.cost?.output !== undefined ||
+    (metadata.modalities?.input?.length ?? 0) > 0 ||
+    (metadata.modalities?.output?.length ?? 0) > 0,
+  );
+};
+
+const LEADING_ACTION_SLOT = 'leading-action';
+const TRAILING_ACTION_SLOT = 'trailing-action';
+type ActionSlot = typeof LEADING_ACTION_SLOT | typeof TRAILING_ACTION_SLOT;
+type NavigationItem = ModelPickerEntry | ActionSlot | { kind: 'action'; action: ModelPickerAction };
+
+const isActionSlot = (item: NavigationItem | undefined): item is ActionSlot => (
+  item === LEADING_ACTION_SLOT || item === TRAILING_ACTION_SLOT
+);
+
+const entryOf = (item: NavigationItem | undefined): ModelPickerEntry | undefined => (
+  !item || isActionSlot(item) || item.kind === 'action' ? undefined : item
+);
+
+const ModelPickerRowCard: React.FC<{
+  store: IndexSelectionStore;
+  navigation: readonly NavigationItem[];
+  itemRefs: React.RefObject<(HTMLDivElement | null)[]>;
+  active: boolean;
+  hasStartRail: boolean;
+  layoutVersion: string;
+  describe: (entry: ModelPickerEntry) => { metadata?: ModelMetadata; providerName: string | null };
+  labels: ModelPickerListProps['labels'];
+}> = ({ store, navigation, itemRefs, active, hasStartRail, layoutVersion, describe, labels }) => {
+  const index = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  const entry = entryOf(navigation[index]);
+  const [placement, setPlacement] = React.useState<{ anchor: HTMLElement; side: 'right' | 'left'; offset: number } | null>(null);
+
+  React.useEffect(() => {
+    setPlacement(null);
+    if (!active || !entry) return;
+    const timeout = window.setTimeout(() => {
+      const anchor = itemRefs.current[index];
+      const next = pickRowTooltipPlacement(anchor ?? null, hasStartRail);
+      if (anchor && next) setPlacement({ anchor, ...next });
+    }, 450);
+    return () => window.clearTimeout(timeout);
+  }, [active, entry, hasStartRail, index, itemRefs]);
+
+  React.useLayoutEffect(() => {
+    setPlacement((current) => {
+      if (!current || current.anchor.isConnected) return current;
+      const anchor = itemRefs.current[index];
+      return anchor ? { ...current, anchor } : null;
+    });
+  }, [index, itemRefs, layoutVersion]);
+
+  if (!entry || !placement || !placement.anchor.isConnected) return null;
+  const { metadata, providerName } = describe(entry);
+  if (!providerName && !hasTooltipMetadata(metadata)) return null;
+
+  return (
+    <Tooltip open onOpenChange={() => {}}>
+      <TooltipContent surface="card" anchor={placement.anchor} side={placement.side} align="start" sideOffset={placement.offset} className="max-w-xs text-start transition-none data-[starting-style]:opacity-100 data-[starting-style]:scale-100 data-[ending-style]:opacity-100 data-[ending-style]:scale-100">
+        <ModelPickerCardBody metadata={metadata} providerName={providerName} labels={labels} />
+      </TooltipContent>
+    </Tooltip>
+  );
+};
+
+const ModelPickerFooter: React.FC<{
+  store: IndexSelectionStore;
+  navigationList: NavigationItem[];
+  footerContent: ModelPickerListProps['footerContent'];
+  fallback: React.ReactNode;
+}> = ({ store, navigationList, footerContent, fallback }) => {
+  const selectedIndex = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+
+  const activeEntry = entryOf(navigationList[selectedIndex]);
+  return <>{typeof footerContent === 'function' ? footerContent(activeEntry) : (footerContent ?? fallback)}</>;
+};
 type SectionKind = 'leading' | 'fav' | 'recent' | 'provider';
 
 type PickerRow =
   | { kind: 'not-selected'; key: string; group: null }
   | { kind: 'no-results'; key: string; group: null }
-  | { kind: 'leading-action'; key: string; group: null; navIndex: number }
+  | { kind: 'action'; key: string; group: null; slot: ActionSlot; navIndex: number }
   | { kind: 'picker-action'; key: string; group: RowGroup; action: ModelPickerAction; navIndex: number; sortableId?: string }
   | { kind: 'header'; key: string; group: RowGroup; sectionKey: string; spaced: boolean; collapsed: boolean; providerId?: string }
   | { kind: 'model'; key: string; group: RowGroup | null; section: SectionKind; entry: ModelPickerEntry; navIndex: number; sortableId?: string };
@@ -84,7 +173,7 @@ type RowSizeKind = 'model' | 'header' | 'header-spaced' | 'action' | 'not-select
 
 const rowSizeKind = (row: PickerRow): RowSizeKind => {
   if (row.kind === 'header') return row.spaced ? 'header-spaced' : 'header';
-  if (row.kind === 'leading-action' || row.kind === 'picker-action') return 'action';
+  if (row.kind === 'picker-action') return 'action';
   return row.kind;
 };
 
@@ -105,6 +194,76 @@ const STICKY_FADE_CLEAR_MAX_SIZE = 28;
 const favoriteSortId = (entry: ModelPickerEntry) => `${entry.providerID}:${entry.modelID}`;
 const PROVIDER_SORT_PREFIX = 'provider:';
 const ACTION_GROUP_SORT_PREFIX = 'action-group:';
+
+export interface ModelPickerListProps {
+  providers: ModelPickerProvider[];
+  favoriteModels: ModelPickerFavoriteEntry[];
+  favoriteActions?: ModelPickerAction[];
+  favoriteOrder?: string[];
+  onReorderFavoriteItem?: (active: string, over: string) => void;
+  onReorderAction?: (active: string, over: string) => void;
+  recentModels: ModelPickerFavoriteEntry[];
+  searchQuery: string;
+  onSearchQueryChange: (value: string) => void;
+  onSelect: (entry: ModelPickerEntry) => void;
+  labels: {
+    searchPlaceholder: string;
+    list?: string;
+    noResults: string;
+    favorites: string;
+    recent: string;
+    keyboardHint: string;
+    notSelected?: string;
+    favorite?: string;
+    unfavorite?: string;
+    provider?: string;
+    capabilities?: string;
+    capabilityToolCalling?: string;
+    capabilityReasoning?: string;
+    input?: string;
+    output?: string;
+    costPerMillion?: string;
+  };
+  selectedModel?: { providerID: string; modelID: string } | null;
+  leadingEntry?: ModelPickerEntry | null;
+  leadingAction?: { label: string; icon: React.ReactNode; onSelect: () => void } | null;
+  /** Named non-model selections share the model list's search and keyboard navigation. */
+  actionGroup?: { id: string; label: string; icon?: React.ReactNode; actions: ModelPickerAction[] };
+  onEntryDetails?: (entry: ModelPickerEntry) => void;
+  providersStartCollapsed?: boolean;
+  showKeyboardHints?: boolean;
+  searchAction?: { label: string; icon: IconName; onSelect: () => void; iconOnly?: boolean; disabled?: boolean } | null;
+  hiddenModels?: HiddenModel[];
+  allowedProviderIds?: string[];
+  isModelAllowed?: (providerID: string, modelID: string) => boolean;
+  space?: SpaceModelPicker | null;
+  includeNotSelected?: boolean;
+  onSelectNone?: () => void;
+  selectionCount?: (entry: ModelPickerEntry) => number;
+  disabled?: boolean;
+  maxHeightClassName?: string;
+  maxHeightStyle?: React.CSSProperties;
+  sectionHeaderClassName?: string;
+  sheetCaptions?: boolean;
+  rowClassName?: string;
+  stickyHeaders?: boolean;
+  sectionRail?: boolean;
+  autoFocus?: boolean;
+  onEscape?: () => void;
+  isFavorite?: (entry: ModelPickerEntry) => boolean;
+  onToggleFavorite?: (entry: ModelPickerEntry) => void;
+  renderRowEnd?: (entry: ModelPickerEntry, state: { isHighlighted: boolean; isSelected: boolean }) => React.ReactNode;
+  onActiveKeyDown?: (event: React.KeyboardEvent, entry: ModelPickerEntry | undefined) => void;
+  onActiveEntryChange?: (entry: ModelPickerEntry | undefined) => void;
+  onVariantKey?: (event: React.KeyboardEvent, entry: ModelPickerEntry) => boolean;
+  onReorderFavorite?: (active: ModelPickerEntry, over: ModelPickerEntry) => void;
+  providerOrder?: string[];
+  onReorderProvider?: (orderedProviderIDs: string[]) => void;
+  reorderProviderTitle?: string;
+  footerContent?: React.ReactNode | ((activeEntry: ModelPickerEntry | undefined) => React.ReactNode);
+  renderVersion?: number;
+  tooltipsEnabled?: boolean;
+}
 
 export const ModelPickerList: React.FC<ModelPickerListProps> = ({
   providers,
@@ -128,7 +287,8 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
   showKeyboardHints = true,
   hiddenModels = [],
   allowedProviderIds,
-  isModelAllowed,
+  isModelAllowed: isModelAllowedByCaller,
+  space = null,
   includeNotSelected = false,
   onSelectNone,
   selectionCount,
@@ -139,6 +299,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
   sheetCaptions = false,
   rowClassName,
   stickyHeaders = true,
+  sectionRail = false,
   autoFocus = true,
   onEscape,
   isFavorite,
@@ -240,6 +401,13 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
     return new Set(allowedProviderIds);
   }, [allowedProviderIds]);
 
+  const isModelAllowed = React.useMemo(() => (space
+    ? (providerID: string, modelID: string) => space.allows(providerID) && (isModelAllowedByCaller?.(providerID, modelID) ?? true)
+    : isModelAllowedByCaller), [isModelAllowedByCaller, space]);
+  const trailingAction = React.useMemo(() => (space?.giveAccess
+    ? { ...space.giveAccess, icon: <Icon name="key" className="h-3.5 w-3.5 flex-shrink-0" /> }
+    : null), [space]);
+
   const providerById = React.useMemo(() => new Map(providers.map((provider) => [provider.id, provider])), [providers]);
 
   const hiddenKeys = React.useMemo(
@@ -331,9 +499,9 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
   const hasFavorites = favoriteItems.length > 0;
 
   const visibleLeadingEntry = React.useMemo(() => {
-    if (!leadingEntry) return null;
+    if (!leadingEntry || space?.allows(leadingEntry.providerID) === false) return null;
     return matchesQuery(getModelDisplayName(leadingEntry.model), leadingEntry.providerID, leadingEntry.modelID) ? leadingEntry : null;
-  }, [leadingEntry, matchesQuery]);
+  }, [leadingEntry, matchesQuery, space]);
 
   const showLeadingAction = Boolean(leadingAction) && !searchQuery.trim();
   const favoriteSortingEnabled = Boolean(onReorderFavoriteItem || onReorderFavorite)
@@ -341,6 +509,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
     && (onReorderFavoriteItem ? favoriteItems.length > 1 : filteredFavorites.length > 1);
   const actionSortingEnabled = Boolean(onReorderAction) && searchQuery.trim().length === 0 && filteredActions.length > 1;
   const providerSortingEnabled = Boolean(onReorderProvider) && searchQuery.trim().length === 0 && !allowedProviderSet && filteredProviders.length > 1;
+  const headerProviderSortingEnabled = providerSortingEnabled && !sectionRail;
   const draggingProvider = draggingId?.startsWith(PROVIDER_SORT_PREFIX) ?? false;
 
   const { rows, navigation, navToRow } = React.useMemo(() => {
@@ -373,7 +542,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
     }
     if (leadingAction && showLeadingAction) {
       navToRow.push(rows.length);
-      rows.push({ kind: 'leading-action', key: 'leading-action', group: null, navIndex: navigation.length });
+      rows.push({ kind: 'action', key: 'leading-action', group: null, slot: LEADING_ACTION_SLOT, navIndex: navigation.length });
       navigation.push(LEADING_ACTION_SLOT);
     }
     const pushSection = (sectionKey: string, label: string, section: SectionKind, entries: ModelPickerEntry[], collapsed: boolean, providerId?: string) => {
@@ -431,6 +600,11 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
       const entries = provider.models.map((model) => ({ model, providerID: provider.id, modelID: model.id }));
       pushSection(sectionKey, provider.name || provider.id, 'provider', entries, collapsed, provider.id);
     }
+    if (trailingAction) {
+      navToRow.push(rows.length);
+      rows.push({ kind: 'action', key: 'trailing-action', group: null, slot: TRAILING_ACTION_SLOT, navIndex: navigation.length });
+      navigation.push(TRAILING_ACTION_SLOT);
+    }
     return { rows, navigation, navToRow };
   }, [
     actionGroup,
@@ -450,6 +624,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
     onReorderFavoriteItem,
     searching,
     showLeadingAction,
+    trailingAction,
     visibleLeadingEntry,
   ]);
 
@@ -516,9 +691,9 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
     if (changed) virtualizer.measure();
   });
 
-  const hasResults = filteredActions.length > 0 || filteredFavoriteActions.length > 0 || navigation.some((item) => item !== LEADING_ACTION_SLOT);
+  const hasResults = filteredActions.length > 0 || filteredFavoriteActions.length > 0 || navigation.some((item) => !isActionSlot(item));
   const selectedModelIndex = searchQuery.trim() ? 0 : navigation.findIndex((item) => {
-    if (item !== LEADING_ACTION_SLOT && item.kind === 'action') return Boolean(item.action.selected);
+    if (!isActionSlot(item) && item.kind === 'action') return Boolean(item.action.selected);
     const entry = entryOf(item);
     return Boolean(selectedModel && entry?.providerID === selectedModel.providerID && entry.modelID === selectedModel.modelID);
   });
@@ -558,6 +733,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
     lastMousePositionRef.current = null;
     const currentIndex = selectionStore.getSnapshot();
     const nextIndex = (currentIndex + direction + total) % total;
+    clearRailPinnedRef.current();
     selectionStore.set(nextIndex);
     onActiveEntryChange?.(entryOf(navigation[nextIndex]));
     requestAnimationFrame(() => revealIndex(nextIndex));
@@ -622,6 +798,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
       event.preventDefault();
       if (disabled) return;
       if (activeItem === LEADING_ACTION_SLOT) leadingAction?.onSelect();
+      else if (activeItem === TRAILING_ACTION_SLOT) trailingAction?.onSelect();
       else if (activeItem && activeItem.kind === 'action') activeItem.action.onSelect();
       else if (activeEntry) onSelect(activeEntry);
       return;
@@ -630,7 +807,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
       event.preventDefault();
       onEscape?.();
     }
-  }, [disabled, leadingAction, moveSelection, navigation, onActiveKeyDown, onEscape, onSelect, onVariantKey, selectionStore]);
+  }, [disabled, leadingAction, moveSelection, navigation, onActiveKeyDown, onEscape, onSelect, onVariantKey, selectionStore, trailingAction]);
 
   const syncStickyFade = React.useCallback((scroller: HTMLElement) => {
     const hasTopScroll = scroller.scrollTop > 1;
@@ -942,9 +1119,11 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
           </button>
         );
       case 'no-results':
-        return <div className="px-2 py-4 text-center typography-meta text-muted-foreground">{labels.noResults}</div>;
-      case 'leading-action':
-        return leadingAction ? renderAction(leadingAction, row.navIndex) : null;
+        return <div className="px-2 py-4 text-center typography-meta text-muted-foreground">{(!searching && space?.noResults) || labels.noResults}</div>;
+      case 'action': {
+        const action = row.slot === LEADING_ACTION_SLOT ? leadingAction : trailingAction;
+        return action ? renderAction(action, row.navIndex) : null;
+      }
       case 'picker-action':
         if (row.sortableId) {
           return (
@@ -955,7 +1134,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
         }
         return renderAction(row.action, row.navIndex);
       case 'header':
-        if (row.providerId && providerSortingEnabled) {
+        if (row.providerId && headerProviderSortingEnabled) {
           return (
             <SortableRow id={`${PROVIDER_SORT_PREFIX}${row.providerId}`} disabled={disabled}>
               {(shell) => renderHeader(row, shell)}
@@ -985,6 +1164,14 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
     window.setTimeout(() => { suppressClickRef.current = false; }, 0);
   };
 
+  const reorderProviderIds = React.useCallback((fromId: string, toId: string) => {
+    if (!onReorderProvider) return;
+    const ids = orderedProviders.map((provider) => provider.id);
+    const from = ids.indexOf(fromId);
+    const to = ids.indexOf(toId);
+    if (from !== -1 && to !== -1) onReorderProvider(arrayMove(ids, from, to));
+  }, [onReorderProvider, orderedProviders]);
+
   const handleDragEnd = (event: DragEndEvent) => {
     finishDrag();
     const { active, over } = event;
@@ -992,12 +1179,8 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
     const activeId = String(active.id);
     const overId = String(over.id);
     if (activeId.startsWith(PROVIDER_SORT_PREFIX)) {
-      if (!onReorderProvider || !overId.startsWith(PROVIDER_SORT_PREFIX)) return;
-      const ids = orderedProviders.map((provider) => provider.id);
-      const from = ids.indexOf(activeId.slice(PROVIDER_SORT_PREFIX.length));
-      const to = ids.indexOf(overId.slice(PROVIDER_SORT_PREFIX.length));
-      if (from === -1 || to === -1) return;
-      onReorderProvider(arrayMove(ids, from, to));
+      if (!overId.startsWith(PROVIDER_SORT_PREFIX)) return;
+      reorderProviderIds(activeId.slice(PROVIDER_SORT_PREFIX.length), overId.slice(PROVIDER_SORT_PREFIX.length));
       return;
     }
     if (activeId.startsWith(ACTION_GROUP_SORT_PREFIX)) {
@@ -1016,22 +1199,10 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
     onReorderFavorite(activeFavorite, overFavorite);
   };
 
-  const stuckSectionKey = (() => {
-    if (!stickyHeaders) return null;
-    const offset = (virtualizer.scrollOffset ?? 0) - scrollMargin;
-    const topItem = virtualItems.find((item) => item.end - scrollMargin > offset + 1);
-    let section: string | null = null;
-    if (topItem) {
-      for (let index = topItem.index; index >= 0; index -= 1) {
-        const row = rows[index];
-        if (row?.kind === 'header') { section = row.sectionKey; break; }
-      }
-    }
-    if (section) return section;
-    if (includeNotSelected) return null;
-    const firstHeader = rows.find((row) => row.kind === 'header');
-    return firstHeader?.kind === 'header' ? firstHeader.sectionKey : null;
-  })();
+  const clearRailPinnedRef = React.useRef<() => void>(() => {});
+  const scrollToRow = React.useCallback((rowIndex: number) => virtualizer.scrollToIndex(rowIndex, { align: 'start' }), [virtualizer]);
+  const rail = useModelPickerSectionRail({ rows, virtualItems, scrollOffset: virtualizer.scrollOffset ?? 0, scrollMargin, includeNotSelected, stickyHeaders, sectionRail, searchQuery, isSectionCollapsed, toggleSection, scrollToRow, selectNavIndex: selectIndex });
+  clearRailPinnedRef.current = rail.clearPinned;
 
   const groupedItems: { group: RowGroup | null; items: VirtualItem[] }[] = [];
   for (const item of virtualItems) {
@@ -1066,9 +1237,9 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
     if (actionSortingEnabled) {
       for (const action of filteredActions) ids.push(`${ACTION_GROUP_SORT_PREFIX}${action.id}`);
     }
-    if (providerSortingEnabled) for (const provider of filteredProviders) ids.push(`${PROVIDER_SORT_PREFIX}${provider.id}`);
+    if (headerProviderSortingEnabled) for (const provider of filteredProviders) ids.push(`${PROVIDER_SORT_PREFIX}${provider.id}`);
     return ids;
-  }, [actionSortingEnabled, favoriteItems, favoriteSortingEnabled, filteredActions, filteredProviders, onReorderFavoriteItem, providerSortingEnabled]);
+  }, [actionSortingEnabled, favoriteItems, favoriteSortingEnabled, filteredActions, filteredProviders, headerProviderSortingEnabled, onReorderFavoriteItem]);
 
   const list = (
     <div className="px-1">
@@ -1110,69 +1281,77 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
         {searchAction ? (
           <button
             type="button"
-            onClick={searchAction.onSelect}
-            className="flex flex-shrink-0 items-center gap-1 whitespace-nowrap pe-1 typography-micro text-muted-foreground hover:text-foreground"
+            disabled={searchAction.disabled} onClick={searchAction.onSelect} title={searchAction.label} aria-label={searchAction.label}
+            className={cn('flex min-w-0 items-center text-muted-foreground hover:text-foreground', searchAction.iconOnly ? 'size-8 shrink-0 justify-center' : 'max-w-[45%] gap-1 pe-1 typography-micro')}
           >
-            <Icon name={searchAction.icon} className="size-3.5" />
-            {searchAction.label}
+            <Icon name={searchAction.icon} className={cn('shrink-0', searchAction.iconOnly ? 'size-4' : 'size-3.5')} />
+            {searchAction.iconOnly ? null : <span className="truncate">{searchAction.label}</span>}
           </button>
         ) : null}
       </div>
 
-      <div
-        className="oc-sticky-fade-root relative flex min-h-0 flex-1"
-        // SAFETY: these custom properties configure the viewport-owned edge fade.
-        style={stickyHeaders ? { '--scroll-shadow-top-size': '0px' } as React.CSSProperties : undefined}
-        onPointerDownCapture={stickyHeaders ? blockStickyFadeInteraction : undefined}
-        onClickCapture={stickyHeaders ? blockStickyFadeInteraction : undefined}
-        onContextMenuCapture={stickyHeaders ? blockStickyFadeInteraction : undefined}
-      >
-        <ScrollableOverlay
-          ref={attachScroller}
-          useScrollShadow
-          scrollShadowSize={12}
-          outerClassName={maxHeightClassName}
-          className="oc-sticky-fade-scroller overlay-scrollbar-target--no-gutter"
-          style={maxHeightStyle}
-          onScroll={stickyHeaders ? (event) => syncStickyFade(event.currentTarget) : undefined}
+      <div className={sectionRail ? cn('flex min-h-0', maxHeightClassName) : 'contents'} style={sectionRail ? maxHeightStyle : undefined}>
+        {sectionRail ? <ModelPickerSectionRail sections={rail.sections} activeSectionKey={rail.activeSectionKey} ariaLabel={labels.list ?? ''} onJump={rail.jumpToSection} onReorderProvider={providerSortingEnabled && !disabled ? reorderProviderIds : undefined} /> : null}
+        <div
+          className="oc-sticky-fade-root relative flex min-h-0 min-w-0 flex-1"
+          // SAFETY: these custom properties configure the viewport-owned edge fade.
+          style={stickyHeaders ? { '--scroll-shadow-top-size': '0px' } as React.CSSProperties : undefined}
+          onPointerDownCapture={(event) => {
+            if (sectionRail && event.target instanceof Element && event.target.closest('[data-overlay-scrollbar-thumb]')) rail.clearPinned();
+            if (stickyHeaders) blockStickyFadeInteraction(event);
+          }}
+          onClickCapture={stickyHeaders ? blockStickyFadeInteraction : undefined}
+          onContextMenuCapture={stickyHeaders ? blockStickyFadeInteraction : undefined}
+          onWheel={sectionRail ? rail.clearPinned : undefined}
+          onTouchMove={sectionRail ? rail.clearPinned : undefined}
         >
-          {sortableIds.length > 0 ? (
-            <DndContext
-              sensors={sortSensors}
-              collisionDetection={closestCenter}
-              measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
-              onDragStart={handleDragStart}
-              onDragEnd={handleDragEnd}
-              onDragCancel={finishDrag}
-            >
-              <SortableContext items={sortableIds} strategy={verticalListSortingStrategy}>
-                {list}
-              </SortableContext>
-              {typeof document !== 'undefined' ? createPortal(
-                <DragOverlay>
-                  {draggingProvider && draggingId ? (
-                    <div className={cn(headerClassName, 'oc-glass-popover oc-glass-floating rounded-md')}>
-                      {renderSectionIdentity(`provider:${draggingId.slice(PROVIDER_SORT_PREFIX.length)}`)}
-                    </div>
-                  ) : null}
-                </DragOverlay>,
-                document.body,
-              ) : null}
-            </DndContext>
-          ) : list}
-        </ScrollableOverlay>
-        {stickyHeaders && stuckSectionKey ? (
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-hidden="true"
-            data-model-picker-sticky-header="true"
-            onClick={() => toggleSection(stuckSectionKey)}
-            className={cn('oc-sticky-fade-overlay absolute inset-x-0 top-0 z-30 flex items-center gap-2 px-3 py-1.5 text-start text-muted-foreground', captionClassName)}
+          <ScrollableOverlay
+            ref={attachScroller}
+            useScrollShadow
+            scrollShadowSize={12}
+            outerClassName={sectionRail ? 'min-h-0 flex-1' : maxHeightClassName}
+            className="oc-sticky-fade-scroller overlay-scrollbar-target--no-gutter"
+            style={sectionRail ? undefined : maxHeightStyle}
+            onScroll={stickyHeaders ? (event) => syncStickyFade(event.currentTarget) : undefined}
           >
-            {renderSectionIdentity(stuckSectionKey)}
-          </button>
-        ) : null}
+            {sortableIds.length > 0 ? (
+              <DndContext
+                sensors={sortSensors}
+                collisionDetection={closestCenter}
+                measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
+                onDragStart={handleDragStart}
+                onDragEnd={handleDragEnd}
+                onDragCancel={finishDrag}
+              >
+                <SortableContext items={sortableIds} strategy={verticalListSortingStrategy}>
+                  {list}
+                </SortableContext>
+                {typeof document !== 'undefined' ? createPortal(
+                  <DragOverlay>
+                    {draggingProvider && draggingId ? (
+                      <div className={cn(headerClassName, 'oc-glass-popover oc-glass-floating rounded-md')}>
+                        {renderSectionIdentity(`provider:${draggingId.slice(PROVIDER_SORT_PREFIX.length)}`)}
+                      </div>
+                    ) : null}
+                  </DragOverlay>,
+                  document.body,
+                ) : null}
+              </DndContext>
+            ) : list}
+          </ScrollableOverlay>
+          {stickyHeaders && rail.stuckSectionKey ? (
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-hidden="true"
+              data-model-picker-sticky-header="true"
+              onClick={() => rail.stuckSectionKey && toggleSection(rail.stuckSectionKey)}
+              className={cn('oc-sticky-fade-overlay absolute inset-x-0 top-0 z-30 flex items-center gap-2 px-3 py-1.5 text-start text-muted-foreground', captionClassName)}
+            >
+              {renderSectionIdentity(rail.stuckSectionKey)}
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {showKeyboardHints ? (
@@ -1186,6 +1365,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
         navigation={navigation}
         itemRefs={itemRefs}
         active={tooltipsEnabled && hasResults}
+        hasStartRail={sectionRail}
         layoutVersion={`${virtualItems[0]?.index ?? 0}:${virtualItems.length}:${rows.length}`}
         describe={describeEntry}
         labels={labels}

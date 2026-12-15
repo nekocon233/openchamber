@@ -67,7 +67,6 @@ type FolderCatalog = {
   agents: TestAgent[];
   loaded: boolean;
 };
-let folderCatalogs = new Map<string, FolderCatalog>();
 /** Every folder a catalog load was asked for, as `resource:folder`. */
 const catalogLoads: string[] = [];
 /** Models and agents another directory's catalog lists, for the display fallback. */
@@ -85,6 +84,7 @@ const lastSelectedWrites: string[] = [];
 const pendingModelWrites: string[] = [];
 
 type ConfigState = {
+  directoryScoped: Record<string, FolderCatalog>;
   providers: typeof provider[];
   nativeAgentCombinations: NativeAgentCombination[];
   agents: TestAgent[];
@@ -119,6 +119,7 @@ type ConfigState = {
 };
 
 const useConfigStore = create<ConfigState>((set, get) => ({
+  directoryScoped: {},
   providers: [provider],
   nativeAgentCombinations: [],
   agents: [agent],
@@ -200,6 +201,9 @@ type SelectionState = {
   getAgentModelForSession: (sessionId: string, agentName: string) => { providerId: string; modelId: string } | null;
   getAgentModelVariantForSession: () => VariantChoice;
   saveSessionModelSelection: (sessionId: string, providerId: string, modelId: string) => void;
+  sessionPickedModels: Map<string, { providerId: string; modelId: string }>;
+  getSessionModelPick: (sessionId: string) => { providerId: string; modelId: string } | null;
+  captureSessionModelPickSettlement: (sessionId: string) => () => void;
   pickSessionModel: (sessionId: string, providerId: string, modelId: string) => void;
   saveSessionAgentSelection: (sessionId: string, agentName: string) => void;
   pickSessionAgent: (sessionId: string, agentName: string) => void;
@@ -239,7 +243,17 @@ const useSelectionStore = create<SelectionState>((set, get) => ({
   getAgentModelForSession: () => ({ providerId: PROVIDER_ID, modelId: MODEL_ID }),
   getAgentModelVariantForSession: () => get().savedVariant,
   saveSessionModelSelection: () => undefined,
-  pickSessionModel: (sessionId, providerId, modelId) => { pendingModelWrites.push(`${sessionId}:${providerId}/${modelId}`); },
+  sessionPickedModels: new Map(),
+  getSessionModelPick: (sessionId) => get().sessionPickedModels.get(sessionId) ?? null,
+  captureSessionModelPickSettlement: (sessionId) => () => set((state) => {
+    const sessionPickedModels = new Map(state.sessionPickedModels);
+    sessionPickedModels.delete(sessionId);
+    return { sessionPickedModels };
+  }),
+  pickSessionModel: (sessionId, providerId, modelId) => {
+    pendingModelWrites.push(`${sessionId}:${providerId}/${modelId}`);
+    set((state) => ({ sessionPickedModels: new Map(state.sessionPickedModels).set(sessionId, { providerId, modelId }) }));
+  },
   saveSessionAgentSelection: (sessionId, agentName) => set((state) => ({
     sessionAgentSelections: new Map(state.sessionAgentSelections).set(sessionId, agentName),
   })),
@@ -343,13 +357,13 @@ mock.module('@/stores/useConfigStore', () => ({
   selectIsModelMissingFromCatalog: () => false,
   selectCatalogLoadedForDirectory: (state: ConfigState, resource: 'models' | 'agents', directory?: string | null) => (directory == null
     ? (resource === 'models' ? state.providersLoaded : state.agentsLoaded)
-    : folderCatalogs.get(directory)?.loaded ?? false),
+    : state.directoryScoped[directory]?.loaded ?? false),
   selectConfigAgentsForDirectory: (state: ConfigState, directory?: string | null) => (directory == null
     ? state.agents
-    : folderCatalogs.get(directory)?.agents ?? []),
+    : state.directoryScoped[directory]?.agents ?? []),
   selectProvidersForDirectory: (state: ConfigState, directory?: string | null) => (directory == null
     ? state.providers
-    : folderCatalogs.get(directory)?.providers ?? []),
+    : state.directoryScoped[directory]?.providers ?? []),
   // The active catalog first, then what other directories' catalogs know.
   selectKnownCatalogModel: (state: ConfigState, providerId: string, modelId: string) =>
     state.providers.find((provider) => provider.id === providerId)?.models.find((entry) => entry.id === modelId)
@@ -415,16 +429,20 @@ mock.module('@/components/ui/tooltip', () => ({
 }));
 mock.module('@/components/icon/Icon', () => ({ Icon: () => null }));
 mock.module('@/components/model-picker/ModelPickerList', () => ({
-  ModelPickerList: ({ onSelect, onActiveKeyDown, leadingEntry, renderRowEnd }: React.ComponentProps<typeof import('@/components/model-picker/ModelPickerList').ModelPickerList>) => (
-    <div
-      data-testid="model-picker-host"
-      onKeyDown={(event) => onActiveKeyDown?.(event, { providerID: PROVIDER_ID, modelID: MODEL_ID, model })}
-    >
-      {leadingEntry && <button onClick={() => onSelect(leadingEntry)}>{leadingEntry.model.name}</button>}
-      <button onClick={() => onSelect({ providerID: PROVIDER_ID, modelID: MODEL_ID, model })}>{MODEL_ID}</button>
-      {renderRowEnd?.({ providerID: PROVIDER_ID, modelID: MODEL_ID, model }, { isHighlighted: false, isSelected: true })}
-    </div>
-  ),
+  ModelPickerList: ({ onSelect, onActiveKeyDown, leadingEntry, renderRowEnd, selectedModel }: React.ComponentProps<typeof import('@/components/model-picker/ModelPickerList').ModelPickerList>) => {
+    const entry = { providerID: PROVIDER_ID, modelID: MODEL_ID, model };
+    const isSelected = selectedModel?.providerID === PROVIDER_ID && selectedModel.modelID === MODEL_ID;
+    return (
+      <div
+        data-testid="model-picker-host"
+        onKeyDown={(event) => onActiveKeyDown?.(event, entry)}
+      >
+        {leadingEntry && <button onClick={() => onSelect(leadingEntry)}>{leadingEntry.model.name}</button>}
+        <button onClick={() => onSelect(entry)}>{MODEL_ID}</button>
+        {renderRowEnd?.(entry, { isHighlighted: true, isSelected })}
+      </div>
+    );
+  },
   ModelPickerCardBody: () => null,
 }));
 mock.module('@/hooks/useModelLists', () => ({ useModelLists: () => ({ favoriteModelsList: [], recentModelsList: [] }) }));
@@ -556,6 +574,7 @@ describe('ModelControls effort restore', () => {
       sessionAgentSelections: new Map([[SESSION_ID, AGENT]]),
       sessionFollowedAgents: new Map(),
       sessionFollowedModels: new Map(),
+      sessionPickedModels: new Map(),
     });
     useConfigStore.setState({
       providers: [provider],
@@ -770,8 +789,7 @@ describe('ModelControls effort restore', () => {
         override: undefined,
         inherited: 'high',
       });
-      // The tooltip names it as remembered, not as the model's configured default.
-      expect(dom.container.textContent).toContain('last used with this model');
+      expect(dom.container.querySelector('.model-controls__variant-label')?.textContent?.trim()).toBe('High');
     } finally {
       await cleanup();
     }
@@ -788,8 +806,7 @@ describe('ModelControls effort restore', () => {
     const { dom, cleanup } = await renderModelControls();
     try {
       expect(useConfigStore.getState().currentVariant).toBe('low');
-      expect(dom.container.textContent).toContain("this model's default");
-      expect(dom.container.textContent).not.toContain('last used with this model');
+      expect(dom.container.querySelector('.model-controls__variant-label')?.textContent?.trim()).toBe('Low');
     } finally {
       await cleanup();
     }
@@ -854,12 +871,33 @@ describe('ModelControls effort restore', () => {
   test('choosing a level in the picker remembers it without a send', async () => {
     useSessionUIStore.setState({ currentSessionId: null });
     useConfigStore.setState({ currentVariantSelection: { override: undefined, inherited: undefined } });
+    // A remembered Default: with no level named at all, this fork would start the chip on the highest level.
+    useUIStore.setState({ isModelSelectorOpen: true, lastUsedEfforts: { [`${PROVIDER_ID}/${MODEL_ID}`]: null } });
 
     const { dom, cleanup } = await renderModelControls();
     try {
-      await act(async () => dom.container.querySelector<HTMLButtonElement>('.model-controls__variant-trigger')?.click());
-      const highButton = Array.from(dom.container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'High');
-      await act(async () => highButton?.click());
+      // Variants order: Default -> low -> high; two clicks on the row's thinking chip select high immediately.
+      const thinkingButton = () => dom.container.querySelector<HTMLButtonElement>('[data-model-picker-thinking-button="true"]');
+      await act(async () => thinkingButton()?.click());
+      await act(async () => thinkingButton()?.click());
+
+      expect(useConfigStore.getState().currentVariantSelection.override).toBe('high');
+      expect(useUIStore.getState().lastUsedEfforts).toEqual({ [`${PROVIDER_ID}/${MODEL_ID}`]: 'high' });
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test('choosing a level in the thinking menu next to the model applies it', async () => {
+    useSessionUIStore.setState({ currentSessionId: null });
+    useConfigStore.setState({ currentVariantSelection: { override: undefined, inherited: undefined } });
+
+    const { dom, cleanup } = await renderModelControls();
+    try {
+      const variantTrigger = dom.container.querySelector('.model-controls__variant-trigger');
+      expect(variantTrigger?.closest('.model-controls__model-trigger')).toBeNull();
+      const highItem = Array.from(dom.container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'High');
+      await act(async () => highItem?.click());
 
       expect(useConfigStore.getState().currentVariantSelection.override).toBe('high');
       expect(useUIStore.getState().lastUsedEfforts).toEqual({ [`${PROVIDER_ID}/${MODEL_ID}`]: 'high' });
@@ -870,15 +908,13 @@ describe('ModelControls effort restore', () => {
 
   test('choosing Default in the picker remembers it as a real choice', async () => {
     useSessionUIStore.setState({ currentSessionId: null });
-    useConfigStore.setState({ currentVariantSelection: { override: undefined, inherited: undefined } });
+    useConfigStore.setState({ currentVariantSelection: { override: 'high', inherited: undefined } });
+    useUIStore.setState({ isModelSelectorOpen: true });
 
     const { dom, cleanup } = await renderModelControls();
     try {
-      await act(async () => dom.container.querySelector<HTMLButtonElement>('.model-controls__variant-trigger')?.click());
-      const defaultButton = Array.from(dom.container.querySelectorAll('button'))
-        .filter((button) => button.textContent?.trim() === 'Default')
-        .at(-1);
-      await act(async () => defaultButton?.click());
+      // From high, one click wraps back to Default and persists it as an explicit choice.
+      await act(async () => dom.container.querySelector<HTMLButtonElement>('[data-model-picker-thinking-button="true"]')?.click());
 
       expect(useConfigStore.getState().currentVariantSelection.override).toBeNull();
       expect(useUIStore.getState().lastUsedEfforts).toEqual({ [`${PROVIDER_ID}/${MODEL_ID}`]: null });
@@ -1372,13 +1408,22 @@ describe('ModelControls effort restore', () => {
         expect(saveModel.mock.calls.at(-1)).toEqual([btwSessionId, PROVIDER_ID, MODEL_ID]);
         expect(saveAgentModel.mock.calls.at(-1)).toEqual([btwSessionId, 'plan', PROVIDER_ID, MODEL_ID]);
 
-        await act(async () => dom.container.querySelector<HTMLButtonElement>('.model-controls__variant-trigger')?.click());
-        // On mobile the trigger itself reads "Default" too; the last one is the
-        // panel entry that actually picks it.
-        const defaultButton = Array.from(dom.container.querySelectorAll('button'))
-          .filter((button) => button.textContent?.trim() === 'Default')
-          .at(-1);
-        await act(async () => defaultButton?.click());
+        if (isMobile) {
+          await act(async () => dom.container.querySelector<HTMLButtonElement>('.model-controls__variant-trigger')?.click());
+          // On mobile the trigger itself reads "Default" too; the last one is the
+          // panel entry that actually picks it.
+          const defaultButton = Array.from(dom.container.querySelectorAll('button'))
+            .filter((button) => button.textContent?.trim() === 'Default')
+            .at(-1);
+          await act(async () => defaultButton?.click());
+        } else {
+          // On desktop, thinking cycles via the clickable chip inside the model picker.
+          await act(async () => dom.container.querySelector<HTMLButtonElement>('.model-controls__model-trigger')?.click());
+          const clicksToDefault = variant === 'low' ? 2 : 3;
+          for (let step = 0; step < clicksToDefault; step += 1) {
+            await act(async () => dom.container.querySelector<HTMLButtonElement>('[data-model-picker-thinking-button="true"]')?.click());
+          }
+        }
         expect(saveVariant.mock.calls.at(-1)).toEqual([btwSessionId, 'plan', PROVIDER_ID, MODEL_ID, null]);
         // A BTW picker sees the model's memory but never rewrites it.
         expect(useUIStore.getState().lastUsedEfforts).toEqual({});
@@ -1612,6 +1657,7 @@ describe('ModelControls effort restore', () => {
       withModels();
       // The picker holds a model the session has not been sent with yet.
       useConfigStore.setState({ selectionSource: 'manual' });
+      useSelectionStore.getState().pickSessionModel(SESSION_ID, PROVIDER_ID, MODEL_ID);
       setSessionRecord(recordWith(OTHER_MODEL_ID));
       const { cleanup } = await renderModelControls();
       try {
@@ -1619,8 +1665,73 @@ describe('ModelControls effort restore', () => {
 
         await act(async () => setSessionRecord(recordWith(THIRD_MODEL_ID)));
         expect(useConfigStore.getState().currentModelId).toBe(THIRD_MODEL_ID);
-        // A switch made elsewhere is not this person's pick.
+        // A switch made elsewhere is not this person's pick, and replaces the unsent one.
         expect(lastSelectedWrites).toEqual([]);
+        expect(useSelectionStore.getState().getSessionModelPick(SESSION_ID)).toBeNull();
+      } finally {
+        await cleanup();
+      }
+    });
+
+    test('an unsent model pick survives a visit to a new session draft', async () => {
+      withModels();
+      useConfigStore.setState({ selectionSource: 'manual' });
+      useSelectionStore.getState().pickSessionModel(SESSION_ID, PROVIDER_ID, MODEL_ID);
+      setSessionRecord(recordWith(OTHER_MODEL_ID));
+      const { cleanup } = await renderModelControls();
+      try {
+        expect(useConfigStore.getState().currentModelId).toBe(MODEL_ID);
+
+        // Opening a draft applies the defaults, which the config store marks as automatic.
+        await act(async () => {
+          useSessionUIStore.setState({ currentSessionId: null });
+          useConfigStore.setState({ currentModelId: THIRD_MODEL_ID, selectionSource: 'auto' });
+        });
+        await switchSession(SESSION_ID);
+
+        expect(useConfigStore.getState().currentModelId).toBe(MODEL_ID);
+        expect(useSelectionStore.getState().getSessionModelPick(SESSION_ID)).toEqual({ providerId: PROVIDER_ID, modelId: MODEL_ID });
+      } finally {
+        await cleanup();
+      }
+    });
+
+    // The session's agent keeps the pick, so coming back restores it instead of
+    // the model that agent had before.
+    for (const isMobile of [false, true]) {
+      test(`a model pick is saved for the session's agent (mobile: ${isMobile})`, async () => {
+        withModels();
+        useUIStore.setState({ isMobile });
+        const selections = useSelectionStore.getState();
+        const saveAgentModel = spyOn(selections, 'saveAgentModelForSession');
+        // The session and its agent were on another model before this pick.
+        const saved = () => ({ providerId: PROVIDER_ID, modelId: OTHER_MODEL_ID });
+        useSelectionStore.setState({ getSessionModelSelection: saved, getAgentModelForSession: saved });
+        useConfigStore.setState({ currentModelId: OTHER_MODEL_ID });
+        const { dom, cleanup } = await renderModelControls();
+        try {
+          await act(async () => dom.container.querySelector<HTMLButtonElement>('.model-controls__model-trigger')?.click());
+          const modelButton = Array.from(dom.container.querySelectorAll<HTMLButtonElement>('button:not(.model-controls__model-trigger)'))
+            .find((button) => button.textContent?.trim() === MODEL_ID);
+          await act(async () => modelButton?.click());
+          expect(useConfigStore.getState().currentModelId).toBe(MODEL_ID);
+          expect(saveAgentModel.mock.calls.at(-1)).toEqual([SESSION_ID, AGENT, PROVIDER_ID, MODEL_ID]);
+        } finally {
+          await cleanup();
+          saveAgentModel.mockRestore();
+          useSelectionStore.setState(selections);
+        }
+      });
+    }
+
+    test('[issue-7456] a kept selection that is no pick shows the model the session runs on', async () => {
+      withModels();
+      // A selection saved here earlier, with no record of which session model this tab followed.
+      useConfigStore.setState({ selectionSource: 'manual' });
+      setSessionRecord(recordWith(OTHER_MODEL_ID));
+      const { cleanup } = await renderModelControls();
+      try {
+        expect(useConfigStore.getState().currentModelId).toBe(OTHER_MODEL_ID);
       } finally {
         await cleanup();
       }
@@ -1821,7 +1932,7 @@ describe('ModelControls in a pinned column', () => {
     useSelectionStore.setState({ savedVariant: undefined, sessionAgentSelections: new Map() });
     useUIStore.setState({ isMobile: false, isModelSelectorOpen: false, lastUsedEfforts: {} });
     useConfigStore.setState({ providers: [provider], agents: [agent], providersLoaded: true, agentsLoaded: true });
-    folderCatalogs = new Map([[PINNED_FOLDER, { providers: [pinnedProvider], agents: [agent, stockAgent], loaded: true }]]);
+    useConfigStore.setState({ directoryScoped: { [PINNED_FOLDER]: { providers: [pinnedProvider], agents: [agent, stockAgent], loaded: true } } });
   });
 
   // The main chat's folder lacks `stock` and the pinned model; the pinned
@@ -1852,7 +1963,7 @@ describe('ModelControls in a pinned column', () => {
   test('arrow keys cycle the efforts its own folder gives the model', async () => {
     // Same provider and model id in both folders, with other efforts in the pinned one.
     const pinnedVariantModel = { ...model, variants: [{ id: 'max', settings: {} }] };
-    folderCatalogs = new Map([[PINNED_FOLDER, { providers: [{ ...provider, models: [pinnedVariantModel] }], agents: [agent], loaded: true }]]);
+    useConfigStore.setState({ directoryScoped: { [PINNED_FOLDER]: { providers: [{ ...provider, models: [pinnedVariantModel] }], agents: [agent], loaded: true } } });
     const { dom, cleanup } = await renderModelControls({
       selection: { agent: AGENT, model: { providerId: PROVIDER_ID, modelId: MODEL_ID }, variant: null },
       sessionId: 'ses_pinned',
@@ -1920,7 +2031,7 @@ describe('ModelControls in a pinned column', () => {
   });
 
   test('loads the pinned folder catalog when it has not loaded', async () => {
-    folderCatalogs = new Map([[PINNED_FOLDER, { providers: [], agents: [], loaded: false }]]);
+    useConfigStore.setState({ directoryScoped: { [PINNED_FOLDER]: { providers: [], agents: [], loaded: false } } });
     const { cleanup } = await renderModelControls({ selection: pinnedSelection, sessionId: 'ses_pinned' }, column);
     try {
       expect(catalogLoads).toEqual([`models:${PINNED_FOLDER}`, `agents:${PINNED_FOLDER}`]);

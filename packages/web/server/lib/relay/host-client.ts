@@ -2,10 +2,13 @@
 import { WebSocket } from 'ws';
 import { createRequire } from 'node:module';
 import { webPackagePaths } from '../web-package-paths.js';
+import { openRelaySocket } from './relay-socket.js';
 
 import { RELAY_PROTOCOL_VERSION, RelayCloseCode, createHostHandshake } from './e2ee.js';
 import { createOutboundFrameBatcher, decodeFrameBatch, decodeTunnelFrame, decodeDeliveryAck, encodeFrameBatch, TunnelFrameType } from './tunnel-codec.js';
 import { createTunnelHost } from './tunnel-host.js';
+
+export { openOutboundWebSocket, relayDialBypassesProxy } from './relay-socket.js';
 import { createDownstreamScheduler, DOWNSTREAM_CHUNK_BYTES } from './downstream-scheduler.js';
 import { redactSensitiveText } from '../source-control/url-redaction.js';
 import { z } from 'zod';
@@ -27,6 +30,7 @@ export interface RelayHostOptions {
   getLocalPort?: () => number;
   onStatus?: (status: RelayHostStatus) => void;
   onShareState?: (shareId: string) => void;
+  onHookEvent?: () => void;
   logger?: Pick<Console, 'warn'> & Partial<Pick<Console, 'info'>>;
   createSocket?: (url: string) => RelayWebSocket<Buffer>;
   batchWindowMs?: number;
@@ -53,6 +57,7 @@ const isConnectionId = (value: unknown): value is string => typeof value === 'st
 const isNonemptyConnectionId = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
 
 const shareStateMessageSchema = z.object({ type: z.literal('share-state'), shareId: z.string().min(1) });
+const hookEventMessageSchema = z.object({ type: z.literal('hook-event') });
 
 const relayRetireSchema = z.object({ type: z.literal('relay-retire'), code: z.number().int(), reason: z.string().catch('') });
 const parseRelayRetire = (raw: string) => {
@@ -88,7 +93,7 @@ const resolveBatchWindowMs = (option: number | undefined) => {
 
 export const describeRelayError = (cause: unknown) => redactSensitiveText(String(((hasErrorMessage(cause) ? cause.message : undefined) ?? cause) || ''));
 
-export const startRelayHost = ({ relayUrl, identity, localPort, getLocalPort, onStatus, onShareState, logger = console, createSocket = (url) => new WebSocket(url), batchWindowMs, batch, flowControl }: RelayHostOptions) => {
+export const startRelayHost = ({ relayUrl, identity, localPort, getLocalPort, onStatus, onShareState, onHookEvent, logger = console, createSocket = openRelaySocket, batchWindowMs, batch, flowControl }: RelayHostOptions) => {
   const { version }: { version?: unknown } = createRequire(import.meta.url)(webPackagePaths.packageJson);
   const platform = process.env.OPENCHAMBER_RUNTIME || 'web';
   const resolveLocalPort = getLocalPort ?? (() => localPort);
@@ -269,7 +274,7 @@ export const startRelayHost = ({ relayUrl, identity, localPort, getLocalPort, on
             onError: () => failChannel(RelayCloseCode.ChannelFailure, 'downstream queue failed'),
           }) : null;
           entry.batcher = batchNegotiated && !entry.scheduler
-            ? createOutboundFrameBatcher({ windowMs: resolvedBatchWindowMs, sendBatch: sendEncryptedPlaintext })
+            ? createOutboundFrameBatcher({ windowMs: resolvedBatchWindowMs, sendBatch: (frames) => sendEncryptedPlaintext(encodeFrameBatch(frames)) })
             : null;
           entry.tunnel = createTunnelHost({
             connectionId,
@@ -398,6 +403,14 @@ export const startRelayHost = ({ relayUrl, identity, localPort, getLocalPort, on
         onShareState?.(shareState.data.shareId);
       } catch (error) {
         logger.warn?.(`[Relay] share-state listener failed: ${describeRelayError(error)}`);
+      }
+      return;
+    }
+    if (hookEventMessageSchema.safeParse(message).success) {
+      try {
+        onHookEvent?.();
+      } catch (error) {
+        logger.warn?.(`[Relay] hook-event listener failed: ${describeRelayError(error)}`);
       }
     }
   };

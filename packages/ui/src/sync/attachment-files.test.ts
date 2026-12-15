@@ -1,8 +1,6 @@
 import { describe, expect, mock, test } from "bun:test"
 import { strToU8, zipSync } from "fflate"
 import {
-  ACCEPTED_ATTACHMENT_EXTENSIONS,
-  ATTACHMENT_ACCEPT,
   HeicConversionError,
   getAttachmentInputModality,
   getUnsupportedAttachmentInputs,
@@ -43,24 +41,10 @@ describe("attachment file preparation", () => {
     ])
   })
 
-  test("exposes the expanded code and structured-text formats to pickers", () => {
-    for (const extension of [
-      "diff", "patch", "ipynb", "jsonl", "ndjson", "har", "svg", "drawio", "excalidraw",
-      "vue", "svelte", "php", "cs", "kt", "swift", "lua", "dart", "tf", "hcl", "proto",
-      "docx", "pptx", "xlsx", "odt", "odp", "ods", "zip",
-    ]) {
-      expect(ACCEPTED_ATTACHMENT_EXTENSIONS.includes(extension)).toBe(true)
-      expect(ATTACHMENT_ACCEPT.includes(`.${extension}`)).toBe(true)
-    }
-  })
-
-  test("zip archives stay picker-visible but never become inline attachments", async () => {
+  test("zip archives stay out of inline attachments", async () => {
     // Zip content starts with the PK\x03\x04 magic, which fails the text sniff.
     const bytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x00])
 
-    expect(ATTACHMENT_ACCEPT.includes("application/zip")).toBe(true)
-    expect(ATTACHMENT_ACCEPT.includes(".zip")).toBe(true)
-    expect(ACCEPTED_ATTACHMENT_EXTENSIONS.includes("zip")).toBe(true)
     expect(getAttachmentInputModality("application/zip")).toBe(undefined)
 
     // Providers reject application/zip file parts, so the inline pipeline
@@ -101,7 +85,6 @@ describe("attachment file preparation", () => {
     expect(prepared?.[0]?.file.name).toBe("reports/BUDGET.XLSX")
     expect((await prepared?.[0]?.file.text())?.includes("Revenue")).toBe(true)
   })
-
   test("reads documents and images named by a mention on send", () => {
     for (const filename of ["reports/BUDGET.XLSX", "shot.png", "photo.JPG", "anim.gif", "pic.webp", "IMG_1.heic"]) {
       expect(isReadOnSendMentionFilename(filename)).toBe(true)

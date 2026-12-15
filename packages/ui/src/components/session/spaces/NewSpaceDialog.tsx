@@ -21,7 +21,7 @@ import { registryDomainsOf } from '@/lib/spaces/registry-domains';
 import { isDomainName } from '@/lib/spaces/space-access';
 import { listSpacePlaces, type SpaceFailure, type SpacePlace, type SpaceStart } from '@/lib/spaces/spaces-api';
 import { startSpaceCreation, type SpaceModelAccess } from '@/lib/spaces/space-creation';
-import { composerModelForSpaceAccess } from '@/lib/spaces/space-model-access';
+import { composerModelForSpaceAccess } from '@/lib/spaces/space-model-offer';
 import { resolveSpaceSetupPlan } from '@/lib/spaces/space-setup';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
@@ -238,7 +238,7 @@ export const NewSpaceDialog: React.FC<NewSpaceDialogProps> = ({ open, onOpenChan
       return (
         <div className="space-y-2">
           <div className="flex items-start gap-2 typography-ui-label text-foreground">
-            <Icon name="computer" className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+            <Icon name="server" className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
             <span>
               {placeName(place)}
               {place.available && place.version ? <span className="ms-2 whitespace-nowrap typography-meta text-muted-foreground">{`Docker ${place.version}`}</span> : null}

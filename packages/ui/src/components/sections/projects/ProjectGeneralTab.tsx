@@ -8,7 +8,6 @@ import {
   SettingsCheckboxRow,
   SettingsFieldRow,
   SettingsSection,
-  SETTINGS_CUSTOM_TRIGGER_CLASS,
   SETTINGS_HELPER_CLASS,
 } from '@/components/sections/shared/SettingsSection';
 import { DefaultModelVariantFields } from '../shared/DefaultModelVariantFields';
@@ -26,13 +25,14 @@ import { Icon } from '@/components/icon/Icon';
 import type { useProjectIdentityForm } from './useProjectIdentityForm';
 import type { ProjectSetupState } from './useProjectSetup';
 import { ProjectSetupUnavailable } from './ProjectSettingsBits';
+import { ProjectRepositorySection } from './ProjectRepositorySection';
 
 type ProjectIdentityFormState = ReturnType<typeof useProjectIdentityForm>;
 
 const ChatDefaultsSection: React.FC<{ form: ProjectIdentityFormState }> = ({ form }) => {
   const { t } = useI18n();
-  const providers = useConfigStore((state) => selectProvidersForDirectory(state, form.project?.path));
   const { parsedDefaultModel, defaultVariant } = form;
+  const providers = useConfigStore((state) => selectProvidersForDirectory(state, form.project?.path));
   const modelUnavailableNote = useConfigStore((state) => {
     const directory = form.project?.path;
     if (!selectIsModelMissingFromCatalog(state, directory, parsedDefaultModel.providerId, parsedDefaultModel.modelId)) return null;
@@ -54,7 +54,8 @@ const ChatDefaultsSection: React.FC<{ form: ProjectIdentityFormState }> = ({ for
   }, [parsedDefaultModel, providers]);
 
   if (!form.project) return null;
-  const displayedVariant = defaultVariant ?? (parsedDefaultModel.providerId === NATIVE_PROVIDER_CODEX
+  const isCodexDefaultModel = parsedDefaultModel.providerId === NATIVE_PROVIDER_CODEX && !form.defaultAgentCombinationId;
+  const displayedVariant = defaultVariant ?? (isCodexDefaultModel
     ? preferredModelVariant(availableVariants, parsedDefaultModel.providerId) : undefined);
 
   return (
@@ -69,7 +70,6 @@ const ChatDefaultsSection: React.FC<{ form: ProjectIdentityFormState }> = ({ for
           agentName={form.defaultAgent || ''}
           onChange={(agentName) => form.setDefaultAgent(agentName || undefined)}
           filter={(agent) => isPrimaryMode(agent.mode)}
-          className={SETTINGS_CUSTOM_TRIGGER_CLASS}
         />
       </SettingsFieldRow>
 
@@ -85,16 +85,23 @@ const ChatDefaultsSection: React.FC<{ form: ProjectIdentityFormState }> = ({ for
           providerId={parsedDefaultModel.providerId}
           modelId={parsedDefaultModel.modelId}
           onChange={form.handleDefaultModelChange}
+          variant={isCodexDefaultModel ? undefined : defaultVariant}
           selectedVariant={displayedVariant ?? null}
-          className={SETTINGS_CUSTOM_TRIGGER_CLASS}
+          onVariantChange={isCodexDefaultModel || form.defaultAgentCombinationId ? undefined : form.handleDefaultVariantChange}
           allowNativeModels
           agentCombination={isVSCodeRuntime() ? undefined : { id: form.defaultAgentCombinationId, onSelect: form.handleDefaultCombinationChange }}
         />
       </SettingsFieldRow>
 
-      {availableVariants.length > 0 || form.defaultAgentCombinationId ? (
-        <DefaultModelVariantFields scope="projects" providerId={parsedDefaultModel.providerId} variants={availableVariants}
-          value={displayedVariant} onChange={form.handleDefaultVariantChange} combination={Boolean(form.defaultAgentCombinationId)} />
+      {(isCodexDefaultModel && (availableVariants.length > 0 || Boolean(displayedVariant))) || Boolean(form.defaultAgentCombinationId) ? (
+        <DefaultModelVariantFields
+          scope="projects"
+          providerId={parsedDefaultModel.providerId}
+          variants={availableVariants}
+          value={displayedVariant}
+          onChange={form.handleDefaultVariantChange}
+          combination={Boolean(form.defaultAgentCombinationId)}
+        />
       ) : null}
     </SettingsSection>
   );
@@ -258,6 +265,7 @@ export const ProjectGeneralTab: React.FC<{
 }> = ({ form, projectRef, setupState }) => (
   <>
     <ChatDefaultsSection form={form} />
+    {isVSCodeRuntime() ? null : <ProjectRepositorySection projectRef={projectRef} />}
     {isVSCodeRuntime() ? null : <NotesTodosSection projectRef={projectRef} setupState={setupState} />}
     <TeamFileSection projectRef={projectRef} setupState={setupState} />
   </>

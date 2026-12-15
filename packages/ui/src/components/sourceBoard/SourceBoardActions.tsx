@@ -12,7 +12,8 @@ import type { IconName } from '@/components/icon/icons';
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { reviewDraftCount, useChangeRequestReview } from '@/components/review/useChangeRequestReview';
+import { rememberReviewWriteAccess, reviewDraftCount, useChangeRequestReview } from '@/components/review/useChangeRequestReview';
+import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { usePendingComposerReferences, type ComposerReferenceHandoff } from '@/components/chat/composer/pendingComposerReferences';
 import type { ReferencePickerItem, ReferencePickerSelection } from '@/components/references/referencePickerItems';
@@ -23,8 +24,13 @@ import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import type { RepositoryChangeRequestReference, RepositoryDiscussionReference, PullRequestStack, SourceControlReadContext } from '@/lib/api/types';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import type { IssueCloseReason } from '@/lib/source-control/mutation-writes';
 import type { ChangeRequestSubmitRequirement, DiscussionCloseReason, DraftChangeRequestInput, SetStateInput } from '@/lib/source-control/types';
 import { useChangeRequestDiffServing, useSourceControlProvider } from '@/lib/source-control/providers/registry';
+import type { TrackedThread } from '@/lib/trackedItems/model';
+import { useTrackedRecords } from '@/stores/useTrackedItemsStore';
+import { branchActionPayload, branchActionsFor } from './branchAction';
+import { claimChangeRequestWrite, releaseChangeRequestWrite, useChangeRequestWrite } from './changeRequestWrites';
 import { useUIStore } from '@/stores/useUIStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useSession } from '@/sync/sync-context';
@@ -44,12 +50,28 @@ const selectionOf = (item: ReferencePickerItem): ReferencePickerSelection => (
     item.source === 'tracker' ? item : { source: 'repository', reference: item.reference, includeDiff: false }
 );
 
+const ActionButton: React.FC<{
+    icon: IconName;
+    label: string;
+    tooltip: string;
+    onClick: () => void;
+    busy?: boolean;
+    disabled?: boolean;
+}> = ({ icon, label, tooltip, onClick, busy = false, disabled = false }) => (
+    <ButtonTooltip label={tooltip}>
+        <Button size="sm" variant="outline" onClick={onClick} disabled={busy || disabled}>
+            <Icon name={busy ? 'loader-4' : icon} className={busy ? 'size-3.5 animate-spin' : 'size-3.5'} />
+            {label}
+        </Button>
+    </ButtonTooltip>
+);
+
 type SourceBoardActionsProps = {
     item: ReferencePickerItem;
     project: SourceBoardProject | null;
     context: SourceControlReadContext | null;
     onStartWorktree: (project: SourceBoardProject, selection: ReferencePickerSelection) => void;
-    onChanged: () => void;
+    onChanged: () => void | Promise<void>;
     startIn?: React.ReactNode;
     onLeave?: () => void;
     worktreeAvailable?: boolean;
@@ -60,19 +82,31 @@ type SourceBoardActionsProps = {
     submitRequirementsUnreadable?: boolean;
     mergeable?: boolean | null;
     showSquashShortcut?: boolean;
+    branchWriteAccess?: boolean;
 };
 
 export const SourceBoardActions: React.FC<SourceBoardActionsProps> = ({
     item, project, context: readContext, onStartWorktree, onChanged, onMergeSubmitted, startIn, onLeave,
     worktreeAvailable = Boolean(project), stack, onStartOnTop, submitRequirements, submitRequirementsUnreadable, mergeable,
-    showSquashShortcut,
+    showSquashShortcut, branchWriteAccess,
 }) => {
+    const context = readContext?.linked ? null : readContext;
     const { t } = useI18n();
     const { sourceControl, trackers } = useRuntimeAPIs();
+    const confirmation = useConfirmDialog();
     const approvalSlot = React.useContext(PreviewApprovalSlot);
     const pull = item.source === 'repository' && item.reference.kind === 'pull' ? item.reference : null;
     const openPull = pull?.state === 'open' ? pull : null;
     const descriptor = useSourceControlProvider(pull?.provider);
+    const busy = useChangeRequestWrite(openPull);
+    const readBack = () => Promise.resolve(onChanged()).catch(() => undefined);
+    const trackedPulls = React.useMemo<TrackedThread<'pull'>[]>(() => openPull && context ? [{
+        provider: context.provider, instance: context.instance, accountId: context.accountId,
+        kind: 'pull', owner: openPull.sourceRepo.owner, repo: openPull.sourceRepo.repo, number: openPull.number,
+    }] : [], [context, openPull]);
+    const [liveRecord] = useTrackedRecords(trackedPulls);
+    const liveMerge = liveRecord?.type === 'pull' ? liveRecord.state : null;
+    const waitingMerge = liveMerge?.state === 'open' && (liveMerge.isInMergeQueue || liveMerge.autoMergeRequest);
     const currentSessionId = useSessionUIStore((state) => (state.newSessionDraft?.open ? null : state.currentSessionId));
     const currentSession = useSession(currentSessionId, currentSessionId ? useSessionUIStore.getState().getDirectoryForSession(currentSessionId) ?? undefined : undefined);
 
@@ -80,8 +114,8 @@ export const SourceBoardActions: React.FC<SourceBoardActionsProps> = ({
         void resolveComposerReferences([selectionOf(item)], {
             sourceControl,
             context: readContext,
-            readTrackerDetail: (provider, itemId) => (trackers
-                ? readTrackerItemDetail(trackers, provider, itemId)
+            readTrackerDetail: (provider, itemId, instance) => (trackers
+                ? readTrackerItemDetail(trackers, provider, itemId, instance)
                 : Promise.reject(new Error('Trackers are not available here'))),
             trackerName: (provider) => readTrackerDescriptor(provider).name,
         }).then(({ references, failures }) => {
@@ -109,6 +143,39 @@ export const SourceBoardActions: React.FC<SourceBoardActionsProps> = ({
     const stackOnTop = onStartOnTop && openPull && descriptor.features.branchHeads && isStackable(openPull) ? () => onStartOnTop(openPull) : null;
     const stackOnTopLabel = t('stacks.actions.newOnTop');
 
+    const changeBranch = async (action: 'update' | 'rebase') => {
+        if (!openPull || !context) return;
+        const label = referenceNumberLabel(openPull, descriptor);
+        if (!claimChangeRequestWrite(openPull, action === 'rebase' ? 'confirm' : 'branch')) return;
+        try {
+            if (action === 'rebase') {
+                const approved = await confirmation.confirm({
+                    title: t('sourceBoard.rebase.confirmTitle', { reference: label, base: openPull.base }),
+                    message: t('sourceBoard.rebase.confirmMessage'),
+                    action: t('sourceBoard.actions.rebase'),
+                });
+                if (!approved) return;
+                claimChangeRequestWrite(openPull, 'branch', 'confirm');
+            }
+            try {
+                const payload = { ...context, idempotencyKey: newMutationKey(), ...branchActionPayload(openPull) };
+                if (action === 'update') await sourceControl.changeRequestUpdateBranch(payload);
+                else await sourceControl.changeRequestRebase(payload);
+                toast.success(t(action === 'update' ? 'sourceBoard.actions.branchUpdated' : 'sourceBoard.actions.rebased', { reference: label }));
+            } catch (error) {
+                toast.error(
+                    t(action === 'update' ? 'sourceBoard.actions.branchUpdateFailed' : 'sourceBoard.actions.rebaseFailed', { reference: label }),
+                    { description: error instanceof Error ? error.message : String(error) },
+                );
+            }
+            await readBack();
+        } finally {
+            releaseChangeRequestWrite(openPull);
+        }
+    };
+
+    const branchActions = context ? branchActionsFor(openPull, descriptor.features, { waitingMerge: Boolean(waitingMerge), branchWriteAccess }) : [];
+
     return (
         <div className="flex min-h-8 flex-wrap items-center gap-2">
             <div className="me-auto flex min-w-0 flex-wrap items-center gap-2">
@@ -118,6 +185,20 @@ export const SourceBoardActions: React.FC<SourceBoardActionsProps> = ({
                         placement={showSquashShortcut ? 'detail' : undefined} stack={stack} submitRequirements={submitRequirements}
                         submitRequirementsUnreadable={submitRequirementsUnreadable} mergeable={mergeable} />
                 ) : null}
+                {branchActions.map((branchAction) => {
+                    const branchLabel = t(branchAction === 'update' ? 'sourceBoard.actions.updateBranch' : 'sourceBoard.actions.rebase');
+                    return (
+                        <ActionButton
+                            key={branchAction}
+                            icon={branchAction === 'update' ? 'arrow-up-double' : 'git-merge'}
+                            label={branchLabel}
+                            tooltip={branchLabel}
+                            onClick={() => void changeBranch(branchAction)}
+                            busy={busy === 'branch'}
+                            disabled={busy !== null}
+                        />
+                    );
+                })}
                 {openPull && approvalSlot ? <span className="contents" ref={approvalSlot.register} /> : null}
                 {stackOnTop && !project ? (
                     <ButtonTooltip label={t('contextTooltips.tracker.startOnTop')}>
@@ -177,6 +258,7 @@ export const SourceBoardActions: React.FC<SourceBoardActionsProps> = ({
                     </DropdownMenuContent>
                 </DropdownMenu>
             ) : null}
+            {confirmation.dialog}
         </div>
     );
 };
@@ -186,17 +268,23 @@ const LINK_CLASS = cn(
     REFERENCE_META_TEXT,
 );
 
-export const SourceBoardPullLinks: React.FC<PullLinkProps> = (props) => {
+type PullLinkWithAccessProps = PullLinkProps & { writeAccess?: boolean };
+
+export const SourceBoardPullLinks: React.FC<PullLinkWithAccessProps> = (props) => {
     const { t } = useI18n();
     const mobile = useMobileAppActions();
     const diffServing = useChangeRequestDiffServing(props.context.provider);
     const open = useOpenSourceBoardPull();
     if (diffServing === 'not-served') return null;
+    const openSurface = (surface: 'diff' | 'walkthrough') => {
+        rememberReviewWriteAccess(props.context, { owner: props.pull.sourceRepo.owner, name: props.pull.sourceRepo.repo }, props.pull.number, props.writeAccess);
+        open(surface, props);
+    };
     return (
         <span className="inline-flex items-center gap-1">
             <Tooltip>
                 <TooltipTrigger asChild>
-                    <button type="button" className={LINK_CLASS} onClick={() => open('diff', props)}>
+                    <button type="button" className={LINK_CLASS} onClick={() => openSurface('diff')}>
                         <DiffViewIcon className="size-3.5" />
                         {t('sourceBoard.actions.changes')}
                         <Icon name="external-link" className="size-3.5" />
@@ -207,7 +295,7 @@ export const SourceBoardPullLinks: React.FC<PullLinkProps> = (props) => {
             {mobile ? null : (
                 <Tooltip>
                     <TooltipTrigger asChild>
-                        <button type="button" className={LINK_CLASS} onClick={() => open('walkthrough', props)}>
+                        <button type="button" className={LINK_CLASS} onClick={() => openSurface('walkthrough')}>
                             <Icon name="route" className="size-3.5 text-[var(--status-info)]" />
                             {t('walkthrough.action.open')}
                             <Icon name="external-link" className="size-3.5" />
@@ -221,7 +309,7 @@ export const SourceBoardPullLinks: React.FC<PullLinkProps> = (props) => {
 };
 
 
-export const SourceBoardReviewDraft: React.FC<PullLinkProps> = (props) => {
+export const SourceBoardReviewDraft: React.FC<PullLinkWithAccessProps> = (props) => {
     const { pull, context, project } = props;
     const { t } = useI18n();
     const open = useOpenSourceBoardPull();
@@ -232,14 +320,18 @@ export const SourceBoardReviewDraft: React.FC<PullLinkProps> = (props) => {
         number: pull.number,
         headSha: pull.headSha,
         directory: context.directory ?? project.path,
-    } : null), [context, project.path, pull.headSha, pull.number, pull.sourceRepo.owner, pull.sourceRepo.repo, pull.state]);
+        writeAccess: props.writeAccess,
+    } : null), [context, project.path, pull.headSha, pull.number, pull.sourceRepo.owner, pull.sourceRepo.repo, pull.state, props.writeAccess]);
     const review = useChangeRequestReview(target);
     const count = reviewDraftCount(review);
     if (count === 0) return null;
     const login = review?.state?.draft?.comments[0]?.author?.login;
     const label = t(count === 1 ? 'review.board.draft.one' : 'review.board.draft.other', { count });
     return (
-        <button type="button" className={LINK_CLASS} onClick={() => open('diff', props)}>
+        <button type="button" className={LINK_CLASS} onClick={() => {
+            rememberReviewWriteAccess(context, { owner: pull.sourceRepo.owner, name: pull.sourceRepo.repo }, pull.number, props.writeAccess);
+            open('diff', props);
+        }}>
             {login ? `${login} · ${label}` : label}
         </button>
     );
@@ -308,21 +400,23 @@ const DiscussionStateMenuItems: React.FC<{
 export const SourceBoardStateMenuItems: React.FC<{
     item: ReferencePickerItem;
     context: SourceControlReadContext;
+    writeAccess?: boolean;
     onChanged: () => void;
     onStateChanged?: () => void;
-}> = ({ item, context, onChanged, onStateChanged }) => {
+}> = ({ item, context, writeAccess, onChanged, onStateChanged }) => {
     if (item.source === 'repository' && item.reference.kind === 'discussion') {
         return <DiscussionStateMenuItems discussion={item.reference} context={context} onChanged={onChanged} />;
     }
-    return <ItemStateMenuItems item={item} context={context} onChanged={onChanged} onStateChanged={onStateChanged} />;
+    return <ItemStateMenuItems item={item} context={context} writeAccess={writeAccess} onChanged={onChanged} onStateChanged={onStateChanged} />;
 };
 
 const ItemStateMenuItems: React.FC<{
     item: ReferencePickerItem;
     context: SourceControlReadContext;
+    writeAccess?: boolean;
     onChanged: () => void;
     onStateChanged?: () => void;
-}> = ({ item, context, onChanged, onStateChanged }) => {
+}> = ({ item, context, writeAccess, onChanged, onStateChanged }) => {
     const { t } = useI18n();
     const { sourceControl } = useRuntimeAPIs();
     const repositoryItem = item.source === 'repository' && item.reference.kind !== 'discussion' ? item.reference : null;
@@ -337,7 +431,7 @@ const ItemStateMenuItems: React.FC<{
         return t(nextState === 'closed' ? `sourceBoard.actions.closePull.${term}` : `sourceBoard.actions.reopenPull.${term}`);
     })();
 
-    const changeState = async () => {
+    const changeState = async (reason?: IssueCloseReason) => {
         if (!repositoryItem || !nextState) return;
         const label = referenceNumberLabel(repositoryItem, descriptor);
         try {
@@ -348,7 +442,7 @@ const ItemStateMenuItems: React.FC<{
                 state: nextState,
             };
             if (repositoryItem.kind === 'pull') await sourceControl.changeRequestSetState(payload);
-            else await sourceControl.issueSetState(payload);
+            else await sourceControl.issueSetState(reason === undefined ? payload : { ...payload, reason });
             forgetLabelWrite(repositoryItem);
             toast.success(t(nextState === 'closed' ? 'sourceBoard.toast.closed' : 'sourceBoard.toast.reopened', { reference: label }));
             onStateChanged?.();
@@ -381,6 +475,9 @@ const ItemStateMenuItems: React.FC<{
         }
     };
 
+    const asksCloseReason = writeAccess !== false && repositoryItem?.kind === 'issue' && nextState === 'closed'
+        && descriptor.features.issueCloseReason && descriptor.features.issueCloseReasonWrite;
+
     if (!repositoryItem) return null;
     return (
         <>
@@ -396,7 +493,23 @@ const ItemStateMenuItems: React.FC<{
                     {t('sourceBoard.actions.convertToDraft')}
                 </DropdownMenuItem>
             ) : null}
-            {nextState ? (
+            {asksCloseReason ? (
+                <>
+                    <DropdownMenuItem onSelect={() => void changeState('completed')}>
+                        <Icon name="checkbox-circle" className="size-4 shrink-0" />
+                        {t('sourceBoard.actions.closeIssueCompleted')}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => void changeState('not_planned')}>
+                        <Icon name="close-circle" className="size-4 shrink-0" />
+                        {t('sourceBoard.actions.closeIssueNotPlanned')}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => void changeState('duplicate')}>
+                        <Icon name="file-copy" className="size-4 shrink-0" />
+                        {t('sourceBoard.actions.closeIssueDuplicate')}
+                    </DropdownMenuItem>
+                </>
+            ) : null}
+            {nextState && !asksCloseReason ? (
                 <DropdownMenuItem onSelect={() => void changeState()}>
                     <Icon name={nextState === 'open' ? 'arrow-go-back' : repositoryItem.kind === 'pull' ? 'git-close-pull-request' : 'checkbox-circle'} className="size-4 shrink-0" />
                     {stateLabel}

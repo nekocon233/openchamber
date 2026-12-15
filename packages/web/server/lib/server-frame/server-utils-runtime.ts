@@ -1,5 +1,6 @@
 import { registerOpenCodeProxy } from '../opencode/proxy.js';
 import type { OpenCodeProxyDependencies } from '../opencode/proxy.js';
+import { holdSessionLocationDuringMove } from '../openchamber-sessions/session-location-gate.js';
 import { pathLooksUserConfigured, mergePathValues } from '../opencode/path-utils.js';
 import type { Application } from '../shared/http-contracts.js';
 import type { JsonObject, JsonValue } from '../shared/json-values.js';
@@ -7,8 +8,9 @@ import { isString } from '../shared/object-guards.js';
 
 interface ServerUtilsDependencies extends Pick<OpenCodeProxyDependencies,
   'getRuntime' | 'getOpenCodeAuthHeaders' | 'buildOpenCodeUrl' | 'ensureOpenCodeApiPrefix'
-  | 'getArchivedSessions' | 'getUnreadBaseline' | 'hiddenSessions' | 'getStoredSessionMetadata'
-  | 'openCodeTrust' | 'mcpOAuthSignIn' | 'trackAuthChannel' | 'onSessionDeleted' | 'subscribeNativeEvents'> {
+  | 'getArchivedSessions' | 'getUnreadBaseline' | 'hiddenSessions' | 'getStoredSessionState' | 'machineAwareHostLimit'
+  | 'openCodeTrust' | 'mcpOAuthSignIn' | 'registerAccountActivation' | 'chatsRoot' | 'getSessionDirectoryCanonicalizer'
+  | 'trackAuthChannel' | 'onSessionDeleted' | 'subscribeNativeEvents'> {
   fs: NonNullable<OpenCodeProxyDependencies['fs']> & Pick<typeof import('node:fs'), 'existsSync'>;
   os: Pick<typeof import('node:os'), 'homedir'>;
   path: Pick<typeof import('node:path'), 'join' | 'delimiter'>;
@@ -63,12 +65,16 @@ export const createServerUtilsRuntime = (dependencies: ServerUtilsDependencies) 
     getArchivedSessions = null,
     getUnreadBaseline = null,
     getMergeSpaceSessionList = null,
+    machineAwareHostLimit,
     getSpaceEventHub = null,
     hiddenSessions = null,
-    getStoredSessionMetadata = null,
+    getStoredSessionState = null,
     openCodeTrust = null,
     mcpOAuthSignIn = null,
+    registerAccountActivation = null,
     readWorktreeBootstrapStatus,
+    chatsRoot = null,
+    getSessionDirectoryCanonicalizer = null,
   } = dependencies;
 
   const setOpenCodePort = (port: number) => {
@@ -242,14 +248,19 @@ export const createServerUtilsRuntime = (dependencies: ServerUtilsDependencies) 
       subscribeNativeEvents: dependencies.subscribeNativeEvents,
       getArchivedSessions,
       getUnreadBaseline,
-      getStoredSessionMetadata,
+      getStoredSessionState,
       mergeSpaceSessionList: isCallback(getMergeSpaceSessionList) ? getMergeSpaceSessionList() : null,
+      ...(machineAwareHostLimit && { machineAwareHostLimit }),
       spaceEventHub: isCallback(getSpaceEventHub) ? getSpaceEventHub() : null,
       hiddenSessions,
       openCodeTrust,
       mcpOAuthSignIn,
+      registerAccountActivation,
       readWorktreeBootstrapStatus,
+      chatsRoot,
+      getSessionDirectoryCanonicalizer,
     };
+    app.use('/api', holdSessionLocationDuringMove);
     registerOpenCodeProxy(app, proxyDependencies);
   };
 

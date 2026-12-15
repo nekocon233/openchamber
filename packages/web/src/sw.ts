@@ -1,5 +1,7 @@
 /// <reference lib="webworker" />
 
+import { z } from 'zod';
+
 
 
 
@@ -23,6 +25,7 @@ type PushPayload = {
     url?: string;
     sessionId?: string;
     directory?: string;
+    messageId?: string;
     type?: string;
 
     nid?: string;
@@ -35,6 +38,7 @@ type NotificationData = {
   url?: string;
   sessionId?: string;
   directory?: string;
+  messageId?: string;
   type?: string;
 };
 
@@ -67,10 +71,12 @@ const getNotificationSessionId = (data: NotificationData | null, tag: string): s
 
 const getNotificationTargetUrl = (data: NotificationData | null, tag: string): string | null => {
   const sessionId = getNotificationSessionId(data, tag);
+  const messageId = data?.messageId?.trim() || '';
   const fallbackUrl = (() => {
     if (!sessionId) return '';
     const search = new URLSearchParams({ session: sessionId });
     if (data?.directory?.trim()) search.set('directory', data.directory.trim());
+    if (messageId) search.set('message', messageId);
     return `/?${search.toString()}`;
   })();
   const rawUrl = data?.url?.trim() || fallbackUrl;
@@ -89,10 +95,25 @@ const getNotificationTargetUrl = (data: NotificationData | null, tag: string): s
       } else if (urlSessionId && urlSessionId !== sessionId) {
         target.searchParams.delete('directory');
       }
+      if (messageId) {
+        target.searchParams.set('message', messageId);
+      } else if (urlSessionId && urlSessionId !== sessionId) {
+        target.searchParams.delete('message');
+      }
     }
     return target.href;
   } catch {
     return fallbackUrl ? new URL(fallbackUrl, self.location.origin).href : null;
+  }
+};
+
+const hasAppNavigationTarget = (targetUrl: string | null): boolean => {
+  if (!targetUrl) return false;
+  try {
+    const parsed = new URL(targetUrl, self.location.origin);
+    return parsed.pathname !== '/' || parsed.search.length > 0 || parsed.hash.length > 0;
+  } catch {
+    return false;
   }
 };
 
@@ -161,13 +182,17 @@ self.addEventListener('push', (event) => {
     const icon = payload.icon ?? '/apple-touch-icon-180x180.png';
     const badge = payload.badge ?? '/favicon-32.png';
 
-    await self.registration.showNotification(title, {
+    const options: NotificationOptions & { renotify?: boolean } = {
       body,
       icon,
       badge,
       tag: payload.tag,
       data: payload.data,
-    });
+    };
+    if (payload.tag) {
+      options.renotify = true;
+    }
+    await self.registration.showNotification(title, options);
   })());
 });
 
@@ -188,31 +213,42 @@ async function closeHandledNotifications(entries: string[] | undefined): Promise
   }
 }
 
-// An older page may not understand the message, so only skip navigation after
-// the mounted app explicitly accepts it. Focus first to wake suspended pages.
-function _requestAppNavigation(client: WindowClient, url: string): Promise<boolean> {
+type NavigationReply = boolean | { openWindow: string };
+
+const openWindowReplySchema = z.object({ type: z.literal('open-window'), url: z.url({ protocol: /^https?$/ }) });
+
+const navigationWaitMs = (url: string): number => (new URL(url).searchParams.has('item') ? 3000 : 1500);
+
+function requestAppNavigation(client: WindowClient, url: string): Promise<NavigationReply> {
+  const waitMs = navigationWaitMs(url);
   return new Promise((resolve) => {
     const channel = new MessageChannel();
-    const finish = (accepted: boolean) => {
+    const finish = (reply: NavigationReply) => {
       clearTimeout(timeout);
       channel.port1.close();
       channel.port2.close();
-      resolve(accepted);
+      resolve(reply);
     };
-    const timeout = setTimeout(() => finish(false), 1500);
-    channel.port1.onmessage = (event: MessageEvent<unknown>) => finish(event.data === true);
+    const timeout = setTimeout(() => finish(false), waitMs);
+    channel.port1.onmessage = (event: MessageEvent<unknown>) => {
+      const openWindow = openWindowReplySchema.safeParse(event.data);
+      finish(openWindow.success ? { openWindow: new URL(openWindow.data.url).href } : event.data === true);
+    };
     channel.port1.onmessageerror = () => finish(false);
     try {
       client.postMessage({
         type: 'openchamber:notification-navigation',
         url,
-        expiresAt: Date.now() + 1500,
+        expiresAt: Date.now() + waitMs,
+        canOpenWindow: true,
       }, [channel.port2]);
     } catch {
       finish(false);
     }
   });
 }
+
+const focusHandled = (client: WindowClient): Promise<void> => client.focus().then(() => undefined, () => undefined);
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
@@ -234,10 +270,12 @@ self.addEventListener('notificationclick', (event) => {
     const fallbackUrl = targetUrl ?? new URL('/', self.location.origin).href;
     let openWindowAttempted = false;
     const openTargetWindow = async (): Promise<boolean> => {
-      if (openWindowAttempted) return false;
+      if (openWindowAttempted || !self.clients.openWindow) return false;
       openWindowAttempted = true;
       try {
-        return Boolean(await self.clients.openWindow(fallbackUrl));
+        const opened = new URL(fallbackUrl);
+        if (opened.searchParams.has('item')) opened.searchParams.set('itemTab', '1');
+        return Boolean(await self.clients.openWindow(opened.href));
       } catch {
         return false;
       }
@@ -247,10 +285,40 @@ self.addEventListener('notificationclick', (event) => {
       return;
     }
 
-    // A targetless notification is informational. Reuse the existing app as-is;
-    // posting an empty navigation intent or opening `/` can clear its selected
-    // session when an installed PWA routes the launch into that same window.
     if (!sessionId) {
+      // Non-session app deep links (e.g. pull request ?item=... or workflow
+      // ?workflowRun=...) route through the app router so the page can either
+      // navigate in place or hand an external PR URL back to openWindow.
+      if (targetUrl && hasAppNavigationTarget(targetUrl)) {
+        const asksFirst = new URL(targetUrl).searchParams.has('item');
+        for (const candidate of orderedClients) {
+          try {
+            if (!asksFirst) await candidate.focus();
+            const reply = await requestAppNavigation(candidate, targetUrl);
+            if (typeof reply === 'object') {
+              await self.clients.openWindow(reply.openWindow).catch(() => null);
+              return;
+            }
+            if (reply) {
+              if (asksFirst) await focusHandled(candidate);
+              return;
+            }
+            const navigated = await candidate.navigate(targetUrl);
+            if (navigated) {
+              if (asksFirst) await focusHandled(navigated);
+              return;
+            }
+          } catch {
+            // A window can close between enumeration and focus/navigation.
+          }
+        }
+        await openTargetWindow();
+        return;
+      }
+
+      // A targetless notification is informational. Reuse the existing app as-is;
+      // posting an empty navigation intent or opening `/` can clear its selected
+      // session when an installed PWA routes the launch into that same window.
       for (const candidate of orderedClients) {
         if (await focusWindowClient(candidate)) return;
       }

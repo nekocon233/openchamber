@@ -1,5 +1,5 @@
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
-import { canZoneExpand, getDefaultContextZone, getZoneView, resolveZoneActiveTabId, zoneOfMode, type ContextZone } from './zones';
+import { canZoneExpand, getDefaultContextZone, getZoneView, railDockOf, resolveZoneActiveTabId, zoneOfMode, type ContextZone } from './zones';
 
 const ZONE_PREFERENCE: readonly ContextZone[] = ['right', 'left', 'bottom'];
 
@@ -28,12 +28,13 @@ export const toggleExpandedContextZone = (directory: string | null): void => {
   }
 
   const defaultZone = getDefaultContextZone(state.workspaceLayout);
-  const rightTabId = panel
-    ? resolveZoneActiveTabId(panel.tabs, state.contextSurfaceZones, 'right', getZoneView(panel, 'right').activeTabId, defaultZone)
+  const railZone: ContextZone = defaultZone === 'left' ? 'left' : railDockOf(state.contextSurfaceZones);
+  const railTabId = panel
+    ? resolveZoneActiveTabId(panel.tabs, state.contextSurfaceZones, railZone, getZoneView(panel, railZone).activeTabId, defaultZone)
     : null;
-  if (rightTabId) state.setActiveContextPanelTab(key, rightTabId);
+  if (railTabId) state.setActiveContextPanelTab(key, railTabId);
   else state.openContextSurface(key, 'git');
-  const zone = rightTabId ? 'right' : zoneOfMode(state.contextSurfaceZones, 'git', defaultZone);
+  const zone = railTabId ? railZone : zoneOfMode(state.contextSurfaceZones, 'git', defaultZone);
   const opened = useUIStore.getState();
   const openedPanel = opened.contextPanelByDirectory[key];
   if (openedPanel && canZoneExpand(openedPanel, opened, zone) && !getZoneView(openedPanel, zone).expanded) {

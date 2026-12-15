@@ -15,17 +15,17 @@ import { type useFileViewModes } from './useFilePreviewModes';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 
 export function useFileKinds({ canvasState, draft, fileDocument, scope, tabs, viewModes, files }: {
-  canvasState: Pick<ReturnType<typeof useFileCanvasState>, 'binaryCanvasRef'>;
+  canvasState: Pick<ReturnType<typeof useFileCanvasState>, 'binaryCanvasRef' | 'canvasDirty'>;
   draft: Pick<ReturnType<typeof useFileDraft>, 'draftContent'>;
-  fileDocument: Pick<ReturnType<typeof useFileDocument>, 'artifactSize' | 'contentDetectedBinary' | 'fileContent'>;
+  fileDocument: Pick<ReturnType<typeof useFileDocument>, 'artifactSize' | 'contentDetectedBinary' | 'fileContent' | 'loadedFileEncoding'>;
   scope: Pick<ReturnType<typeof useFileScope>, 'root'>;
   tabs: Pick<ReturnType<typeof useFileTabs>, 'selectedFile' | 'selectedFileIsOutsideWorkspace' | 'selectedFilePath'>;
   viewModes: Pick<ReturnType<typeof useFileViewModes>, 'canvasViewMode' | 'drawioViewMode' | 'htmlViewMode' | 'jsonViewMode' | 'mdViewMode' | 'mermaidViewMode' | 'svgViewMode' | 'tableViewMode' | 'textViewMode'>;
   files: ReturnType<typeof useRuntimeAPIs>['files'];
 }) {
-  const { binaryCanvasRef } = canvasState;
+  const { binaryCanvasRef, canvasDirty } = canvasState;
   const { draftContent } = draft;
-  const { artifactSize, contentDetectedBinary, fileContent } = fileDocument;
+  const { artifactSize, contentDetectedBinary, fileContent, loadedFileEncoding } = fileDocument;
   const { root } = scope;
   const { selectedFile, selectedFileIsOutsideWorkspace, selectedFilePath } = tabs;
   const { canvasViewMode, drawioViewMode, htmlViewMode, jsonViewMode, mdViewMode, mermaidViewMode, svgViewMode, tableViewMode, textViewMode } = viewModes;
@@ -50,9 +50,10 @@ export function useFileKinds({ canvasState, draft, fileDocument, scope, tabs, vi
 
   const canCopy = Boolean(selectedFile && (!isSelectedImage || isSelectedSvg) && !isSelectedPdf && !isUnsupportedBinary && fileContent.length > 0);
   const canCopyPath = Boolean(selectedFile && displaySelectedPath.length > 0);
-  const canEdit = Boolean(selectedFile && !selectedFileIsOutsideWorkspace && !isSelectedBinary && (!isSelectedImage || isSelectedSvg) && files.writeFile);
+  const hasUnknownEncoding = loadedFileEncoding === 'unknown';
+  const canEdit = Boolean(selectedFile && !selectedFileIsOutsideWorkspace && !isSelectedBinary && !hasUnknownEncoding && (!isSelectedImage || isSelectedSvg) && files.writeFile);
   const isTextFile = Boolean(selectedFile && !isSelectedBinary && (!isSelectedImage || isSelectedSvg));
-  const matchedGuestFileEditor = useGuestFileEditor(selectedFile?.path);
+  const matchedGuestFileEditor = useGuestFileEditor(selectedFile?.path, canvasDirty);
   const guestFileEditor = matchedGuestFileEditor && (isTextFile || matchedGuestFileEditor.editor.content === 'binary')
     ? matchedGuestFileEditor
     : null;
@@ -93,7 +94,7 @@ export function useFileKinds({ canvasState, draft, fileDocument, scope, tabs, vi
   return {
   isUnsupportedBinary, isSelectedNonText, displaySelectedPath, canCopy,
   isSelectedImage, isSelectedSvg, isSvgSource, isSelectedPdf, isSelectedVideo, isSelectedMedia, isSelectedFont,
-  canCopyPath, canEdit, isTextFile, guestFileEditor, binaryCanvas, isMarkdown, isJson, isHtml, isDrawio, isMermaid,
+  canCopyPath, canEdit, hasUnknownEncoding, isTextFile, guestFileEditor, binaryCanvas, isMarkdown, isJson, isHtml, isDrawio, isMermaid,
   isTable, isNotebook, isTableView, hasCanvas, canMountCanvas, suggestExcalidrawExtension, canUseShikiFileView,
   sourceEditorShown,
   };

@@ -24,7 +24,9 @@ import {
   TRACKER_PROVIDER_LIST_MAX,
   TRACKER_PROVIDER_LIVE_SUMMARIES_MAX,
   TRACKER_PROVIDER_METHODS,
+  TRACKER_PROVIDER_SAVED_FILTERS_MAX,
   type TrackerProviderAccountData,
+  type TrackerProviderStatusData,
   type TrackerProviderContainersData,
   type TrackerProviderItem,
   type TrackerProviderItemData,
@@ -32,9 +34,13 @@ import {
   type TrackerProviderListData,
   type TrackerProviderLiveSummariesData,
   type TrackerProviderMethod,
+  type TrackerProviderSavedFiltersData,
   type TrackerProviderStatesData,
 } from './service-providers.ts';
+import { TRACKER_PROVIDER_HEALTH_REASON_MAX } from './tracker-provider-health.ts';
+import { TRACKER_PROVIDER_FIELD_LABEL_MAX, TRACKER_PROVIDER_FIELD_VALUE_MAX, TRACKER_PROVIDER_FIELDS_MAX } from './tracker-provider-items.ts';
 import { SESSION_EVENT_ERROR_MAX, type GuestSessionEventResult } from './session-events.ts';
+import { SOURCE_CONTROL_REVIEW_STATES } from './source-control-reviews.ts';
 
 export const browserProviderResultSchema = z.union([
   z.object({ ok: z.literal(true), data: z.object({}).passthrough() }),
@@ -171,7 +177,7 @@ const liveIssueSummarySchema = z.object({
   repo: text,
   number: positiveInteger,
   title: z.string().max(4_096),
-  state: z.enum(['open', 'completed', 'not_planned']),
+  state: z.enum(['open', 'completed', 'not_planned', 'duplicate']),
 });
 
 const liveSummariesSchema = z.object({
@@ -179,8 +185,98 @@ const liveSummariesSchema = z.object({
   issueSummaries: z.array(liveIssueSummarySchema).max(LIVE_SUMMARIES_MAX),
 });
 
+const reviewPersonSchema = z.object({
+  login: z.string().min(1).max(256),
+  avatarUrl: z.string().max(2_048).optional(),
+});
+
+const reviewPath = z.string().min(1).max(4_096);
+
+const reviewDraftCommentSchema = z.object({
+  id: text,
+  path: reviewPath,
+  side: z.enum(['old', 'new']),
+  line: z.number().int().positive().nullable(),
+  startLine: z.number().int().positive().nullable(),
+  body: z.string().max(1_000_000),
+  author: reviewPersonSchema.nullable(),
+}).strict();
+
+const reviewThreadCommentSchema = z.object({
+  id: text,
+  body: z.string().max(1_000_000),
+  createdAt: z.string().max(64),
+  url: z.string().max(2_048),
+  author: reviewPersonSchema.nullable(),
+}).strict();
+
+const reviewThreadSchema = z.object({
+  id: text,
+  path: reviewPath,
+  side: z.enum(['old', 'new']),
+  line: z.number().int().positive().nullable(),
+  startLine: z.number().int().positive().nullable(),
+  resolved: z.boolean(),
+  outdated: z.boolean().optional(),
+  canReply: z.boolean(),
+  canResolve: z.boolean(),
+  comments: z.array(reviewThreadCommentSchema).max(1_000),
+}).strict();
+
+const reviewStateSchema = z.object({
+  connected: z.literal(true),
+  viewerIsAuthor: z.boolean(),
+  headSha: commitSha,
+  draft: z.object({
+    id: text,
+    body: z.string().max(1_000_000),
+    comments: z.array(reviewDraftCommentSchema).max(1_000),
+  }).strict().nullable(),
+  threads: z.array(reviewThreadSchema).max(1_000),
+  truncated: z.boolean(),
+}).strict();
+
 const identitySchema = z.object({ provider: text, instance: text }).passthrough();
 const projectSchema = z.object({ provider: text, instance: text, id: text, owner: text, name: text, url: text }).passthrough();
+
+const reviewerStateSchema = z.object({
+  user: z.object({ id: stringUserId, username: z.string().min(1).max(256), avatarUrl: z.string().max(2_048).optional() }).passthrough(),
+  state: z.enum(['pending', 'approved', 'changes_requested', 'commented', 'dismissed']),
+}).passthrough();
+
+const referenceUrlSchema = z.string().min(1).max(2_048).refine(
+  (value) => /^https?:\/\//i.test(value) && URL.canParse(value), { message: 'must be an http(s) URL' },
+);
+
+const referenceAuthorSchema = z.object({
+  login: z.string().min(1).max(256),
+  avatarUrl: z.string().max(2_048).optional(),
+}).passthrough();
+
+const referenceLinkSchema = z.object({
+  kind: z.enum(['issue', 'pull']),
+  number: positiveInteger,
+  url: referenceUrlSchema,
+  createdAt: z.string().max(64).nullable(),
+  title: z.string().max(4_096).optional(),
+  repo: z.string().min(1).max(1_024).optional(),
+  author: referenceAuthorSchema.optional(),
+}).passthrough();
+
+const withValidReferences = <T extends Record<string, unknown>>({ references, ...rest }: T) => {
+  const links = Array.isArray(references)
+    ? references.flatMap((entry) => {
+      const parsed = referenceLinkSchema.safeParse(entry);
+      return parsed.success ? [parsed.data] : [];
+    })
+    : [];
+  return links.length > 0 ? { ...rest, references: links } : rest;
+};
+
+const referencesCarrierSchema = jsonObject.refine(
+  (value) => JSON.stringify(value).length <= SOURCE_CONTROL_PROVIDER_RESPONSE_MAX,
+  { message: 'answer is larger than the response cap' },
+).transform(withValidReferences);
 
 const STACK_LAYERS_MAX = 50;
 
@@ -234,15 +330,53 @@ const passThroughSchema = z.union([jsonObject, z.array(z.json())]).refine(
   { message: 'answer is larger than the response cap' },
 );
 
+const SOURCE_CONTROL_REVIEW_LIST_MAX = 1_000;
+
+const changeRequestReviewSchema = z.object({
+  id: z.string().min(1).max(256),
+  state: z.enum(SOURCE_CONTROL_REVIEW_STATES),
+  author: z.object({
+    login: z.string().min(1).max(256),
+    avatarUrl: z.string().max(2_048).optional(),
+  }).passthrough().nullable().optional(),
+  submittedAt: z.string().max(64).nullable().optional(),
+}).passthrough();
+
+const changeRequestContextSchema = z.object({
+  reviewerStates: z.unknown().optional(),
+  reviews: z.unknown().optional(),
+}).passthrough().transform(({ reviewerStates, reviews, ...rest }) => {
+  const states = Array.isArray(reviewerStates)
+    ? reviewerStates.flatMap((entry) => {
+      const parsed = reviewerStateSchema.safeParse(entry);
+      return parsed.success ? [parsed.data] : [];
+    })
+    : [];
+  const parsedReviews = !Array.isArray(reviews) || reviews.length > SOURCE_CONTROL_REVIEW_LIST_MAX
+    ? undefined
+    : reviews.flatMap((entry) => {
+      const parsed = changeRequestReviewSchema.safeParse(entry);
+      return parsed.success ? [parsed.data] : [];
+    });
+  const context = withValidReferences(rest);
+  const withStates = states.length > 0 ? { ...context, reviewerStates: states } : context;
+  if (parsedReviews === undefined) return withStates;
+  if (parsedReviews.length > 0) return { ...withStates, reviews: parsedReviews };
+  return Array.isArray(reviews) && reviews.length === 0 ? { ...withStates, reviews: [] } : withStates;
+}).refine(
+  (value) => JSON.stringify(value).length <= SOURCE_CONTROL_PROVIDER_RESPONSE_MAX,
+  { message: 'answer is larger than the response cap' },
+);
+
 const dataSchemas = {
   'auth.verify': verifySchema,
   'auth.probe': probeSchema,
   'auth.status': z.object({ user: forgeUserSchema.nullable() }),
   changeRequestStatus: changeRequestStatusSchema,
   listChangeRequests: passThroughSchema,
-  changeRequestContext: passThroughSchema,
+  changeRequestContext: changeRequestContextSchema,
   listIssues: passThroughSchema,
-  getIssue: passThroughSchema,
+  getIssue: referencesCarrierSchema,
   issueComments: passThroughSchema,
   projectUpstream: passThroughSchema,
   projectBranches: passThroughSchema,
@@ -253,6 +387,7 @@ const dataSchemas = {
   liveSummaries: liveSummariesSchema,
   readChangeRequestHead: changeRequestHeadSchema,
   resolveChangeRequestSource: changeRequestSourceSchema,
+  reviewState: reviewStateSchema,
   'mutation.resolveTarget': mutationResolutionSchema,
   'mutation.perform': mutationResultSchema,
   'mutation.reconcile': reconcileSchema,
@@ -279,6 +414,7 @@ export const sourceControlProviderSchemasV1 = {
   reconcile: reconcileSchema,
   liveSummaries: liveSummariesSchema,
   changeRequestStatus: changeRequestStatusSchema,
+  reviewState: reviewStateSchema,
   passThrough: passThroughSchema,
   outboundRequest: outboundRequestSchema,
   data: dataSchemas,
@@ -322,7 +458,11 @@ const trackerUrl = z.string().min(1).max(2_048).refine((value) => /^https?:\/\//
 const trackerCategory = z.enum(['triage', 'backlog', 'todo', 'in-progress', 'done', 'canceled']);
 const trackerPriority = z.enum(['none', 'urgent', 'high', 'medium', 'low']);
 const trackerPerson = z.object({ name: z.string().max(256).nullable(), avatarUrl: z.string().max(2_048).nullable() }).strict();
-const trackerContainer = z.object({ id: trackerText, key: z.string().max(64).nullable(), name: z.string().min(1).max(256) }).strict();
+const trackerContainerRef = z.object({ id: trackerText, key: z.string().max(64).nullable(), name: z.string().min(1).max(256) }).strict();
+const trackerContainer = trackerContainerRef.extend({
+  kind: z.enum(['project', 'board', 'sprint']).optional(),
+  parent: trackerContainerRef.nullable().optional(),
+}).strict();
 const trackerState = z.object({ id: trackerText.nullable(), name: z.string().max(256), category: trackerCategory.nullable() }).strict();
 
 const trackerItemFields = {
@@ -333,6 +473,13 @@ const trackerItemFields = {
   state: trackerState.nullable(),
   priority: trackerPriority.nullable().optional(),
   labels: z.array(z.object({ id: trackerText, name: z.string().min(1).max(256), color: z.string().max(32).nullable() }).strict()).max(TRACKER_PROVIDER_LIST_MAX).optional(),
+  fields: z.array(z.object({
+    id: z.string().trim().min(1).max(1_024),
+    label: z.string().trim().min(1).max(TRACKER_PROVIDER_FIELD_LABEL_MAX),
+    value: z.string().trim().min(1).max(TRACKER_PROVIDER_FIELD_VALUE_MAX),
+  }).strict()).max(TRACKER_PROVIDER_FIELDS_MAX)
+    .refine((fields) => new Set(fields.map((field) => field.id)).size === fields.length, 'Field ids must be unique')
+    .optional(),
   assignee: trackerPerson.nullable().optional(),
   container: trackerContainer.nullable().optional(),
   progress: z.object({ total: z.number().int().nonnegative(), done: z.number().int().nonnegative(), more: z.boolean() }).strict().nullable().optional(),
@@ -354,13 +501,16 @@ const trackerItemSchema = trackerItemSummarySchema.extend({
   childrenMore: z.boolean().optional(),
 }).strict();
 
-const trackerAccountSchema = z.object({
-  account: z.object({
-    id: z.string().min(1).max(256),
-    login: z.string().min(1).max(256).nullable(),
-    name: optionalText,
-    avatarUrl: z.string().max(2_048).optional(),
-  }).strict(),
+const trackerUserSchema = z.object({
+  id: z.string().min(1).max(256),
+  login: z.string().min(1).max(256).nullable(),
+  name: optionalText,
+  avatarUrl: z.string().max(2_048).optional(),
+}).strict();
+const trackerAccountSchema = z.object({ account: trackerUserSchema }).strict();
+const trackerStatusSchema = z.object({
+  account: trackerUserSchema.nullable(),
+  instance: z.string().min(1).max(2_048).optional(),
 }).strict();
 const trackerListSchema = z.object({
   items: z.array(trackerItemSummarySchema).max(TRACKER_PROVIDER_LIST_MAX),
@@ -379,35 +529,51 @@ const trackerLiveSummariesSchema = z.object({
   }).strict()).max(TRACKER_PROVIDER_LIVE_SUMMARIES_MAX),
 }).strict();
 const trackerContainersSchema = z.object({ containers: z.array(trackerContainer).max(TRACKER_PROVIDER_CONTAINERS_MAX) }).strict();
+const trackerSavedFilterSchema = z.object({ id: trackerText, name: z.string().min(1).max(256) }).strict();
+const trackerSavedFiltersSchema = z.object({ filters: z.array(trackerSavedFilterSchema).max(TRACKER_PROVIDER_SAVED_FILTERS_MAX) }).strict();
 const trackerCommentDataSchema = z.object({ comment: z.object({ id: trackerText }).strict().nullable() }).strict();
+
+const trackerHealthSchema = z.discriminatedUnion('state', [
+  z.object({ state: z.literal('ok') }).strict(),
+  z.object({ state: z.literal('needs-attention'), reason: z.string().trim().min(1).max(TRACKER_PROVIDER_HEALTH_REASON_MAX) }).strict(),
+]);
+const trackerEnvelopeSchema = z.union([
+  z.object({ ok: z.literal(true), data: z.json(), health: trackerHealthSchema.optional() }).strict(),
+  z.object({ ok: z.literal(false), error: errorSchema }).strict(),
+]);
 
 type Parsed<T extends z.ZodType> = z.output<T>;
 const assertTrackerSummary: (value: Parsed<typeof trackerItemSummarySchema>) => TrackerProviderItemSummary = (value) => value;
 const assertTrackerItem: (value: Parsed<typeof trackerItemSchema>) => TrackerProviderItem = (value) => value;
 const assertTrackerAccount: (value: Parsed<typeof trackerAccountSchema>) => TrackerProviderAccountData = (value) => value;
+const assertTrackerStatus: (value: Parsed<typeof trackerStatusSchema>) => TrackerProviderStatusData = (value) => value;
 const assertTrackerList: (value: Parsed<typeof trackerListSchema>) => TrackerProviderListData = (value) => value;
 const assertTrackerItemData: (value: Parsed<typeof trackerItemDataSchema>) => TrackerProviderItemData = (value) => value;
 const assertTrackerStates: (value: Parsed<typeof trackerStatesSchema>) => TrackerProviderStatesData = (value) => value;
 const assertTrackerLive: (value: Parsed<typeof trackerLiveSummariesSchema>) => TrackerProviderLiveSummariesData = (value) => value;
 const assertTrackerContainers: (value: Parsed<typeof trackerContainersSchema>) => TrackerProviderContainersData = (value) => value;
-void assertTrackerSummary; void assertTrackerItem; void assertTrackerAccount; void assertTrackerList;
-void assertTrackerItemData; void assertTrackerStates; void assertTrackerLive; void assertTrackerContainers;
+const assertTrackerSavedFilters: (value: Parsed<typeof trackerSavedFiltersSchema>) => TrackerProviderSavedFiltersData = (value) => value;
+void assertTrackerSummary; void assertTrackerItem; void assertTrackerAccount; void assertTrackerStatus; void assertTrackerList;
+void assertTrackerItemData; void assertTrackerStates; void assertTrackerLive; void assertTrackerContainers; void assertTrackerSavedFilters;
 
 const trackerDataSchemas = {
   'auth.probe': probeSchema,
   'auth.verify': trackerAccountSchema,
+  'auth.status': trackerStatusSchema,
   'items.list': trackerListSchema,
   'items.get': trackerItemDataSchema,
   'items.updateState': trackerItemDataSchema,
   'items.liveSummaries': trackerLiveSummariesSchema,
   'states.list': trackerStatesSchema,
   'containers.list': trackerContainersSchema,
+  'filters.list': trackerSavedFiltersSchema,
   'comments.create': trackerCommentDataSchema,
 } satisfies Record<TrackerProviderMethod, z.ZodType>;
 
 export const trackerProviderSchemasV1 = {
-  envelope: envelopeSchema,
+  envelope: trackerEnvelopeSchema,
   error: errorSchema,
+  health: trackerHealthSchema,
   account: trackerAccountSchema,
   probe: probeSchema,
   itemSummary: trackerItemSummarySchema,
@@ -416,6 +582,7 @@ export const trackerProviderSchemasV1 = {
   states: trackerStatesSchema,
   liveSummaries: trackerLiveSummariesSchema,
   containers: trackerContainersSchema,
+  savedFilters: trackerSavedFiltersSchema,
   comment: trackerCommentDataSchema,
   outboundRequest: outboundRequestSchema,
   data: trackerDataSchemas,

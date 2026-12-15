@@ -208,5 +208,33 @@ export const fileSymbolsI18n = {
     "filesView.symbols.kind.type": "型別",
     "filesView.symbols.kind.module": "模組",
     "filesView.symbols.kind.heading": "標題"
+  },
+  "it": {
+    "filesView.symbols.filterKind": "Filtra per tipo di simbolo",
+    "filesView.symbols.kind.all": "Tutti i simboli",
+    "filesView.symbols.kind.function": "Funzioni",
+    "filesView.symbols.kind.method": "Metodi",
+    "filesView.symbols.kind.class": "Classi",
+    "filesView.symbols.kind.interface": "Interfacce",
+    "filesView.symbols.kind.enum": "Enumerazioni",
+    "filesView.symbols.kind.field": "Campi",
+    "filesView.symbols.kind.property": "Proprietà",
+    "filesView.symbols.kind.type": "Tipi",
+    "filesView.symbols.kind.module": "Moduli",
+    "filesView.symbols.kind.heading": "Intestazioni"
+  },
+  "gl": {
+    "filesView.symbols.filterKind": "Filtrar por tipo de símbolo",
+    "filesView.symbols.kind.all": "Todos os símbolos",
+    "filesView.symbols.kind.function": "Funcións",
+    "filesView.symbols.kind.method": "Métodos",
+    "filesView.symbols.kind.class": "Clases",
+    "filesView.symbols.kind.interface": "Interfaces",
+    "filesView.symbols.kind.enum": "Enumeracións",
+    "filesView.symbols.kind.field": "Campos",
+    "filesView.symbols.kind.property": "Propiedades",
+    "filesView.symbols.kind.type": "Tipos",
+    "filesView.symbols.kind.module": "Módulos",
+    "filesView.symbols.kind.heading": "Cabeceiras"
   }
 };

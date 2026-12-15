@@ -1,9 +1,27 @@
 import type { SourceControlProviderId } from './providers/descriptor.js';
 import type { ReviewCommentSide } from './review-state.js';
+import type { RepositoryReferenceReview } from './reviewSummary.js';
+import type {
+  ChangeRequestReviewState as BaseChangeRequestReviewState,
+  ChangeRequestReviewerState,
+} from './review-types';
+import type { SourceControlReferenceLink } from './references.js';
+
+export type { ReviewCommentSide } from './review-state.js';
+export type { RepositoryReferenceReview };
 export type {
-  ChangeRequestReviewState, ChangeRequestReviewStateResult, ReviewCommentSide,
-  ReviewDraftComment, ReviewPerson, ReviewThread, ReviewThreadComment,
-} from './review-state.js';
+  ChangeRequestReviewerState,
+  ReviewDraftComment,
+  ReviewPerson,
+  ReviewThread,
+  ReviewThreadComment,
+  ReviewerStateValue,
+} from './review-types';
+export type { SourceControlReferenceLink } from './references.js';
+
+export interface ChangeRequestReviewState extends BaseChangeRequestReviewState {
+  viewerCommentedPaths?: string[] | undefined;
+}
 
 export type SourceControlProvider = SourceControlProviderId;
 
@@ -12,6 +30,7 @@ export interface SourceControlIdentity {
   instance: string;
   instanceSshUrl?: string;
   instanceAliases?: string[];
+  insecureHttpConfirmed?: boolean;
 }
 
 export interface SourceControlRepositoryEndpoint {
@@ -23,6 +42,7 @@ export interface SourceControlRepositoryRemote {
   name: string;
   fetch: SourceControlRepositoryEndpoint;
   push: SourceControlRepositoryEndpoint;
+  sshHostName?: string;
 }
 
 export interface SourceControlRepositoryContext {
@@ -296,9 +316,11 @@ export interface Issue extends SourceControlIdentity {
   state: 'open' | 'closed';
   author?: SourceControlUser | null;
   assignees?: SourceControlUser[];
+  writeAccess?: boolean;
   labels?: Label[];
   createdAt?: string;
   updatedAt?: string;
+  references?: SourceControlReferenceLink[];
 }
 
 export interface IssueComment extends SourceControlIdentity {
@@ -318,6 +340,7 @@ export interface CommentThreadRef {
   resolved: boolean;
   resolvable: boolean;
   first: boolean;
+  outdated?: boolean;
   canResolve?: boolean;
   canReply?: boolean;
 }
@@ -578,11 +601,16 @@ export interface ChangeRequestContext {
   commits?: ChangeRequestCommit[];
   commitsComplete?: boolean;
   verdicts?: ChangeRequestVerdict[];
+  reviews?: RepositoryReferenceReview[];
+  canDismissReviews?: boolean;
   reviewers?: SourceControlUser[];
+  reviewerStates?: ChangeRequestReviewerState[];
+  references?: SourceControlReferenceLink[];
   stack?: PullRequestStack | null;
   voteLabels?: ChangeRequestVoteLabel[];
   submitRequirements?: ChangeRequestSubmitRequirement[];
   revisions?: ChangeRequestRevision[];
+  branchWriteAccess?: boolean;
 }
 
 export interface ChangeRequestStatus {
@@ -768,8 +796,28 @@ export interface ReviewCommentDeleteInput extends SourceControlMutationContext<S
 
 export type ReviewDiscardInput = SourceControlMutationContext<SourceControlExistingMutationTarget>;
 
+export interface ReviewDismissInput extends SourceControlMutationContext<SourceControlExistingMutationTarget> {
+  reviewId?: string;
+  message?: string;
+  dismissed?: boolean;
+}
+
+export interface SourceControlReviewWrites {
+  changeRequestReviewComment(payload: ReviewCommentInput): Promise<SourceControlMutationReceipt<SourceControlEmptyMutationResult>>;
+  changeRequestReviewCommentUpdate(payload: ReviewCommentUpdateInput): Promise<SourceControlMutationReceipt<SourceControlEmptyMutationResult>>;
+  changeRequestReviewCommentDelete(payload: ReviewCommentDeleteInput): Promise<SourceControlMutationReceipt<SourceControlEmptyMutationResult>>;
+  changeRequestReviewDiscard(payload: ReviewDiscardInput): Promise<SourceControlMutationReceipt<SourceControlEmptyMutationResult>>;
+  changeRequestDismissReview(payload: ReviewDismissInput): Promise<SourceControlMutationReceipt<SourceControlEmptyMutationResult>>;
+}
+
+export type ChangeRequestReviewStateResult =
+  | { connected: false }
+  | ({ connected: true } & ChangeRequestReviewState);
+
 export interface SetLabelsInput extends SourceControlMutationContext<SourceControlExistingMutationTarget> {
   labels: string[];
+  add: string[];
+  remove: string[];
 }
 
 export interface SetReviewersInput extends SourceControlMutationContext<SourceControlExistingMutationTarget> {

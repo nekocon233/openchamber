@@ -1,13 +1,22 @@
 import * as React from 'react';
 import { trackerOfSource, trackerReferenceSource } from '@/components/references/referencePickerItems';
-import { useFolderRepositories } from '@/hooks/useLinkRepository';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
+import type { SourceControlIdentity } from '@/lib/api/types';
+import { discoversNestedRepos } from '@/lib/nestedRepositories';
+import { defaultSourceControlIdentities, gitRemoteOf, type AliasedGitRemote } from '@/lib/source-control/identity';
+import type { SourceControlProviderDescriptor } from '@/lib/source-control/providers/descriptor';
+import { useSourceControlProviders } from '@/lib/source-control/providers/registry';
+import { useRepositoryBindings } from '@/lib/source-control/repository-binding';
+import { repositoryLinkFromRemotes } from '@/lib/source-control/repositoryUrl';
+import { useDirectoryStore } from '@/stores/useDirectoryStore';
+import { useGitStore, useIsGitRepo, useNestedRepos, type NestedRepoDiscovery } from '@/stores/useGitStore';
+import { useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
 import { normalizePath } from '@/lib/pathNormalization';
-import type { NestedRepoDiscovery } from '@/stores/useGitStore';
 import type { SourceBoardTab } from '@/stores/useSourceBoardStore';
 import { normalizeContextPanelDirectoryKey } from '@/stores/useUIStore';
+export { useLinkRepository, type LinkRepository } from '@/hooks/useLinkRepository';
 
-export { folderOfRepository, useLinkRepository, type FolderRemotes, type LinkRepository } from '@/hooks/useLinkRepository';
+const NO_FOLDERS: string[] = [];
 
 export type BoardRepository = {
     status: 'pending' | 'failed' | 'ready';
@@ -76,12 +85,6 @@ export function resolveBoardTab(options: {
     return first === undefined ? null : trackerReferenceSource(first);
 }
 
-export const repositoryLabel = (repository: string, root: string): string => {
-    if (repository === root) return root.split('/').filter(Boolean).pop() ?? root;
-    const prefix = `${root}/`;
-    return repository.startsWith(prefix) ? repository.slice(prefix.length) : repository;
-};
-
 export type PullLinkTarget = {
     panelDirectory: string;
     targetDirectory: string | null;
@@ -122,13 +125,79 @@ export function resolvePullLinkTarget(options: {
     };
 }
 
-export function useBoardRepository(root: string | null, choice: RepositoryChoice): BoardRepository & { retry: () => void; discoveryFailed: boolean; discoveryPending: boolean } {
+type FolderSearch = {
+    underRepository?: boolean;
+};
+
+function useFolderRepositories(root: string | null, { underRepository = true }: FolderSearch = {}) {
+    const { git } = useRuntimeAPIs();
+    const homeDirectory = useDirectoryStore((state) => state.homeDirectory);
+    const rootIsGitRepo = useIsGitRepo(root);
+    const searchesNested = root !== null && discoversNestedRepos(root, homeDirectory) && (underRepository || rootIsGitRepo === false);
+    const nestedRepos = useNestedRepos(root);
+    const ensureStatus = useGitStore((state) => state.ensureStatus);
+    const ensureNestedRepos = useGitStore((state) => state.ensureNestedRepos);
+
+    React.useEffect(() => {
+        if (root && rootIsGitRepo === null) void ensureStatus(root, git);
+    }, [ensureStatus, git, root, rootIsGitRepo]);
+    React.useEffect(() => {
+        if (root && searchesNested && rootIsGitRepo !== null) void ensureNestedRepos(root);
+    }, [ensureNestedRepos, root, rootIsGitRepo, searchesNested]);
+
+    const retry = React.useCallback(() => {
+        if (root && searchesNested) void ensureNestedRepos(root, { force: true });
+    }, [ensureNestedRepos, root, searchesNested]);
+    return { rootIsGitRepo, nestedRepos: searchesNested ? nestedRepos : NO_FOLDERS, retry };
+}
+
+export function useBoardRepository(
+    root: string | null,
+    choice: RepositoryChoice,
+    search: FolderSearch = {},
+): BoardRepository & { retry: () => void; discoveryFailed: boolean; discoveryPending: boolean } {
     const { sourceControl } = useRuntimeAPIs();
     const acrossAvailable = Boolean(sourceControl.referencesAcross);
-    const { rootIsGitRepo, nestedRepos, retry } = useFolderRepositories(root);
+    const { rootIsGitRepo, nestedRepos, retry } = useFolderRepositories(root, search);
     const resolution = React.useMemo(
         () => resolveBoardRepository(root, rootIsGitRepo, nestedRepos, { path: choice.path, all: choice.all }, acrossAvailable),
         [acrossAvailable, choice.all, choice.path, nestedRepos, root, rootIsGitRepo],
     );
     return { ...resolution, retry, discoveryFailed: nestedRepos === null, discoveryPending: nestedRepos === undefined };
+}
+
+export type FolderRemotes = { directory: string; remotes: readonly AliasedGitRemote[] | null };
+
+export function folderOfRepository(
+    repositoryUrl: string,
+    folders: readonly FolderRemotes[],
+    identities: readonly SourceControlIdentity[],
+    descriptors: readonly SourceControlProviderDescriptor[],
+): string | 'none' | null {
+    const names = (remote: AliasedGitRemote) => repositoryLinkFromRemotes([remote], identities, descriptors)?.url.replace(/\/+$/, '').toLowerCase() === repositoryUrl;
+    const byOrigin = folders.find((folder) => folder.remotes?.some((remote) => remote.name === 'origin' && names(remote)));
+    if (byOrigin) return byOrigin.directory;
+    if (folders.some((folder) => folder.remotes === null)) return null;
+    return folders.find((folder) => folder.remotes?.some(names))?.directory ?? 'none';
+}
+
+export function useFolderOfRepository(candidates: readonly string[]): (repositoryUrl: string) => string | 'none' | null {
+    const { sourceControl } = useRuntimeAPIs();
+    const bindings = useRepositoryBindings(candidates, sourceControl);
+    const knownIdentities = useSourceControlAuthStore((state) => state.identities);
+    const descriptors = useSourceControlProviders();
+    return React.useMemo(() => {
+        const folders = candidates.map((directory, index): FolderRemotes => {
+            const binding = bindings[index];
+            if (binding?.read) {
+                return {
+                    directory,
+                    remotes: binding.read.repository.remotes.map(gitRemoteOf),
+                };
+            }
+            return { directory, remotes: binding?.status === 'error' ? [] : null };
+        });
+        const identities = [...knownIdentities, ...defaultSourceControlIdentities(descriptors)];
+        return (repositoryUrl) => (folders.length === 0 ? 'none' : folderOfRepository(repositoryUrl, folders, identities, descriptors));
+    }, [bindings, candidates, descriptors, knownIdentities]);
 }

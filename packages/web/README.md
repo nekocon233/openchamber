@@ -16,13 +16,18 @@ curl -fsSL https://raw.githubusercontent.com/openchamber/openchamber/main/script
 
 Or install manually: `bun add -g @openchamber/web` (or npm, pnpm, yarn).
 
-> **Prerequisites:** [OpenCode CLI](https://opencode.ai) installed, Node.js 24.14+.
+> **Prerequisites:** Node.js 24.14+. Bundles the matching [OpenCode](https://opencode.ai) server, so no separate OpenCode CLI installation is required (on Alpine/musl Linux, install the OpenCode CLI).
 
 Published packages run emitted JavaScript from `build/server` and `build/bin`.
 To build from a checkout, run `bun install` and `bun run build:web` at the repo
 root. `bun run start:web` runs the source CLI with Bun; `bun run dev`,
 `dev:server`, `dev:server:watch` and tests use sources without a server build.
 `bun run build:server` builds only the backend and its runtime assets.
+
+Vitest gives each suite a scratch directory inside a run-owned temporary root.
+Each suite removes its scratch directory at teardown. The next run also removes
+roots abandoned by an interrupted coordinator after their recorded workers
+have exited. Any live PID keeps its directory, including after PID reuse.
 
 ## Usage
 
@@ -57,7 +62,9 @@ openchamber stop                     # Stop server
 openchamber update                   # Update to latest version
 ```
 
-`startup enable` snapshots your current environment into the native service so startup behaves like you launched `openchamber` from the same shell. This preserves provider tokens, PATH, SSH agent settings, and other CLI auth/config env vars. Use `--no-env-snapshot` for a minimal service env.
+`startup enable` saves provider tokens, SSH agent settings, and other CLI configuration from your shell into the native service. The snapshot does not save `PATH`. Use `--no-env-snapshot` for a minimal service environment.
+
+On Linux the snapshot also leaves out login-session values such as `DISPLAY`, `WAYLAND_DISPLAY` and input-method settings. If you enabled the service on Linux with an earlier version, run `openchamber startup enable` again with your original flags, and `OPENCHAMBER_UI_PASSWORD` again if you set it inline, from the shell whose environment the service should use. That rewrites the snapshot; restarting the service alone keeps the old one.
 
 When OpenChamber launches the local OpenCode server, it also registers a native
 `openchamber` agent tool for project, session, and scheduled-task orchestration.

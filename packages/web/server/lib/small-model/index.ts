@@ -10,6 +10,7 @@ import { codexVariantSettings, nativeModelSupportsVariant } from '../native-agen
 import { nativeBackendOfProviderId, NATIVE_PROVIDER_CODEX } from '../native-agents/ids.js';
 import { readMergedSettingsSync } from '../settings/settings-files.js';
 import { asNonEmptyString } from '../shared/guards.js';
+import { buildSchemaInstruction, fittingChars, getModelInputCharBudget, getModelInputTokenCap, isInputOverflow, isProviderFailure } from './input-budget.js';
 import {
   findModelInfo,
   getConfiguredSmallModelRef,
@@ -217,21 +218,6 @@ const resolveModelVariant = (modelInfo: SmallModelInfo | null, variant: string |
   return variants.some((entry) => entry?.id === normalized) ? normalized : undefined;
 };
 
-const DEFAULT_CONTEXT_TOKENS = 64_000;
-const OUTPUT_RESERVE_TOKENS = 4_000;
-
-export const getModelInputCharBudget = ({ modelInfo, outputReserveTokens }: {
-  modelInfo: SmallModelInfo | null;
-  outputReserveTokens?: number | undefined;
-}) => {
-  const context = Number(modelInfo?.limit?.context);
-  const known = context > 0;
-  const contextTokens = known ? context : DEFAULT_CONTEXT_TOKENS;
-  const reserve = Number(outputReserveTokens) > 0 ? Number(outputReserveTokens) : OUTPUT_RESERVE_TOKENS;
-  const inputBudgetTokens = Math.max(1_000, contextTokens - reserve);
-  return { maxChars: inputBudgetTokens * 4, contextTokens, contextKnown: known };
-};
-
 const resolveOutputTokens = ({ modelInfo, maxOutputTokens }: {
   modelInfo: SmallModelInfo | null;
   maxOutputTokens: unknown;
@@ -242,28 +228,45 @@ const resolveOutputTokens = ({ modelInfo, maxOutputTokens }: {
   return limit > 0 ? Math.min(requested, limit) : requested;
 };
 
-const clampPromptToModelLimit = ({ prompt, system, modelInfo, providerID, modelID, onOverflow, outputReserveTokens }: {
+const inputTooLarge = (message: string, details: { providerID: unknown; modelID: unknown; requiredChars?: number; availableChars?: number }) =>
+  Object.assign(new Error(message), { statusCode: 413, code: 'context-too-small', ...details });
+
+const isInputTooLarge = (error: unknown): error is ReturnType<typeof inputTooLarge> =>
+  error instanceof Error && 'code' in error && error.code === 'context-too-small';
+
+const OVERFLOW_CLIPS = 3;
+const MIN_CLIPPABLE_CHARS = 200;
+const OVERFLOW_CLIP_SHARE = 0.75;
+
+const clampPromptToModelLimit = ({ prompt, around, modelInfo, providerID, modelID, onOverflow, outputReserveTokens }: {
   prompt: string;
-  system?: string | undefined;
+  around: string;
   modelInfo: SmallModelInfo | null;
   providerID: unknown;
   modelID: unknown;
   onOverflow: GenerationOptions['onOverflow'];
   outputReserveTokens: number | undefined;
 }) => {
-  const { maxChars } = getModelInputCharBudget({ modelInfo, outputReserveTokens });
-  const requiredChars = prompt.length + (system?.length ?? 0);
-  if (requiredChars <= maxChars) {
+  const { maxChars: charBudget } = getModelInputCharBudget({ modelInfo, outputReserveTokens });
+  const maxChars = fittingChars({
+    text: prompt,
+    around,
+    charBudget,
+    tokenCap: getModelInputTokenCap(modelInfo),
+  });
+  if (prompt.length <= maxChars) {
     return { prompt, truncated: false };
   }
-  const promptCharBudget = maxChars - (system?.length ?? 0);
-  if (onOverflow === 'error' || promptCharBudget <= 0) {
-    throw Object.assign(
-      new Error(`Input is too large for ${providerID}/${modelID}: ${requiredChars} characters exceeds the ${maxChars} the model's context allows`),
-      { statusCode: 413, code: 'context-too-small', providerID, modelID, requiredChars, availableChars: maxChars },
+  const charOverflow = prompt.length + around.length > charBudget;
+  const requiredChars = charOverflow ? prompt.length + around.length : prompt.length;
+  const availableChars = charOverflow ? charBudget : maxChars;
+  if (onOverflow === 'error' || maxChars === 0) {
+    throw inputTooLarge(
+      `Input is too large for ${providerID}/${modelID}: ${requiredChars} characters exceeds the ${availableChars} the model's context allows`,
+      { providerID, modelID, requiredChars, availableChars },
     );
   }
-  return { prompt: `${prompt.slice(0, Math.max(0, promptCharBudget - 1))}…`, truncated: true };
+  return { prompt: `${prompt.slice(0, Math.max(0, maxChars - 1))}…`, truncated: true };
 };
 
 export const SMALL_MODEL_TIER_PRIORITY = ['flash-lite', 'flash', 'luna', 'haiku'];
@@ -410,9 +413,6 @@ const isLocalModelEndpoint = (modelInfo: SmallModelInfo | null) => {
 
 const JSON_FENCE = /^```(?:json)?\s*\n?([\s\S]*?)\n?```$/;
 
-const buildSchemaInstruction = (responseSchema: JsonValue) =>
-  `Reply with JSON matching this schema and nothing else: ${JSON.stringify(responseSchema)}`;
-
 const extractJsonText = (raw: string) => {
   const trimmed = raw.trim();
   if (!trimmed) return null;
@@ -466,9 +466,12 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
   const outputTokens = resolveOutputTokens({ modelInfo: context.modelInfo, maxOutputTokens });
   const normalizedSystem = isString(system) && system.trim() ? system.trim() : undefined;
 
+  const systemText = isString(system) ? system.trim() : '';
+  const schemaText = responseSchema ? buildSchemaInstruction(responseSchema) : '';
+
   const clamped = clampPromptToModelLimit({
     prompt: prompt.trim(),
-    system: normalizedSystem,
+    around: systemText + schemaText,
     modelInfo: context.modelInfo,
     providerID: context.resolved.providerID,
     modelID: context.resolved.modelID,
@@ -515,11 +518,8 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
   const { resolved, modelInfo, client } = context;
   const variant = resolveModelVariant(modelInfo, resolved.variant);
 
-  const sections = [];
-  if (normalizedSystem) sections.push(normalizedSystem);
-  sections.push(clamped.prompt);
-  if (responseSchema) sections.push(buildSchemaInstruction(responseSchema));
-  const fullPrompt = sections.join('\n\n');
+  const withInstructions = (text: string) => [systemText, text, schemaText].filter(Boolean).join('\n\n');
+  let fullPrompt = withInstructions(clamped.prompt);
 
   const generationOptions = requestOptions({ timeoutMs, promptChars: fullPrompt.length, signal });
   const unavailableMessage = `Model unavailable: ${resolved.providerID}/${resolved.modelID}`;
@@ -547,6 +547,12 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
         if (generationOptions.deadline.aborted) throw deadlineError(error);
         const refusal = getTrustRefusal(error);
         if (refusal) throw refusal;
+        if (isProviderFailure(error) && isInputOverflow(error)) {
+          throw inputTooLarge(
+            `${resolved.providerID}/${resolved.modelID} refused the input because it is too long`,
+            { providerID: resolved.providerID, modelID: resolved.modelID },
+          );
+        }
         if (!isCatalogNotReady(error, resolved)) throw error;
         if (attempt < unavailableRetryDelaysMs.length) {
           await delay(unavailableRetryDelaysMs[attempt], undefined, { signal: generationOptions.signal })
@@ -563,7 +569,21 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
     }
   };
 
-  let text = await sendWithCatalogRetry();
+  const sendClippingOnOverflow = async () => {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await sendWithCatalogRetry();
+      } catch (error) {
+        const clippable = onOverflow === 'truncate' && clamped.prompt.length >= MIN_CLIPPABLE_CHARS;
+        if (!clippable || attempt >= OVERFLOW_CLIPS || !isInputTooLarge(error)) throw error;
+        clamped.prompt = `${clamped.prompt.slice(0, Math.floor(clamped.prompt.length * OVERFLOW_CLIP_SHARE))}…`;
+        clamped.truncated = true;
+        fullPrompt = withInstructions(clamped.prompt);
+      }
+    }
+  };
+
+  let text = await sendClippingOnOverflow();
 
   if (responseSchema) {
     let json = extractJsonText(text);
@@ -666,6 +686,7 @@ export async function describeSmallModel({ directory: rawDirectory, preferredPro
     hasLogin,
     localEndpoint: isLocalModelEndpoint(modelInfo),
     inputCharBudget: maxChars,
+    inputTokenCap: getModelInputTokenCap(modelInfo),
     contextTokens,
     contextKnown,
     outputTokens: Number(reserveTokens) > 0 ? Number(reserveTokens) : null,

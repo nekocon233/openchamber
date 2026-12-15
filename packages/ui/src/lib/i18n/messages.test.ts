@@ -16,6 +16,8 @@ import { dict as zhTwDict } from './messages/zh-TW';
 import { dict as trDict } from './messages/tr';
 import { dict as arDict } from './messages/ar';
 import { dict as heDict } from './messages/he';
+import { dict as itDict } from './messages/it';
+import { dict as glDict } from './messages/gl';
 
 const localeDictionaries = {
   en: enDict,
@@ -33,6 +35,8 @@ const localeDictionaries = {
   tr: trDict,
   ar: arDict,
   he: heDict,
+  it: itDict,
+  gl: glDict,
 } as const;
 
 describe('i18n dictionaries', () => {
@@ -79,6 +83,21 @@ describe('i18n dictionaries', () => {
       expect(dictionary['quota.magpie.sharedBalance']).toContain('{account}');
     }
   });
+
+  test('composer agent status is translated and keeps its agent placeholder', () => {
+    const keys = [
+      'chat.chatInput.agentStatus.nextMessage',
+      'chat.chatInput.agentStatus.selected',
+    ] as const;
+    for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
+      for (const key of keys) {
+        expect(dictionary[key]).toBeTruthy();
+        if (locale !== 'en') expect(dictionary[key]).not.toBe(enDict[key]);
+        expect(dictionary[key].match(/\{\w+\}/g)).toEqual(['{agent}']);
+        if (locale === 'ar' || locale === 'he') expect(dictionary[key]).toContain('\u2068{agent}\u2069');
+      }
+    }
+  });
   test('Zen labels are translated and preserve their value placeholders in every locale', () => {
     for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
       expect(dictionary['quota.value.requests']).toContain('{count}');
@@ -97,6 +116,19 @@ describe('i18n dictionaries', () => {
       expect(dictionary['quota.value.creditsUsed']).toContain('{credits}');
       if (locale !== 'en') {
         expect(dictionary['quota.value.creditsUsed']).not.toBe(enDict['quota.value.creditsUsed']);
+      }
+    }
+  });
+
+  test('monthly spending labels and the unknown amount are translated in every locale', () => {
+    for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
+      expect(dictionary['quota.window.monthlyTotal']).toBeTruthy();
+      expect(dictionary['quota.window.monthlyByok']).toContain('BYOK');
+      expect(dictionary['quota.value.unknown']).toBeTruthy();
+      if (locale !== 'en') {
+        expect(dictionary['quota.window.monthlyTotal']).not.toBe(enDict['quota.window.monthlyTotal']);
+        expect(dictionary['quota.window.monthlyByok']).not.toBe(enDict['quota.window.monthlyByok']);
+        expect(dictionary['quota.value.unknown']).not.toBe(enDict['quota.value.unknown']);
       }
     }
   });
@@ -145,6 +177,18 @@ describe('i18n dictionaries', () => {
     }
   });
 
+  test('line breaks from English stay real line breaks, not escaped backslashes, in every locale', () => {
+    const englishByKey = new Map<string, string>(Object.entries(enDict));
+    for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
+      for (const [key, text] of Object.entries(dictionary)) {
+        const english = englishByKey.get(key) ?? '';
+        if (!/[\r\n]/.test(english)) continue;
+        expect(`${locale} ${key}: ${/\\[rn]/.test(text) && !/\\[rn]/.test(english)}`).toBe(`${locale} ${key}: false`);
+        expect(`${locale} ${key}: ${/\r\n/.test(english) === /\r\n/.test(text)}`).toBe(`${locale} ${key}: true`);
+      }
+    }
+  });
+
   test('anonymous transport has a translated read-only label in every locale', () => {
     const key = 'settings.sourceControl.transport.anonymous';
     expect(enDict[key]).toBe('Anonymous HTTPS, read-only');
@@ -189,6 +233,8 @@ describe('i18n dictionaries', () => {
       expect(dictionary['common.language.japanese']).toBeTruthy();
       expect(dictionary['common.language.arabic']).toBeTruthy();
       expect(dictionary['common.language.hebrew']).toBeTruthy();
+      expect(dictionary['common.language.italian']).toBeTruthy();
+      expect(dictionary['common.language.galician']).toBeTruthy();
     }
   });
 
@@ -211,6 +257,18 @@ describe('i18n dictionaries', () => {
         expect(label.length <= 16).toBe(true);
         expect(description.length > 30).toBe(true);
         if (locale !== 'en') expect(description === enDict[`chat.workStatus.telemetry.${metric}Description`]).toBe(false);
+      }
+    }
+  });
+
+  test('steered message waiting label is translated without ellipses in every locale', () => {
+    const key = 'chat.messageBody.status.waitingForAgent';
+    expect(enDict[key]).toBe('Waiting for the agent');
+    for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
+      expect(dictionary[key]).toBeTruthy();
+      expect(/…|\.\.\./.test(dictionary[key])).toBe(false);
+      if (locale !== 'en') {
+        expect(dictionary[key]).not.toBe(enDict[key]);
       }
     }
   });

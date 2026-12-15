@@ -1,11 +1,11 @@
 ---
 title: 桌面端隧道
-description: 从桌面应用创建 Cloudflare、Ngrok 或 FRPC 隧道。
+description: 从桌面应用创建 Cloudflare、Ngrok、Tailscale 或 FRPC 隧道。
 ---
 
 # 桌面端隧道
 
-桌面应用可以在 **Settings → OpenChamber → Tunnel** 中创建隧道。这个流程不需要你从 CLI 启动 OpenChamber。
+在 **设置 → 外部隧道** 中创建隧道，即可从其他设备访问桌面应用。若要使用其他电脑上的会话，请参阅[机器](/zh-cn/remote-instances/)。
 
 ## 安装提供商
 
@@ -22,16 +22,18 @@ Cloudflare 使用 `cloudflared`。Ngrok 需要 ngrok 账号，以及从 ngrok da
 ngrok config add-authtoken <your-ngrok-token>
 ```
 
+使用 Tailscale 时，请安装 [Tailscale 应用](https://tailscale.com/download)并登录。
+
 FRPC 无需手动安装。OpenChamber 会自动下载并管理 FRPC 0.70.0。
 
 ## 从应用启动
 
-1. 打开 **Settings → OpenChamber → Tunnel**。
-2. 选择 **Cloudflare**、**Ngrok** 或 **FRPC**。
-3. 使用 Cloudflare 或 Ngrok 启动快速隧道，或者配置 FRPC。
+1. 打开 **设置 → 外部隧道**。
+2. 选择 **Cloudflare**、**Ngrok**、**Tailscale** 或 **FRPC**。
+3. 选择隧道类型并点击 **启动隧道**。
 4. 用手机扫描生成的二维码。
 
-Ngrok 目前支持快速隧道。Cloudflare 支持快速隧道和 Cloudflare 托管模式。FRPC 通过你的 FRPS 服务器支持 `managed-remote` TCP 和 HTTP 虚拟主机端点。
+Ngrok 目前支持快速隧道。Cloudflare 支持快速隧道和 Cloudflare 托管模式。Tailscale 提供 **Serve**（只有你 tailnet 中的设备可以打开）和 **Funnel**（互联网上的任何人都可以打开）。如果 Tailscale 需要你先为 tailnet 开启 HTTPS 或 Funnel，错误旁会出现 **打开批准页面** 按钮；在那里批准后重新启动。FRPC 通过你的 FRPS 服务器支持 `managed-remote` TCP 和 HTTP 虚拟主机端点。
 
 ## 配置 FRPC
 

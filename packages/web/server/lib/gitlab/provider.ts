@@ -4,11 +4,14 @@ import { classifyGitLabFailure } from './network.js';
 import { createGitLabClient, createGitLabDownloader } from './client.js';
 import { createGitLabResourceService } from './resources.js';
 import { reviewDraftEntries } from '../source-control/review-position.js';
+import { reviewDismissalEntries } from './review-dismiss-mutation.js';
 import { verifyGitLabToken } from './verify.js';
 import { isString } from './validation.js';
 import { gitlabDescriptor } from './descriptor.js';
 import { digestMutationInput } from '../source-control/mutation-executor.js';
-import { ownedOriginInstance } from '../source-control/origin-instance.js';
+import { changeRequestWriteEntries } from './change-request-writes.js';
+import { gitlabSshAddressAuth, projectResolverFor, rememberSessionSshUrl } from './ssh-address.js';
+import { accountView, cliAccountView } from './account-views.js';
 import type { SourceControlJson, SourceControlJsonObject, SourceControlMutationTarget } from '@openchamber/sdk';
 import type { AccountEvents, AccountIdentity, ProviderDescriptor, ProviderMutationContext, ProviderReadContext, ProviderSession } from '../source-control/provider-contract.js';
 import type { AuthCredential, createSourceControlAuthStore } from '../source-control/auth-storage.js';
@@ -17,7 +20,6 @@ import type { MutationRecord } from '../source-control/mutation-storage.js';
 import type { GitLabResourceOptions } from './resources.js';
 import type { GlabLookupOptions } from './glab-credential.js';
 import type { GitLabUser } from './user.js';
-import { accountView, cliAccountView } from './account-view.js';
 
 type AuthStore = ReturnType<typeof createSourceControlAuthStore>;
 type Store = ReturnType<AuthStore['section']>;
@@ -47,7 +49,7 @@ type CreateInput = WithTitle & { draft: boolean; remote?: string; headRemote?: s
 type ExistingResolution = Pick<Awaited<ReturnType<Service['resolveChangeRequestMutation']>>, 'providerTarget' | 'target'>;
 type CreateResolution = Awaited<ReturnType<Service['resolveCreateMutation']>> & { target: SourceControlMutationTarget & { head: string; base: string } };
 type Position = Parameters<Service['addReviewComment']>[0]['position'];
-type Inputs = {
+type Inputs = import('./change-request-writes.js').ChangeRequestWriteInputs & {
   '/pr/create': CreateInput;
   '/pr/update': WithTitle;
   '/pr/merge': Normalized & { method: string };
@@ -68,11 +70,13 @@ type Inputs = {
   '/pr/review/comment/update': WithNote & WithBody;
   '/pr/review/comment/delete': WithNote;
   '/pr/review/discard': Normalized;
+  '/pr/review/dismiss': Normalized;
   '/pr/state': WithState;
   '/issues/state': WithState;
   '/pr/labels': WithNames;
   '/issues/labels': WithNames;
   '/pr/reviewers': WithNames;
+  '/issues/assignees': WithNames;
 };
 type Route = keyof Inputs;
 type Resolutions = { [K in Route]: K extends '/pr/create' ? CreateResolution : ExistingResolution };
@@ -85,7 +89,8 @@ type MutationEntry<I extends Normalized, R> = {
 };
 type Mutations = { [K in Route]: MutationEntry<Inputs[K], Resolutions[K]> };
 type DraftRoute = keyof ReturnType<typeof reviewDraftEntries>;
-type ExtraRoute = DraftRoute | '/pr/state' | '/issues/state' | '/pr/labels' | '/issues/labels' | '/pr/reviewers';
+type ExtraRoute = DraftRoute | '/pr/state' | '/issues/state' | '/pr/labels' | '/issues/labels' | '/pr/reviewers' | '/issues/assignees' | import('./change-request-writes.js').ChangeRequestWriteRoute
+  | '/pr/review/dismiss';
 type NumberedTarget = SourceControlMutationTarget & { number: number };
 type NumberedContext = Omit<ProviderMutationContext, 'target'> & { target: ProviderMutationContext['target'] & { number: number } };
 type ResolveInput = { session: ProviderSession } & (
@@ -115,10 +120,7 @@ const validNames = (value: SourceControlJson | undefined, limit: number): value 
 
 const responseError = (status: number, body: { error: string; status?: string }) => Object.assign(new Error(body.error), { sourceControlResponse: { status, body } });
 
-const invalidMutationContext = (message: string) => Object.assign(new Error(message), {
-  code: 'INVALID_SOURCE_CONTROL_MUTATION_CONTEXT',
-  status: 400,
-});
+const invalidMutationContext = (message: string) => Object.assign(new Error(message), { code: 'INVALID_SOURCE_CONTROL_MUTATION_CONTEXT', status: 400 });
 
 const requestText = (value: SourceControlJson | undefined) => (isString(value) ? value.trim() : '');
 
@@ -445,6 +447,7 @@ function mutationTable(descriptor: ProviderDescriptor): Mutations {
   });
   return {
     ...entries,
+    ...changeRequestWriteEntries(requestText, invalidMutationContext),
     '/pr/review/comment': {
       ...reviewDrafts['/pr/review/comment'],
       perform: (service, normalized, resolved) => service.addReviewComment({ providerTarget: resolved.providerTarget, ...normalized }),
@@ -460,16 +463,25 @@ function mutationTable(descriptor: ProviderDescriptor): Mutations {
       perform: (service, normalized, resolved) => service.deleteReviewComment({ providerTarget: resolved.providerTarget, ...normalized }),
       reconcile: unknownOutcome,
     },
-    '/pr/review/discard': {
-      ...reviewDrafts['/pr/review/discard'],
-      perform: (service, _normalized, resolved) => service.discardReview({ providerTarget: resolved.providerTarget }),
-      reconcile: unknownOutcome,
-    },
+    ...reviewDismissalEntries(reviewDrafts['/pr/review/discard'], invalidMutationContext),
     '/pr/state': setState('change-request-state', 'setChangeRequestState'),
     '/issues/state': setState('issue-state', 'setIssueState'),
     '/pr/labels': setNames('change-request-labels', 'labels'),
     '/issues/labels': setNames('issue-labels', 'labels'),
     '/pr/reviewers': setNames('change-request-reviewers', 'reviewers'),
+    '/issues/assignees': {
+      kind: 'issue-assignees',
+      normalize: (input, context) => {
+        if (!context.target.number) throw invalidMutationContext('target number is required');
+        const names = nameList(input.assignees, descriptor.limits.reviewersMax);
+        if (names.some((id) => !descriptor.limits.reviewerId.test(id))) throw invalidMutationContext('assignees are invalid');
+        return { names, digest: { assignees: names } };
+      },
+      perform: (service, normalized, resolved) => service.setIssueAssignees({
+        assignees: normalized.names, providerTarget: resolved.providerTarget, targetProject: resolved.target.project,
+      }),
+      reconcile: (service, resolved, normalized) => service.reconcileIssueAssignees(resolved.providerTarget, normalized.names),
+    },
   };
 }
 
@@ -669,7 +681,7 @@ export function createProvider(options: GitLabProviderOptions) {
       throw error;
     }
     if (active) secretKind = active.source === 'pat' ? 'pat' : 'oauth';
-    return sessionWith({ instance: origin, accountId, credentialRevision, providerUserId, secretKind, persisted }, token);
+    return rememberSessionSshUrl(sessionWith({ instance: origin, accountId, credentialRevision, providerUserId, secretKind, persisted }, token), instance.sshUrl);
   };
 
   const services = new WeakMap<ProviderSession, Service>();
@@ -685,7 +697,7 @@ export function createProvider(options: GitLabProviderOptions) {
       canonicalReads,
       providerUserId: session.providerUserId,
     };
-    if (resolveProjects) resourceOptions.resolveProjects = resolveProjects;
+    resourceOptions.resolveProjects = projectResolverFor(session, resolveProjects);
     const service = createResourceService(resourceOptions);
     const identity = identityFor(session.instance, session.accountId);
     const methods: Record<string, (...args: never[]) => Promise<object | void>> = service;
@@ -826,7 +838,7 @@ export function createProvider(options: GitLabProviderOptions) {
         }
         return connected;
       },
-      ownsHost: ownedOriginInstance,
+      ...gitlabSshAddressAuth(store),
     }),
     transport: Object.freeze({
       readCredential: async ({ instance, credentialId, credentialRevision }: Instance & { credentialId: string; credentialRevision?: number }) => {
@@ -851,18 +863,19 @@ export function createProvider(options: GitLabProviderOptions) {
       changeRequestFileStats: ({ session, context, directory, number, project, remote, expectedHeadSha }: NumberedRead & LinkedRead & { expectedHeadSha?: string | undefined }) => serviceFor(session)
         .changeRequestFileStats(directory, number, { project, remote, expectedHeadSha, constrainToPrimary: true, requireNetwork: true, linked: context?.linked }),
       reviewState: ({ session, directory, project, number, remote }: NumberedRead) => serviceFor(session).reviewState(directory, number, project, remote),
-      changeRequestContext: ({ session, context, directory, number, project, remote, includeDiff, includeCIDetails, includeTimeline }: NumberedRead & LinkedRead & NonNullable<Parameters<Service['changeRequestContext']>[2]>) => serviceFor(session)
+      changeRequestContext: ({ session, context, directory, number, project, remote, includeDiff, includeCIDetails, includeTimeline, includeReferences }: NumberedRead & LinkedRead & NonNullable<Parameters<Service['changeRequestContext']>[2]>) => serviceFor(session)
         .changeRequestContext(directory, number, {
-          includeDiff, includeCIDetails, includeTimeline, project, remote, constrainToPrimary: true, linked: context?.linked,
+          includeDiff, includeCIDetails, includeTimeline, includeReferences, project, remote, constrainToPrimary: true, linked: context?.linked,
         }),
       listIssues: ({ session, directory, page, query, state, people, labels, remote }: ReadInput & NonNullable<Parameters<Service['listIssues']>[1]>) => serviceFor(session)
         .listIssues(directory, { page, query, state, people, labels, remote }),
-      getIssue: ({ session, context, directory, number, project, remote }: NumberedRead & LinkedRead) => serviceFor(session).getIssue(directory, number, project, remote, { linked: context?.linked }),
+      getIssue: ({ session, context, directory, number, project, remote, includeReferences }: NumberedRead & LinkedRead & { includeReferences?: boolean }) => serviceFor(session).getIssue(directory, number, project, remote, { linked: context?.linked, includeReferences: Boolean(includeReferences) }),
       issueComments: ({ session, context, directory, number, project, remote }: NumberedRead & LinkedRead) => serviceFor(session).issueComments(directory, number, project, remote, { linked: context?.linked }),
       projectUpstream: ({ session, directory, remote }: ReadInput) => serviceFor(session).projectUpstream(directory, remote),
       projectBranches: ({ session, directory, project, remote }: ProjectRead) => serviceFor(session).projectBranches(directory, project, remote),
       listLabels: ({ session, directory, project, remote }: ProjectRead) => serviceFor(session).listLabels(directory, project, remote),
-      listReviewerCandidates: ({ session, directory, project, remote }: ProjectRead) => serviceFor(session).listReviewerCandidates(directory, project, remote),
+      listReviewerCandidates: ({ session, directory, project, remote, role }: ProjectRead & { role?: 'assignee' | 'reviewer' }) => serviceFor(session)
+        .listReviewerCandidates(directory, project, remote, ...(role ? [role] : [])),
       readUpload: ({ session, context, directory, project, remote, secret, filename, range, signal }: ProjectRead & LinkedRead & Parameters<Service['readUpload']>[3]) => serviceFor(session)
         .readUpload(directory, project, remote, { secret, filename, range, signal, linked: context?.linked }),
       readChangeRequestPatch: ({ session, directory, number, sourceRepo, remote, linked }: PatchRead) => serviceFor(session)

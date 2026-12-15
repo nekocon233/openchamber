@@ -7,7 +7,7 @@ sidebar on the phone too and opens there with its attachments.
 ## Storage
 
 - `session-drafts.json` in the OpenChamber data directory: `{ version: 1,
-  drafts }`, each draft with its id, directory, project id, text, confirmed
+  drafts }`, each draft with its id, directory, project id, optional target folder id, `lead: true` when it starts a lead, text, confirmed
   mentions, attachments and times. A file that does not parse as a store is a
   500, never an empty list.
 - Attachment bytes live in `session-drafts/<draft id>/<attachment id>`. An
@@ -24,6 +24,12 @@ sidebar on the phone too and opens there with its attachments.
 - Request limits account for base64's extra third of attachment size. Client
   responses expose server paths only for path attachments and omit the private
   storage location of uploaded bytes.
+- A save decodes and measures every attachment before it writes the first one.
+  Cleanup runs only after a successful save, so bytes written before a 400 or
+  413 would stay on disk with no draft that owns them.
+- The byte limit covers new and kept attachments together, in any order, and
+  applies only to a save that adds bytes: a draft an older build stored over the
+  limit still saves its text.
 
 ## Routes
 
@@ -43,6 +49,36 @@ and the sidebar's Drafts section (`packages/ui/src/components/session/sidebar/DO
 VS Code has no OpenChamber server and does not use these routes.
 If the change callback throws, the completed write remains saved and clients
 read it on their next load.
+
+### Account sync imports
+
+`createSessionDraftsStore` supplies the same queue and atomic writers to the
+HTTP routes and sync adapter. `importItem` gives its planner the current draft
+while holding the queue so revision checks precede any write. The import
+keeps draft ids and timestamps. Attachment bytes are replaced by rename;
+a downloaded file becomes visible through HTTP after its pending flag clears.
+A failed snapshot write keeps the pending flag and the download can be retried.
+
+`subscribe` reports completed writes, with a user hint for HTTP saves and
+discards, and signals when an attachment read opens a pending draft.
+Concurrent attachment requests for that draft share the open. The API lists
+pending attachments and `attachmentNotes`; the latter describe uploads or
+paths that stayed on another machine and are separate from sendable files.
+The draft list resolves merged folder targets through the folder store and
+keeps the original id in the persisted draft.
+
+A manifest removal detaches the attachment from the draft. The next sync
+scan unlinks a detached file whose stamp matches its last saved stamp, so
+the source can publish a tombstone if the other device never opened the
+attachment. Detached attachments are absent from HTTP responses. The
+store initializes stamps for older saved files on their first sync scan.
+A stamp mismatch preserves the file. The store moves a removal candidate
+to a private staging directory before the final check. The rename changes
+the inode's change time, so that check compares its identity, size and
+modification time. If another writer
+replaces the attachment during the move, the store restores the changed
+file without overwriting a newer one. A file that cannot be restored
+remains under `session-drafts-recovery/`.
 
 ## TypeScript conversion boundary
 

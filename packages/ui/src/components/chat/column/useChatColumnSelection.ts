@@ -1,10 +1,14 @@
 import React from 'react';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { useSessionRenderable } from '@/sync/sync-context';
+import type { Message } from '@/lib/opencode/model';
+import { useSessionMessagesSelector, useSessionRenderable } from '@/sync/sync-context';
+import { isCachedTranscriptRecord } from '@/sync/transcript-cache';
 import { useShownSessionSelection } from '../useShownSessionSelection';
 import { usePinnedSessionDirectory } from '../usePinnedSessionDirectory';
 
 const SESSION_SWITCH_HOLD_MS = 400;
+
+const hasCachedTranscript = (messages: Message[]): boolean => messages.some(isCachedTranscriptRecord);
 
 export type PinnedSelection = { sessionId: string; directory: string | null };
 
@@ -29,15 +33,22 @@ export const useChatColumnSelection = ({
     const liveSessionId = pinned ? (pinnedSessionDirectory ? pinnedSelection?.sessionId ?? null : null) : globalSessionId;
     const liveSessionDirectory = pinned ? pinnedSessionDirectory : globalSessionDirectory;
     const materializedDraftSessionId = useSessionUIStore((s) => (pinned ? null : s.materializedDraftSessionId));
+    const draftOpen = useSessionUIStore((s) => !pinned && s.newSessionDraft.open);
     const liveSelection = React.useMemo(
         () => ({ sessionId: liveSessionId, directory: liveSessionDirectory }),
         [liveSessionId, liveSessionDirectory],
     );
     const liveSessionRenderable = useSessionRenderable(liveSessionId ?? '', liveSessionDirectory ?? undefined);
+    const liveSessionCached = useSessionMessagesSelector(
+        liveSessionId ?? '',
+        liveSessionDirectory ?? undefined,
+        hasCachedTranscript,
+    );
     const shownSelectionRef = React.useRef(liveSelection);
     const [expiredHoldSessionId, setExpiredHoldSessionId] = React.useState<string | null>(null);
     const holdPreviousTimeline = Boolean(liveSessionId)
         && !liveSessionRenderable
+        && !liveSessionCached
         && liveSessionId !== materializedDraftSessionId
         && shownSelectionRef.current.sessionId !== null
         && shownSelectionRef.current.sessionId !== liveSessionId
@@ -48,7 +59,7 @@ export const useChatColumnSelection = ({
         return () => window.clearTimeout(timer);
     }, [holdPreviousTimeline, liveSessionId]);
     const targetSelection = holdPreviousTimeline ? shownSelectionRef.current : liveSelection;
-    const { sessionId: currentSessionId, directory: currentSessionDirectory } = useShownSessionSelection(targetSelection);
+    const { sessionId: currentSessionId, directory: currentSessionDirectory } = useShownSessionSelection(targetSelection, draftOpen);
     shownSelectionRef.current = { sessionId: currentSessionId, directory: currentSessionDirectory };
 
     return {

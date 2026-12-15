@@ -1,13 +1,8 @@
 import React from 'react';
-import { useMobileAppActions } from '@/apps/mobileAppContext';
 import type { TurnChangedFile } from '../../lib/turns/types';
 import { cn } from '@/lib/utils';
-import { useSessionUIStore } from '@/sync/session-ui-store';
-import { useUIStore } from '@/stores/useUIStore';
-import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
-import { opencodeClient } from '@/lib/opencode/client';
-import { openTurnFileDiffInEditor } from '../openTurnFileDiffInEditor';
-import { toast } from '@/components/ui';
+import { useChatSessionSelection } from '../../chatColumnSession';
+import { useOpenTurnDiff } from '../useOpenTurnDiff';
 import { Icon } from '@/components/icon/Icon';
 import { HoverTooltip } from '@/components/ui/row-tooltip';
 import { useI18n } from '@/lib/i18n';
@@ -15,17 +10,11 @@ import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { hasTextSelectionInside } from '@/lib/textSelection';
 import { DiffCount } from '@/components/ui/diff-count';
-
-const getDisplayFileName = (file: string): string => {
-    const normalized = file.replace(/\\/g, '/');
-    const segments = normalized.split('/').filter(Boolean);
-    return segments.at(-1) ?? file;
-};
-
-const CHANGED_FILE_CHIP_CLASS_NAME = 'inline-flex max-w-full items-center gap-1.5 rounded-lg oc-tile px-2 py-1 text-xs text-muted-foreground';
-const CHANGED_FILE_CHIP_HOVER_CLASS_NAME = 'oc-tile-hover';
-const CHANGED_FILE_CHIP_STYLE = { lineHeight: 'round(1.35em, 1px)' };
-const CHANGED_FILE_CHIP_BUTTON_CLASS_NAME = 'inline-flex h-8 max-w-full cursor-pointer items-center rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)]';
+import { useKeepFocusedElementInView } from '@/hooks/useKeepFocusedElementInView';
+import {
+    getDisplayFileName, CHANGED_FILE_CHIP_BUTTON_CLASS_NAME, CHANGED_FILE_CHIP_CLASS_NAME,
+    CHANGED_FILE_CHIP_HOVER_CLASS_NAME, CHANGED_FILE_CHIP_LIMIT, CHANGED_FILE_CHIP_STYLE,
+} from './changedFileChip';
 
 const TurnChangedFileChipContent = React.memo(({ file, interactive = false }: { file: TurnChangedFile; interactive?: boolean }) => (
     <span
@@ -76,40 +65,14 @@ const StaticTurnChangedFilePills = React.memo(({ files }: { files: TurnChangedFi
     </>
 ));
 
-const InteractiveTurnChangedFilePills = React.memo(({ files }: { files: TurnChangedFile[] }) => {
-    const { t } = useI18n();
+const InteractiveTurnChangedFilePills = React.memo(({ files, turnId }: { files: TurnChangedFile[]; turnId?: string }) => {
     const effectiveDirectory = useEffectiveDirectory();
-    const isMobile = useUIStore((state) => state.isMobile);
-    const navigateToDiff = useUIStore((state) => state.navigateToDiff);
-    const openContextDiff = useUIStore((state) => state.openContextDiff);
-    const setPendingTurnDiffFile = useUIStore((state) => state.setPendingTurnDiffFile);
-    const mobileActions = useMobileAppActions();
-    const runtime = useRuntimeAPIs();
+    const { sessionId } = useChatSessionSelection();
+    const openFileTurnDiff = useOpenTurnDiff();
 
-    const openLastTurnDiff = React.useCallback((file: string) => {
-        const editor = runtime.editor;
-        if (runtime.runtime.isVSCode && editor && effectiveDirectory) {
-            const sessionId = useSessionUIStore.getState().currentSessionId;
-            if (!sessionId) return;
-            void opencodeClient.getSessionTurnDiff(sessionId, { directory: effectiveDirectory })
-                .then((turnDiff) => openTurnFileDiffInEditor({ directory: effectiveDirectory, editor, file, turnDiff }))
-                .catch(() => toast.error(t('diffView.state.failedToLoadDiff')));
-            return;
-        }
-
-        if (mobileActions) {
-            mobileActions.openChanges({ diffPath: file, scope: 'turn' });
-            return;
-        }
-
-        if (!isMobile && effectiveDirectory) {
-            openContextDiff(effectiveDirectory, file, false, 'turn');
-            setPendingTurnDiffFile({ file, sessionId: useSessionUIStore.getState().currentSessionId });
-            return;
-        }
-
-        navigateToDiff(file, false, 'turn');
-    }, [effectiveDirectory, isMobile, mobileActions, navigateToDiff, openContextDiff, runtime, setPendingTurnDiffFile, t]);
+    const openTurnDiff = React.useCallback((file: string) => {
+        openFileTurnDiff({ directory: effectiveDirectory ?? null, file, sessionId, turnId });
+    }, [effectiveDirectory, openFileTurnDiff, sessionId, turnId]);
 
     return (
         <>
@@ -118,36 +81,20 @@ const InteractiveTurnChangedFilePills = React.memo(({ files }: { files: TurnChan
                     <TurnChangedFileChipContent file={file} />
                 </span>
             ) : (
-                <TurnChangedFilePillButton key={file.file} file={file} onOpen={openLastTurnDiff} />
+                <TurnChangedFilePillButton key={file.file} file={file} onOpen={openTurnDiff} />
             ))}
         </>
     );
 });
 
-const CHANGED_FILE_CHIP_LIMIT = 4;
-
-export const TurnChangedFilePills = React.memo(({ files, isInteractive }: { files?: TurnChangedFile[]; isInteractive: boolean }) => {
+function ChangedFileOverflow({ expanded, hiddenCount, onToggle }: { expanded: boolean; hiddenCount: number; onToggle: () => void }) {
     const { t } = useI18n();
-    const [expanded, setExpanded] = React.useState(false);
     const toggleRef = React.useRef<HTMLButtonElement>(null);
-    React.useLayoutEffect(() => {
-        const toggle = toggleRef.current;
-        if (!expanded && toggle && toggle.ownerDocument.activeElement === toggle) {
-            toggle.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-        }
-    }, [expanded]);
-    if (!files || files.length === 0) return null;
-
-    const Pills = isInteractive ? InteractiveTurnChangedFilePills : StaticTurnChangedFilePills;
-    const hiddenCount = files.length - CHANGED_FILE_CHIP_LIMIT;
-    if (hiddenCount <= 0) return <Pills files={files} />;
-
+    useKeepFocusedElementInView(toggleRef, !expanded);
     const label = expanded
         ? t('chat.changedFiles.actions.showFewer')
         : t('chat.changedFiles.actions.otherFiles', { count: hiddenCount });
     return (
-        <>
-            <Pills files={expanded ? files : files.slice(0, CHANGED_FILE_CHIP_LIMIT)} />
             <HoverTooltip label={label}>
                 <button
                     ref={toggleRef}
@@ -157,7 +104,7 @@ export const TurnChangedFilePills = React.memo(({ files, isInteractive }: { file
                     aria-label={label}
                     onClick={(event) => {
                         event.stopPropagation();
-                        setExpanded((value) => !value);
+                        onToggle();
                     }}
                 >
                     <span className={cn(CHANGED_FILE_CHIP_CLASS_NAME, CHANGED_FILE_CHIP_HOVER_CLASS_NAME)} style={CHANGED_FILE_CHIP_STYLE}>
@@ -169,6 +116,19 @@ export const TurnChangedFilePills = React.memo(({ files, isInteractive }: { file
                     </span>
                 </button>
             </HoverTooltip>
-        </>
     );
+}
+
+export const TurnChangedFilePills = React.memo(({ files, turnId, isLatestTurn }: { files?: TurnChangedFile[]; turnId?: string; isLatestTurn: boolean }) => {
+    const [expanded, setExpanded] = React.useState(false);
+    if (!files || files.length === 0) return null;
+
+    const hiddenCount = files.length - CHANGED_FILE_CHIP_LIMIT;
+    const visibleFiles = expanded || hiddenCount <= 0 ? files : files.slice(0, CHANGED_FILE_CHIP_LIMIT);
+    return <>
+        {isLatestTurn || turnId
+            ? <InteractiveTurnChangedFilePills files={visibleFiles} turnId={isLatestTurn ? undefined : turnId} />
+            : <StaticTurnChangedFilePills files={visibleFiles} />}
+        {hiddenCount > 0 && <ChangedFileOverflow expanded={expanded} hiddenCount={hiddenCount} onToggle={() => setExpanded((value) => !value)} />}
+    </>;
 });

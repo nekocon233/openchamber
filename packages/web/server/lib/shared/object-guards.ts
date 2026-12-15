@@ -23,6 +23,10 @@ export const asNonEmptyString = (value: unknown): string | null => {
 
 export const isBoolean = (value: unknown): value is boolean => value === true || value === false;
 
+export const isInteger = (value: unknown): value is number => Number.isInteger(value);
+
+export const isSafeInteger = (value: unknown): value is number => Number.isSafeInteger(value);
+
 export function isRecord<Value extends object>(value: Value): boolean;
 export function isRecord(value: unknown): value is Record<string, unknown>;
 export function isRecord(value: unknown): value is Record<string, unknown> {

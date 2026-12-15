@@ -10,7 +10,7 @@ export const isAntigravityToolPart = (part: ToolPartType): boolean => (
     || ('metadata' in part.state && part.state.metadata?.nativeBackend === 'antigravity')
 );
 
-export const useRunningTaskChildSessionId = (part: ToolPartType | undefined, directory: string): string | undefined => {
+const useRunningTaskChildSessionId = (part: ToolPartType | undefined, directory: string): string | undefined => {
     const startedAt = part?.state.status === 'running' ? part.state.time.start : undefined;
     const agent = part?.state.input.agent;
     const description = part?.state.input.description;

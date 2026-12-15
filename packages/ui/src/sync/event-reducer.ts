@@ -18,10 +18,12 @@ import { shouldSkipStaleSessionEvent } from "./session-event-freshness"
 import { nativeHistoryRevision, withNativeHistoryRevision } from "@/lib/native-agents/history"
 import { isUnifiedNativeSessionId } from "@/lib/native-agents/ids"
 import { z } from "zod"
+import { acknowledgeOptimisticEcho, isPendingInboxMessage, isUnechoedOptimistic } from "./optimistic"
 import {
-  compareMessagesChronologically,
   findMessageIndex,
-  insertMessageChronologically,
+  insertMessageInEventOrder,
+  replaceMessageInEventOrder,
+  findSettledCompactionTwin,
 } from "./message-ordering"
 
 const metadataFields = z.record(z.string(), z.json()).catch({})
@@ -152,6 +154,12 @@ function hasMessage(draft: State, sessionID: string | undefined, messageID: stri
   return messages.some((message) => message.id === messageID)
 }
 
+const isInboxRole = (message: Message): message is Extract<Message, { role: "user" | "synthetic" }> =>
+  message.role === "user" || message.role === "synthetic"
+
+const isHeldAsDelivered = (message: Message): boolean =>
+  isInboxRole(message) && message.pending !== true && !isUnechoedOptimistic(message)
+
 const findRunningCompactionIndex = (messages: readonly Message[]): number => {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]
@@ -171,7 +179,22 @@ export function reduceGlobalEvent(event: SyncEvent): GlobalEventResult {
 }
 
 
-function applySessionPatch(session: Session, patch: SessionPatch): Session {
+export function backfillSessionSelectionFromMessage(session: Session, info: Message): Session {
+  if (info.role !== "assistant") return session
+  const needsAgent = !session.agent && Boolean(info.agent)
+  const needsModel = !session.model && Boolean(info.providerID && info.modelID)
+  if (!needsAgent && !needsModel) return session
+  const next: Session = { ...session }
+  if (needsAgent) next.agent = info.agent
+  if (needsModel) {
+    next.model = info.variant
+      ? { providerID: info.providerID, id: info.modelID, variant: info.variant }
+      : { providerID: info.providerID, id: info.modelID }
+  }
+  return next
+}
+
+export function applySessionPatch(session: Session, patch: SessionPatch): Session {
   const next: Session = patch.metadata === undefined ? { ...session } : withSessionMetadata(session, patch.metadata)
   if (patch.title !== undefined) next.title = patch.title
   if (patch.directory !== undefined) next.directory = patch.directory
@@ -196,7 +219,7 @@ function applySessionPatch(session: Session, patch: SessionPatch): Session {
 function preserveUserSelection(existing: Message, next: Message): Message {
   if (existing.role !== "user" || next.role !== "user") return next
   const model = next.model?.providerID && next.model?.modelID ? next.model : existing.model
-  if (next.agent && model === next.model) return next
+  if ((next.agent || !existing.agent) && model === next.model) return next
   return {
     ...next,
     agent: next.agent || existing.agent,
@@ -237,7 +260,8 @@ function applyMessagePatch(message: Message, patch: MessagePatch): Message {
   }
   if (patch.time?.created !== undefined) {
     const next = { ...message, time: { ...message.time, created: patch.time.created } }
-    if (next.role === "synthetic") delete next.pending
+    if (next.role === "synthetic" || next.role === "user") delete next.pending
+    if (next.role === "user") delete next.steer
     return next
   }
   return message
@@ -456,6 +480,19 @@ export function applyDirectoryEvent(
 
     case "message.updated": {
       let info = event.properties.info
+      let sessionChanged = false
+      if (info.role === "assistant") {
+        const sessionMatch = Binary.search(draft.session, info.sessionID, (s) => s.id)
+        if (sessionMatch.found) {
+          const updatedSession = backfillSessionSelectionFromMessage(draft.session[sessionMatch.index], info)
+          if (updatedSession !== draft.session[sessionMatch.index]) {
+            const nextSessions = [...draft.session]
+            nextSessions[sessionMatch.index] = updatedSession
+            draft.session = nextSessions
+            sessionChanged = true
+          }
+        }
+      }
       const messages = draft.message[info.sessionID]
       if (!messages) {
         draft.message[info.sessionID] = [info]
@@ -464,29 +501,29 @@ export function applyDirectoryEvent(
       const runningCompaction = info.role === "compaction" && info.status !== "running"
         ? findRunningCompactionIndex(messages)
         : -1
-      if (runningCompaction >= 0) {
-        const running = messages[runningCompaction]
+      const running = messages[runningCompaction]
+      if (running && running.time.created <= info.time.created) {
         info = { ...info, id: running.id, time: { ...running.time } }
+      } else if (info.role === "compaction" && findMessageIndex(messages, info.id) < 0) {
+        const twin = findSettledCompactionTwin(info, messages)
+        if (twin) info = { ...twin, ...info, id: twin.id, time: { ...twin.time } }
       }
       const messageIndex = findMessageIndex(messages, info.id)
       if (messageIndex >= 0) {
         const existing = messages[messageIndex]
+        if (isPendingInboxMessage(info) && existing.role === info.role && isHeldAsDelivered(existing)) return sessionChanged
+        if (isInboxRole(existing)) acknowledgeOptimisticEcho(existing)
         const nextInfo = preserveUserSelection(existing, info)
         if (areJsonEquivalent(existing, nextInfo)) {
           syncDebug.reducer.messageUpdatedUnchanged(info.sessionID, info.id, info.role, undefined, undefined)
-          return false
+          return sessionChanged
         }
         const next = [...messages]
-        if (compareMessagesChronologically(existing, nextInfo) === 0) {
-          next[messageIndex] = nextInfo
-        } else {
-          next.splice(messageIndex, 1)
-          insertMessageChronologically(next, nextInfo)
-        }
+        replaceMessageInEventOrder(next, messageIndex, nextInfo)
         draft.message[nextInfo.sessionID] = next
       } else {
         const next = [...messages]
-        insertMessageChronologically(next, info)
+        insertMessageInEventOrder(next, info)
         draft.message[info.sessionID] = next
       }
       return true
@@ -511,15 +548,11 @@ export function applyDirectoryEvent(
         }
       }
       const existing = messages[messageIndex]
+      if (patch.time?.created !== undefined && isInboxRole(existing)) acknowledgeOptimisticEcho(existing)
       const updated = applyMessagePatch(existing, patch)
       if (updated === existing || areJsonEquivalent(existing, updated)) return false
       const next = [...messages]
-      if (compareMessagesChronologically(existing, updated) === 0) {
-        next[messageIndex] = updated
-      } else {
-        next.splice(messageIndex, 1)
-        insertMessageChronologically(next, updated)
-      }
+      replaceMessageInEventOrder(next, messageIndex, updated)
       draft.message[sessionID] = next
       return true
     }
@@ -596,7 +629,9 @@ export function applyDirectoryEvent(
 
     case "message.parts.replaced": {
       const { sessionID, messageID, parts } = event.properties
-      const missingOwningMessage = !hasMessage(draft, sessionID, messageID)
+      const owner = draft.message[sessionID]?.find((message) => message.id === messageID)
+      if (event.properties.whilePending && owner && isHeldAsDelivered(owner)) return false
+      const missingOwningMessage = !owner
       const existing = draft.part[messageID]
       if (existing && areJsonEquivalent(existing, parts)) return false
       draft.part[messageID] = parts
@@ -754,10 +789,12 @@ export function applyDirectoryEvent(
 
 function trimSessions(draft: State) {
   if (draft.session.length <= draft.limit) return
-  const isBlocking = (sessionID: string) =>
-    (draft.permission[sessionID]?.length ?? 0) > 0 || (draft.form[sessionID]?.length ?? 0) > 0
+  const isInUse = (sessionID: string) =>
+    draft.message[sessionID] !== undefined
+    || (draft.permission[sessionID]?.length ?? 0) > 0
+    || (draft.form[sessionID]?.length ?? 0) > 0
   const trimmable = draft.session
-    .filter((session) => !isBlocking(session.id))
+    .filter((session) => !isInUse(session.id))
     .sort((a, b) => a.time.created - b.time.created)
   const excess = trimmable.length - draft.limit
   if (excess <= 0) return

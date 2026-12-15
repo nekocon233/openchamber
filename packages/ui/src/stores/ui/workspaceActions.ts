@@ -2,13 +2,22 @@ import { selectMobileWorkStatusHiddenSections } from './preferences';
 import { isContextPanelMode } from '@/lib/surfaces/modes';
 import { validEditorSplitRatio } from '@/lib/workspace/editorSplit';
 import { shownMobileWorkspaceTabs, storedMobileWorkspaceTabOrder } from '@/lib/mobileWorkspaceTabs';
-import { carrySurfaceToZone, getZoneView, withZoneView, zoneOfMode, CONTEXT_ZONES, getDefaultContextZone } from '@/lib/workspace/zones';
+import { carrySurfaceToZone, getZoneView, railDockOf, resolveZoneActiveTabId, withRailDock, withZoneView, zoneOfMode, CONTEXT_ZONES, getDefaultContextZone } from '@/lib/workspace/zones';
+import { carryShownSurfaces } from '@/lib/contextWindow/layoutState';
 import type { ContextZonePlacement } from '@/lib/workspace/zones';
 import { sanitizeWorkStatusSectionOrder } from '@/components/chat/work-status/sections';
-import { clampContextEditorTreeWidth } from './preferences';
+import { clampContextEditorTreeWidth, clampGitSidebarWidth, clampWorkflowsSidebarWidth } from './preferences';
 import type { ContextPanelDirectoryState, UIStoreSlice } from './types';
-import { normalizeDirectoryPath, clampContextZoneSize, clampContextPanelWidth, clampContextPanelHeight } from './contextTabs';
-import { touchContextPanelState, clampContextPanelRoots, reconcileContextPanelPlacement } from './contextPanelState';
+import { normalizeDirectoryPath, clampContextZoneSize, clampContextPanelWidth, clampContextPanelHeight, nextTabTouchAt } from './contextTabs';
+import {
+  touchContextPanelState,
+  clampContextPanelRoots,
+  reconcileContextPanelPlacement,
+  clearContextZoneReturnStack,
+  pruneContextZoneReturnStacks,
+  setContextZoneReturnStack,
+  resolveContextZoneReturnTarget,
+} from './contextPanelState';
 
 export const createWorkspaceActions: UIStoreSlice<
   | 'setContextPanelWidth'
@@ -25,12 +34,16 @@ export const createWorkspaceActions: UIStoreSlice<
   | 'toggleContextEditorTree'
   | 'toggleContextEditor'
   | 'setContextEditorTreeWidth'
+  | 'setGitSidebarWidth'
+  | 'setWorkflowsSidebarWidth'
   | 'closeContextPanel'
+  | 'toggleContextPanel'
   | 'closeContextZone'
   | 'toggleContextPanelExpanded'
   | 'setContextZoneSize'
   | 'setContextZoneExpandedChatSize'
   | 'moveContextSurfaceToZone'
+  | 'setContextRailDock'
   | 'setWorkStatusSectionExpanded'
   | 'setMessageQueueExpanded'
   | 'setWorkStatusScrollTop'
@@ -159,11 +172,39 @@ export const createWorkspaceActions: UIStoreSlice<
     set({ contextEditorTreeWidth: clampContextEditorTreeWidth(width) });
   },
 
+  setGitSidebarWidth: (width) => {
+    if (!Number.isFinite(width)) {
+      return;
+    }
+    set({ gitSidebarWidth: clampGitSidebarWidth(width) });
+  },
+
+  setWorkflowsSidebarWidth: (width) => {
+    if (!Number.isFinite(width)) {
+      return;
+    }
+    set({ workflowsSidebarWidth: clampWorkflowsSidebarWidth(width) });
+  },
+
   closeContextPanel: (directory) => {
     get().closeContextZone(directory, 'right');
   },
 
-  closeContextZone: (directory, zone) => {
+  toggleContextPanel: (directory) => {
+    const state = get();
+    const panel = state.contextPanelByDirectory[directory];
+    const defaultZone = getDefaultContextZone(state.workspaceLayout);
+    const zone = defaultZone === 'left' ? 'left' : railDockOf(state.contextSurfaceZones);
+    const view = panel ? getZoneView(panel, zone) : null;
+    const tabId = panel && view
+      ? resolveZoneActiveTabId(panel.tabs, state.contextSurfaceZones, zone, view.activeTabId, defaultZone)
+      : null;
+    if (view?.isOpen) state.closeContextZone(directory, zone);
+    else if (tabId) state.setActiveContextPanelTab(directory, tabId);
+    else state.openContextSurface(directory, 'git');
+  },
+
+  closeContextZone: (directory, zone, options) => {
     const normalizedDirectory = normalizeDirectoryPath((directory || '').trim());
     if (!normalizedDirectory) {
       return;
@@ -175,12 +216,59 @@ export const createWorkspaceActions: UIStoreSlice<
         return state;
       }
 
+      const defaultZone = getDefaultContextZone(state.workspaceLayout);
+      const current = touchContextPanelState(prev, state.contextSurfaceZones, defaultZone);
+      if (options?.returnToPrevious) {
+        const target = resolveContextZoneReturnTarget(
+          current,
+          state.contextSurfaceZones,
+          zone,
+          state.contextZoneReturnStack[normalizedDirectory]?.[zone],
+          options.eligibleTabIds,
+          defaultZone,
+        );
+        if (target) {
+          const now = Date.now();
+          const showsFile = target.tab.mode === 'file' && Boolean(target.tab.targetPath);
+          const next = withZoneView({
+            ...current,
+            touchedAt: now,
+            tabs: current.tabs.map((tab) => (tab.id === target.tab.id ? { ...tab, touchedAt: nextTabTouchAt() } : tab)),
+          }, zone, { isOpen: true, activeTabId: target.tab.id });
+          const byDirectory = {
+            ...state.contextPanelByDirectory,
+            [normalizedDirectory]: next,
+          };
+          const clamped = clampContextPanelRoots(byDirectory, 20);
+          return {
+            contextPanelByDirectory: clamped,
+            contextZoneReturnStack: pruneContextZoneReturnStacks(
+              setContextZoneReturnStack(
+                state.contextZoneReturnStack,
+                normalizedDirectory,
+                zone,
+                target.remainingStack,
+              ),
+              clamped,
+            ),
+            contextEditorVisible: showsFile || state.contextEditorVisible,
+          };
+        }
+      }
+
       const byDirectory = {
         ...state.contextPanelByDirectory,
-        [normalizedDirectory]: withZoneView(touchContextPanelState(prev, state.contextSurfaceZones, getDefaultContextZone(state.workspaceLayout)), zone, { isOpen: false }),
+        [normalizedDirectory]: withZoneView(current, zone, { isOpen: false }),
       };
 
-      return { contextPanelByDirectory: clampContextPanelRoots(byDirectory, 20) };
+      const clamped = clampContextPanelRoots(byDirectory, 20);
+      return {
+        contextPanelByDirectory: clamped,
+        contextZoneReturnStack: pruneContextZoneReturnStacks(
+          clearContextZoneReturnStack(state.contextZoneReturnStack, normalizedDirectory, zone),
+          clamped,
+        ),
+      };
     });
   },
 
@@ -217,22 +305,72 @@ export const createWorkspaceActions: UIStoreSlice<
   },
 
   moveContextSurfaceToZone: (mode, zone) => {
+    const initial = get();
+    if (zoneOfMode(initial.contextSurfaceZones, mode, getDefaultContextZone(initial.workspaceLayout)) === zone) {
+      return;
+    }
     set((state) => {
-      const from = zoneOfMode(state.contextSurfaceZones, mode, getDefaultContextZone(state.workspaceLayout));
-      if (state.contextSurfaceZones[mode] === zone) {
+      const defaultZone = getDefaultContextZone(state.workspaceLayout);
+      const from = zoneOfMode(state.contextSurfaceZones, mode, defaultZone);
+      if (from === zone && state.contextSurfaceZones[mode] === zone) {
         return state;
       }
 
-      const placement: ContextZonePlacement = { ...state.contextSurfaceZones, [mode]: zone };
+      const placement: ContextZonePlacement = { ...state.contextSurfaceZones };
+      if (state.workspaceLayout === 'classic' && railDockOf(placement) === 'bottom' && zone === 'bottom') {
+        delete placement[mode];
+      } else {
+        placement[mode] = zone;
+      }
 
       // Every project's panel follows, so the surface is where the user
       // put it whichever project they switch to.
       const byDirectory: Record<string, ContextPanelDirectoryState> = {};
+      let contextZoneReturnStack = state.contextZoneReturnStack;
       for (const [directory, panel] of Object.entries(state.contextPanelByDirectory)) {
-        byDirectory[directory] = carrySurfaceToZone(panel, mode, from, zone, placement, getDefaultContextZone(state.workspaceLayout));
+        const prevDest = getZoneView(panel, zone);
+        const nextPanel = carrySurfaceToZone(panel, mode, from, zone, placement, defaultZone);
+        const nextDest = getZoneView(nextPanel, zone);
+        byDirectory[directory] = nextPanel;
+        if (!getZoneView(nextPanel, from).isOpen) {
+          contextZoneReturnStack = clearContextZoneReturnStack(contextZoneReturnStack, directory, from);
+        }
+        if (nextDest.isOpen && (nextDest.activeTabId !== prevDest.activeTabId || !prevDest.isOpen)) {
+          contextZoneReturnStack = clearContextZoneReturnStack(contextZoneReturnStack, directory, zone);
+        }
+        const fromStack = contextZoneReturnStack[directory]?.[from];
+        if (fromStack && fromStack.some((entry) => entry.mode === mode)) {
+          contextZoneReturnStack = setContextZoneReturnStack(
+            contextZoneReturnStack,
+            directory,
+            from,
+            fromStack.filter((entry) => entry.mode !== mode),
+          );
+        }
       }
 
-      return { contextSurfaceZones: placement, contextPanelByDirectory: byDirectory };
+      return { contextSurfaceZones: placement, contextPanelByDirectory: byDirectory, contextZoneReturnStack };
+    });
+  },
+
+  setContextRailDock: (dock) => {
+    // Bottom rail docking only applies in classic layout; editor layout keeps left-rail behavior.
+    if (get().workspaceLayout !== 'classic') {
+      return;
+    }
+    if (railDockOf(get().contextSurfaceZones) === dock) {
+      return;
+    }
+    set((state) => {
+      if (state.workspaceLayout !== 'classic' || railDockOf(state.contextSurfaceZones) === dock) {
+        return state;
+      }
+      const placement = withRailDock(state.contextSurfaceZones, dock);
+      return {
+        contextSurfaceZones: placement,
+        contextPanelByDirectory: carryShownSurfaces(state.contextPanelByDirectory, state.contextSurfaceZones, placement),
+        contextZoneReturnStack: {},
+      };
     });
   },
 

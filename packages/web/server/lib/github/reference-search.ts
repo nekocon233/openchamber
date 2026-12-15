@@ -2,16 +2,17 @@ import { z } from 'zod';
 import { searchMineReferences } from './reference-mine-search.js';
 import { createHash } from 'node:crypto';
 import type { SourceControlJson } from '@openchamber/sdk';
-import { isGraphqlRateLimitError, parseSummaryRefs, summarizeCheckContexts, toDiscussionState } from './pr-summaries.js';
-import { graphqlAliasesSchema, hasProperty, retainedEntry, matchReferenceRepository, livePage, referenceNodeAt, invalidReferencesCursor, repoKey, updatedAtOf } from './contracts.js';
-import type { Octokit, PullRequestQuery, GitHubEnvelope, SummaryRef, AcrossContext, ReferenceRepo, Reference, DetailLineComment, DetailEntry, StatusDictionary, SearchInput, AcrossGroup, AcrossPosition, CommentPermissions, EditableText, ReferenceDetail, LookupVariables, AcrossPage, AcrossSearchInput } from './contracts.js';
+import { checkContextSchema, isGraphqlRateLimitError, parseSummaryRefs, summarizeCheckContexts, toDiscussionState } from './pr-summaries.js';
+import { DETAIL_COMMENT_LIMIT, DETAIL_QUERY, DETAIL_THREAD_COMMENT_LIMIT, DETAIL_THREADS_QUERY } from './detail-query.js';
+import { readPullReviewSurface, readReferenceReviews } from './review-summaries.js';
+import { referencesField } from './references.js';
+import { fetchPullStack } from './pull-stack.js';
+import { graphqlAliasesSchema, hasProperty, retainedEntry, matchReferenceRepository, livePage, referenceNodeAt, invalidReferencesCursor, updatedAtOf } from './contracts.js';
+import { parseReferenceLink, repoKey } from './reference-links.js';
+import { USER_PEOPLE_QUALIFIERS, searchTextNamesState } from './search-qualifiers.js';
+import type { Octokit, PullRequestQuery, GitHubEnvelope, SummaryRef, AcrossContext, ReferenceRepo, Reference, DetailLineComment, DetailEntry, StatusDictionary, SearchInput, AcrossGroup, AcrossPosition, CommentPermissions, EditableText, ReferenceAssignee, ReferenceDetail, LookupVariables, AcrossPage, AcrossSearchInput } from './contracts.js';
+import { itemAccessOf, pullAccessOf } from './viewer-access.js';
 import {
-  DISCUSSION_FRAGMENT,
-  REFERENCE_FRAGMENTS,
-  DETAIL_QUERY,
-  DISCUSSION_DETAIL_QUERY,
-  SEARCH_QUERY,
-  DISCUSSION_SEARCH_QUERY,
   ISSUE_VIEWER_FIELDS,
   REFERENCE_PAGE_SIZE,
   referenceSearchPageSchema as searchPageSchema,
@@ -21,7 +22,6 @@ import {
   discussionNodeSchema,
   detailCommentSchema,
   discussionDetailSchema,
-  detailSchema,
 } from './reference-contracts.js';
 
 const ACROSS_REPO_CHUNK_SIZE = 40;
@@ -85,6 +85,211 @@ const SEARCH_PEOPLE = {
   mine: 'author:@me',
 };
 
+const COMMON_FIELDS = `
+  number
+  title
+  url
+  createdAt
+  updatedAt
+  body
+  author { login avatarUrl }
+  labels(first: 100) { nodes { name color } }
+  comments { totalCount }
+  repository { name owner { login } }
+`;
+
+const REFERENCE_FRAGMENTS = `
+fragment IssueReference on Issue {
+  ${COMMON_FIELDS}
+  state
+  stateReason
+}
+fragment PullReference on PullRequest {
+  ${COMMON_FIELDS}
+  state
+  isDraft
+  headRefName
+  baseRefName
+  headRefOid
+  headRepository { name url sshUrl owner { login } }
+  reviewRequests(first: 100) @include(if: $withReviewRequests) {
+    pageInfo { hasNextPage }
+    nodes {
+      requestedReviewer {
+        __typename
+        ... on User { isViewer }
+        ... on Team { id }
+      }
+    }
+  }
+  repository @include(if: $withReviewRequests) {
+    owner {
+      __typename
+      ... on Organization {
+        teams(first: 100, role: MEMBER) {
+          pageInfo { hasNextPage }
+          nodes { id }
+        }
+      }
+    }
+  }
+}
+`;
+
+const DISCUSSION_FRAGMENT = `
+fragment DiscussionReference on Discussion {
+  ${COMMON_FIELDS}
+  closed
+  stateReason
+  isAnswered
+  locked
+  upvoteCount
+  category { name emojiHTML isAnswerable }
+}
+`;
+
+const DISCUSSION_DETAIL_QUERY = `
+query DiscussionDetail($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    discussion(number: $number) {
+      number
+      body
+      locked
+      viewerCanUpdate
+      viewerCanClose
+      viewerCanReopen
+      category { isAnswerable }
+      comments(last: ${DETAIL_COMMENT_LIMIT}) {
+        totalCount
+        nodes {
+          id
+          author { login avatarUrl }
+          body
+          createdAt
+          url
+          isAnswer
+          viewerCanMarkAsAnswer
+          viewerCanUnmarkAsAnswer
+          viewerCanUpdate
+          viewerCanDelete
+          replies(first: ${DETAIL_THREAD_COMMENT_LIMIT}) {
+            nodes { id author { login avatarUrl } body createdAt url viewerCanUpdate viewerCanDelete }
+          }
+        }
+      }
+    }
+  }
+}
+`;
+
+const SEARCH_QUERY = `
+query ReferenceSearch($q: String!, $first: Int!, $after: String, $withReviewRequests: Boolean!) {
+  search(type: ISSUE, query: $q, first: $first, after: $after) {
+    issueCount
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      __typename
+      ...IssueReference
+      ...PullReference
+    }
+  }
+}
+${REFERENCE_FRAGMENTS}
+`;
+
+const DISCUSSION_SEARCH_QUERY = `
+query DiscussionSearch($q: String!, $first: Int!, $after: String) {
+  search(type: DISCUSSION, query: $q, first: $first, after: $after) {
+    discussionCount
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      __typename
+      ...DiscussionReference
+    }
+  }
+}
+${DISCUSSION_FRAGMENT}
+`;
+
+const reviewThreadSchema = z.object({
+  id: z.string().min(1), isOutdated: z.boolean().optional(), isResolved: z.boolean(),
+  viewerCanResolve: z.boolean(), viewerCanUnresolve: z.boolean(), viewerCanReply: z.boolean(),
+  comments: z.object({ nodes: z.array(detailCommentSchema.extend({
+    path: z.string().nullable(), line: z.number().int().nullable(), originalLine: z.number().int().nullable(),
+    startLine: z.number().int().nullable().optional(), originalStartLine: z.number().int().nullable().optional(),
+    diffHunk: z.string().nullable().optional(),
+  })) }),
+});
+const detailThreadsSchema = z.object({ repository: z.object({
+  pullRequest: z.object({ reviewThreads: z.object({ nodes: z.array(reviewThreadSchema) }) }).nullable(),
+}).nullable() });
+
+const detailSchema = z.object({
+  repository: z.object({
+    viewerPermission: z.string().nullable().optional(),
+    issueOrPullRequest: z.discriminatedUnion('__typename', [
+      z.object({
+        __typename: z.literal('Issue'),
+        number: z.number().int(),
+        body: z.string().optional(),
+        viewerCanUpdate: z.boolean().optional(),
+        assignees: z.object({
+          nodes: z.array(z.object({ login: z.string(), avatarUrl: z.string().nullable().optional() })),
+        }).optional(),
+        comments: z.object({ totalCount: z.number().int(), nodes: z.array(detailCommentSchema) }),
+      }),
+      z.object({
+        __typename: z.literal('PullRequest'),
+        number: z.number().int(),
+        body: z.string().optional(),
+        viewerCanUpdate: z.boolean().optional(),
+        state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
+        reviewDecision: z.enum(['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED']).nullable(),
+        headCommit: z.object({
+          nodes: z.array(z.object({
+            commit: z.object({
+              statusCheckRollup: z.object({ contexts: z.object({ nodes: z.array(checkContextSchema) }) }).nullable(),
+            }),
+          })),
+        }),
+        reviewRequests: z.object({
+          nodes: z.array(z.object({
+            requestedReviewer: z.object({
+              __typename: z.string(),
+              login: z.string().optional(),
+              avatarUrl: z.string().nullable().optional(),
+            }).nullable(),
+          })),
+        }),
+        additions: z.number().int(),
+        deletions: z.number().int(),
+        changedFiles: z.number().int(),
+        comments: z.object({ totalCount: z.number().int(), nodes: z.array(detailCommentSchema) }),
+        commits: z.object({
+          totalCount: z.number().int(),
+          nodes: z.array(z.object({
+            commit: z.object({
+              oid: z.string(),
+              messageHeadline: z.string(),
+              committedDate: z.string().nullable(),
+              url: z.string().nullable(),
+              author: z.object({ name: z.string().nullable(), user: userSchema }).nullable(),
+            }),
+          })),
+        }),
+        reviews: z.object({
+          nodes: z.array(z.object({
+            author: userSchema,
+            body: z.string(),
+            state: z.string(),
+            createdAt: z.string().nullable(),
+            url: z.string(),
+          })),
+        }),
+      }),
+    ]).nullable(),
+  }).nullable(),
+});
 const EXCERPT_LINE_LIMIT = 200;
 
 export const reviewCommentExcerpt = (comment: Pick<DetailLineComment, 'line' | 'originalLine' | 'startLine' | 'originalStartLine' | 'diffHunk'>) => {
@@ -101,74 +306,11 @@ export const reviewCommentExcerpt = (comment: Pick<DetailLineComment, 'line' | '
   return { startLine: start, lines: newSide.slice(-count) };
 };
 
-const STACK_LAYER_LIMIT = 50;
-
-const STACK_QUERY = `
-query PullStack($owner: String!, $repo: String!, $number: Int!) {
-  repository(owner: $owner, name: $repo) {
-    issueOrPullRequest(number: $number) {
-      __typename
-      ... on PullRequest {
-        stack {
-          number
-          baseRefName
-          entries(first: ${STACK_LAYER_LIMIT}) {
-            nodes { position pullRequest { number title url state isDraft headRefName } }
-          }
-        }
-      }
-    }
-  }
-}
-`;
-
-const stackSchema = z.object({
-  repository: z.object({
-    issueOrPullRequest: z.object({
-      __typename: z.string(),
-      stack: z.object({
-        number: z.number().int(),
-        baseRefName: z.string(),
-        entries: z.object({
-          nodes: z.array(z.object({
-            position: z.number().int(),
-            pullRequest: z.object({
-              number: z.number().int(),
-              title: z.string(),
-              url: z.string(),
-              state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
-              isDraft: z.boolean(),
-              headRefName: z.string(),
-            }).nullable(),
-          })),
-        }),
-      }).nullable().optional(),
-    }).nullable(),
-  }).nullable(),
-});
-
-export async function fetchPullStack({ octokit, owner, repo, number }: PullRequestQuery) {
-  const parsed = stackSchema.parse(await octokit.graphql(STACK_QUERY, { owner, repo, number }));
-  const stack = parsed.repository?.issueOrPullRequest?.stack;
-  if (!stack) return null;
-  const layers = stack.entries.nodes
-    .filter((entry): entry is typeof entry & { pullRequest: NonNullable<typeof entry.pullRequest> } => entry.pullRequest !== null)
-    .sort((left, right) => left.position - right.position)
-    .map(({ pullRequest }) => ({
-      number: pullRequest.number,
-      title: pullRequest.title,
-      url: pullRequest.url,
-      state: PULL_STATES[pullRequest.state],
-      draft: pullRequest.isDraft,
-      head: pullRequest.headRefName,
-    }));
-  return { number: stack.number, base: stack.baseRefName, layers };
-}
-
 const referenceNodeSchema = z.discriminatedUnion('__typename', [issueNodeSchema, pullNodeSchema, discussionNodeSchema]);
 
 const REVIEW_DECISIONS = { APPROVED: 'approved', CHANGES_REQUESTED: 'changes_requested', REVIEW_REQUIRED: 'review_required' };
 const PULL_STATES = { OPEN: 'open', CLOSED: 'closed', MERGED: 'merged' };
+
 
 const categoryEmoji = (html: string | null | undefined) => {
   const text = String(html ?? '').replace(/<[^>]*>/g, '').trim();
@@ -205,7 +347,7 @@ export function toReference(value: GitHubEnvelope['data'], repos: ReferenceRepo[
   if (node.__typename === 'Issue') {
     const state = node.state === 'OPEN'
       ? 'open'
-      : node.stateReason === 'NOT_PLANNED' || node.stateReason === 'DUPLICATE' ? 'not_planned' : 'completed';
+      : node.stateReason === 'DUPLICATE' ? 'duplicate' : node.stateReason === 'NOT_PLANNED' ? 'not_planned' : 'completed';
     return { kind: 'issue', ...common, state };
   }
   if (node.__typename === 'Discussion') {
@@ -260,10 +402,13 @@ const editableText = (item: { body?: string | undefined; viewerCanUpdate?: boole
   return text;
 };
 
-export async function fetchReferenceDetail({ octokit, owner, repo, number }: PullRequestQuery) {
-  const [response, stack] = await Promise.all([
+export async function fetchReferenceDetail({ octokit, owner, repo, number, includeReferences = false }: PullRequestQuery & { includeReferences?: boolean }) {
+  const threadRead = octokit.graphql(DETAIL_THREADS_QUERY, { owner, repo, number }).catch(() => undefined);
+  const rosterRead = readReferenceReviews(octokit, owner, repo, number).catch(() => undefined);
+  const [response, stack, references] = await Promise.all([
     octokit.graphql(DETAIL_QUERY, { owner, repo, number }),
     fetchPullStack({ octokit, owner, repo, number }).catch(() => undefined),
+    includeReferences ? referencesField(octokit, owner, repo, number) : {},
   ]);
   const parsed = detailSchema.parse(response);
   const item = parsed.repository?.issueOrPullRequest;
@@ -283,8 +428,19 @@ export async function fetchReferenceDetail({ octokit, owner, repo, number }: Pul
     return entry;
   });
   if (item.__typename === 'Issue') {
-    return { number: item.number, ...editableText(item), comments, commentTotal: item.comments.totalCount, pull: null };
+    const detail: ReferenceDetail = { number: item.number, ...editableText(item), comments, commentTotal: item.comments.totalCount, pull: null, ...references, ...itemAccessOf(parsed.repository?.viewerPermission) };
+    if (item.assignees !== undefined) {
+      detail.assignees = item.assignees.nodes.map((assignee) => {
+        const mapped: ReferenceAssignee = { id: assignee.login, login: assignee.login };
+        if (assignee.avatarUrl) mapped.avatarUrl = assignee.avatarUrl;
+        return mapped;
+      });
+    }
+    return detail;
   }
+  const threadResponse = await threadRead;
+  const parsedThreads = threadResponse === undefined ? undefined : detailThreadsSchema.safeParse(threadResponse);
+  const threads = parsedThreads?.success ? parsedThreads.data.repository?.pullRequest?.reviewThreads.nodes : undefined;
   for (const review of item.reviews.nodes) {
     const state = REVIEW_STATES[review.state] ?? null;
     if (review.body.trim() || state === 'approved' || state === 'changes_requested') {
@@ -305,19 +461,12 @@ export async function fetchReferenceDetail({ octokit, owner, repo, number }: Pul
     if (excerpt) result.excerpt = excerpt;
     return result;
   };
-  for (const thread of item.reviewThreads.nodes) {
+  for (const thread of threads ?? []) {
     const [first, ...replies] = thread.comments.nodes;
     if (!first) continue;
-    comments.push({
-      ...lineComment(first),
-      thread: {
-        id: thread.id,
-        resolved: thread.isResolved,
-        canResolve: thread.isResolved ? thread.viewerCanUnresolve : thread.viewerCanResolve,
-        canReply: thread.viewerCanReply,
-        replies: replies.map(lineComment),
-      },
-    });
+    const threadSummary: NonNullable<DetailEntry['thread']> = { id: thread.id, resolved: thread.isResolved, canResolve: thread.isResolved ? thread.viewerCanUnresolve : thread.viewerCanResolve, canReply: thread.viewerCanReply, replies: replies.map(lineComment) };
+    if (thread.isOutdated) threadSummary.outdated = true;
+    comments.push({ ...lineComment(first), thread: threadSummary });
   }
   comments.sort(byCreatedAt);
   const detail: ReferenceDetail = {
@@ -327,11 +476,7 @@ export async function fetchReferenceDetail({ octokit, owner, repo, number }: Pul
     commentTotal: item.comments.totalCount,
     pull: {
       reviewDecision: item.reviewDecision ? REVIEW_DECISIONS[item.reviewDecision] : null,
-      reviewers: item.reviewRequests.nodes.flatMap(({ requestedReviewer: reviewer }) => (
-        reviewer?.__typename === 'User' && reviewer.login
-          ? [{ id: reviewer.login, ...toAuthor({ login: reviewer.login, avatarUrl: reviewer.avatarUrl }) }]
-          : []
-      )),
+      ...await readPullReviewSurface(rosterRead, item.reviewRequests.nodes, { permission: parsed.repository?.viewerPermission, state: item.state }),
       checks: item.state === 'OPEN'
         ? summarizeCheckContexts(item.headCommit.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? [])
         : null,
@@ -349,8 +494,9 @@ export async function fetchReferenceDetail({ octokit, owner, repo, number }: Pul
       commitTotal: item.commits.totalCount,
     },
   };
-  if (stack !== undefined) detail.pull.stack = stack;
-  return detail;
+  if (stack !== undefined && detail.pull) detail.pull.stack = stack;
+  if (threads === undefined) detail.threadsUnavailable = true;
+  return { ...detail, ...pullAccessOf(parsed.repository?.viewerPermission), ...references };
 }
 
 export async function fetchDiscussionDetail({ octokit, owner, repo, number }: PullRequestQuery) {
@@ -466,35 +612,29 @@ interface RepositoryLookupScope {
   alias?: ReferenceRepo;
 }
 
-export function parseReferenceLookup(text: string, repos: ReferenceRepo[], kind = 'issue', scope?: RepositoryLookupScope) {
+function lookupReference(text: string, repos: ReferenceRepo[], kind: string, host: string, scope?: RepositoryLookupScope) {
   const trimmed = text.trim();
   const family = kind === 'discussion' ? 'discussion' : 'item';
   const hash = trimmed.match(/^#?(\d+)$/);
   if (hash) {
     return { number: Number(hash[1]), repos, family };
   }
-  const url = trimmed.match(/^(?:https?:\/\/)?([^/?#\s]+)\/([^/\s]+)\/([^/\s]+)\/(issues|pull|discussions)\/(\d+)(?:[/?#]\S*)?$/i);
-  if (!url || (url[4]?.toLowerCase() === 'discussions') !== (family === 'discussion')) return null;
-  const number = Number(url[5]);
-  if (url[1]?.toLowerCase() !== (scope?.host ?? 'github.com').toLowerCase()) {
-    return scope ? { number, repos: [], family } : null;
+  const url = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  const link = parseReferenceLink(url, host, family);
+  if (!link) {
+    if (!scope) return null;
+    const foreign = trimmed.match(/^(?:https?:\/\/)?([^/?#\s]+)\/([^/\s]+)\/([^/\s]+)\/(issues|pull|discussions)\/(\d+)(?:[/?#]\S*)?$/i);
+    if (!foreign || (foreign[4]?.toLowerCase() === 'discussions') !== (family === 'discussion')) return null;
+    return { number: Number(foreign[5]), repos: [], family };
   }
-  const key = repoKey(url[2] ?? '', url[3] ?? '');
+  const key = repoKey(link.owner ?? '', link.repo ?? '');
   const alias = scope?.alias;
   const targets = alias && repoKey(alias.owner, alias.repo) === key
     ? repos
     : repos.filter(entry => repoKey(entry.owner, entry.repo) === key || (entry.alias && repoKey(entry.alias.owner, entry.alias.repo) === key));
-  return { number, repos: targets, family };
+  return { number: link.number, repos: targets, family };
 }
-
-export function parseReferenceLink(text: string, host: string) {
-  const url = text.trim().match(/^https?:\/\/(?:www\.)?([^/\s]+)\/([^/\s]+)\/([^/\s]+)\/(?:issues|pull|discussions)\/(\d+)(?:[/?#]\S*)?$/i);
-  if (!url || url[1]?.toLowerCase() !== String(host).toLowerCase()) return null;
-  return { owner: url[2], repo: url[3], number: Number(url[4]) };
-}
-
 const USER_LABEL_QUALIFIERS = /(?:^|\s)labels?:("(?:[^"\\]|\\.)*"|\S+)/gi;
-const USER_PEOPLE_QUALIFIERS = /(?:^|\s)(?:assignee|author|mentions|review-requested|reviewed-by):\S+/i;
 
 export function labelSearchQualifiers(labels: string[] = [], text = '') {
   const named = new Set([...String(text).matchAll(USER_LABEL_QUALIFIERS)]
@@ -511,7 +651,7 @@ export function buildReferenceSearchQuery({ repos, kind, state, people, text, la
   const userText = text.trim();
   const parts = repos.map((entry) => `repo:${entry.owner}/${entry.repo}`);
   if (kind !== 'discussion') parts.push(kind === 'pull' ? 'is:pr' : 'is:issue');
-  if (!/(^|\s)(is:(open|closed|merged|unmerged|answered|unanswered)|state:\S+)/i.test(userText)) {
+  if (!searchTextNamesState(userText)) {
     const shown = kind !== 'pull' && state === 'merged' ? 'closed' : kind !== 'discussion' && state === 'unanswered' ? 'open' : state;
     const stateQualifier = SEARCH_STATES[shown];
     if (stateQualifier) parts.push(stateQualifier);
@@ -580,13 +720,13 @@ const isViewerIssue = (node: Parameters<typeof issueViewerSchema.parse>[0]) => {
   return viewerDidAuthor || assignees.nodes.some(assignee => assignee.isViewer);
 };
 
-export async function searchGitHubReferences({ octokit, repos, kind, state, people, text, labels = [], cursor, scope = 'network' }: SearchInput, lookupScope?: RepositoryLookupScope) {
+export async function searchGitHubReferences({ octokit, repos, kind, state, people, text, labels = [], cursor, scope = 'network' }: SearchInput, host = 'github.com', lookupScope?: RepositoryLookupScope) {
   const isMinePulls = kind === 'pull' && people === 'mine';
   const isRepositoryIssue = scope === 'repository' && kind === 'issue';
   const isMineIssues = isRepositoryIssue && people === 'mine';
   const isRepositoryMinePulls = scope === 'repository' && isMinePulls;
   const withReviewRequests = scope === 'repository' && kind === 'pull' && (people === 'reviewRequested' || people === 'mine');
-  const lookup = parseReferenceLookup(text, repos, kind, lookupScope);
+  const lookup = lookupReference(text, repos, kind, lookupScope?.host ?? host, lookupScope);
   if (lookup) {
     if ((isMinePulls || isMineIssues) && cursor) throw invalidReferencesCursor();
     if (lookup.repos.length === 0) {
@@ -677,8 +817,9 @@ export async function searchGitHubReferencesAcross<Group extends AcrossGroup>({ 
     }
     return chunks;
   });
+  const groupHost = (group: AcrossGroup) => group.host ?? group.authority?.[0]?.instance ?? 'github.com';
   const boundRepositories = repositoryScope === 'repository';
-  const lookup = parseReferenceLookup(text, [], kind, boundRepositories ? { host: 'github.com' } : undefined);
+  const lookup = groups.some((group) => lookupReference(text, [], kind, groupHost(group)));
   if (lookup && cursor) throw invalidReferencesCursor();
   const fingerprint = createHash('sha256').update(JSON.stringify({
     kind, state, people, labels, text,
@@ -692,13 +833,13 @@ export async function searchGitHubReferencesAcross<Group extends AcrossGroup>({ 
     : searches.map(() => ({ cursor: null, offset: 0, done: false, total: 0 }));
   const pages = await mapReferencesAcross(searches, async ({ group, repos }, index): Promise<AcrossPage> => {
     const position = retainedEntry(positions, index);
-    if (position.done) return { done: true, items: [], total: position.total };
+    const host = groupHost(group);
+    if (position.done || (lookup && !lookupReference(text, [], kind, host))) return { done: true, items: [], total: position.total };
     try {
-      const lookupScope = boundRepositories ? { host: group.authority[0]?.instance ?? 'github.com' } : undefined;
       const page = await searchGitHubReferences({
         octokit: group.octokit, repos, kind, state, people, text, labels,
         scope: repositoryScope ?? 'network', cursor: position.cursor,
-      }, lookupScope);
+      }, host, boundRepositories ? { host } : undefined);
       if (page.hasMore && !page.cursor) throw new Error('GitHub returned an invalid search cursor');
       const items = page.items.slice(position.offset).map((item) => {
         const repo = matchReferenceRepository(repos, item, repoKey);
@@ -750,3 +891,4 @@ export async function searchGitHubReferencesAcross<Group extends AcrossGroup>({ 
 }
 
 export { detailCommentSchema } from './reference-contracts.js';
+export { fetchPullStack } from './pull-stack.js';

@@ -6,14 +6,15 @@ The column binds one shown session to its transcript, composer, navigation, load
 
 ## Invariants
 
-- Session ID and directory travel together through deferred selection so timeline keys, subscriptions, and loader targets always refer to the same session. The live selection updates the sidebar, URL, and tab before the interruptible transcript transition finishes.
+- Session ID and directory travel together through deferred selection so timeline keys, subscriptions, and loader targets always refer to the same session. The live selection updates the sidebar, URL, and tab before the interruptible transcript transition finishes; a transition a live stream keeps interrupting is forced after 300 ms (`sync/DOCUMENTATION.md`, "Session switch commit").
 - A pinned column navigates locally and resets only when its owner supplies a different origin. Its timeline dialog is local; the main column uses app state so the global shortcut can open it. Returning to a parent is hidden at the pinned origin because that parent is already in the main chat, but remains available in deeper subtasks.
 - Mobile message selections use a controller owned by their column so quoted comments reach that column's composer.
 - A pinned session demands bootstrap for its own directory because app bootstrap covers only the current directory and globally selected session. History retention follows the actually rendered session through the deferred switch until commit.
 - Automatic draft opening reads the live selection and rechecks the store inside the effect because routing or effect replay can select a session after render. The automatic flag preserves the persisted last-session pointer used by cold-launch restore.
 - Archived space sessions are read-only, with execution also refused by the server. A new draft can still inherit the archive directory before sending, so archive read-only state requires a session ID.
-- Read-only chats keep permission and form docks answerable even though they do not mount `ChatInput`. Parent and child views share those requests, so answering in either clears both; a running subagent also remains stoppable.
-- Prompt ownership falls back to the global session record when the selected directory's live store has no record. Cross-worktree workers can read their transcript through the parent's directory; they stay read-only until Take over removes their operator-child metadata, regardless of the subagent prompting setting.
+- Read-only chats keep permission and form docks answerable even though they do not show `ChatInput`. Parent and child views share those requests, so answering in either clears both; a running subagent also remains stoppable.
+- A dictation started in the column's composer survives opening a session that cannot be prompted. While the recording runs, transcribes or waits after a failure, `ComposerSlot` keeps `ChatInput` mounted and hidden, and the read-only row shows the recording with the same controls a panel field shows (`DictationStatusControls`). Finishing there acts like the overlay's check: the transcript goes to the draft the recording started in. While hidden, Enter and the dictation shortcut confirm as insert even with auto-send on, because the session on screen may be the recording's own session that just became read-only (an archived space, a removed folder). The composer is unmounted once the recording ends. Message selection in a read-only chat shows the same recording in its bar (`../messageSelection/DOCUMENTATION.md`).
+- Prompt ownership selects metadata, parent and directory from the live session, falling back to the global record when the selected directory has no live record. Streamed timestamps do not change prompt ownership. Cross-worktree workers can read their transcript through the parent's directory; they stay read-only until Take over removes their operator-child metadata, regardless of the subagent prompting setting.
 - Blocking requests cover the current session and descendant subagents. Unrelated sessions in the directory cannot block this column. Entering an active session reconciles its pending forms once (even when the session is already cached), and an unresolved running `question` or `plan_exit` tool in the current turn retries form recovery with bounded delays.
 - Once the directory status snapshot arrives, an absent session status means idle because stopping OpenCode can leave an incomplete persisted turn. Before authoritative status arrives, the incomplete-turn fallback uses the last conversation message because synthetic, skill, shell, and switch records can follow it.
 - Part-update suspension applies only to the streaming message while no page waits for the user. Only the live tail overlays suspended parts, so waiting pages and opened Activity rows need current record parts.
@@ -23,17 +24,55 @@ The column binds one shown session to its transcript, composer, navigation, load
 - Loading older history releases live follow before prepending so content growth cannot pull the reader back to the end. Short, non-scrollable histories remain manually pageable, and hash navigation releases follow while its handler owns positioning.
 - Linked-message probing precedes history traversal to avoid paging through a session for a nonexistent target. Only a 404 establishes absence; other failures leave existence unknown.
 - Work-status readouts follow a draft's pending worktree or directory override so they describe where the draft runs. Pinned columns leave app-wide work-status flags to the main chat, which clears them on unmount so the header can restore its own readouts.
+- A lead with a digest shows it as one row between the header and the transcript (`LeadDigestRow`, main column only): the count of open questions in the waiting colour, then a summary and how long ago the digest was written. The summary counts the tracks by the live state of their child sessions ("2 working, 1 waiting, 1 done"); a digest whose tracks name no loaded session shows its first track, news line, question or suggestion instead. The row sits in the column's flow, so the transcript's top fade stays right under it and no line separates them. Opened, the full digest is a popover over the transcript, which keeps its height and position. A click outside or focus leaving it keeps it open, so a half-answered digest survives a look at the transcript or the composer; the row, Escape, opening a track's session and the reply that answers everything close it.
+- The popover lists what waits on the user first: a queue of question cards, then suggestions with Accept and Decline. Under them come the tracks and the news. A question card (`LeadQuestionCard`) is drawn with the pieces of a chat UI block card at the popover's text size: the tile, the title, option buttons with the recommended one first and primary, and the note icon that opens a note field. Under the title a muted line names the child session the question came from and its age. The card shows its title, question and options; an option's label wraps onto more lines, so a long one reads in full on a phone, and a one-line option keeps the button's height. The title starts at the tile's edge like every other title; when the card has `about` or option effects a chevron after it opens them in place, and a pointer also gets each `effect` as the option's tooltip. A pick and a note travel together, and a note alone is an answer.
+- A pick or "Answer with the note only" decides a card, and a decided card folds the way an answered chat card does (`AnsweredQuestionCard`): the title, the answer (the option, or "Note") and the note under it, with Change to unfold it before the reply goes out. Cards answered by a reply stay folded with "Sent" until the popover closes; after that the transcript's reply notice holds them.
+- Choices stay local until the reply goes out as one synthetic input with `openchamberLeadAnswer` metadata, `{ answers: [{ id?, question, answer?, note? }], suggestions }`, where `question` is the card's title; messages from before notes hold `{ question, answer }` answers, and the oldest a single `{ question, answer }`. The reply wakes the lead and shows in the transcript as a notice. It goes out on the last choice (below) or on Send for whatever is staged, a typed note on an undecided card included; a typed note never sends by itself. The text tells the lead each answer by title, that accepted suggestions join its queue behind the work in progress, and that answered questions left the queue.
+- An answered question leaves the queue. Before the reply is sent, `sendLeadReply` asks the server to record the revisions it answers (`lead.answer` with `add`, keys `<id>@<at>`), and takes them back out (`remove`) when the send fails, so a failed reply leaves its cards in the queue; a failed record stops the send. `getLeadDigest` hides a question only when its own `<id>@<at>` is in `lead.answered`, on every client; a card the lead asks again gets a new `at` and shows. Each answer in the reply carries its card's `at`, so until the record reaches this client the revisions it sent and the loaded replies hide the same cards: by `<id>@<at>` for a reply with `at`, and by id or title only for older replies sent since the digest's `updatedAt`. Declined suggestions go into `lead.dismissed` as a merge patch of that key only, one write per session at a time (`patchLead`).
+- The draft (picks, notes, an open note field, what was sent) is kept per card revision (`<id>@<at>`) and per suggestion text (`leadDigestDraft.ts`). A digest write that leaves an item as it was, a news line for one, keeps what the user staged for it; an item that changes or leaves loses its part of the draft. While a reply is being sent the draft is not trimmed, because the recorded answers hide their cards before the send finishes and a failed send brings them back with their picks.
+- The click that decides the last open question (a pick or a note-only answer) and the last open suggestion sends the reply, the same rule a chat UI block follows. A note typed before the pick goes with it; a note wanted after a pick is added through Change.
+- A track row (`LeadTrackRow`) shows a state mark, the title with its line muted after it, and the state in words at the end. The state is the child session's own (`useLeadChildren`): a pending permission or question in the child, then a running turn or background work, then the child's last report in `metadata.openchamber.report` (waiting with what it waits for and elapsed minutes of the expected ones, needs the lead, failed, done). The marks are the sidebar's: its activity indicator, its pending-request badges, its failed and finished icons. A track without `sessionId`, or whose session is not in a live store, shows its text alone. A click on a track with a session opens that session. A digest stored before tracks had titles shows each line alone.
+- News lists the entries dated after the user's last own message in the loaded transcript, where a reply sent from the digest counts as the user's message; with none newer the section is absent. When no own message is loaded every entry shows. A digest with no open question, no suggestion, no track and no such news draws no row, so the row never opens an empty popover.
+- A digest stored in the earlier shape (`needsYou`, `now`, plain `news` strings) reads into the same model in `lib/sessionLead.ts`: a question becomes a card titled with its text and the id `q-` plus the FNV-1a hash of that text in base 36, a line becomes track `s-<n>` counted from 1, and news take the digest's `updatedAt`. The server derives the same ids, so `lead.answered` matches on both sides.
+
 - Transcript edge fades track the scroller. Dragging its overlay scrollbar transfers ownership from automatic follow to the reader.
+- `ChatTranscriptContext` marks the main transcript as eligible for settled assistant table expansion. Each table finds its own nearest chat scroller in the DOM, so retained timelines never measure against the currently selected session's scroller. Pinned columns mount the same viewport with the context off, so their tables keep the message-width layout and controls; the context is also absent from Btw transcripts and other Markdown surfaces.
 
 ## Decisions
+
+### Why the digest sends one reply and not one message per click
+
+A message per answer woke the lead once per click and each wake read as a new instruction, so an accepted suggestion interrupted the work in progress. One reply gives the lead every answer at once, with accepted work framed as queued.
+
+### Why a track's state is read from the child session and not from the lead's text
+
+The lead writes a track's line when it updates the digest, which can be hours before the user opens it; a line that says "running" outlives the run. The child session's status, pending requests and last report are current on every client without the lead spending a turn, so the row shows those and keeps the lead's line as the description.
+
+### Why the UI writes answered question ids to metadata and not only the reply message
+
+The reply message tells the lead; it does not tell the other clients, and a client that has not loaded that part of the transcript would keep offering the card. `lead.answered` rides the session record every client already has, so the card leaves everywhere at once and stays gone after a reload, without waiting for the lead to rewrite its digest.
+
+### Why `about` is folded and not shown on the card
+
+Three open questions fit the popover without scrolling only when each card is its title, its question and its options. `about` is background for a reader who has forgotten the context, up to 800 characters; shown on every card it pushes the second question out of view. One click on the title opens it in place.
+
+### Why the compact draft label wraps with its trailing text
+
+The heading takes its width from the padded column so a long project name cannot widen it. The name wraps in its own box. Punctuation right after the name, such as the `?` in `{project}?` or the comma in `{project}, bevor das Jahr endet?`, shares that box and stays with the last character even when the name has no spaces; the words after it follow the box as ordinary text. The box keeps one line and clips during its width animation so the heading does not gain extra lines at intermediate widths, which is why words after the name stay outside it. A wrapped name can make the heading taller than a short draft area, so the column scrolls and centers only while its content fits.
 
 ### Why prompt ownership also reads the global record
 
 A cross-worktree worker can load its transcript through its parent's directory without joining that directory's session list. The global record already carries its ownership metadata, so a missing live record cannot expose an editable composer.
 
+### Why the digest popover's scroller is a block and not a flex column
+
+On touch screens `mobile.css` gives every `.flex.flex-col` `min-height: 0`. With the scroller as a flex column under the popover's height cap, each section is a flex item that can shrink, so on a phone a long section shrank below its text and the next one was drawn over it. As a block, the sections keep their full height and only the scroller scrolls; `space-y-3` spaces them 12 px apart, the same as `gap-3` in a column.
+
 ### Why hold the previous transcript and not immediately show a skeleton
 
 A bounded hold avoids a skeleton flash between conversations while an uncached session loads. It ends when the target is renderable or the hold expires, and applies only when a previous session is visible and the target is not a newly materialized draft.
+
+The skeleton and the load-error card show for a session with no rows whether or not the agent is running. The history read is independent of the turn, and a busy session whose transcript has not loaded otherwise renders an empty body with no way to retry (#7337). Once a busy session has live rows, a failed history read leaves them on screen; the error card replaces rows only while the session is idle.
 
 ### Why close search during render and not in a passive effect
 
@@ -49,7 +88,11 @@ Automatic speech uses the reply message ID so its message button shows playback 
 
 ### Why retain timelines by session ID and not the full session key
 
-The directory can settle after opening, so caching by the full key can retain a second hidden copy of the same session. The list still remounts on a full-key change; mobile retains only the open timeline because retained DOM increases web-view memory pressure, while other surfaces reuse recent timelines.
+The directory can settle after opening, so caching by the full key can retain a second hidden copy of the same session. The list still remounts on a full-key change. Electron keeps the visible timeline and hidden timelines with live session or background activity. Once a hidden timeline is idle, it is disposed and stays unmounted until reopened. The history cache and the reading position are separate from the mounted timeline. Mobile retains one timeline per column; other surfaces still reuse recent timelines.
+
+### Why transcript eligibility uses context and geometry follows the table
+
+The context marks only the main transcript. A table reads the nearest chat scroller that contains it, so a retained timeline cannot borrow the active session's viewport through a shared ref.
 
 ### Why keep a fixed history header and not toggle its slot
 
@@ -99,6 +142,10 @@ The scroll hook needs history loading while the timeline controller needs scroll
 
 Virtualized row remounts can cancel a long smooth scroll before its target. Prompt navigation uses an immediate jump; synthetic turns select the preceding real prompt to keep the rail stable, and its mark requires 3 real prompts because shorter rails look like a stray dash. Mini chat omits the navigator panel because it is too narrow.
 
+### Why ArrowUp and ArrowDown step over prompts and not over every turn
+
+A background report, a dispatched session's result or a workflow report opens a turn of its own, and a prompt another session sent (`metadata.openchamber.promptedBy`, `readPromptOrigin`) arrives as a `user` message, so stepping over `turnIds` stopped at deliveries the user never wrote. The keyboard step and the prompt navigator therefore read one list, `usePromptRail`'s `promptTurnIds` (built by `buildPromptPreviewsByTurnId`), while the timeline keeps grouping by every turn. A delivered prompt stays in the list when the session's prompts are its lead's (`isOperatorChildSession`) or when it is the first prompt loaded, the same rule `planExchanges` uses for the "from session" exchange break, so a session an agent started still has its opening task to jump to. The marker is the server's metadata, never the prompt's text. Reading inside a non-prompt turn counts as sitting between the prompt above and the one below: ArrowUp goes to the prompt above, ArrowDown to the next one, and ArrowDown below the last prompt does nothing instead of jumping back up.
+
 ### Work status over the chat
 
 Web, desktop and VS Code use the main chat column for the Work Status overlay.
@@ -117,3 +164,7 @@ Hydration can wait minutes for OpenCode startup. Loading rows use the shared 1 s
 ### Why keep a minimum scroller width and not allow it to collapse to zero
 
 The scroller keeps a 1 px minimum width because zero-width rows lose scrollable height and their saved scroll position.
+
+### Why a read-only chat keeps a recording composer mounted and not move the recording to the app root
+
+The recording, its keys, its failure salvage and the transcript's routing to its origin draft all live in the composer's `ComposerDictation`. Moving them to an app-root host like plain fields have would rebuild that machinery for one case. Keeping the composer mounted, hidden, only while a recording is active leaves every path the same as a switch between two editable sessions.

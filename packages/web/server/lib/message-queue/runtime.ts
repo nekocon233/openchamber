@@ -2,8 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'fs';
 import path from 'path';
 import { z } from 'zod';
-import { isString } from '../shared/object-guards.js';
-import type { Application, Response as HttpResponse } from '../shared/http-contracts.js';
+import { isRecord, isString } from '../shared/object-guards.js';
 import type { GlobalMessageStreamHub, GlobalStreamEvent } from '../event-stream/global-hub.js';
 import type { createSessionKnowledgeRuntime } from '../session-knowledge/runtime.js';
 import type { createRoutingRuntime } from '../routing/runtime.js';
@@ -15,29 +14,14 @@ import { assertPromptResponse } from '../opencode/prompt-response.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { attachmentHint } from '../routing/runtime.js';
 import { buildGoalIntroText, createSessionGoal } from '../session-goal/create.js';
+import { parseAttachment, toPublicAttachment, type PublicQueuedAttachment, type QueuedAttachment } from './attachments.js';
+import { createQueuedSkills, parseQueuedSkills, parseSkillInstructions, type SkillInstruction } from './skills.js';
+import { resolveQueuedSlashCommand } from './slash-command.js';
+import { parseSendConfig, switchesQueuedModel, type QueueSendConfig } from './send-config.js';
+import { createEnqueueCancels, isClientKey, parseClientKey } from './enqueue-cancels.js';
+import { createSendFailures, failureMessage } from './send-failures.js';
 
 import { isNativeSessionId } from '../native-agents/ids.js';
-import type {
-  QueuedAttachment,
-  QueuedContextPart,
-  QueuedItem,
-  PublicQueuedItem,
-  SessionQueue,
-  QueueRecord,
-} from './queued-item.js';
-import {
-  asNonEmptyString,
-  asRecord,
-  isList,
-  listSchema,
-  asList,
-  asCount,
-  hasReadableFields,
-  isInteger,
-  parseQueuedItemInput,
-  parseStoredItem,
-  toPublicItem,
-} from './queued-item.js';
 
 const QUEUE_FILE_NAME = 'message-queue.json';
 const QUEUE_FILE_VERSION = 1;
@@ -45,20 +29,65 @@ const QUEUE_FILE_VERSION = 1;
 const MAX_SESSIONS = 50;
 const MAX_ITEMS_PER_SESSION = 20;
 const MAX_IMPORT_RECEIPTS = 4096;
+const CONTENT_CHAR_LIMIT = 200_000;
 
 const DISPATCH_QUIET_MS = 500;
 const ABORT_HOLD_MS = 2_000;
-const RETRY_BASE_DELAY_MS = 2_000;
-const RETRY_MAX_DELAY_MS = 60_000;
 const FETCH_TIMEOUT_MS = 15_000;
 const MESSAGE_TAIL_LIMIT = 2;
 
+const CONTEXT_PART_KINDS = new Set(['context', 'instruction', 'synthetic']);
 const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{4,128}$/;
+const MESSAGE_ID_PATTERN = /^msg_[A-Za-z0-9]{8,64}$/;
+
 const importKeySchema = z.unknown().transform((value): string | undefined => {
   if (value === undefined) return undefined;
   if (!isString(value) || !/^[A-Za-z0-9_.:-]{1,160}$/.test(value)) throw new TypeError('Invalid queue import identity');
   return value;
 });
+
+const isLegacyImportKeyArg = (value: string) =>
+  value.startsWith('host-import-') || value.includes(':') || value.includes('.');
+
+export interface QueuedGoal {
+  tokenBudget: number | null;
+  objective?: string;
+}
+
+export type QueuedContextPart =
+  | { kind: 'context'; text: string; metadata: QueueRecord; instructions?: string }
+  | { kind: 'instruction' | 'synthetic'; text: string; id?: string; metadata?: never };
+
+export interface QueuedItemInput {
+  content: string;
+  text: string;
+  agentMention?: string;
+  skills?: string[];
+  attachments: QueuedAttachment[];
+  context: QueuedContextPart[];
+  contextPreview?: string;
+  sendConfig: QueueSendConfig;
+  goal?: QueuedGoal;
+  scheduledTask?: ScheduledTaskProvenance;
+}
+
+export interface QueuedItem extends QueuedItemInput {
+  id: string;
+  createdAt: number;
+  clientKey?: string;
+  syntheticIds?: string[];
+  skillInstructions?: SkillInstruction[];
+  deliveryId?: string;
+}
+
+export interface PublicQueuedItem extends Omit<QueuedItem, 'context' | 'syntheticIds' | 'skillInstructions' | 'deliveryId' | 'attachments'> {
+  attachments: PublicQueuedAttachment[];
+}
+
+export interface SessionQueue {
+  directory: string;
+  items: QueuedItem[];
+}
 
 export interface MessageQueueOptions {
   globalEventHub: Pick<GlobalMessageStreamHub, 'subscribeEvent' | 'subscribeStatus'>;
@@ -80,6 +109,7 @@ export interface MessageQueueOptions {
   dispatchQuietMs?: number;
   abortHoldMs?: number;
   retryDelayMs?: (failures: number) => number;
+  scheduledMaxAttempts?: number;
 }
 
 export interface MessageQueueSessionSnapshot {
@@ -89,11 +119,19 @@ export interface MessageQueueSessionSnapshot {
   sendingId: string | null;
 }
 
-const getQueuedSendRetryDelayMs = (failures: number) =>
-  Math.min(RETRY_BASE_DELAY_MS * 2 ** Math.max(failures - 1, 0), RETRY_MAX_DELAY_MS);
-
-const hasQueueBody = (value: unknown): value is { item?: unknown; directory?: unknown; itemIds?: unknown } => value !== null && value !== undefined;
-const hasScheduledTaskField = (value: unknown): value is { scheduledTask?: unknown } => value !== null && value !== undefined;
+const textSchema = z.unknown().transform((value) => isString(value) ? value : '');
+const asNonEmptyString = z.unknown().transform((value) => isString(value) && value.trim() ? value.trim() : '').parse;
+const asText = textSchema.parse;
+const recordSchema = z.unknown().transform((value) => isRecord(value) ? value : null);
+const asRecord = recordSchema.parse;
+export type QueueRecord = NonNullable<z.output<typeof recordSchema>>;
+const isList = (value: unknown): value is unknown[] => Array.isArray(value);
+const listSchema = z.unknown().transform((value) => isList(value) ? value : null);
+const asList = listSchema.parse;
+const isFiniteNumber = (value: unknown): value is number => Number.isFinite(value);
+const asCount = z.unknown().transform((value) => isFiniteNumber(value) && value >= 0 ? Math.floor(value) : null).parse;
+export const hasReadableFields = (value: unknown): value is { agent?: unknown; code?: unknown; message?: unknown; status?: unknown; statusCode?: unknown } => value !== null && typeof value === 'object';
+export const isInteger = (value: unknown): value is number => Number.isInteger(value);
 const isScheduledItem = (item: QueuedItem): item is QueuedItem & { scheduledTask: ScheduledTaskProvenance } => Boolean(item.scheduledTask);
 
 interface QueueModel {
@@ -107,6 +145,11 @@ type PromptFile = {
   name?: string;
 };
 
+interface PromptDelivery {
+  id?: string;
+  delivery?: 'steer';
+}
+
 interface CommandBody {
   id?: string;
   delivery?: 'steer';
@@ -115,20 +158,122 @@ interface CommandBody {
   files?: PromptFile[];
 }
 
-interface PromptBody {
-  id?: string;
-  delivery?: 'steer';
-  text: string;
-  files?: PromptFile[];
-  agents?: { name: string }[];
-}
-
 const hasSelectedModel = (model: QueueModel): model is QueueModel & RoutingModelRef => Boolean(model.providerID && model.id);
 
 const isValidSessionId = (value: string | undefined): value is string => SESSION_ID_PATTERN.test(asNonEmptyString(value));
 
 const httpError = (message: string, status: number) => Object.assign(new Error(message), { status });
 
+const goalSchema = z.unknown().transform((value): QueuedGoal | null => {
+  if (value === undefined) return null;
+  const raw = asRecord(value);
+  if (!raw) throw new TypeError('invalid goal');
+  const tokenBudget = raw.tokenBudget ?? null;
+  if (tokenBudget !== null && !(isInteger(tokenBudget) && tokenBudget > 0)) throw new TypeError('invalid goal tokenBudget');
+  const goal: QueuedGoal = { tokenBudget };
+  const objective = asNonEmptyString(raw.objective);
+  if (objective) goal.objective = objective;
+  return goal;
+});
+const parseGoal = goalSchema.parse;
+
+const isContextKind = (value: unknown): value is QueuedContextPart['kind'] => isString(value) && CONTEXT_PART_KINDS.has(value);
+
+const contextPartSchema = z.unknown().transform((value): QueuedContextPart | null => {
+  const raw = asRecord(value);
+  if (!raw || !isContextKind(raw.kind)) return null;
+  const text = asText(raw.text);
+  if (raw.kind !== 'context') return raw.kind === 'synthetic' && MESSAGE_ID_PATTERN.test(asText(raw.id)) ? { kind: raw.kind, text, id: asText(raw.id) } : { kind: raw.kind, text };
+  const metadata = asRecord(raw.metadata);
+  if (!metadata) return null;
+  const part: QueuedContextPart = { kind: 'context', text, metadata };
+  const instructions = asNonEmptyString(raw.instructions);
+  if (instructions) part.instructions = instructions;
+  return part;
+});
+const parseContextPart = contextPartSchema.parse;
+
+const queuedItemInputSchema = z.unknown().transform((value): QueuedItemInput => {
+  const raw = asRecord(value);
+  if (!raw) throw new TypeError('item is required');
+  const content = asText(raw.content).replace(/^\n+|\n+$/g, '');
+  if (content.length > CONTENT_CHAR_LIMIT) throw new TypeError('item content is too long');
+  const text = raw.text === undefined ? content : asText(raw.text);
+  const attachments = (asList(raw.attachments) ?? []).map((entry) => parseAttachment(entry));
+  if (!attachments.every((attachment) => attachment !== null)) throw new TypeError('invalid attachment');
+  const context = (asList(raw.context) ?? []).map((entry) => parseContextPart(entry));
+  if (!context.every((part) => part !== null)) throw new TypeError('invalid context part');
+  if (!text.trim() && attachments.length === 0 && context.length === 0) {
+    throw new TypeError('item needs text, attachments, or context');
+  }
+  const sendConfig = parseSendConfig(raw.sendConfig);
+  const provenance = asRecord(raw.scheduledTask);
+  const projectId = asNonEmptyString(provenance?.projectId);
+  const taskId = asNonEmptyString(provenance?.taskId);
+  if (provenance && (!projectId || !taskId)) throw new TypeError('invalid scheduledTask provenance');
+  if (!sendConfig && !provenance) throw new TypeError('item sendConfig with providerID and modelID is required');
+  const goal = parseGoal(raw.goal);
+  if (goal && !text.trim()) throw new TypeError('a goal needs message text');
+  const item: Omit<QueuedItemInput, 'attachments' | 'context' | 'sendConfig'> & Partial<Pick<QueuedItemInput, 'attachments' | 'context' | 'sendConfig'>> = { content, text };
+  const agentMention = asNonEmptyString(raw.agentMention);
+  if (agentMention) item.agentMention = agentMention;
+  const skills = parseQueuedSkills(raw.skills);
+  if (skills.length > 0) item.skills = skills;
+  item.attachments = attachments;
+  item.context = context;
+  const contextPreview = asNonEmptyString(raw.contextPreview).slice(0, 103);
+  if (contextPreview) item.contextPreview = contextPreview;
+  item.sendConfig = sendConfig ?? {};
+  if (goal) item.goal = goal;
+  if (provenance) {
+    item.scheduledTask = { projectId, taskId };
+    const agent = asNonEmptyString(hasReadableFields(raw.sendConfig) ? raw.sendConfig.agent : undefined);
+    if (agent) item.sendConfig.agent = agent;
+  }
+  return Object.assign(item, { attachments: item.attachments, context: item.context, sendConfig: item.sendConfig });
+});
+export const parseQueuedItemInput = queuedItemInputSchema.parse;
+
+const storedItemSchema = z.unknown().transform((value): QueuedItem | null => {
+  const raw = asRecord(value);
+  const id = raw ? asNonEmptyString(raw.id) : '';
+  if (!raw || !id) return null;
+  try {
+    const item: QueuedItem = { id, createdAt: asCount(raw.createdAt) ?? Date.now(), ...parseQueuedItemInput(raw) };
+    if (isClientKey(asText(raw.clientKey))) item.clientKey = asText(raw.clientKey);
+    const syntheticIds = asList(raw.syntheticIds) ?? [];
+    if (syntheticIds.length > 0 && syntheticIds.every((entry): entry is string => MESSAGE_ID_PATTERN.test(asText(entry)))) item.syntheticIds = syntheticIds;
+    const skillInstructions = parseSkillInstructions(raw.skillInstructions).filter((instruction) => MESSAGE_ID_PATTERN.test(instruction.id));
+    if (skillInstructions.length > 0) item.skillInstructions = skillInstructions;
+    const deliveryId = asNonEmptyString(raw.deliveryId);
+    if (MESSAGE_ID_PATTERN.test(deliveryId)) item.deliveryId = deliveryId;
+    return item;
+  } catch {
+    return null;
+  }
+});
+const parseStoredItem = storedItemSchema.parse;
+
+const toPublicItem = (item: QueuedItem) => {
+  const publicItem: Omit<PublicQueuedItem, 'attachments' | 'sendConfig'> & Partial<Pick<PublicQueuedItem, 'attachments' | 'sendConfig'>> = { id: item.id, createdAt: item.createdAt, content: item.content, text: item.text };
+  if (item.clientKey) publicItem.clientKey = item.clientKey;
+  if (item.agentMention) publicItem.agentMention = item.agentMention;
+  if (item.skills) publicItem.skills = [...item.skills];
+  publicItem.attachments = item.attachments.map(toPublicAttachment);
+  const contextPreview = item.contextPreview || item.context
+    .filter((part) => part.kind !== 'instruction')
+    .map((part) => asNonEmptyString(asRecord(part.metadata?.openchamberContext)?.text) || part.text.trim())
+    .find(Boolean);
+  if (contextPreview) {
+    const [firstLine = ''] = contextPreview.split('\n', 1);
+    publicItem.contextPreview = firstLine.slice(0, 100)
+      + (contextPreview.length > firstLine.length || firstLine.length > 100 ? '...' : '');
+  }
+  publicItem.sendConfig = { ...item.sendConfig };
+  if (item.goal) publicItem.goal = { ...item.goal };
+  if (item.scheduledTask) publicItem.scheduledTask = { ...item.scheduledTask };
+  return Object.assign(publicItem, { attachments: publicItem.attachments, sendConfig: publicItem.sendConfig });
+};
 const extractSessionStatus = (payload: QueueRecord) => {
   if (payload.type !== 'session.status') return null;
   const properties = asRecord(payload.properties) ?? {};
@@ -194,7 +339,8 @@ export function createMessageQueueRuntime({
   now = Date.now,
   dispatchQuietMs = DISPATCH_QUIET_MS,
   abortHoldMs = ABORT_HOLD_MS,
-  retryDelayMs = getQueuedSendRetryDelayMs,
+  retryDelayMs,
+  scheduledMaxAttempts,
 }: MessageQueueOptions) {
   const filePath = path.join(dataDir, QUEUE_FILE_NAME);
 
@@ -210,9 +356,10 @@ export function createMessageQueueRuntime({
 
   const sending = new Map<string, string>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
-  const failures = new Map<string, { itemId: string; failures: number; nextAttemptAt: number }>();
+  const failures = createSendFailures({ now, retryDelayMs, scheduledMaxAttempts });
   const abortedAt = new Map<string, number>();
   const directories = new Map<string, string | undefined>();
+  const enqueueCancels = createEnqueueCancels();
 
   const serialize = () => ({
     version: QUEUE_FILE_VERSION,
@@ -377,19 +524,8 @@ export function createMessageQueueRuntime({
     return true;
   };
 
-  const resolveSlashCommand = async (text: string, directory: string | undefined) => {
-    if (!text.startsWith('/')) return null;
-    const [head = '', ...tail] = text.split(' ');
-    const name = head.slice(1);
-    if (!name) return null;
-    const commands = asList(await openCodeFetch('/api/command', { directory })) ?? [];
-    const match = commands.map((command) => asRecord(command)).find((command) => command?.name === name);
-    if (!match) return null;
-    return {
-      name,
-      arguments: tail.join(' '),
-    };
-  };
+  const resolveSlashCommand = (text: string, directory: string | undefined) =>
+    resolveQueuedSlashCommand(text, directory, openCodeFetch);
 
   const toPromptFile = (attachment: QueuedAttachment) => {
     const file: PromptFile = { uri: attachment.dataUrl };
@@ -399,7 +535,7 @@ export function createMessageQueueRuntime({
 
   const toContextMessages = (part: QueuedContextPart) => {
     const body = { text: part.text, resume: false };
-    if (part.kind !== 'context') return [body];
+    if (part.kind !== 'context') return [part.id ? { ...body, id: part.id } : body];
     const withMetadata = part.metadata ? { ...body, metadata: part.metadata } : body;
     return part.instructions
       ? [{ text: part.instructions, resume: false }, withMetadata]
@@ -441,12 +577,12 @@ export function createMessageQueueRuntime({
       agent = routed.agent ?? agent;
     }
 
-    if (!item.scheduledTask || (providerID && modelID)) await openCodeFetch(`/api/session/${encodeURIComponent(sessionId)}/model`, {
+    if (switchesQueuedModel(item.sendConfig, Boolean(routed), Boolean(item.scheduledTask))) await openCodeFetch(`/api/session/${encodeURIComponent(sessionId)}/model`, {
       directory,
       method: 'POST',
       body: { model },
     });
-    if (agent) {
+    if (agent && (!item.sendConfig.keepSessionAgent || (routed?.agent && routed.agent !== item.sendConfig.agent))) {
       await openCodeFetch(`/api/session/${encodeURIComponent(sessionId)}/agent`, {
         directory,
         method: 'POST',
@@ -455,17 +591,27 @@ export function createMessageQueueRuntime({
     }
 
     const command = await resolveSlashCommand(item.text, directory);
+    const promptFetch = (item.deliveryId || steer)
+      ? (fetchPath: string, options?: Parameters<typeof openCodeFetch>[1]) => {
+          if (options?.method === 'POST' && options.body && fetchPath.endsWith('/prompt')) {
+            const delivery: PromptDelivery = {};
+            if (item.deliveryId) delivery.id = item.deliveryId;
+            if (steer) delivery.delivery = 'steer';
+            return openCodeFetch(fetchPath, { ...options, body: { ...delivery, ...options.body } });
+          }
+          return openCodeFetch(fetchPath, options);
+        }
+      : openCodeFetch;
+    const skills = await createQueuedSkills({ openCodeFetch: promptFetch, persist, now }).prepare(sessionId, directory, item, Boolean(command), async () => {
+      const session = asRecord(await openCodeFetch(`/api/session/${encodeURIComponent(sessionId)}`, { directory }));
+      if (!session) throw new Error(`OpenCode returned no record for session ${sessionId}`);
+      if (session.revert) await openCodeFetch(`/api/session/${encodeURIComponent(sessionId)}/revert/commit`, { directory, method: 'POST' });
+    });
 
     if (sessionKnowledgeRuntime) await sessionKnowledgeRuntime.sync(sessionId, directory);
 
-    if (synthetics.length > 0) {
-      await ensureSyntheticIds(item, synthetics.length);
-      const session = asRecord(await openCodeFetch(`/api/session/${encodeURIComponent(sessionId)}`, { directory }));
-      if (!session) throw new Error(`OpenCode returned no record for session ${sessionId}`);
-      if (session.revert) {
-        await openCodeFetch(`/api/session/${encodeURIComponent(sessionId)}/revert/commit`, { directory, method: 'POST' });
-      }
-    }
+    if (synthetics.length > 0) await ensureSyntheticIds(item, synthetics.length);
+    if (synthetics.length > 0) await skills.commitStagedRevert();
 
     if (item.goal) {
       await createSessionGoal({
@@ -488,6 +634,7 @@ export function createMessageQueueRuntime({
         body: { id: item.syntheticIds[index], ...synthetic },
       });
     }
+    await skills.admitUnresolved();
 
     if (command) {
       const body: CommandBody = { name: command.name, text: command.arguments };
@@ -500,16 +647,7 @@ export function createMessageQueueRuntime({
         body,
       });
     } else {
-      const body: PromptBody = { text: item.text };
-      if (item.deliveryId) body.id = item.deliveryId;
-      if (steer) body.delivery = 'steer';
-      if (promptFiles.length > 0) body.files = promptFiles;
-      if (item.agentMention) body.agents = [{ name: item.agentMention }];
-      await openCodeFetch(`/api/session/${encodeURIComponent(sessionId)}/prompt`, {
-        directory,
-        method: 'POST',
-        body,
-      });
+      await skills.sendPrompt(item.text, promptFiles, item.agentMention);
     }
   };
 
@@ -534,6 +672,22 @@ export function createMessageQueueRuntime({
     timers.set(sessionId, timer);
   };
 
+  const dropScheduledItem = (sessionId: string, item: QueuedItem, message: string) => {
+    const after = queues.get(sessionId);
+    if (after) setQueueItems(sessionId, after.directory, after.items.filter((entry) => entry.id !== item.id), 'failed', message);
+    failures.clear(sessionId);
+    commit(sessionId);
+    armDispatch(sessionId);
+  };
+
+  const retryAfterFailure = (sessionId: string, item: QueuedItem, message: string) => {
+    const delayMs = failures.record(sessionId, item, message);
+    if (delayMs === null) return dropScheduledItem(sessionId, item, message);
+    reportScheduledResult(item, 'queued', message);
+    broadcast(sessionId);
+    armDispatch(sessionId, delayMs);
+  };
+
   async function tick(sessionId: string) {
     if (stopped) return;
     const queue = queues.get(sessionId);
@@ -548,29 +702,23 @@ export function createMessageQueueRuntime({
     const head = queue.items[0];
     if (!head) throw new Error('Message queue head is missing');
     if (pendingImports.has(head.id)) return;
-    const failure = failures.get(sessionId);
-    if (failure && failure.itemId !== head.id) failures.delete(sessionId);
-    else if (failure && failure.nextAttemptAt > now()) {
-      armDispatch(sessionId, failure.nextAttemptAt - now());
+    const backoffMs = failures.backoffMs(sessionId, head.id);
+    if (backoffMs > 0) {
+      armDispatch(sessionId, backoffMs);
       return;
     }
 
     const idle = await isSessionIdle(sessionId, queue.directory);
     if (idle === null) {
-      if (head.scheduledTask && validateScheduledTaskTarget) {
-        try {
-          await validateScheduledTaskTarget(head.scheduledTask.projectId, sessionId);
-        } catch (error) {
-          if (hasReadableFields(error) && (error.statusCode === 404 || error.statusCode === 409)) {
-            const after = queues.get(sessionId);
-            if (after) setQueueItems(sessionId, after.directory, after.items.filter((entry) => entry.id !== head.id), 'failed', error.message);
-            commit(sessionId);
-            armDispatch(sessionId);
-            return;
-          }
-        }
+      if (!head.scheduledTask) return armDispatch(sessionId, failures.firstDelayMs());
+      let cause = 'OpenCode did not report the session state';
+      try {
+        await validateScheduledTaskTarget?.(head.scheduledTask.projectId, sessionId);
+      } catch (error) {
+        cause = failureMessage(error);
+        if (hasReadableFields(error) && (error.statusCode === 404 || error.statusCode === 409)) return dropScheduledItem(sessionId, head, cause);
       }
-      armDispatch(sessionId, retryDelayMs(1));
+      if (queues.get(sessionId)?.items[0]?.id === head.id) retryAfterFailure(sessionId, head, cause);
       return;
     }
     if (!idle) return;
@@ -588,18 +736,14 @@ export function createMessageQueueRuntime({
         } catch (error) {
           if (!hasReadableFields(error) || (error.statusCode !== 404 && error.statusCode !== 409)) throw error;
           sending.delete(sessionId);
-          const after = queues.get(sessionId);
-          if (after) setQueueItems(sessionId, after.directory, after.items.filter((entry) => entry.id !== item.id), 'failed', error.message);
-          failures.delete(sessionId);
-          commit(sessionId);
-          armDispatch(sessionId);
-          return;
+          return dropScheduledItem(sessionId, item, failureMessage(error));
         }
       }
       await sendItem(sessionId, current.directory, item);
       const after = queues.get(sessionId);
       if (after) setQueueItems(sessionId, after.directory, after.items.filter((entry) => entry.id !== item.id), 'sent');
-      failures.delete(sessionId);
+      enqueueCancels.delivered(sessionId, item);
+      failures.clear(sessionId);
       sending.delete(sessionId);
       commit(sessionId);
       try {
@@ -610,12 +754,7 @@ export function createMessageQueueRuntime({
       console.log(`[message-queue] sent queued message to ${sessionId}`);
     } catch (error) {
       sending.delete(sessionId);
-      const count = (failure?.itemId === item.id ? failure.failures : 0) + 1;
-      const nextAttemptAt = now() + retryDelayMs(count);
-      failures.set(sessionId, { itemId: item.id, failures: count, nextAttemptAt });
-      console.warn(`[message-queue] send to ${sessionId} failed (attempt ${count}):`, (hasReadableFields(error) ? error.message : undefined) ?? error);
-      broadcast(sessionId);
-      armDispatch(sessionId, nextAttemptAt - now());
+      retryAfterFailure(sessionId, item, failureMessage(error));
     }
   }
 
@@ -632,8 +771,9 @@ export function createMessageQueueRuntime({
 
   const enqueue = async (
     sessionIdInput: string | undefined,
-    directoryInput: Parameters<typeof asNonEmptyString>[0],
-    itemInput: Parameters<typeof parseQueuedItemInput>[0],
+    directoryInput: z.input<typeof textSchema>,
+    itemInput: z.input<typeof queuedItemInputSchema>,
+    clientKeyOrOptions?: string | { clientKey?: string | undefined; importKey?: z.input<typeof importKeySchema> } | undefined,
     importKeyInput?: z.input<typeof importKeySchema>,
   ) => {
     const sessionId = requireSessionId(sessionIdInput);
@@ -646,8 +786,21 @@ export function createMessageQueueRuntime({
     const directory = asNonEmptyString(directoryInput);
     if (!directory) throw new TypeError('directory is required');
     const parsed = parseQueuedItemInput(itemInput);
+    let rawClientKey: string | undefined;
+    let rawImportKey: unknown = importKeyInput;
+    if (isRecord(clientKeyOrOptions)) {
+      if (clientKeyOrOptions.clientKey !== undefined) {
+        rawClientKey = isString(clientKeyOrOptions.clientKey) ? clientKeyOrOptions.clientKey : '';
+      }
+      if (rawImportKey === undefined) rawImportKey = clientKeyOrOptions.importKey;
+    } else if (importKeyInput === undefined && isString(clientKeyOrOptions) && isLegacyImportKeyArg(clientKeyOrOptions)) {
+      rawImportKey = clientKeyOrOptions;
+    } else {
+      rawClientKey = clientKeyOrOptions;
+    }
+    const clientKey = rawClientKey === undefined ? undefined : parseClientKey(rawClientKey);
+    const importKey = importKeySchema.parse(rawImportKey);
     await load();
-    const importKey = importKeySchema.parse(importKeyInput);
     const importId = importKey
       ? `imported-${createHash('sha256').update(JSON.stringify([sessionId, importKey])).digest('hex')}`
       : null;
@@ -665,6 +818,8 @@ export function createMessageQueueRuntime({
       || (!queues.has(sessionId) && queues.size >= MAX_SESSIONS))) {
       throw httpError('message queue is full', 409);
     }
+    const settledItemId = clientKey === undefined ? undefined : enqueueCancels.settledItemId(sessionId, clientKey, queues.get(sessionId)?.items ?? []);
+    if (settledItemId !== undefined) return { revision, session: sessionSnapshot(sessionId), itemId: settledItemId };
     if (parsed.scheduledTask) {
       for (const queue of queues.values()) {
         const provenance = parsed.scheduledTask;
@@ -676,11 +831,12 @@ export function createMessageQueueRuntime({
         throw httpError('message queue is full', 409);
       }
     }
-    const item = {
+    const item: QueuedItem = {
       id: importId ?? `queued-${now()}-${Math.random().toString(36).slice(2, 9)}`,
       createdAt: now(),
       ...parsed,
     };
+    if (clientKey) item.clientKey = clientKey;
     const existing = queues.get(sessionId);
     const items = [...(existing?.items ?? []), item].slice(-MAX_ITEMS_PER_SESSION);
     setQueueItems(sessionId, directory, items);
@@ -740,7 +896,8 @@ export function createMessageQueueRuntime({
       await sendItem(sessionId, queue.directory, item, true);
       const current = queues.get(sessionId);
       if (current) setQueueItems(sessionId, current.directory, current.items.filter((entry) => entry.id !== item.id), 'sent');
-      failures.delete(sessionId);
+      enqueueCancels.delivered(sessionId, item);
+      failures.clear(sessionId);
       sending.delete(sessionId);
       return commit(sessionId);
     } finally {
@@ -758,6 +915,16 @@ export function createMessageQueueRuntime({
       return { revision, session: sessionSnapshot(sessionId) };
     }
     setQueueItems(sessionId, queue.directory, queue.items.filter((item) => item.id !== itemId));
+    return commit(sessionId);
+  };
+
+  const cancelEnqueue = async (sessionIdInput: string | undefined, clientKey: string) => {
+    const sessionId = requireSessionId(sessionIdInput);
+    await load();
+    const queue = queues.get(sessionId);
+    const item = enqueueCancels.cancel(sessionId, parseClientKey(clientKey), queue?.items ?? [], sending.get(sessionId));
+    if (!queue || !item) return { revision, session: sessionSnapshot(sessionId) };
+    setQueueItems(sessionId, queue.directory, queue.items.filter((entry) => entry.id !== item.id));
     return commit(sessionId);
   };
 
@@ -830,7 +997,7 @@ export function createMessageQueueRuntime({
       if (!queues.has(deletedSessionId)) return;
       setQueueItems(deletedSessionId, directories.get(deletedSessionId), []);
       clearTimer(deletedSessionId);
-      failures.delete(deletedSessionId);
+      failures.clear(deletedSessionId);
       commit(deletedSessionId);
       directories.delete(deletedSessionId);
       return;
@@ -915,6 +1082,7 @@ export function createMessageQueueRuntime({
     cancelScheduledTask,
     sendNow,
     remove,
+    cancelEnqueue,
     take,
     takeAll,
     reorder,
@@ -922,96 +1090,10 @@ export function createMessageQueueRuntime({
     release,
     processPayload,
     start,
-    stop,
+    stop, hasLiveWork: () => sending.size > 0 || timers.size > 0 || Array.from(queues.values()).some((queue) => queue.items.length > 0),
     flush: () => writePromise,
   };
 }
-
-export function registerMessageQueueRoutes(app: Application, runtime: ReturnType<typeof createMessageQueueRuntime>) {
-  const respondError = (res: HttpResponse, cause: unknown, fallback: string) => {
-    const statusValue = hasReadableFields(cause) ? cause.status : undefined;
-    const status = cause instanceof TypeError ? 400 : (isInteger(statusValue) ? statusValue : 500);
-    const code = hasReadableFields(cause) && isString(cause.code) ? cause.code : undefined;
-    res.status(status).json({ error: (hasReadableFields(cause) ? cause.message : undefined) ?? fallback, code });
-  };
-
-  app.get('/api/message-queue', async (_req, res) => {
-    try {
-      await runtime.load();
-      res.json(runtime.snapshot());
-    } catch (error) {
-      respondError(res, error, 'Failed to load message queue');
-    }
-  });
-
-  app.post('/api/message-queue/sessions/:sessionId/items', async (req, res) => {
-    try {
-      const body = req.body;
-      if (hasQueueBody(body) && hasScheduledTaskField(body.item) && body.item.scheduledTask) throw new TypeError('scheduledTask is server-owned');
-      res.json(await runtime.enqueue(req.params.sessionId, hasQueueBody(body) ? body.directory : undefined, hasQueueBody(body) ? body.item : undefined, asRecord(body)?.importKey));
-    } catch (error) {
-      respondError(res, error, 'Failed to queue message');
-    }
-  });
-
-  app.post('/api/message-queue/sessions/:sessionId/take', async (req, res) => {
-    try {
-      res.json(await runtime.takeAll(req.params.sessionId));
-    } catch (error) {
-      respondError(res, error, 'Failed to take queued messages');
-    }
-  });
-
-  app.put('/api/message-queue/sessions/:sessionId/order', async (req, res) => {
-    try {
-      res.json(await runtime.reorder(req.params.sessionId, hasQueueBody(req.body) ? req.body.itemIds : undefined));
-    } catch (error) {
-      respondError(res, error, 'Failed to reorder queue');
-    }
-  });
-
-  app.delete('/api/message-queue/sessions/:sessionId', async (req, res) => {
-    try {
-      res.json(await runtime.clear(req.params.sessionId));
-    } catch (error) {
-      respondError(res, error, 'Failed to clear queue');
-    }
-  });
-
-  app.post('/api/message-queue/sessions/:sessionId/items/:itemId/send', async (req, res) => {
-    try {
-      res.json(await runtime.sendNow(req.params.sessionId, req.params.itemId));
-    } catch (error) {
-      respondError(res, error, 'Failed to send queued message');
-    }
-  });
-
-  app.post('/api/message-queue/sessions/:sessionId/items/:itemId/take', async (req, res) => {
-    try {
-      res.json(await runtime.take(req.params.sessionId, req.params.itemId));
-    } catch (error) {
-      respondError(res, error, 'Failed to take queued message');
-    }
-  });
-
-  app.delete('/api/message-queue/sessions/:sessionId/items/:itemId', async (req, res) => {
-    try {
-      res.json(await runtime.remove(req.params.sessionId, req.params.itemId));
-    } catch (error) {
-      respondError(res, error, 'Failed to remove queued message');
-    }
-  });
-}
-
-export type {
-  QueueSendConfig,
-  QueuedGoal,
-  QueuedAttachment,
-  QueuedContextPart,
-  QueuedItemInput,
-  QueuedItem,
-  PublicQueuedItem,
-  SessionQueue,
-  QueueRecord,
-} from './queued-item.js';
-export { parseQueuedItemInput } from './queued-item.js';
+export type { QueueSendConfig } from './send-config.js';
+export type { QueuedAttachment, PublicQueuedAttachment } from './attachments.js';
+export { registerMessageQueueRoutes } from './routes.js';

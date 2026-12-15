@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import type { AttachedFile } from '@/stores/types/sessionTypes';
 import type { InlineCommentDraft } from '@/stores/useInlineCommentDraftStore';
-import { CONTEXT_METADATA_KEY, contextPayloadFromDraft } from '@/lib/messages/contextParts';
+import { CONTEXT_METADATA_KEY, contextPayloadFromDraft, readContextPart } from '@/lib/messages/contextParts';
 import type { QueuedContextPart, QueuedMessage } from '@/stores/messageQueueStore';
 import {
     buildComposerContext,
@@ -49,7 +49,7 @@ const input = (overrides: Partial<OutgoingMessageInput> = {}): OutgoingMessageIn
     composerText: null,
     composerAttachments: [],
     inlineComments: [],
-    syntheticTexts: [],
+    synthetic: [],
     references: [],
     ...overrides,
 });
@@ -68,7 +68,7 @@ describe('composer content', () => {
         const result = buildOutgoingMessage(input({
             composerText: '@agent:build message A',
             composerAttachments: [attachment('current')],
-            syntheticTexts: ['A context'],
+            synthetic: [{ text: 'A context' }],
         }), deps());
 
         expect(result.primaryText).toBe('message A');
@@ -194,7 +194,7 @@ describe('context drafts', () => {
         const result = buildOutgoingMessage(input({
             composerText: 'body',
             inlineComments: [commentDraft()],
-            syntheticTexts: ['conflict note'],
+            synthetic: [{ text: 'conflict note' }],
         }), deps());
         expect(result.additionalParts.map((p) => p.text.startsWith('The user selected') ? 'comment' : p.text))
             .toEqual(['comment', 'conflict note']);
@@ -306,7 +306,7 @@ describe('synthetic context', () => {
     test('additional synthetic parts precede the linked references', () => {
         const result = buildOutgoingMessage(input({
             composerText: 'x',
-            syntheticTexts: ['conflict note'],
+            synthetic: [{ text: 'conflict note' }],
             references: [{ kind: 'repository-issue', number: 3, title: 'Bug', url: 'https://x/issues/3', contextText: 'issue body' }],
         }), deps());
         expect(result.additionalParts.map((p) => p.text))
@@ -362,7 +362,7 @@ describe('full assembly order', () => {
     test('synthetic context, then references, with skills reported separately', () => {
         const result = buildOutgoingMessage(input({
             composerText: 'typed /deploy',
-            syntheticTexts: ['synthetic'],
+            synthetic: [{ text: 'synthetic' }],
             references: [
                 { kind: 'repository-issue', number: 3, title: 'Bug', url: 'https://x/issues/3', contextText: 'issue' },
                 { kind: 'change-request', provider: 'github', number: 7, title: 'PR', url: 'https://x/pr/7', context: 'pr-diff' },
@@ -402,23 +402,23 @@ describe('full assembly order', () => {
 describe('capturing composer context for the queue', () => {
     const contextInput = (overrides: Partial<ComposerContextInput> = {}): ComposerContextInput => ({
         inlineComments: [],
-        syntheticTexts: [],
+        synthetic: [],
         references: [],
         ...overrides,
     });
 
-    test('captures everything attached, in send order, with the skill instruction last', () => {
+    test('captures everything attached, in send order', () => {
         const context = buildComposerContext(contextInput({
             inlineComments: [commentDraft()],
-            syntheticTexts: ['conflict note'],
+            synthetic: [{ text: 'conflict note' }],
             references: [
                 { kind: 'repository-issue', number: 3, title: 'Bug', url: 'https://x/issues/3', contextText: 'issue' },
                 { kind: 'change-request', provider: 'github', number: 7, title: 'PR', url: 'https://x/pr/7', context: 'pr-diff' },
                 { kind: 'tracker-item', provider: 'linear', identifier: 'ENG-12', title: 'Login', url: 'https://linear.app/x/issue/ENG-12', contextText: 'linear' },
             ],
-        }), 'use: deploy');
+        }));
 
-        expect(context.map((part) => part.kind)).toEqual(['context', 'synthetic', 'context', 'context', 'context', 'instruction']);
+        expect(context.map((part) => part.kind)).toEqual(['context', 'synthetic', 'context', 'context', 'context']);
         expect(context[0]?.kind).toBe('context');
         expect(context[0]?.text).toContain('The user selected `src/app.ts` lines 3-5 (modified):');
         expect(context[0]?.kind === 'context' ? context[0].metadata[CONTEXT_METADATA_KEY] : null)
@@ -428,7 +428,17 @@ describe('capturing composer context for the queue', () => {
             text: 'pr-diff',
             metadata: { [CONTEXT_METADATA_KEY]: { kind: 'change-request', provider: 'github', number: 7, title: 'PR', url: 'https://x/pr/7' } },
         });
-        expect(context.at(-1)).toEqual({ kind: 'instruction', text: 'use: deploy' });
+    });
+
+    test('change request source links survive queue capture and read-back without changing model text', () => {
+        const sourceLinks = ['https://portal.example/review/42', 'https://portal.example/changes/42'];
+        const reference = { kind: 'change-request' as const, provider: 'gitlab' as const, number: 42, title: 'MR', url: 'https://gitlab.com/group/app/-/merge_requests/42', context: 'body and diff', sourceLinks };
+        const captured = buildComposerContext(contextInput({ references: [reference] }));
+        const [part] = queuedContextToParts(captured);
+        expect(part.text).toBe('body and diff');
+        expect(readContextPart(part)).toEqual({ kind: 'change-request', provider: 'gitlab', number: 42, title: 'MR', url: reference.url, sourceLinks });
+        const direct = buildOutgoingMessage(input({ composerText: sourceLinks.join(' '), references: [reference] }), deps());
+        expect(direct.additionalParts).toEqual([part]);
     });
 
     test('a message queued with instructions before they were dropped still delivers them first', () => {
@@ -440,20 +450,28 @@ describe('capturing composer context for the queue', () => {
     });
 
     test('nothing attached captures nothing', () => {
-        expect(buildComposerContext(contextInput(), null)).toEqual([]);
+        expect(buildComposerContext(contextInput())).toEqual([]);
     });
 
     test('delivering captured context reproduces the composer parts exactly', () => {
         const input = contextInput({
             inlineComments: [commentDraft()],
-            syntheticTexts: ['conflict note'],
+            synthetic: [{ text: 'conflict note' }],
             references: [{ kind: 'change-request', provider: 'github', number: 7, title: 'PR', url: 'https://x/pr/7', context: 'pr-diff' }],
         });
-        // The skill instruction is the one intended difference: a direct send
-        // attaches the skill to the prompt, a queued one carries the instruction.
-        const captured: QueuedContextPart[] = buildComposerContext(input, null);
-        const direct = buildOutgoingMessage({ ...input, composerText: 'use /deploy', composerAttachments: [] }, deps());
+        const captured: QueuedContextPart[] = buildComposerContext(input);
+        const direct = buildOutgoingMessage({ ...input, queued: [], composerText: 'use /deploy', composerAttachments: [] }, deps());
         expect(queuedContextToParts(captured)).toEqual(direct.additionalParts);
+        expect(direct.skillNames).toEqual(['deploy']);
+    });
+
+    test('a queued message sends its skills as a direct send does, so they reach the prompt as attachments', () => {
+        // The queued text is not rescanned: its skills were captured when it was queued.
+        const sent = buildOutgoingMessage(input({
+            queued: [{ text: 'use deploy', skills: ['deploy'] }, { text: 'and again', skills: ['deploy', 'review'] }],
+            composerText: 'then /lint',
+        }), deps());
+        expect(sent.skillNames).toEqual(['deploy', 'review', 'lint']);
     });
 });
 

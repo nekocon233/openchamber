@@ -87,6 +87,7 @@ export interface ClaudeQuotaTracker {
   fetchQuota: (loadCredential?: ClaudeCredentialReader) => Promise<ClaudeQuotaResult>;
   readCachedQuota: (loadCredential?: ClaudeCredentialReader) => Promise<ClaudeQuotaResult | null>;
   reset: () => void;
+  forget: () => void;
 }
 
 interface TrackerOwner {
@@ -288,12 +289,14 @@ export const createClaudeQuotaTracker = ({
     },
   });
 
-  const requestUsage = async (owner: TrackerOwner, credential: ClaudeQuotaCredential): Promise<ClaudeQuotaResult> => {
+  const requestUsage = async (owner: TrackerOwner, credential: ClaudeQuotaCredential, previousNextAttemptAt: number): Promise<ClaudeQuotaResult> => {
     const { snapshot } = owner;
     const controller = new AbortController();
     let timeout: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
     const deadline = new Promise<never>((_, reject) => {
       timeout = setTimeout(() => {
+        timedOut = true;
         controller.abort();
         reject(new Error('Claude usage request timed out'));
       }, REQUEST_TIMEOUT_MS);
@@ -344,12 +347,15 @@ export const createClaudeQuotaTracker = ({
           snapshot.error = null;
         }
       }
-    } catch {
+    } catch (error) {
       snapshot.state = 'error';
-      snapshot.error = 'Claude usage request failed.';
+      timedOut ||= error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+      snapshot.error = timedOut ? 'Request timed out' : 'Claude usage request failed.';
     } finally {
       clearTimeout(timeout);
-      snapshot.nextAttemptAt = Math.max(snapshot.nextAttemptAt, now() + REFRESH_INTERVAL_MS);
+      snapshot.nextAttemptAt = timedOut
+        ? previousNextAttemptAt
+        : Math.max(snapshot.nextAttemptAt, now() + REFRESH_INTERVAL_MS);
       clearInvalidSample(snapshot);
       persist(owner);
     }
@@ -436,9 +442,10 @@ export const createClaudeQuotaTracker = ({
       return resultFor(owner.snapshot, owner.snapshot.state === 'fresh' ? 'cached' : owner.snapshot.state);
     }
 
+    const previousNextAttemptAt = owner.snapshot.nextAttemptAt;
     owner.snapshot.nextAttemptAt = now() + REFRESH_INTERVAL_MS;
     persist(owner);
-    owner.pending = requestUsage(owner, credential).finally(() => { owner.pending = null; });
+    owner.pending = requestUsage(owner, credential, previousNextAttemptAt).finally(() => { owner.pending = null; });
     return owner.pending;
   };
 
@@ -446,6 +453,11 @@ export const createClaudeQuotaTracker = ({
     fetchQuota,
     readCachedQuota,
     reset: () => {
+      active = null;
+      warned = false;
+    },
+    forget: () => {
+      removeCache(active?.file ?? cacheFile());
       active = null;
       warned = false;
     },

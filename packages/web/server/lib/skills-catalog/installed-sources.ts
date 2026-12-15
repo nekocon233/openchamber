@@ -14,6 +14,10 @@ export interface InstalledSourceEntry {
   scope?: unknown;
   source?: unknown;
   sourceRef?: unknown;
+  commit?: string;
+  installationId?: string;
+  directory?: string | undefined;
+  contentDigest?: string;
 }
 
 const isInstalledSourceEntry = (value: unknown): value is InstalledSourceEntry =>
@@ -35,20 +39,27 @@ const installedSourcesPath = () => path.join(
 );
 
 const entryKey = (entry: InstalledSourceEntry) => JSON.stringify([
-  entry.sourceId, entry.skillDir, entry.scope, entry.source, entry.projectDirectory ?? null,
+  entry.sourceId, entry.skillDir, entry.scope, entry.source, entry.directory ?? entry.projectDirectory ?? null,
 ]);
 
-export const readInstalledSources = () => {
+export const readInstalledSources = (target = installedSourcesPath(), strict = false) => {
   const byName = new Map<string, InstalledSourceEntry[]>();
   let payload: unknown;
   try {
-    payload = JSON.parse(fs.readFileSync(installedSourcesPath(), 'utf8'));
-  } catch {
+    payload = JSON.parse(fs.readFileSync(target, 'utf8'));
+  } catch (error) {
+    if (strict && !(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
     return byName;
   }
-  if (!isInstalledSourcesPayload(payload)) return byName;
+  if (!isInstalledSourcesPayload(payload)) {
+    if (strict) throw new Error('Invalid installed skill provenance');
+    return byName;
+  }
   for (const entry of payload.entries) {
-    if (!isInstalledSourceEntry(entry)) continue;
+    if (!isInstalledSourceEntry(entry)) {
+      if (strict) throw new Error('Invalid installed skill provenance entry');
+      continue;
+    }
     const skillName = entry.skillName.trim();
     const list = byName.get(skillName) ?? [];
     list.push(entry);
@@ -57,50 +68,57 @@ export const readInstalledSources = () => {
   return byName;
 };
 
-export const appendInstalledSources = (entries: InstalledSourceEntry[]) => {
+export const appendInstalledSources = (entries: InstalledSourceEntry[], target = installedSourcesPath()) => {
   const valid = (Array.isArray(entries) ? entries : []).filter(isInstalledSourceEntry);
   if (valid.length === 0) return;
 
-  const existing = readInstalledSources();
+  const existing = readInstalledSources(target, true);
   const byName = new Map<string, InstalledSourceEntry[]>();
   for (const [name, list] of existing) byName.set(name, [...list]);
 
   for (const entry of valid) {
     const list = byName.get(entry.skillName) ?? [];
-    const key = entryKey(entry);
-    byName.set(entry.skillName, [...list.filter((held) => entryKey(held) !== key), entry]);
+    const entryDirectory = entry.directory ?? entry.projectDirectory;
+    const index = list.findIndex((held) => entryKey(held) === entryKey(entry)
+      || (entry.commit && held.scope === entry.scope && held.source === entry.source
+        && (entry.scope === 'user' || (entryDirectory && (held.directory ?? held.projectDirectory) === entryDirectory))));
+    if (index < 0) list.push(entry);
+    else if (entry.commit) list[index] = entry;
+    byName.set(entry.skillName, list);
   }
 
-  writeEntries([...byName.values()].flat());
+  writeEntries(target, [...byName.values()].flat());
 };
 
 export const readInstalledSourcesForProject = (directory: string | null) => {
   const records = readInstalledSources();
   for (const [name, entries] of records) {
     records.set(name, entries.filter((entry) => (
-      entry.scope === 'user' || (directory !== null && entry.projectDirectory === directory)
+      entry.scope === 'user' || (directory !== null && (entry.directory ?? entry.projectDirectory) === directory)
     )));
   }
   return records;
 };
 
-export const removeInstalledSources = (skillName: string, matches: (entry: InstalledSourceEntry) => boolean = () => true) => {
-  const existing = readInstalledSources();
+export const removeInstalledSources = (skillName: string, target = installedSourcesPath(), keep?: (entry: InstalledSourceEntry) => boolean) => {
+  const existing = readInstalledSources(target, true);
   const entries = existing.get(skillName);
   if (!entries) return;
-  const kept = entries.filter((entry) => !matches(entry));
-  if (kept.length === entries.length) return;
+  const kept = keep ? entries.filter(keep) : [];
   if (kept.length) existing.set(skillName, kept);
   else existing.delete(skillName);
-  writeEntries([...existing.values()].flat());
+  writeEntries(target, [...existing.values()].flat());
 };
 
-const writeEntries = (entries: InstalledSourceEntry[]) => {
-  const target = installedSourcesPath();
+const writeEntries = (target: string, entries: InstalledSourceEntry[]) => {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   const tmp = `${target}.${process.pid}.${randomUUID()}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ version: VERSION, entries }, null, 2), { mode: 0o600 });
-  fs.renameSync(tmp, target);
+  try {
+    fs.writeFileSync(tmp, JSON.stringify({ version: VERSION, entries }, null, 2), { mode: 0o600 });
+    fs.renameSync(tmp, target);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
 };
 
 export const isInstalledFromSource = <Directory>(

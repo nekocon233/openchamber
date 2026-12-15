@@ -63,6 +63,7 @@ export interface McpEntity {
   oauth?: McpOAuth | false;
   disabled?: boolean;
   codemode?: boolean;
+  pool?: boolean;
   timeout?: McpTimeout;
   protocol?: McpProtocol;
 }
@@ -72,7 +73,7 @@ export interface ModelVariant {
   headers?: Record<string, string>;
   body?: Record<string, ConfigField>;
 }
-export interface ModelCapabilities { tools: boolean; input: string[]; output: string[] }
+export interface ModelCapabilities { tools?: boolean; input?: string[]; output?: string[] }
 interface ModelCost {
   tier?: Record<string, ConfigField>;
   input?: number;

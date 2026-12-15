@@ -1,6 +1,7 @@
 import { describe, expect, test, beforeEach, afterEach, mock } from "bun:test"
 import type { PermissionRequest } from "@/types/permission"
 import type { WorktreeMetadata } from "@/types/worktree"
+import type { MessagePage } from "@/lib/opencode/client"
 import type { FormRequest } from "@/lib/opencode/model"
 import type { InputState } from "./input-store"
 
@@ -36,7 +37,9 @@ const sessionMessageRecords = new Map<string, Array<{ info: Message; parts: Part
 let sessionMessageRead: ((sessionID: string, messageID: string) => { info: Message; parts: Part[] } | Promise<{ info: Message; parts: Part[] }>) | null = null
 // Optional cursor pages for getSessionMessages: the request's cursor selects
 // the page by index, so a paged lookup can be pinned without the flat records.
-let cursorMessagePages: Array<{ items: Array<{ info: Message; parts: Part[] }>; cursor: { next?: string } }> | null = null
+let cursorMessagePages: Array<MessagePage | Error> | null = null
+// Runs once a page is read and before it is returned, so the server can change while the reply is held.
+let afterMessagePageRead: (() => void) | null = null
 const sessionRecords = new Map<string, Session>()
 // Records the server returns for a session no sync store holds, so a test can
 // shape the cache-miss read without the lookup chain finding the record.
@@ -61,12 +64,15 @@ let sessionForkError: Error | null = null
 let beforeSessionForkResolve: (() => void) | null = null
 const selectedSessions: Array<{ sessionId: string | null; directoryHint?: string | null }> = []
 let beforeSessionDeleteResolve: ((sessionId: string) => void) | null = null
+const sessionDeleteGates = new Map<string, Promise<void>>()
+let afterGlobalRemove: (() => void) | null = null
 // Lets a test switch runtime while a session read is in flight.
 let beforeSessionGetResolve: (() => void) | null = null
 const sessionMoveErrorsById = new Map<string, Error>()
 let globalHasLoaded = true
 const deletedChatDirectories: string[] = []
 const globalUpsertedSessions: unknown[] = []
+let sessionMoveBeforeResponse: ((sessionId: string, directory: string) => void) | null = null
 const globalUpsertedSessionBatches: Session[][] = []
 const globalRemovedSessionIds: string[] = []
 // Sessions this client is holding. `archiveSessions` reads them to decide which
@@ -95,6 +101,9 @@ const folderMoves: Array<{ sessionId: string; directory: string; worktree: strin
 const worktreeMetadataCalls: Array<{ sessionID: string; metadata: WorktreeMetadata | null; cwd?: string }> = []
 let availableWorktreesByProject = new Map<string, WorktreeMetadata[]>()
 const globalArchivedSessions: Session[] = []
+const permissionPolicy = new Map<string, boolean>()
+let permissionPolicyRevision = 0
+const goalObjectives = new Map<string, string>()
 let runtimeKey = "default-runtime"
 let runtimeGeneration = 0
 const AMBIGUOUS_TRANSPORT_FAILURE = Symbol("ambiguous-transport-failure")
@@ -155,6 +164,8 @@ mock.module("@/lib/opencode/client", () => ({
       await messageReadGate
       if (sessionMessagesResult.outcome === "failure") throw sessionMessagesResult.error
       const page = cursorMessagePages ? cursorMessagePages[Number(options?.cursor ?? "0")] : undefined
+      afterMessagePageRead?.()
+      if (page instanceof Error) throw page
       if (page) return page
       return { items: sessionMessageRecords.get(sessionId) ?? sessionMessagesResult.records, cursor: {} }
     }),
@@ -168,6 +179,7 @@ mock.module("@/lib/opencode/client", () => ({
       // Lets a test switch runtime while the delete is in flight, so the action
       // observes the change only after awaiting (or catching) the response.
       beforeSessionDeleteResolve?.(sessionId)
+      await sessionDeleteGates.get(sessionId)
       if (sessionDeleteError) throw sessionDeleteError
       return sessionDeleteResult
     }),
@@ -180,6 +192,7 @@ mock.module("@/lib/opencode/client", () => ({
       replyCalls.push({ method: "session.move", params: { sessionID: sessionId, directory } })
       const error = sessionMoveErrorsById.get(sessionId)
       if (error) throw error
+      sessionMoveBeforeResponse?.(sessionId, directory)
     }),
     abortSession: mock(async (sessionId: string, directory?: string | null) => {
       replyCalls.push({ method: "session.abort", params: { sessionID: sessionId, directory } })
@@ -293,6 +306,7 @@ mock.module("@/stores/useConfigStore", () => ({
     }),
   },
   selectConfigAgentsForDirectory: () => listedAgents.map((id) => ({ id })),
+  selectProvidersForDirectory: () => [],
   selectCatalogLoadedForDirectory: () => true,
 }))
 
@@ -354,6 +368,10 @@ mock.module("./session-ui-store", () => ({
   useSessionUIStore: {
     getState: () => sessionUIState,
   },
+  // permissionStore imports the draft permission intent helpers; no draft is involved here.
+  clearPendingDraftPermissionPolicy: () => undefined,
+  setPendingDraftPermissionPolicy: () => undefined,
+  supersedePendingDraftPermissionPolicy: () => undefined,
 }))
 
 // Mock useSelectionStore (the model fallback for a recovered answer, and a
@@ -489,8 +507,10 @@ mock.module("@/stores/useGlobalSessionsStore", () => ({
       archivedSessions: globalArchivedSessions,
       entityById: new Map([...globalActiveSessions, ...globalArchivedSessions].map((session) => [session.id, session])),
       hasLoaded: globalHasLoaded,
-      upsertSession: (session: unknown) => {
+      upsertSession: (session: Session) => {
         globalUpsertedSessions.push(session)
+        globalActiveSessions = globalActiveSessions.map((held) => (held.id === session.id ? session : held))
+        globalArchivedSessions.forEach((held, index) => { if (held.id === session.id) globalArchivedSessions[index] = session })
       },
       upsertSessions: (sessions: Session[]) => {
         globalUpsertedSessionBatches.push(sessions)
@@ -498,6 +518,7 @@ mock.module("@/stores/useGlobalSessionsStore", () => ({
       },
       removeSessions: (ids: Iterable<string>) => {
         globalRemovedSessionIds.push(...ids)
+        afterGlobalRemove?.()
       },
     }),
   },
@@ -508,6 +529,19 @@ mock.module("@/lib/runtime-fetch", () => ({
     const payload = JSON.parse(String(init?.body ?? "{}"))
     openchamberRouteRequests.push({ path, body: payload })
     beforeArchiveRouteResolve?.(path)
+    if (path.startsWith("/api/goals/objective/")) {
+      const sessionId = path.slice("/api/goals/objective/".length)
+      if (typeof payload.content === "string") goalObjectives.set(sessionId, payload.content)
+      return Response.json({ content: goalObjectives.get(sessionId) })
+    }
+    if (path.startsWith("/api/permission-auto-accept")) {
+      const sessionId = path.split("/sessions/")[1]
+      if (sessionId) {
+        permissionPolicy.set(decodeURIComponent(sessionId), payload.enabled)
+        permissionPolicyRevision += 1
+      }
+      return Response.json({ sessions: Object.fromEntries(permissionPolicy), revision: permissionPolicyRevision })
+    }
     if (path.endsWith('/archive') && sessionUpdatePromise) {
       const session = await sessionUpdatePromise
       return Response.json({ archived: [{ id: session.id, archivedAt: session.time.archived }], failedIds: [] })
@@ -530,6 +564,7 @@ mock.module("./global-session-status", () => ({
 }))
 
 mock.module("./session-message-loader", () => ({
+  getInitialPageSize: () => 100,
   getImperativeSessionMessageLoader: () => ({
     invalidateSession: () => {},
     ensure: async () => {},
@@ -607,11 +642,13 @@ import { agentUnavailableFrom, isFormRequestNotFoundError } from "./form-request
 import { INITIAL_STATE } from "./types"
 import type { State } from "./types"
 import type { DirectoryStore } from "./child-store"
-import type { Message, Metadata, Part, Session, SessionStatus, ToolPart } from "@/lib/opencode/model"
-import type { LinkedIssue } from "@/lib/linkedIssues"
+import type { AssistantMessage, Message, Metadata, Part, Session, SessionStatus, SyntheticMessage, ToolPart, UserMessage } from "@/lib/opencode/model"
+import type { LinkedGuestIssue, LinkedIssue } from "@/lib/linkedIssues"
 import { DEFERRED_ANSWER_LEAD_IN, DEFERRED_QUESTION_NOTE, noteQuestionFormSnapshot, resetRecoverableQuestions, useRecoverableQuestionsStore, type RecoveredQuestion } from "./recoverable-questions"
 import { buildFormAnswer, type FormValues } from "../components/chat/formCardState"
 import { serializeFormAnswerAsMarkdown } from "../components/chat/formSerializers"
+import { createOptimisticItem } from "./optimistic"
+import { applyDirectoryEvent } from "./event-reducer"
 
 type OptimisticAddCall = { sessionID: string; directory?: string | null; message: Message; parts: Part[] }
 type OptimisticRemoveCall = { sessionID: string; directory?: string | null; messageID: string }
@@ -662,6 +699,38 @@ function createChildStores(entries: Array<[string, TestStoreApi<DirectoryStore>]
   } as unknown as import("./child-store").ChildStoreManager
 }
 
+describe("live session writes and an in-flight directory list", () => {
+  test("keeps an inserted fork and a mirrored link over a list read that started before them", async () => {
+    const directory = "/test/project"
+    const parent = sessionFixture("session-a")
+    const sessionStore = createStore({}, { session: [parent] })
+    const childStores = createChildStores([[directory, sessionStore]])
+    const { setActionRefs } = await import("./session-actions")
+    const { insertLiveSession, mirrorSessionIntoLiveStores } = await import("./live-session-writes")
+    const { mergeBootstrapSessions } = await import("./reconnect-recovery")
+    setActionRefs(childStores, () => directory)
+
+    // The list read captures its baseline, then the /btw flow writes the fork and the link.
+    const baselineRevision = sessionStore.getState().sessionRevision ?? 0
+    const fork = sessionFixture("session-b")
+    insertLiveSession(fork, directory)
+    const linked = { ...parent, metadata: { openchamber: { btwSessionID: fork.id } } }
+    mirrorSessionIntoLiveStores(linked, directory)
+
+    // The list the read fetched holds neither write.
+    const fetchedBeforeTheWrites = [parent]
+    const written = sessionStore.getState()
+    const { sessions } = mergeBootstrapSessions(fetchedBeforeTheWrites, fetchedBeforeTheWrites, written.session, {
+      baselineRevision,
+      eventRevision: written.sessionEventRevision,
+      deletedRevision: written.sessionDeletedRevision,
+    })
+
+    expect(sessions.map((session) => session.id)).toEqual(["session-a", "session-b"])
+    expect(sessions[0].metadata?.openchamber).toEqual({ btwSessionID: fork.id })
+  })
+})
+
 describe("moveSessionToDirectory", () => {
   beforeEach(() => {
     replyCalls.length = 0
@@ -674,6 +743,7 @@ describe("moveSessionToDirectory", () => {
     globalActiveSessions = []
     availableWorktreesByProject = new Map()
     globalUpsertedSessions.length = 0
+    sessionMoveBeforeResponse = null
   })
 
   test("moves through the control plane and reconciles directory stores", async () => {
@@ -760,6 +830,37 @@ describe("moveSessionToDirectory", () => {
     expect(destination.getState().sessionTotal).toBe(1)
     expect(destination.getState().message["session-a"]?.[0]?.id).toBe("message-a")
     expect((globalUpsertedSessions.at(-1) as Session).title).toBe("Renamed")
+  })
+
+  test("keeps the server-confirmed destination when its move event arrives before the response", async () => {
+    const requested: Session = {
+      id: "session-a",
+      projectID: "project",
+      title: "Move me",
+      directory: "/source",
+      cost: 0,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created: 1, updated: 1 },
+    }
+    const source = createStore({}, { session: [requested], sessionTotal: 1 })
+    const alias = createStore({})
+    const real = createStore({})
+    const childStores = createChildStores([["/source", source], ["/alias", alias], ["/real", real]])
+    const { adoptSessionMove, moveSessionToDirectory, setActionRefs } = await import("./session-actions")
+    setActionRefs(childStores, () => "/source")
+    sessionMoveBeforeResponse = (sessionId) => adoptSessionMove(sessionId, "/source", "/real")
+
+    const placed = await moveSessionToDirectory(requested, "/source", "/alias")
+
+    expect(placed).toBe("/real")
+    expect(replyCalls.filter((call) => call.method === "session.move").at(-1)?.params.directory).toBe("/alias")
+    expect(source.getState().session).toHaveLength(0)
+    expect(alias.getState().session).toHaveLength(0)
+    expect(real.getState().session[0]?.directory).toBe("/real")
+    expect(globalUpsertedSessions.at(-1)).toMatchObject({ id: "session-a", directory: "/real" })
+    expect(registeredSessionDirectories.at(-1)).toEqual({ sessionID: "session-a", directory: "/real" })
+    expect(queueMoves.at(-1)).toEqual({ sessionId: "session-a", directory: "/real" })
+    expect(tabMoves.at(-1)).toMatchObject({ sessionId: "session-a", directory: "/real" })
   })
 
   test("publishes nothing locally when the caller's server changed during the move", async () => {
@@ -880,6 +981,8 @@ describe("confirmed session removal", () => {
     sessionDeleteError = null
     runtimeKey = "default-runtime"
     beforeSessionDeleteResolve = null
+    sessionDeleteGates.clear()
+    afterGlobalRemove = null
     beforeArchiveRouteResolve = null
     globalUpsertedSessionBatches.length = 0
     globalActiveSessions = []
@@ -1013,7 +1116,7 @@ describe("confirmed session removal", () => {
     expect(deletedCleanupIdentities).toHaveLength(1)
   })
 
-  test("keeps committed deletions and fails the rest when the runtime changes mid-batch", async () => {
+  test("keeps committed deletions and fails the ones answered after a runtime change", async () => {
     const source = createStore({}, {
       session: [
         { id: "session-a", directory: "/test/project", time: { created: 1 } } as Session,
@@ -1023,23 +1126,28 @@ describe("confirmed session removal", () => {
     })
     const { switchRuntimeEndpoint } = await import("../lib/runtime-switch")
     switchRuntimeEndpoint({ apiBaseUrl: "http://delete-batch-a.test", runtimeKey: "delete-batch-a" })
-    beforeSessionDeleteResolve = (sessionId) => {
-      if (sessionId === "session-b") {
-        switchRuntimeEndpoint({ apiBaseUrl: "http://delete-batch-b.test", runtimeKey: "delete-batch-b" })
-      }
-    }
+    let releaseLater = () => {}
+    const later = new Promise<void>((resolve) => { releaseLater = resolve })
+    sessionDeleteGates.set("session-b", later)
+    sessionDeleteGates.set("session-c", later)
     const { deleteSessions, setActionRefs } = await import("./session-actions")
     setActionRefs(createChildStores([["/test/project", source]]), () => "/test/project")
 
-    const result = await deleteSessions(["session-a", "session-b", "session-c"])
+    const firstCommitted = new Promise<void>((resolve) => { afterGlobalRemove = resolve })
+    const pending = deleteSessions(["session-a", "session-b", "session-c"])
+    await firstCommitted
+    switchRuntimeEndpoint({ apiBaseUrl: "http://delete-batch-b.test", runtimeKey: "delete-batch-b" })
+    releaseLater()
+    const result = await pending
 
-    // session-a was committed before the switch; session-b's response is stale
-    // and session-c is never attempted, so both are reported as failures.
+    // The deletes go out together. session-a was committed before the switch;
+    // the answers for session-b and session-c arrive after it, are stale and
+    // touch nothing, so both are reported as failures.
     expect(result).toEqual({ deletedIds: ["session-a"], failedIds: ["session-b", "session-c"] })
     expect(source.getState().session.map((item) => item.id)).toEqual(["session-b", "session-c"])
     expect(globalRemovedSessionIds).toEqual(["session-a"])
     expect(replyCalls.filter((call) => call.method === "session.delete").map((call) => call.params.sessionID))
-      .toEqual(["session-a", "session-b"])
+      .toEqual(["session-a", "session-b", "session-c"])
   })
 
   const chatDirectory = "/home/user/.config/openchamber/chats/2026-09-05/session-abc"
@@ -1374,6 +1482,179 @@ describe("archiving a batch through the server", () => {
     expect(result).toEqual({ archivedIds: [], failedIds: ["session-a"] })
     expect(source.getState().session.map((item) => item.id)).toEqual(["session-a"])
     expect(globalUpsertedSessionBatches).toEqual([])
+  })
+})
+
+describe("linking items through the server", () => {
+  const issue: LinkedIssue = {
+    id: "owner/repo#12",
+    number: 12,
+    title: "Rail badge count",
+    url: "https://github.com/owner/repo/issues/12",
+    kind: "issue",
+    author: "someone",
+    linkedAt: 1,
+  }
+  const guestLink: LinkedGuestIssue = {
+    id: "guest:linear:ENG-1",
+    providerId: "linear",
+    identifier: "ENG-1",
+    title: "Spec",
+    url: "https://linear.app/openchamber/issue/ENG-1",
+    kind: "guest",
+    thread: "issue",
+    linkedAt: 2,
+  }
+  const guestEntry: LinkedIssue = guestLink
+
+  beforeEach(() => {
+    replyCalls.length = 0
+    globalUpsertedSessions.length = 0
+    registeredSessionDirectories.length = 0
+    openchamberRouteRequests.length = 0
+    linksRouteResponse = { status: 404, body: { error: "not found" } }
+  })
+
+  test("sends the operation to the links route and mirrors the answer into the stores", async () => {
+    // The metadata is what the server answered, not a list the client computed
+    // from its own read.
+    const metadata = { openchamber: { linked_issues: [issue, guestEntry] } }
+    linksRouteResponse = { status: 200, body: { metadata } }
+    const source = createStore({}, { session: [liveSession("session-a")] })
+    const { setLinkedIssue, setActionRefs } = await import("./session-actions")
+    setActionRefs(createChildStores([["/test/project", source]]), () => "/test/project")
+
+    const updated = await setLinkedIssue("session-a", "/test/project", guestEntry, true)
+
+    expect(openchamberRouteRequests).toHaveLength(1)
+    expect(openchamberRouteRequests[0].path).toBe("/api/openchamber/sessions/session-a/links")
+    expect(openchamberRouteRequests[0].body).toEqual({ entries: [guestEntry], linked: true })
+    // No session read is spent computing the list.
+    expect(replyCalls.filter((call) => call.method === "session.get")).toEqual([])
+    expect(updated.metadata).toEqual(metadata)
+    expect(globalUpsertedSessions).toHaveLength(1)
+    expect(globalUpsertedSessions[0]).toMatchObject({ id: "session-a", metadata })
+    expect(source.getState().session[0]?.metadata).toEqual(metadata)
+    expect(registeredSessionDirectories.some((entry) => entry.sessionID === "session-a" && entry.directory === "/test/project")).toBe(true)
+  })
+
+  test("an extension link is in the stores by the time the call resolves", async () => {
+    const metadata = { openchamber: { linked_issues: [guestEntry] } }
+    linksRouteResponse = { status: 200, body: { metadata } }
+    const source = createStore({}, { session: [liveSession("session-a")] })
+    const { setActionRefs } = await import("./session-actions")
+    const { updateExtensionSessionLinks } = await import("./extension-session-links")
+    setActionRefs(createChildStores([["/test/project", source]]), () => "/test/project")
+
+    const result = await updateExtensionSessionLinks("session-a", "/test/project", {
+      operation: "link",
+      entry: guestLink,
+      extension: { id: "linear", storageId: "linear-installation" },
+      directory: "/test/project",
+    })
+
+    expect(result.outcome).toBe("updated")
+    expect(globalUpsertedSessions.at(-1)).toMatchObject({ id: "session-a", metadata })
+    expect(source.getState().session[0]?.metadata).toEqual(metadata)
+    // A server older than extension links reads only `entries` and `linked`,
+    // and links the item as it did before.
+    expect(openchamberRouteRequests[0].body).toMatchObject({ entries: [guestLink], linked: true })
+  })
+
+  test("an extension link on a session no store holds writes without reading it", async () => {
+    linksRouteResponse = { status: 200, body: { metadata: { openchamber: { linked_issues: [] } } } }
+    const { updateExtensionSessionLinks } = await import("./extension-session-links")
+
+    const result = await updateExtensionSessionLinks("session-unloaded", "/test/project", {
+      operation: "unlink",
+      url: guestEntry.url,
+      extension: { id: "linear", storageId: "linear-installation", frameDirectory: "/test/project" },
+    })
+
+    expect(result.outcome).toBe("updated")
+    expect(replyCalls.filter((call) => call.method === "session.get")).toEqual([])
+    expect(globalUpsertedSessions).toEqual([])
+    // An older server must refuse an unlink, never read it as a link.
+    expect(openchamberRouteRequests[0].body).not.toHaveProperty("entries")
+  })
+
+  test("a targeted extension link gives an older server nothing it could write", async () => {
+    // An older server has no project check, so it must refuse the call.
+    linksRouteResponse = { status: 200, body: { metadata: { openchamber: { linked_issues: [guestEntry] } } } }
+    const { updateExtensionSessionLinks } = await import("./extension-session-links")
+
+    await updateExtensionSessionLinks("session-unloaded", "/test/project", {
+      operation: "link",
+      entry: guestLink,
+      extension: { id: "linear", storageId: "linear-installation", frameDirectory: "/test/project" },
+    })
+
+    expect(openchamberRouteRequests[0].body).not.toHaveProperty("entries")
+    expect(openchamberRouteRequests[0].body).not.toHaveProperty("linked")
+  })
+
+  test("adds every item of a batch in one request", async () => {
+    const metadata = { openchamber: { linked_issues: [issue, guestEntry] } }
+    linksRouteResponse = { status: 200, body: { metadata } }
+    const source = createStore({}, { session: [liveSession("session-a")] })
+    const { addLinkedIssues, setActionRefs } = await import("./session-actions")
+    setActionRefs(createChildStores([["/test/project", source]]), () => "/test/project")
+
+    await addLinkedIssues("session-a", "/test/project", [issue, guestEntry])
+
+    expect(openchamberRouteRequests).toHaveLength(1)
+    expect(openchamberRouteRequests[0].body).toEqual({ entries: [issue, guestEntry], linked: true })
+  })
+
+  test("reads the record only for display when no store holds it yet", async () => {
+    const metadata = { openchamber: { linked_issues: [issue] } }
+    linksRouteResponse = { status: 200, body: { metadata } }
+    const record = liveSession("session-x")
+    sessionRecords.set("session-x", record)
+    const { setLinkedIssue } = await import("./session-actions")
+
+    const updated = await setLinkedIssue("session-x", "/test/project", issue, true)
+
+    // The read feeds the mirrored record only, and happens before the request:
+    // the link list is the server's.
+    expect(replyCalls.filter((call) => call.method === "session.get")).toHaveLength(1)
+    expect(openchamberRouteRequests).toHaveLength(1)
+    expect(updated.metadata).toEqual(metadata)
+    expect(updated.id).toBe("session-x")
+  })
+
+  test("rejects before any network write when the display read fails for a session no store holds", async () => {
+    const { setLinkedIssue, addLinkedIssues } = await import("./session-actions")
+
+    // No store holds the session and the client cannot read it: the action
+    // must reject before the links request leaves, so a rejection never
+    // reports a link that landed on the server.
+    await expect(setLinkedIssue("session-never-read", "/test/project", issue, true))
+      .rejects.toThrow("SessionNotFoundError")
+    await expect(addLinkedIssues("session-never-read", "/test/project", [issue]))
+      .rejects.toThrow("SessionNotFoundError")
+    expect(openchamberRouteRequests).toHaveLength(0)
+    expect(globalUpsertedSessions).toEqual([])
+  })
+
+  test("rejects when the server cannot serve the route, like the callers' catch expects", async () => {
+    linksRouteResponse = { status: 501, body: { error: "not supported in VS Code" } }
+    const { setLinkedIssue, setActionRefs } = await import("./session-actions")
+    setActionRefs(createChildStores([["/test/project", createStore({})]]), () => "/test/project")
+
+    await expect(setLinkedIssue("session-a", "/test/project", issue, true))
+      .rejects.toThrow("session link update failed")
+    expect(globalUpsertedSessions).toEqual([])
+  })
+
+  test("treats a malformed answer as unavailable instead of as a success", async () => {
+    linksRouteResponse = { status: 200, body: { nope: true } }
+    const { setLinkedIssue, setActionRefs } = await import("./session-actions")
+    setActionRefs(createChildStores([["/test/project", createStore({})]]), () => "/test/project")
+
+    await expect(setLinkedIssue("session-a", "/test/project", issue, true))
+      .rejects.toThrow("session link update failed")
+    expect(globalUpsertedSessions).toEqual([])
   })
 })
 
@@ -1718,7 +1999,11 @@ describe("session removal navigation runtime scope", () => {
     const getSession = deferred<Session>()
     sessionGetResult = getSession.promise
     const oldSession = { id: "session-a", time: { created: 1 } } as Session
-    const oldStore = createStore({}, { session: [oldSession] })
+    // A held plain record needs no link cleanup, so the old runtime holds no
+    // record here: the delete has to read the session first.
+    globalActiveSessions = []
+    globalArchivedSessions.length = 0
+    const oldStore = createStore({})
     const newSession = { id: "session-a", title: "New runtime", time: { created: 2 } } as Session
     const newStore = createStore({}, { session: [newSession] })
     const { switchRuntimeEndpoint } = await import("../lib/runtime-switch")
@@ -2081,6 +2366,126 @@ describe("optimisticSend target directory", () => {
     expect(replyCalls.some((call) => call.method === "session.messages")).toBe(false)
   })
 
+  test("marks the prompt as being sent until its request settles, accepted or rejected", async () => {
+    const targetStore = createStore({})
+    const childStores = createChildStores([["/target/project", targetStore]])
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    const { hasPromptInFlight } = await import("./prompts-in-flight")
+    setActionRefs(childStores, () => "/target/project")
+    setOptimisticRefs(() => {}, () => {})
+
+    let inFlightDuringSend = false
+    await optimisticSend({
+      sessionId: "session-cold",
+      directory: "/target/project",
+      content: "hello",
+      send: async () => { inFlightDuringSend = hasPromptInFlight("session-cold") },
+    })
+    expect(inFlightDuringSend).toBe(true)
+    expect(hasPromptInFlight("session-cold")).toBe(false)
+
+    targetStore.setState({ session_status: { "session-cold": { type: "idle" } } })
+    await expect(optimisticSend({
+      sessionId: "session-cold",
+      directory: "/target/project",
+      content: "again",
+      send: async () => { throw new Error("rejected") },
+    })).rejects.toThrow("rejected")
+    expect(hasPromptInFlight("session-cold")).toBe(false)
+    expect(targetStore.getState().session_status["session-cold"]?.type).toBe("idle")
+  })
+
+  test("a failed retry keeps the context record the transcript already holds", async () => {
+    const confirmed: SyntheticMessage = { id: "msg_000000000001Confirmed", role: "synthetic", sessionID: "session-retry", time: { created: 1 }, text: "conflict details" }
+    const targetStore = createStore({}, { message: { "session-retry": [confirmed] } })
+    const childStores = createChildStores([["/target/project", targetStore]])
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    setActionRefs(childStores, () => "/target/project")
+    setOptimisticRefs(
+      (input) => {
+        createOptimisticItem(input.message, [])
+        targetStore.setState((state) => ({ message: { ...state.message, [input.sessionID]: [...(state.message[input.sessionID] ?? []), input.message] } }))
+      },
+      (input) => targetStore.setState((state) => ({ message: { ...state.message, [input.sessionID]: (state.message[input.sessionID] ?? []).filter((message) => message.id !== input.messageID) } })),
+    )
+
+    await expect(optimisticSend({
+      sessionId: "session-retry",
+      directory: "/target/project",
+      content: "Resolve the conflicts",
+      context: [{ id: confirmed.id, text: "conflict details" }, { text: "conflict payload" }],
+      send: async () => { throw new Error("rejected") },
+    })).rejects.toThrow("rejected")
+
+    expect(targetStore.getState().message["session-retry"]?.map((message) => message.id)).toEqual([confirmed.id])
+  })
+
+  test("a failed retry keeps a context record OpenCode confirmed while the prompt was on its way", async () => {
+    const arrives = "msg_000000000001Arrives"
+    const targetStore = createStore({}, { message: { "session-retry": [] } })
+    const childStores = createChildStores([["/target/project", targetStore]])
+    const confirmed: string[] = []
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    setActionRefs(childStores, () => "/target/project")
+    setOptimisticRefs(
+      (input) => {
+        createOptimisticItem(input.message, [])
+        targetStore.setState((state) => ({ message: { ...state.message, [input.sessionID]: [...(state.message[input.sessionID] ?? []), input.message] } }))
+      },
+      (input) => targetStore.setState((state) => ({ message: { ...state.message, [input.sessionID]: (state.message[input.sessionID] ?? []).filter((message) => message.id !== input.messageID) } })),
+      (input) => confirmed.push(input.messageID),
+    )
+
+    await expect(optimisticSend({
+      sessionId: "session-retry",
+      directory: "/target/project",
+      content: "Resolve the conflicts",
+      context: [{ id: arrives, text: "conflict details" }, { text: "conflict payload" }],
+      send: async () => {
+        // OpenCode's record replaces the shadow, as the event reducer does when the echo arrives.
+        targetStore.setState((state) => ({ message: { ...state.message, "session-retry": (state.message["session-retry"] ?? []).map((message) => message.id === arrives ? { ...message, time: { created: 5 } } : message) } }))
+        throw new Error("rejected")
+      },
+    })).rejects.toThrow("rejected")
+
+    expect(targetStore.getState().message["session-retry"]?.map((message) => message.id)).toEqual([arrives])
+    expect(confirmed).toEqual([arrives])
+  })
+
+  test("a failed retry keeps a context record whose equivalent echo OpenCode confirmed in place", async () => {
+    const arrives = "msg_000000000001Arrives"
+    const targetStore = createStore({}, { message: { "session-retry": [] } })
+    const childStores = createChildStores([["/target/project", targetStore]])
+    const confirmed: string[] = []
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    setActionRefs(childStores, () => "/target/project")
+    setOptimisticRefs(
+      (input) => {
+        createOptimisticItem(input.message, [])
+        targetStore.setState((state) => ({ message: { ...state.message, [input.sessionID]: [...(state.message[input.sessionID] ?? []), input.message] } }))
+      },
+      (input) => targetStore.setState((state) => ({ message: { ...state.message, [input.sessionID]: (state.message[input.sessionID] ?? []).filter((message) => message.id !== input.messageID) } })),
+      (input) => confirmed.push(input.messageID),
+    )
+
+    await expect(optimisticSend({
+      sessionId: "session-retry",
+      directory: "/target/project",
+      content: "Resolve the conflicts",
+      context: [{ id: arrives, text: "conflict details" }, { text: "conflict payload" }],
+      send: async () => {
+        // OpenCode echoes the record unchanged, so the reducer acknowledges the shadow in place.
+        const shadow = targetStore.getState().message["session-retry"]?.find((message) => message.id === arrives)
+        if (!shadow) throw new Error("the shadow was not added")
+        applyDirectoryEvent(targetStore.getState(), { type: "message.updated", properties: { info: { ...shadow } } })
+        throw new Error("rejected")
+      },
+    })).rejects.toThrow("rejected")
+
+    expect(targetStore.getState().message["session-retry"]?.map((message) => message.id)).toEqual([arrives])
+    expect(confirmed).toEqual([arrives])
+  })
+
   test("commits the new branch locally and discards its optimistic shadow when sending after a revert", async () => {
     const retainedMessage = { id: "msg_ffffffffffffRetained", role: "user", sessionID: "session-reverted", time: { created: 1 } } as Message
     const revertedMessage = { id: "msg_000000000000Reverted", role: "user", sessionID: "session-reverted", time: { created: 2 } } as Message
@@ -2273,6 +2678,73 @@ describe("optimisticSend target directory", () => {
     expect(removed).toEqual(ids)
   })
 
+  test("a sent prompt of context alone is admitted and carries the parts OpenCode stores for it", async () => {
+    const { projectUserParts } = await import("@/lib/opencode/projection")
+    const childStores = createChildStores([["/target/project", createStore({})]])
+    const added: Array<{ message: Message; parts: Part[] }> = []
+    const admitted: string[] = []
+
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    setActionRefs(childStores, () => "/target/project")
+    setOptimisticRefs(
+      (input) => { added.push({ message: input.message, parts: input.parts }) },
+      () => {},
+      undefined,
+      (input) => { admitted.push(input.messageID) },
+    )
+
+    await optimisticSend({
+      sessionId: "session-quotes",
+      directory: "/target/project",
+      content: "",
+      context: [{ text: "quoted" }],
+      send: async () => { expect(admitted).toEqual([]) },
+    })
+
+    // Once OpenCode answered, the quote and the prompt are its records.
+    expect(admitted).toEqual(added.map((item) => item.message.id))
+    const prompt = added.find((item) => item.message.role === "user")!
+    expect(prompt.parts.map((part) => part.id)).toEqual(
+      projectUserParts({ text: "" }, { sessionID: "session-quotes", messageID: prompt.message.id, created: 1 }).map((part) => part.id),
+    )
+  })
+
+  test("shows the prompt before the knowledge write finishes, and sends only after it", async () => {
+    const targetStore = createStore({})
+    const childStores = createChildStores([["/target/project", targetStore]])
+    const added: Message[] = []
+    let sent: { messageID: string; texts: string[] } | null = null
+    let finishWrite: () => void = () => {}
+    const ready = new Promise<void>((resolve) => { finishWrite = resolve })
+
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    setActionRefs(childStores, () => "/target/project")
+    setOptimisticRefs((input) => { added.push(input.message) }, () => {})
+
+    const sending = optimisticSend({
+      sessionId: "session-ready",
+      directory: "/target/project",
+      content: "hello",
+      context: [{ text: "quoted" }],
+      ready,
+      send: async (messageID, context) => {
+        sent = { messageID, texts: context.map((item) => item.text) }
+      },
+    })
+    for (let tick = 0; tick < 50 && !added.some((message) => message.role === "user"); tick += 1) {
+      await Promise.resolve()
+    }
+
+    // The bubble is on screen while the knowledge is still being written, and
+    // nothing has been sent ahead of it.
+    expect(added.map((message) => message.role)).toEqual(["synthetic", "user"])
+    expect(sent).toBe(null)
+
+    finishWrite()
+    await sending
+    expect(sent).toEqual({ messageID: added[1].id, texts: ["quoted"] })
+  })
+
   test("shows the prompt before late leading context resolves and admits that context first", async () => {
     const targetStore = createStore({})
     const childStores = createChildStores([["/target/project", targetStore]])
@@ -2347,6 +2819,46 @@ describe("optimisticSend target directory", () => {
 
     expect(added.map((message) => message.role)).toEqual(["user"])
     expect(sentContext).toEqual([])
+  })
+
+  test("keeps a confirmed prompt before an answer received during send recovery", async () => {
+    const targetStore = createStore({})
+    const sessionId = "session-confirmation-order"
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    setActionRefs(createChildStores([["/target/project", targetStore]]), () => "/target/project")
+    setOptimisticRefs(
+      ({ message, parts }) => {
+        targetStore.setState((state) => ({
+          message: { ...state.message, [sessionId]: [...(state.message[sessionId] ?? []), message] },
+          part: { ...state.part, [message.id]: parts },
+        }))
+      },
+      () => {},
+      () => {},
+    )
+    let sentID = ""
+    await optimisticSend({
+      sessionId,
+      directory: "/target/project",
+      content: "hello",
+      send: async (messageID) => {
+        sentID = messageID
+        sessionMessageRecords.set(sessionId, [{
+          info: { id: messageID, role: "user", sessionID: sessionId, time: { created: 1 } },
+          parts: [{ id: "confirmed-part", sessionID: sessionId, messageID, type: "text", text: "hello" }],
+        }])
+        targetStore.setState((state) => ({
+          message: { ...state.message, [sessionId]: [
+            ...(state.message[sessionId] ?? []),
+            { id: "live-answer", role: "assistant", sessionID: sessionId, time: { created: 2 }, agent: "build", providerID: "test", modelID: "test" },
+          ] },
+        }))
+        throw Object.assign(new Error("gateway timeout"), { status: 504 })
+      },
+    })
+    expect(targetStore.getState().message[sessionId]?.map((message) => message.id)).toEqual([sentID, "live-answer"])
+    expect(targetStore.getState().message[sessionId]?.[0]?.time.created).toBe(1)
+    expect(targetStore.getState().part[sentID]?.[0]?.id).toBe("confirmed-part")
   })
 
   test("runs appendSubmissions once for an ambiguous confirmation", async () => {
@@ -2585,6 +3097,179 @@ describe("optimisticSend target directory", () => {
     expect(replyCalls.filter((call) => call.method === "session.messages").every((call) => call.params.limit === 30)).toBe(true)
     expect(targetStore.getState().session_status["session-missing"]?.type).toBe("idle")
   })
+
+  test("marks steered optimistic sends pending and preserves active session status on rollback", async () => {
+    const targetStore = createStore({}, {
+      session_status: {
+        "session-busy": { type: "busy" },
+        "session-retry": { type: "retry", attempt: 2, message: "rate limited", next: 5000 },
+      },
+    })
+    const childStores = createChildStores([["/target/project", targetStore]])
+    const added: OptimisticAddCall[] = []
+    const removed: OptimisticRemoveCall[] = []
+
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    setActionRefs(childStores, () => "/target/project")
+    setOptimisticRefs(
+      (input) => {
+        added.push(input)
+      },
+      (input) => {
+        removed.push(input)
+      },
+    )
+
+    // Steered send marks optimistic user message as pending and keeps busy status when rejected.
+    await expect(optimisticSend({
+      sessionId: "session-busy",
+      directory: "/target/project",
+      content: "steer while busy",
+      steer: true,
+      send: async () => {
+        throw new Error("rejected")
+      },
+    })).rejects.toThrow("rejected")
+
+    expect(added[0]?.message).toMatchObject({ role: "user", pending: true, steer: true })
+    expect(removed[0]?.sessionID).toBe("session-busy")
+    expect(targetStore.getState().session_status["session-busy"]).toEqual({ type: "busy" })
+
+    // Retry session status is also preserved on rollback.
+    await expect(optimisticSend({
+      sessionId: "session-retry",
+      directory: "/target/project",
+      content: "steer while retrying",
+      steer: true,
+      send: async () => {
+        throw new Error("rejected")
+      },
+    })).rejects.toThrow("rejected")
+
+    expect(targetStore.getState().session_status["session-retry"]).toEqual({
+      type: "retry",
+      attempt: 2,
+      message: "rate limited",
+      next: 5000,
+    })
+
+    // Ordinary (non-steered) send does not set pending on the optimistic user message.
+    await optimisticSend({
+      sessionId: "session-idle",
+      directory: "/target/project",
+      content: "normal prompt",
+      send: async () => {},
+    })
+
+    const idleMessage = added[2]?.message
+    expect(idleMessage?.role).toBe("user")
+    expect(idleMessage && "pending" in idleMessage).toBe(false)
+  })
+
+  test("preserves busy while a concurrent send is in flight and preserves retry on rollback", async () => {
+    const targetStore = createStore({})
+    const childStores = createChildStores([["/target/project", targetStore]])
+
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    setActionRefs(childStores, () => "/target/project")
+    setOptimisticRefs(() => {}, () => {})
+
+    // 1. Send A starts from idle, Send B steers while A is in flight.
+    // When A rejects first, B is still in flight so status stays busy; when B also rejects, idle restores.
+    let rejectA!: (error: Error) => void
+    let rejectB!: (error: Error) => void
+    let markAStarted!: () => void
+    let markBStarted!: () => void
+    const aStarted = new Promise<void>((resolve) => { markAStarted = resolve })
+    const bStarted = new Promise<void>((resolve) => { markBStarted = resolve })
+    const sendA = optimisticSend({
+      sessionId: "session-both-fail",
+      directory: "/target/project",
+      content: "first",
+      send: () => {
+        markAStarted()
+        return new Promise<void>((_, reject) => { rejectA = reject })
+      },
+    })
+    await aStarted
+    const sendB = optimisticSend({
+      sessionId: "session-both-fail",
+      directory: "/target/project",
+      content: "steered",
+      steer: true,
+      send: () => {
+        markBStarted()
+        return new Promise<void>((_, reject) => { rejectB = reject })
+      },
+    })
+    await bStarted
+
+    rejectA(new Error("first failed"))
+    await expect(sendA).rejects.toThrow("first failed")
+    expect(targetStore.getState().session_status["session-both-fail"]).toEqual({ type: "busy" })
+
+    rejectB(new Error("second failed"))
+    await expect(sendB).rejects.toThrow("second failed")
+    expect(targetStore.getState().session_status["session-both-fail"]).toEqual({ type: "idle" })
+
+    // 2. Send A starts from idle and succeeds while Send B is in flight; when B rejects, status stays busy.
+    let resolveA!: () => void
+    let rejectB2!: (error: Error) => void
+    let markA2Started!: () => void
+    let markB2Started!: () => void
+    const a2Started = new Promise<void>((resolve) => { markA2Started = resolve })
+    const b2Started = new Promise<void>((resolve) => { markB2Started = resolve })
+    const acceptedA = optimisticSend({
+      sessionId: "session-one-succeeds",
+      directory: "/target/project",
+      content: "first",
+      send: () => {
+        markA2Started()
+        return new Promise<void>((resolve) => { resolveA = resolve })
+      },
+    })
+    await a2Started
+    const rejectedB = optimisticSend({
+      sessionId: "session-one-succeeds",
+      directory: "/target/project",
+      content: "steered",
+      steer: true,
+      send: () => {
+        markB2Started()
+        return new Promise<void>((_, reject) => { rejectB2 = reject })
+      },
+    })
+    await b2Started
+
+    resolveA()
+    await acceptedA
+    rejectB2(new Error("steer rejected"))
+    await expect(rejectedB).rejects.toThrow("steer rejected")
+    expect(targetStore.getState().session_status["session-one-succeeds"]).toEqual({ type: "busy" })
+
+    // 3. Send starts from idle, live status moves to retry before rejection -> rollback preserves retry.
+    await expect(optimisticSend({
+      sessionId: "session-moved-retry",
+      directory: "/target/project",
+      content: "first",
+      send: async () => {
+        targetStore.setState({
+          session_status: {
+            ...targetStore.getState().session_status,
+            "session-moved-retry": { type: "retry", attempt: 1, message: "throttled", next: 3000 },
+          },
+        })
+        throw new Error("rejected after retry")
+      },
+    })).rejects.toThrow("rejected after retry")
+
+    expect(targetStore.getState().session_status["session-moved-retry"]).toEqual({
+      type: "retry",
+      attempt: 1,
+      message: "throttled",
+      next: 3000,
+    })
+  })
 })
 
 describe("optimisticSend unconfirmed outcome", () => {
@@ -2658,6 +3343,8 @@ describe("optimisticSend unconfirmed outcome", () => {
   afterEach(async () => {
     const { resetUnconfirmedSendState } = await import("./session-actions")
     resetUnconfirmedSendState()
+    // Later suites read history through the same mock; an unreachable server must not leak into them.
+    sessionMessagesResult = { outcome: "success", records: [] }
   })
 
   test("keeps the optimistic message and throws UnconfirmedSendError when confirmation refetches all fail", async () => {
@@ -3150,6 +3837,102 @@ describe("forkAfterMessage", () => {
     expect(inputState.pendingComposerRestore).toBeNull()
   })
 
+  for (const entrypoint of ["forkAfterMessage", "forkFromLastCompletedTurn"] as const) {
+    test(`${entrypoint} retries a missing cut without copying a later turn`, async () => {
+      const messages = [
+        message("msg-user-1", "user"),
+        { ...message("msg-answer-1", "assistant"), time: { created: 1, completed: 2 }, finish: "stop" },
+        message("msg-user-2", "user"),
+      ] as Message[]
+      const source = createStore({}, {
+        session: [sourceSession], message: { [sourceSession.id]: messages },
+        session_status: { [sourceSession.id]: { type: "busy" } },
+      })
+      const actions = await import("./session-actions")
+      actions.setActionRefs(createChildStores([[sourceSession.directory, source]]), () => sourceSession.directory)
+      sessionForkError = notFound("Message")
+      let attempts = 0
+      beforeSessionForkResolve = () => {
+        attempts += 1
+        if (attempts === 1) messages.push(message("msg-answer-2", "assistant"))
+        else sessionForkError = null
+      }
+
+      if (entrypoint === "forkAfterMessage") await actions.forkAfterMessage(sourceSession.id, "msg-answer-1")
+      else await actions.forkFromLastCompletedTurn(sourceSession.id)
+
+      expect(replyCalls.filter((call) => call.method === "session.fork").map((call) => call.params.messageID))
+        .toEqual(["msg-user-2", "msg-user-2"])
+      expect(selectedSessions).toEqual([{ sessionId: forkedSession.id, directoryHint: sourceSession.directory }])
+    })
+
+    for (const outcome of ["a 404", "a fork"] as const) {
+      test(`${entrypoint} neither retries nor opens after switching away and back while the fork returns ${outcome}`, async () => {
+        // SAFETY: the fork lookup reads only id, role, completion time and finish from these records.
+        const messages = [
+          message("msg-user-1", "user"),
+          { ...message("msg-answer-1", "assistant"), time: { created: 1, completed: 2 }, finish: "stop" },
+          message("msg-user-2", "user"),
+        ] as Message[]
+        const source = createStore({}, {
+          session: [sourceSession], message: { [sourceSession.id]: messages },
+          session_status: { [sourceSession.id]: { type: "busy" } },
+        })
+        const actions = await import("./session-actions")
+        actions.setActionRefs(createChildStores([[sourceSession.directory, source]]), () => sourceSession.directory)
+        if (outcome === "a 404") sessionForkError = notFound("Message")
+        beforeSessionForkResolve = () => {
+          switchRuntimeEndpoint({ apiBaseUrl: "http://other-runtime.test", runtimeKey: "other-runtime" })
+          switchRuntimeEndpoint({ apiBaseUrl: "http://fork-runtime.test", runtimeKey: "fork-runtime" })
+        }
+
+        await (entrypoint === "forkAfterMessage"
+          ? actions.forkAfterMessage(sourceSession.id, "msg-answer-1")
+          : actions.forkFromLastCompletedTurn(sourceSession.id)).catch(() => null)
+
+        expect(replyCalls.filter((call) => call.method === "session.fork")).toHaveLength(1)
+        expect(selectedSessions).toEqual([])
+        expect(source.getState().session).toEqual([sourceSession])
+      })
+    }
+
+    test(`${entrypoint} leaves the source open after two 404s`, async () => {
+      const messages = [
+        message("msg-user-1", "user"),
+        { ...message("msg-answer-1", "assistant"), time: { created: 1, completed: 2 }, finish: "stop" },
+        message("msg-user-2", "user"),
+      ] as Message[]
+      const source = createStore({}, {
+        session: [sourceSession], message: { [sourceSession.id]: messages },
+        session_status: { [sourceSession.id]: { type: "busy" } },
+      })
+      const actions = await import("./session-actions")
+      actions.setActionRefs(createChildStores([[sourceSession.directory, source]]), () => sourceSession.directory)
+      sessionForkError = notFound("Message")
+
+      const result = entrypoint === "forkAfterMessage"
+        ? actions.forkAfterMessage(sourceSession.id, "msg-answer-1")
+        : actions.forkFromLastCompletedTurn(sourceSession.id)
+      await expect(result).rejects.toThrow("MessageNotFoundError")
+      expect(replyCalls.filter((call) => call.method === "session.fork").map((call) => call.params.messageID))
+        .toEqual(["msg-user-2", "msg-user-2"])
+      expect(selectedSessions).toEqual([])
+      expect(source.getState().session).toEqual([sourceSession])
+    })
+  }
+
+  test("does not retry the cut on another runtime", async () => {
+    const source = createStore({}, { session: [sourceSession], message: { [sourceSession.id]: transcript } })
+    const { forkAfterMessage, setActionRefs } = await import("./session-actions")
+    setActionRefs(createChildStores([[sourceSession.directory, source]]), () => sourceSession.directory)
+    sessionForkError = notFound("Message")
+    beforeSessionForkResolve = () => { runtimeKey = "another-runtime" }
+
+    await expect(forkAfterMessage(sourceSession.id, "msg-answer-1")).rejects.toThrow("runtime changed")
+    expect(replyCalls.filter((call) => call.method === "session.fork")).toHaveLength(1)
+    expect(selectedSessions).toEqual([])
+  })
+
   test("leaves a compaction that followed the answer out of the fork", async () => {
     const compacted = [...transcript.slice(0, 2), message("msg-compaction", "compaction"), ...transcript.slice(2)]
     const source = createStore({}, { session: [sourceSession], message: { [sourceSession.id]: compacted } })
@@ -3161,6 +3944,150 @@ describe("forkAfterMessage", () => {
     expect(replyCalls).toEqual([{
       method: "session.fork",
       params: { sessionID: sourceSession.id, messageID: "msg-compaction", directory: sourceSession.directory },
+    }])
+  })
+
+  test("opens a fork with inherited pins only after the pin repair", async () => {
+    const pins = [{ id: "msg-user-1", createdAt: 1, role: "user", sessionID: sourceSession.id }]
+    sessionForkResult = { ...forkedSession, metadata: { openchamber: { context_obligatory_messages: pins } } }
+    const source = createStore({}, { session: [sourceSession], message: { [sourceSession.id]: transcript } })
+    const { forkAfterMessage, setActionRefs } = await import("./session-actions")
+    setActionRefs(createChildStores([[sourceSession.directory, source]]), () => sourceSession.directory)
+    let releaseRead = () => {}
+    messageReadGate = new Promise<void>((resolve) => { releaseRead = resolve })
+    try {
+      const forking = forkAfterMessage(sourceSession.id, "msg-answer-1")
+      while (!replyCalls.some((call) => call.method === "session.messages")) await Promise.resolve()
+      expect(selectedSessions).toEqual([])
+      releaseRead()
+      await forking
+      expect(selectedSessions).toEqual([{ sessionId: forkedSession.id, directoryHint: sourceSession.directory }])
+    } finally {
+      messageReadGate = null
+    }
+  })
+
+  test("does not repeat a pin edit on a runtime chosen while it was pending", async () => {
+    sessionRecords.set(sourceSession.id, { ...sourceSession, metadata: {} })
+    const previousResponse = archiveBatchResponse
+    beforeArchiveRouteResolve = () => {
+      runtimeKey = "another-runtime"
+      archiveBatchResponse = { status: 200, body: { conflict: true, metadata: {} } }
+    }
+    openchamberRouteRequests.length = 0
+    try {
+      const { setContextObligatoryMessage } = await import("./session-actions")
+      expect(await setContextObligatoryMessage(sourceSession.id, sourceSession.directory, { id: "mine", createdAt: 2, role: "user" }, true)).toBeNull()
+      expect(openchamberRouteRequests).toHaveLength(1)
+    } finally {
+      beforeArchiveRouteResolve = null
+      archiveBatchResponse = previousResponse
+      sessionRecords.delete(sourceSession.id)
+    }
+  })
+
+  test("retries a pin edit against the record a concurrent edit left", async () => {
+    const concurrent = { openchamber: { context_obligatory_messages: [{ id: "other", createdAt: 1, role: "user", sessionID: sourceSession.id }] } }
+    sessionRecords.set(sourceSession.id, { ...sourceSession, metadata: {} })
+    const previousResponse = archiveBatchResponse
+    let calls = 0
+    beforeArchiveRouteResolve = (path) => {
+      if (!path.endsWith("/metadata/compare-and-set")) return
+      calls += 1
+      archiveBatchResponse = { status: 200, body: calls === 1 ? { conflict: true, metadata: concurrent } : { conflict: false, metadata: {} } }
+    }
+    openchamberRouteRequests.length = 0
+    try {
+      const { setContextObligatoryMessage } = await import("./session-actions")
+      await setContextObligatoryMessage(sourceSession.id, sourceSession.directory, { id: "mine", createdAt: 2, role: "user" }, true)
+      const requests = openchamberRouteRequests.filter((entry) => entry.path.endsWith("/metadata/compare-and-set"))
+      expect(requests).toHaveLength(2)
+      expect(requests[1]?.body).toMatchObject({ expected: concurrent, patch: { openchamber: { context_obligatory_messages: [
+        { id: "other", createdAt: 1, role: "user", sessionID: sourceSession.id },
+        { id: "mine", createdAt: 2, role: "user", sessionID: sourceSession.id },
+      ] } } })
+    } finally {
+      beforeArchiveRouteResolve = null
+      archiveBatchResponse = previousResponse
+      sessionRecords.delete(sourceSession.id)
+    }
+  })
+
+  test("pins through the plain route on a server without the conditional one", async () => {
+    sessionRecords.set(sourceSession.id, { ...sourceSession, metadata: {} })
+    const previousResponse = archiveBatchResponse
+    beforeArchiveRouteResolve = (path) => {
+      archiveBatchResponse = path.endsWith("/compare-and-set")
+        ? { status: 404, body: { error: "not found" } }
+        : { status: 200, body: { metadata: {} } }
+    }
+    openchamberRouteRequests.length = 0
+    try {
+      const { setContextObligatoryMessage } = await import("./session-actions")
+      await setContextObligatoryMessage(sourceSession.id, sourceSession.directory, { id: "mine", createdAt: 2, role: "user" }, true)
+      expect(openchamberRouteRequests.map((entry) => entry.path)).toEqual([
+        `/api/openchamber/sessions/${sourceSession.id}/metadata/compare-and-set`,
+        `/api/openchamber/sessions/${sourceSession.id}/metadata`,
+      ])
+    } finally {
+      beforeArchiveRouteResolve = null
+      archiveBatchResponse = previousResponse
+      sessionRecords.delete(sourceSession.id)
+    }
+  })
+
+  test("never repairs fork pins through the plain route", async () => {
+    sessionRecords.set(sourceSession.id, { ...sourceSession, metadata: {} })
+    const previousResponse = archiveBatchResponse
+    archiveBatchResponse = { status: 404, body: { error: "not found" } }
+    openchamberRouteRequests.length = 0
+    try {
+      const { patchSessionMetadata } = await import("./session-actions")
+      await expect(patchSessionMetadata(sourceSession.id, sourceSession.directory, () => ({ pinned: true }), undefined, "required")).rejects.toThrow()
+      expect(openchamberRouteRequests.map((entry) => entry.path)).toEqual([
+        `/api/openchamber/sessions/${sourceSession.id}/metadata/compare-and-set`,
+      ])
+    } finally {
+      archiveBatchResponse = previousResponse
+      sessionRecords.delete(sourceSession.id)
+    }
+  })
+
+  test("keeps every other metadata edit on the plain route", async () => {
+    sessionRecords.set(sourceSession.id, { ...sourceSession, metadata: {} })
+    const previousResponse = archiveBatchResponse
+    archiveBatchResponse = { status: 200, body: { metadata: { pinned: true } } }
+    openchamberRouteRequests.length = 0
+    try {
+      const { patchSessionMetadata } = await import("./session-actions")
+      await patchSessionMetadata(sourceSession.id, sourceSession.directory, () => ({ pinned: true }))
+      expect(openchamberRouteRequests.map((entry) => entry.path)).toEqual([`/api/openchamber/sessions/${sourceSession.id}/metadata`])
+      expect(openchamberRouteRequests[0]?.body).toEqual({ patch: { pinned: true } })
+    } finally {
+      archiveBatchResponse = previousResponse
+      sessionRecords.delete(sourceSession.id)
+    }
+  })
+
+  test("leaves a workflow report that followed the answer out of the fork", async () => {
+    const workflowReport: Message = {
+      id: "msg-workflow-report",
+      role: "synthetic",
+      sessionID: sourceSession.id,
+      time: { created: 1 },
+      metadata: { source: "openchamber-workflow", runId: "run-1", name: "Review", state: "completed" },
+      text: "<openchamber-workflow>\nreview done\n</openchamber-workflow>",
+    }
+    const messages = [...transcript.slice(0, 2), workflowReport, ...transcript.slice(2)]
+    const source = createStore({}, { session: [sourceSession], message: { [sourceSession.id]: messages } })
+    const { forkAfterMessage, setActionRefs } = await import("./session-actions")
+    setActionRefs(createChildStores([[sourceSession.directory, source]]), () => sourceSession.directory)
+
+    await forkAfterMessage(sourceSession.id, "msg-answer-1")
+
+    expect(replyCalls).toEqual([{
+      method: "session.fork",
+      params: { sessionID: sourceSession.id, messageID: workflowReport.id, directory: sourceSession.directory },
     }])
   })
 
@@ -3186,6 +4113,119 @@ describe("forkAfterMessage", () => {
     expect(replyCalls).toEqual([])
     expect(selectedSessions).toEqual([])
   })
+
+  for (const enabled of [false, true]) {
+    for (const forkPoint of ["answer", "prompt"] as const) {
+      test(`persists the source permission choice in VS Code (${enabled}, ${forkPoint})`, async () => {
+        const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window")
+        const { usePermissionStore } = await import("@/stores/permissionStore")
+        usePermissionStore.getState().reset()
+        Object.defineProperty(globalThis, "window", { configurable: true, value: { __VSCODE_CONFIG__: {} } })
+        permissionPolicy.clear()
+        permissionPolicy.set(sourceSession.id, enabled)
+        permissionPolicyRevision = 0
+        sessionRecords.set(sourceSession.id, sourceSession)
+        const source = createStore({}, { session: [sourceSession], message: { [sourceSession.id]: transcript } })
+        try {
+          const { forkAfterMessage, forkFromMessage, setActionRefs } = await import("./session-actions")
+          setActionRefs(createChildStores([[sourceSession.directory, source]]), () => sourceSession.directory)
+          if (forkPoint === "answer") await forkAfterMessage(sourceSession.id, "msg-answer-2")
+          else await forkFromMessage(sourceSession.id, "msg-user-2")
+          expect(permissionPolicy.get(forkedSession.id)).toBe(enabled)
+          expect(usePermissionStore.getState().getSessionMode(forkedSession.id)).toBe(enabled ? "auto" : "ask")
+        } finally {
+          if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow)
+          else Reflect.deleteProperty(globalThis, "window")
+          usePermissionStore.getState().reset()
+          sessionRecords.delete(sourceSession.id)
+        }
+      })
+    }
+  }
+
+  for (const forkPoint of ["answer", "prompt"] as const) {
+    for (const outcome of ["runtime-switch", "read-failure", "write-failure", "write-failure-after-switch"] as const) {
+      test(`retains the VS Code fork and repairs metadata after ${outcome} (${forkPoint})`, async () => {
+        const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window")
+        const { usePermissionStore } = await import("@/stores/permissionStore")
+        usePermissionStore.getState().reset()
+        Object.defineProperty(globalThis, "window", { configurable: true, value: { __VSCODE_CONFIG__: {} } })
+        permissionPolicy.clear()
+        permissionPolicy.set(sourceSession.id, true)
+        permissionPolicyRevision = 0
+        sessionRecords.set(sourceSession.id, sourceSession)
+        const inheritedFork: Session = {
+          ...forkedSession,
+          metadata: { openchamber: {
+            kind: "scheduled",
+            btwSessionID: "source-btw",
+            reviewSessionID: "source-review",
+            goal: { id: "goal-1", objective: "fallback", objectiveFile: true, status: "active" },
+          } },
+        }
+        sessionForkResult = inheritedFork
+        sessionRecords.set(forkedSession.id, inheritedFork)
+        goalObjectives.set(sourceSession.id, "fork objective")
+        const repairedMetadata = { openchamber: {
+          goal: { id: "goal-1", objective: "fallback", objectiveFile: true, status: "paused", statusReason: "paused in fork" },
+        } }
+        const previousArchiveResponse = archiveBatchResponse
+        archiveBatchResponse = { status: 200, body: { metadata: repairedMetadata } }
+        openchamberRouteRequests.length = 0
+        beforeArchiveRouteResolve = (path) => {
+          if (!path.startsWith("/api/permission-auto-accept")) return
+          if (outcome === "runtime-switch") runtimeKey = "another-runtime"
+          else if (outcome === "read-failure" || path.includes("/sessions/")) {
+            if (outcome === "write-failure-after-switch") runtimeKey = "another-runtime"
+            throw new Error("policy unavailable")
+          }
+        }
+        const source = createStore({}, { session: [sourceSession], message: { [sourceSession.id]: transcript } })
+        try {
+          const { forkAfterMessage, forkFromMessage, setActionRefs } = await import("./session-actions")
+          setActionRefs(createChildStores([[sourceSession.directory, source]]), () => sourceSession.directory)
+          const switched = outcome === "runtime-switch" || outcome === "write-failure-after-switch"
+          if (forkPoint === "answer") {
+            expect(await forkAfterMessage(sourceSession.id, "msg-answer-2")).toBe(switched ? null : inheritedFork)
+          } else {
+            await forkFromMessage(sourceSession.id, "msg-user-2")
+          }
+          expect(permissionPolicy.get(forkedSession.id)).toBeUndefined()
+          expect(usePermissionStore.getState().getSessionMode(forkedSession.id)).toBe("ask")
+          // The fork opens after inheritance, so a server switch meanwhile keeps the new server's view.
+          expect(selectedSessions).toEqual(switched ? [] : [{ sessionId: forkedSession.id, directoryHint: sourceSession.directory }])
+          const metadataRequest = openchamberRouteRequests.find((entry) => entry.path.endsWith(`/${forkedSession.id}/metadata`))
+          const objectiveRequests = openchamberRouteRequests.filter((entry) => entry.path.startsWith("/api/goals/objective/"))
+          if (outcome === "runtime-switch" || outcome === "write-failure-after-switch") {
+            expect(metadataRequest).toBeUndefined()
+            expect(objectiveRequests).toEqual([])
+            expect(source.getState().session).toEqual([sourceSession, inheritedFork])
+          } else {
+            expect(metadataRequest?.body).toEqual({ patch: { openchamber: {
+              kind: null, btwSessionID: null, reviewSessionID: null,
+              goal: { status: "paused", statusReason: "paused in fork" },
+            } } })
+            expect(objectiveRequests).toEqual([
+              { path: `/api/goals/objective/${sourceSession.id}`, body: {} },
+              { path: `/api/goals/objective/${forkedSession.id}`, body: { content: "fork objective" } },
+            ])
+            expect(goalObjectives.get(forkedSession.id)).toBe("fork objective")
+            expect(source.getState().session[1]?.metadata).toEqual(repairedMetadata)
+          }
+        } finally {
+          if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow)
+          else Reflect.deleteProperty(globalThis, "window")
+          beforeArchiveRouteResolve = null
+          runtimeKey = "fork-runtime"
+          usePermissionStore.getState().reset()
+          sessionRecords.delete(sourceSession.id)
+          sessionRecords.delete(forkedSession.id)
+          archiveBatchResponse = previousArchiveResponse
+          goalObjectives.clear()
+        }
+      })
+    }
+  }
 })
 
 describe("forkFromLastCompletedTurn", () => {
@@ -3198,9 +4238,36 @@ describe("forkFromLastCompletedTurn", () => {
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
     time: { created: 1, updated: 1 },
   }
-  // SAFETY: the turn lookup reads only id, role, time.completed, and finish.
-  const message = (id: string, role: "user" | "assistant", completed?: number, finish?: "stop" | "tool-calls") =>
-    ({ id, role, sessionID: sourceSession.id, finish, time: completed === undefined ? { created: 1 } : { created: 1, completed } }) as Message
+  const user = (id: string): UserMessage => ({ id, role: "user", sessionID: sourceSession.id, time: { created: 1 } })
+  const assistant = (id: string, completed?: number, finish?: AssistantMessage["finish"]): AssistantMessage => ({
+    id, role: "assistant", sessionID: sourceSession.id, agent: "build", providerID: "fixture", modelID: "repro",
+    time: { created: 1, completed }, finish,
+  })
+  const runningPrompt = user("u2")
+  const toolStep = assistant("a2-step", 3, "tool-calls")
+  const liveStep = assistant("a2-live")
+  const activeTurn = [runningPrompt, toolStep, liveStep]
+  const page = (messages: (Message | MessagePage["items"][number])[], next?: string): MessagePage => ({
+    items: messages.map((item) => "info" in item ? item : { info: item, parts: [] }), cursor: { next },
+  })
+  const ended: Message = { id: "idle-a1", role: "idle", sessionID: sourceSession.id, time: { created: 2 }, outcome: "succeeded" }
+  const lengthLimited = { ...assistant("a1", 3, "length"), time: { created: 1, streamed: 2, completed: 3 } }
+  const outputLimitNote: Message = {
+    id: "continue-after-limit", sessionID: sourceSession.id, role: "synthetic", time: { created: 3 },
+    text: "Your last response hit the output token limit (stop reason: length). Do not apologize, recap, or repeat yourself. Break the remaining work into smaller pieces.",
+  }
+  const limitTool = { ...buildToolPart("glob", sourceSession.id, "completed", "a2-limit"), tool: "glob" }
+
+  async function setupFork(messages: Message[], status: "busy" | "idle" = "busy") {
+    const source = createStore({}, {
+      session: [sourceSession],
+      message: { [sourceSession.id]: messages },
+      session_status: { [sourceSession.id]: { type: status } },
+    })
+    const { forkFromLastCompletedTurn, setActionRefs } = await import("./session-actions")
+    setActionRefs(createChildStores([[sourceSession.directory, source]]), () => sourceSession.directory)
+    return { source, fork: () => forkFromLastCompletedTurn(sourceSession.id) }
+  }
 
   beforeEach(() => {
     replyCalls.length = 0
@@ -3211,23 +4278,16 @@ describe("forkFromLastCompletedTurn", () => {
     beforeSessionForkResolve = null
   })
 
-  test("skips a running turn, including its already completed steps", async () => {
-    const transcript = [
-      message("u1", "user"),
-      message("a1", "assistant", 2),
-      message("u2", "user"),
-      message("a2-step", "assistant", 3),
-      message("a2-live", "assistant"),
-    ]
-    const source = createStore({}, {
-      session: [sourceSession],
-      message: { [sourceSession.id]: transcript },
-      session_status: { [sourceSession.id]: { type: "busy" } },
-    })
-    const { forkFromLastCompletedTurn, setActionRefs } = await import("./session-actions")
-    setActionRefs(createChildStores([[sourceSession.directory, source]]), () => sourceSession.directory)
+  afterEach(() => {
+    cursorMessagePages = null
+    sessionMessageRead = null
+    afterMessagePageRead = null
+  })
 
-    await forkFromLastCompletedTurn(sourceSession.id)
+  test("skips a running turn, including its already completed steps", async () => {
+    const { fork } = await setupFork([user("u1"), assistant("a1", 2), runningPrompt, assistant("a2-step", 3), liveStep])
+
+    await fork()
 
     expect(replyCalls).toEqual([{
       method: "session.fork",
@@ -3235,133 +4295,237 @@ describe("forkFromLastCompletedTurn", () => {
     }])
   })
 
-  test("copies the whole transcript when the session is idle", async () => {
-    const { findLastCompletedTurnMessageId } = await import("./session-actions")
-    const transcript = [message("u1", "user"), message("a1", "assistant", 2)]
-    expect(findLastCompletedTurnMessageId(transcript, false)).toBe("a1")
+  for (const [window, local] of [["trimmed", activeTurn], ["evicted", activeTurn.slice(1)]] as const) {
+    test(`forks before the running turn when the old answer is outside the ${window} window`, async () => {
+      const context: Message = { id: "context-for-u2", sessionID: sourceSession.id, role: "synthetic", text: "Context for the running prompt", time: { created: 1 } }
+      cursorMessagePages = [
+        page([liveStep, toolStep], "1"),
+        page([runningPrompt], "2"),
+        page([context, assistant("a1", 2, "stop"), user("u1")]),
+      ]
+      const { fork, source } = await setupFork(local)
+      const loadedIDs = source.getState().message[sourceSession.id].map(({ id }) => id)
+
+      expect(await fork()).toEqual(sessionForkResult)
+
+      expect(replyCalls.filter((call) => call.method === "session.fork")).toEqual([{
+        method: "session.fork",
+        params: { sessionID: sourceSession.id, messageID: "context-for-u2", directory: sourceSession.directory },
+      }])
+      expect(selectedSessions).toEqual([{ sessionId: "session-fork", directoryHint: sourceSession.directory }])
+      expect(source.getState().message[sourceSession.id].map(({ id }) => id)).toEqual(loadedIDs)
+    })
+  }
+
+  for (const continuation of ["output-limit note", "reworded note", "local tool result", "compaction without a note"] as const) {
+    test(`leaves the length-limited step in the running turn after a ${continuation}`, async () => {
+      const lateSteer = user("u3")
+      const compaction: Message = { id: "auto-compact", role: "compaction", sessionID: sourceSession.id, time: { created: 3 }, reason: "auto", status: "completed", summary: "Running context" }
+      const note = continuation === "output-limit note" ? [outputLimitNote]
+        : continuation === "reworded note" ? [{ ...outputLimitNote, text: "The reply was cut at the output limit; continue in smaller steps." }]
+        : []
+      cursorMessagePages = [
+        page([liveStep, lateSteer, compaction], "1"),
+        page([
+          ...note,
+          { info: { ...lengthLimited, id: "a2-limit" }, parts: continuation === "local tool result" ? [limitTool] : [] },
+          runningPrompt, ended, assistant("a1", 2, "stop"), user("u1"),
+        ]),
+      ]
+      const { fork } = await setupFork([lateSteer, liveStep])
+
+      await fork()
+
+      expect(replyCalls.find(({ method }) => method === "session.fork")?.params.messageID).toBe("u2")
+    })
+  }
+
+  test("keeps a length-limited answer if the server confirms its turn ended", async () => {
+    const earlier = [user("u0"), assistant("a0", 1, "stop"), user("u1")]
+    cursorMessagePages = [page([liveStep, toolStep, runningPrompt], "1"), page([ended, outputLimitNote, lengthLimited, ...[...earlier].reverse()])]
+    const { fork } = await setupFork([...earlier, lengthLimited, ...activeTurn])
+
+    await fork()
+
+    expect(replyCalls[0]?.method).toBe("session.messages")
+    expect(replyCalls.find(({ method }) => method === "session.fork")?.params.messageID).toBe("u2")
   })
 
-  test("refuses when no turn has finished", async () => {
-    const source = createStore({}, {
-      session: [sourceSession],
-      message: { [sourceSession.id]: [message("u1", "user"), message("a1", "assistant")] },
-      session_status: { [sourceSession.id]: { type: "busy" } },
-    })
-    const { forkFromLastCompletedTurn, NothingToForkError, setActionRefs } = await import("./session-actions")
-    setActionRefs(createChildStores([[sourceSession.directory, source]]), () => sourceSession.directory)
+  for (const { version, reply } of [
+    { version: "migrated OpenCode 1.x", reply: assistant("a1", 2, "length") },
+    { version: "OpenCode 2.0.2", reply: lengthLimited },
+    { version: "OpenCode 2.0.2 with a provider tool", reply: { info: lengthLimited, parts: [{ ...limitTool, messageID: "a1", executed: true }] } },
+  ]) {
+    test(`keeps the length-limited answer from ${version} without idle records`, async () => {
+      cursorMessagePages = [page([liveStep, toolStep, runningPrompt], "1"), page([reply, user("u1")])]
+      const { fork } = await setupFork(activeTurn)
 
-    await expect(forkFromLastCompletedTurn(sourceSession.id)).rejects.toThrow(NothingToForkError)
-    expect(replyCalls).toEqual([])
+      await fork()
+
+      expect(replyCalls.find(({ method }) => method === "session.fork")?.params.messageID).toBe("u2")
+    })
+  }
+
+  for (const [change, laterPages, before] of [
+    ["a prompt from another client", [page([liveStep, toolStep, runningPrompt, { id: "context-for-u2", sessionID: sourceSession.id, role: "synthetic", text: "Context", time: { created: 2 } }, ended, assistant("a1", 2, "stop"), user("u1")])], "context-for-u2"],
+    ["a revert of the read's newest record", [page([assistant("a1", 2, "stop"), user("u1")])], null],
+  ] as const) {
+    test(`keeps the idle snapshot after ${change} lands while the history read is held`, async () => {
+      cursorMessagePages = [page([ended, assistant("a1", 2, "stop"), user("u1")])]
+      afterMessagePageRead = () => {
+        afterMessagePageRead = null
+        cursorMessagePages = [...laterPages]
+      }
+      const { fork } = await setupFork([], "idle")
+
+      const result = fork()
+
+      if (before) {
+        expect(await result).toEqual(sessionForkResult)
+        expect(replyCalls.find(({ method }) => method === "session.fork")?.params.messageID).toBe(before)
+      } else {
+        await expect(result).rejects.toThrow("Session history changed")
+        expect(replyCalls.some(({ method }) => method === "session.fork")).toBe(false)
+      }
+    })
+  }
+
+  test("leaves out a turn another client started before the idle snapshot's history read", async () => {
+    cursorMessagePages = [page([toolStep, runningPrompt, ended, assistant("a1", 2, "stop"), user("u1")])]
+    const { fork } = await setupFork([], "idle")
+
+    expect(await fork()).toEqual(sessionForkResult)
+
+    expect(replyCalls.find(({ method }) => method === "session.fork")?.params.messageID).toBe("u2")
+  })
+
+  const failedCompaction: Message = { id: "failed-compaction", role: "compaction", sessionID: sourceSession.id, time: { created: 3 }, reason: "auto", status: "failed", summary: "" }
+  for (const [name, remainder, before] of [
+    ["copies the idle transcript whole", [assistant("a1", 2, "stop")], undefined],
+    ["keeps a settled step when auto-compaction stopped the idle turn", [assistant("a1", 2, "tool-calls"), failedCompaction], "failed-compaction"],
+  ] as const) {
+    test(name, async () => {
+      const { fork } = await setupFork([user("u1"), ...remainder], "idle")
+
+      await fork()
+
+      expect(replyCalls).toEqual([{
+        method: "session.fork",
+        params: { sessionID: sourceSession.id, messageID: before, directory: sourceSession.directory },
+      }])
+    })
+  }
+
+  test("refuses when no turn has finished", async () => {
+    cursorMessagePages = [page([liveStep, toolStep], "1"), page([runningPrompt], "2"), page([])]
+    sessionMessageRead = (_sessionId, id) => {
+      if (id !== "u2") throw notFound("Message")
+      return { info: runningPrompt, parts: [] }
+    }
+    const { NothingToForkError } = await import("./session-actions")
+    const { fork } = await setupFork(activeTurn)
+
+    await expect(fork()).rejects.toThrow(NothingToForkError)
+    expect(replyCalls.map(({ method, params }) => [method, params.cursor ?? params.messageID])).toEqual([
+      ["session.messages", undefined], ["session.messages", "1"], ["session.messages", "2"], ["session.message", "u2"],
+    ])
     expect(selectedSessions).toEqual([])
   })
 
-  // OpenCode 2 opens turns without a user prompt too; the lookup must not
-  // treat those openers as part of the finished turn before them.
-  // SAFETY: the boundary lookup reads only role, time, and metadata; this
-  // fixture carries exactly the synthetic report fields readSubagentRun parses.
-  const subagentReport = {
+  for (const [failure, olderPage, error] of [
+    ["rejects", new Error("message read failed"), "message read failed"],
+    ["repeats its cursor", page([runningPrompt], "1"), "Session history pagination made no progress"],
+    ["is empty with more history promised", page([], "2"), "Session history pagination made no progress"],
+    ["looks terminal after its cursor anchor was deleted", page([]), "MessageNotFoundError"],
+  ] as const) {
+    test(`reports a history error when an older page ${failure}`, async () => {
+      cursorMessagePages = [page([liveStep, toolStep], "1"), olderPage]
+      const { fork } = await setupFork(activeTurn)
+
+      await expect(fork()).rejects.toThrow(error)
+      expect(replyCalls.some((call) => call.method === "session.fork")).toBe(false)
+      expect(selectedSessions).toEqual([])
+    })
+  }
+
+  for (const [outcome, firstPage] of [
+    ["returns a page", page([liveStep, toolStep], "1")],
+    ["rejects", new Error("message read failed")],
+  ] as const) {
+    test(`stops quietly after switching away and back even if the old read ${outcome}`, async () => {
+      cursorMessagePages = [firstPage, page([runningPrompt, assistant("a1", 2, "stop")])]
+      const { fork } = await setupFork(activeTurn)
+      let release = () => {}
+      messageReadGate = new Promise<void>((resolve) => { release = resolve })
+      try {
+        const result = fork()
+        switchRuntimeEndpoint({ apiBaseUrl: "http://other-runtime.test", runtimeKey: "other-runtime" })
+        switchRuntimeEndpoint({ apiBaseUrl: "http://fork-runtime.test", runtimeKey: "fork-runtime" })
+        release()
+        expect(await result).toBeNull()
+        expect(replyCalls.map((call) => call.method)).toEqual(["session.messages"])
+        expect(selectedSessions).toEqual([])
+      } finally {
+        messageReadGate = null
+      }
+    })
+  }
+
+  const subagentReport: Message = {
     id: "msg-subagent-report",
     role: "synthetic",
     sessionID: sourceSession.id,
     time: { created: 1 },
     metadata: { source: "subagent", childID: "child-1", state: "completed" },
     text: "<subagent>\nchild done\n</subagent>",
-  } as Message
-  // SAFETY: the boundary lookup reads only role and time; compaction is a
-  // TURN_BOUNDARY_ROLES member, so no other Message field is dereferenced.
-  const compactionOpener = {
+  }
+  const compactionOpener: Message = {
     id: "msg-compaction-opener",
     role: "compaction",
     sessionID: sourceSession.id,
     time: { created: 1 },
-  } as Message
-  // SAFETY: the boundary lookup reads only role and time; shell is a
-  // TURN_BOUNDARY_ROLES member, so no other Message field is dereferenced.
-  const shellOpener = {
+    reason: "manual", status: "completed", summary: "Earlier context",
+  }
+  const shellOpener: Message = {
     id: "msg-shell-opener",
     role: "shell",
     sessionID: sourceSession.id,
     time: { created: 1 },
-  } as Message
+    shellID: "shell-1", command: "pwd", status: "running",
+  }
+  const shellCompletion: Message = {
+    id: "msg-shell-completion",
+    role: "synthetic",
+    sessionID: sourceSession.id,
+    time: { created: 1 },
+    metadata: { source: "shell", shellID: "shell-1", state: "completed" },
+    text: "<shell>\ndone\n</shell>",
+  }
 
-  test("finds the finished reply when the running turn resumed from a background subagent", async () => {
-    const { findLastCompletedTurnMessageId } = await import("./session-actions")
-    const transcript = [message("u1", "user"), message("a1", "assistant", 2), subagentReport, message("a-live", "assistant")]
-    expect(findLastCompletedTurnMessageId(transcript, true)).toBe("a1")
-  })
+  for (const [name, tail, before] of [
+    // OpenCode 2 opens turns without a user prompt too; the lookup must not
+    // treat those openers as part of the finished turn before them.
+    ["cuts at a background subagent report that opens a turn", [subagentReport], "msg-subagent-report"],
+    ["cuts at a background command result that opens a turn", [shellCompletion], "msg-shell-completion"],
+    ["cuts at a compaction that opens a turn", [compactionOpener], "msg-compaction-opener"],
+    ["cuts at a shell run that opens a turn", [shellOpener], "msg-shell-opener"],
+    // OpenCode steers these into a turn that is still running: they arrive right
+    // after a step that ended on tool calls, so they do not open a new turn.
+    ["leaves a report steered into the running turn in the parent", [runningPrompt, toolStep, subagentReport], "u2"],
+    ["leaves a mid-turn compaction in the parent", [runningPrompt, toolStep, compactionOpener], "u2"],
+    ["leaves a prompt steered into the running turn in the parent", [runningPrompt, toolStep, user("u3")], "u2"],
+  ] as const) {
+    test(name, async () => {
+      const { fork } = await setupFork([user("u1"), assistant("a1", 2), ...tail, liveStep])
 
-  test("finds the finished reply when the running turn was opened by a compaction", async () => {
-    const { findLastCompletedTurnMessageId } = await import("./session-actions")
-    const transcript = [message("u1", "user"), message("a1", "assistant", 2), compactionOpener, message("a-live", "assistant")]
-    expect(findLastCompletedTurnMessageId(transcript, true)).toBe("a1")
-  })
+      await fork()
 
-  test("finds the finished reply when the running turn was opened by a shell run", async () => {
-    const { findLastCompletedTurnMessageId } = await import("./session-actions")
-    const transcript = [message("u1", "user"), message("a1", "assistant", 2), shellOpener, message("a-live", "assistant")]
-    expect(findLastCompletedTurnMessageId(transcript, true)).toBe("a1")
-  })
-
-  // OpenCode steers these into a turn that is still running: they arrive right
-  // after a step that ended on tool calls, so they do not open a new turn.
-  test("does not treat a report steered into the running turn as its opener", async () => {
-    const { findLastCompletedTurnMessageId } = await import("./session-actions")
-    const transcript = [
-      message("u1", "user"),
-      message("a1", "assistant", 2, "stop"),
-      message("u2", "user"),
-      message("a2", "assistant", 3, "tool-calls"),
-      subagentReport,
-      message("a-live", "assistant"),
-    ]
-    expect(findLastCompletedTurnMessageId(transcript, true)).toBe("a1")
-  })
-
-  test("does not treat a compaction inside the running turn as its opener", async () => {
-    const { findLastCompletedTurnMessageId } = await import("./session-actions")
-    const transcript = [
-      message("u1", "user"),
-      message("a1", "assistant", 2, "stop"),
-      message("u2", "user"),
-      message("a2", "assistant", 3, "tool-calls"),
-      compactionOpener,
-      message("a-live", "assistant"),
-    ]
-    expect(findLastCompletedTurnMessageId(transcript, true)).toBe("a1")
-  })
-
-  test("does not treat a prompt typed during the running turn as its opener", async () => {
-    const { findLastCompletedTurnMessageId } = await import("./session-actions")
-    const transcript = [
-      message("u1", "user"),
-      message("a1", "assistant", 2, "stop"),
-      message("u2", "user"),
-      message("a2", "assistant", 3, "tool-calls"),
-      message("u3", "user"),
-      message("a-live", "assistant"),
-    ]
-    expect(findLastCompletedTurnMessageId(transcript, true)).toBe("a1")
-  })
-
-  test("forks from the finished reply while a subagent-resumed turn streams", async () => {
-    const transcript = [message("u1", "user"), message("a1", "assistant", 2), subagentReport, message("a-live", "assistant")]
-    const source = createStore({}, {
-      session: [sourceSession],
-      message: { [sourceSession.id]: transcript },
-      session_status: { [sourceSession.id]: { type: "busy" } },
+      expect(replyCalls).toEqual([{
+        method: "session.fork",
+        params: { sessionID: sourceSession.id, messageID: before, directory: sourceSession.directory },
+      }])
     })
-    const { forkFromLastCompletedTurn, setActionRefs } = await import("./session-actions")
-    setActionRefs(createChildStores([[sourceSession.directory, source]]), () => sourceSession.directory)
-
-    await forkFromLastCompletedTurn(sourceSession.id)
-
-    // Cut at the subagent report: the finished reply is kept, the in-flight
-    // turn after it is not copied into the fork.
-    expect(replyCalls).toEqual([{
-      method: "session.fork",
-      params: { sessionID: sourceSession.id, messageID: "msg-subagent-report", directory: sourceSession.directory },
-    }])
-  })
+  }
 })
 
 describe("revertToMessage passes session directory", () => {
@@ -4240,10 +5404,22 @@ describe("replyToForm applies the composer selection", () => {
     expect(selectionPicks.settled).toEqual(["session-a:openai/gpt-6"])
   })
 
+  test("[issue-7456] a model the composer only shows is not applied to the answer", async () => {
+    mainSessionId = "session-a"
+    seedSession("session-a")
+    listedAgents = ["build"]
+    configState = { currentProviderId: "openai", currentModelId: "gpt-6", currentVariant: "high", currentAgentName: "build" }
+
+    await replyInMainChat()
+
+    expect(replyMethods()).toEqual(["form.reply"])
+  })
+
   test("an explicit Default takes the session off its effort", async () => {
     mainSessionId = "session-a"
     seedSession("session-a", { model: { ...SESSION_MODEL, variant: "high" } })
     configState = { currentProviderId: "anthropic", currentModelId: "claude-3", currentVariant: "high", variantOverride: null, currentAgentName: "build" }
+    selectionPicks.models.set("session-a", { providerId: "anthropic", modelId: "claude-3" })
     listedAgents = ["build"]
 
     await replyInMainChat()
@@ -4257,6 +5433,7 @@ describe("replyToForm applies the composer selection", () => {
     seedSession("session-a")
     configState = { currentProviderId: "openai", currentModelId: "gpt-6" }
     selectionApplyError = new Error("model switch failed")
+    selectionPicks.models.set("session-a", { providerId: "openai", modelId: "gpt-6" })
 
     await expect(replyInMainChat()).rejects.toThrow("model switch failed")
 
@@ -4270,6 +5447,7 @@ describe("replyToForm applies the composer selection", () => {
     // The server read fails; the cache alone already matches the pick.
     sessionRecords.clear()
     configState = { currentProviderId: "anthropic", currentModelId: "claude-3" }
+    selectionPicks.models.set("session-a", { providerId: "anthropic", modelId: "claude-3" })
 
     await replyInMainChat()
 
@@ -4464,6 +5642,7 @@ describe("replyToForm applies the composer selection", () => {
   test("an unknown root reads its record from the server and answers with the composer (#6053)", async () => {
     mainSessionId = "session-a"
     configState = { currentProviderId: "openai", currentModelId: "gpt-6", currentAgentName: "build" }
+    selectionPicks.models.set("session-a", { providerId: "openai", modelId: "gpt-6" })
     fetchedSessionRecords.set("session-a", {
       ...sessionFixture("session-a"),
       directory: "/owned/root",
@@ -4485,6 +5664,7 @@ describe("replyToForm applies the composer selection", () => {
   test("an unknown review session reads its record from the server and gets composer semantics (#6555)", async () => {
     mainSessionId = "session-a"
     configState = { currentProviderId: "google", currentModelId: "gemini", currentVariant: "max", currentAgentName: "review" }
+    selectionPicks.models.set("session-a", { providerId: "google", modelId: "gemini" })
     fetchedSessionRecords.set("session-a", {
       ...sessionFixture("session-a"),
       directory: "/owned/review",
@@ -4549,6 +5729,7 @@ describe("replyToForm applies the composer selection", () => {
   test("an open review session answers with the composer's selection despite parentID (#6555)", async () => {
     mainSessionId = "session-a"
     configState = { currentProviderId: "google", currentModelId: "gemini", currentVariant: "max", currentAgentName: "review" }
+    selectionPicks.models.set("session-a", { providerId: "google", modelId: "gemini" })
     seedSession("session-a", {
       parentID: "session-parent",
       model: SESSION_MODEL,
@@ -4599,6 +5780,7 @@ describe("replyToForm applies the composer selection", () => {
       seedSession("session-a")
       configState = { currentProviderId: "openai", currentModelId: "gpt-6" }
       const form = buildForm("q-1", "session-a")
+      selectionPicks.models.set("session-a", { providerId: "openai", modelId: "gpt-6" })
       const store = createStore({}, { form: { "session-a": [form] } })
       let release = () => {}
       let started = () => {}
@@ -5471,6 +6653,42 @@ describe("dismissOpenFormsForSession", () => {
     expect(store.getState().form["session-a"]).toEqual([question])
     expect(store.getState().form["session-child"]).toBe(undefined)
   })
+
+  test("leaves ownWork worker, worker grandchild, and workflow-agent forms open on parent send", async () => {
+    const workerForm = buildForm("q-worker", "session-worker")
+    const grandchildForm = buildForm("q-grandchild", "session-worker-sub")
+    const workflowForm = buildForm("q-workflow", "session-workflow")
+    const store = createStore({}, {
+      session: [
+        sessionFixture("session-a"),
+        {
+          ...sessionFixture("session-worker"),
+          parentID: "session-a",
+          metadata: { openchamber: { kind: "operator-child", parentID: "session-a" } },
+        },
+        { ...sessionFixture("session-worker-sub"), parentID: "session-worker" },
+        {
+          ...sessionFixture("session-workflow"),
+          parentID: "session-a",
+          metadata: { openchamber: { kind: "workflow-agent", parentID: "session-a" } },
+        },
+      ],
+      form: {
+        "session-worker": [workerForm],
+        "session-worker-sub": [grandchildForm],
+        "session-workflow": [workflowForm],
+      },
+    })
+    for (const session of store.getState().session) sessionRecords.set(session.id, session)
+    const { setActionRefs, dismissOpenFormsForSession } = await import("./session-actions")
+    setActionRefs(createChildStores([["/test/project", store]]), () => "/test/project")
+
+    expect(await dismissOpenFormsForSession("session-a")).toEqual({ dismissed: false, deferred: [] })
+    expect(replyCalls.filter((call) => call.method === "form.cancel")).toHaveLength(0)
+    expect(store.getState().form["session-worker"]).toEqual([workerForm])
+    expect(store.getState().form["session-worker-sub"]).toEqual([grandchildForm])
+    expect(store.getState().form["session-workflow"]).toEqual([workflowForm])
+  })
 })
 
 describe("deferQuestionsAfterSend", () => {
@@ -5501,7 +6719,7 @@ describe("deferQuestionsAfterSend", () => {
     ])
     expect(store.getState().form["session-a"]).toBe(undefined)
     // A local dismissal would veto the card; a deferral must not.
-    expect(useRecoverableQuestionsStore.getState().outcomes.has("q-ask")).toBe(false)
+    expect(useRecoverableQuestionsStore.getState().outcomes.has("session-a\u0000q-ask")).toBe(false)
   })
 
   test("a failed cancel leaves the question pending", async () => {
@@ -5513,7 +6731,7 @@ describe("deferQuestionsAfterSend", () => {
     await deferQuestionsAfterSend([question], promptToSessionA)
 
     expect(store.getState().form["session-a"]).toEqual([question])
-    expect(useRecoverableQuestionsStore.getState().outcomes.has("q-ask")).toBe(false)
+    expect(useRecoverableQuestionsStore.getState().outcomes.has("session-a\u0000q-ask")).toBe(false)
   })
 
   // Only a plain prompt to the question's own session is the message the note announces.
@@ -5759,6 +6977,93 @@ describe("dismissOpenPermissionsForSession", () => {
     expect(worktreeStore.getState().permission["session-child"]).toEqual([childPermission])
     expect(worktreeStore.getState().permission["session-a"]).toBe(undefined)
   })
+
+  test("leaves ownWork worker, worker grandchild, worktree worker, and workflow-agent permissions open (#8474)", async () => {
+    const workerPerm = buildPermission("perm-worker", "session-worker")
+    const grandchildPerm = buildPermission("perm-grandchild", "session-worker-sub")
+    const worktreeWorkerPerm = buildPermission("perm-wt-worker", "session-wt-worker")
+    const workflowPerm = buildPermission("perm-workflow", "session-workflow")
+    const store = createStore({
+      "session-worker": [workerPerm],
+      "session-worker-sub": [grandchildPerm],
+      "session-workflow": [workflowPerm],
+    }, {
+      session: [
+        sessionFixture("session-a"),
+        {
+          ...sessionFixture("session-worker"),
+          parentID: "session-a",
+          metadata: { openchamber: { kind: "operator-child", parentID: "session-a" } },
+        },
+        { ...sessionFixture("session-worker-sub"), parentID: "session-worker" },
+        {
+          ...sessionFixture("session-workflow"),
+          parentID: "session-a",
+          metadata: { openchamber: { kind: "workflow-agent", parentID: "session-a" } },
+        },
+      ],
+    })
+    const worktreeStore = createStore({
+      "session-wt-worker": [worktreeWorkerPerm],
+    }, {
+      session: [
+        {
+          ...sessionFixture("session-wt-worker"),
+          directory: "/test/project/wt",
+          parentID: "session-a",
+          metadata: { openchamber: { kind: "operator-child", parentID: "session-a" } },
+        },
+      ],
+    })
+    for (const session of [...store.getState().session, ...worktreeStore.getState().session]) sessionRecords.set(session.id, session)
+    const { setActionRefs, dismissOpenPermissionsForSession } = await import("./session-actions")
+    setActionRefs(createChildStores([["/test/project", store], ["/test/project/wt", worktreeStore]]), () => "/test/project")
+
+    const dismissed = await dismissOpenPermissionsForSession("session-a")
+
+    expect(dismissed).toBe(false)
+    expect(replyCalls.filter((call) => call.method === "permission.reply")).toHaveLength(0)
+    expect(store.getState().permission["session-worker"]).toEqual([workerPerm])
+    expect(store.getState().permission["session-worker-sub"]).toEqual([grandchildPerm])
+    expect(store.getState().permission["session-workflow"]).toEqual([workflowPerm])
+    expect(worktreeStore.getState().permission["session-wt-worker"]).toEqual([worktreeWorkerPerm])
+  })
+
+  test("rejects parent and native subagent permissions while keeping an ownWork worker permission open", async () => {
+    const rootPerm = buildPermission("perm-root", "session-a")
+    const subagentPerm = buildPermission("perm-subagent", "session-subagent")
+    const workerPerm = buildPermission("perm-worker", "session-worker")
+    const store = createStore({
+      "session-a": [rootPerm],
+      "session-subagent": [subagentPerm],
+      "session-worker": [workerPerm],
+    }, {
+      session: [
+        sessionFixture("session-a"),
+        { ...sessionFixture("session-subagent"), parentID: "session-a" },
+        {
+          ...sessionFixture("session-worker"),
+          parentID: "session-a",
+          metadata: { openchamber: { kind: "operator-child", parentID: "session-a" } },
+        },
+      ],
+    })
+    for (const session of store.getState().session) sessionRecords.set(session.id, session)
+    const { setActionRefs, dismissOpenPermissionsForSession } = await import("./session-actions")
+    setActionRefs(createChildStores([["/test/project", store]]), () => "/test/project")
+
+    const dismissed = await dismissOpenPermissionsForSession("session-a")
+
+    expect(dismissed).toBe(true)
+    const rejectedIds = replyCalls
+      .filter((call) => call.method === "permission.reply")
+      .map((call) => call.params.requestID)
+      .sort()
+    expect(rejectedIds).toEqual(["perm-root", "perm-subagent"])
+    expect(store.getState().permission["session-a"]).toBe(undefined)
+    expect(store.getState().permission["session-subagent"]).toBe(undefined)
+    expect(store.getState().permission["session-worker"]).toEqual([workerPerm])
+  })
 })
 
 describe("setSessionWorkState", () => {
@@ -5811,6 +7116,27 @@ describe("setSessionWorkState", () => {
     expect(await setSessionWorkState("ses-work", "/test/project", "done")).toBeNull()
 
     expect(globalUpsertedSessions).toHaveLength(0)
+  })
+
+  test("a session the sidebar shows is tracked with one request and shown as tracked before it answers", async () => {
+    const { setSessionWorkState } = await import("./session-actions")
+    globalActiveSessions = [{ ...sessionFixture("ses-work"), metadata: {} }]
+    replyCalls.length = 0
+    let shownBeforeAnswer = 0
+    beforeArchiveRouteResolve = () => {
+      shownBeforeAnswer = globalUpsertedSessions.length
+    }
+    try {
+      const updated = await setSessionWorkState("ses-work", "/test/project", "open")
+
+      expect(replyCalls.filter((call) => call.method === "session.get")).toHaveLength(0)
+      expect(openchamberRouteRequests.filter((entry) => entry.path.endsWith("/ses-work/metadata"))).toHaveLength(1)
+      expect(shownBeforeAnswer).toBe(1)
+      expect(globalUpsertedSessions[0]).toMatchObject({ metadata: { openchamber: { work: { state: "open" } } } })
+      expect(updated?.metadata).toEqual({ openchamber: { work: { state: "open" } } })
+    } finally {
+      globalActiveSessions = []
+    }
   })
 });
 
@@ -6044,7 +7370,7 @@ describe("sendRecoveredFormAnswer", () => {
       target: { runtimeKey: "default-runtime", sessionId: "session-a", directory: "/test/project" },
     }])
     // The card is done only after the send was accepted.
-    expect(useRecoverableQuestionsStore.getState().outcomes.get("frm_recovered")).toBe("answered")
+    expect(useRecoverableQuestionsStore.getState().outcomes.get("session-a\u0000frm_recovered")).toBe("answered")
   })
 
   test("the new turn carries the serialized answer payload", async () => {
@@ -6071,7 +7397,7 @@ describe("sendRecoveredFormAnswer", () => {
     expect(sendMessageCalls.map((call) => [call.content, call.metadata])).toEqual([
       [`${DEFERRED_ANSWER_LEAD_IN}\n\nthe answer`, { openchamber: { deferredAnswer: { formID: "frm_recovered" } } }],
     ])
-    expect(useRecoverableQuestionsStore.getState().outcomes.get("frm_recovered")).toBe("answered")
+    expect(useRecoverableQuestionsStore.getState().outcomes.get("session-a\u0000frm_recovered")).toBe("answered")
   })
 
   test("a rejected send keeps the question recoverable", async () => {
@@ -6084,7 +7410,7 @@ describe("sendRecoveredFormAnswer", () => {
     await expect(sendRecoveredFormAnswer(question, "the answer")).rejects.toThrow("send failed")
 
     // No tombstone: the card and the draft the surface keeps stay for a retry.
-    expect(useRecoverableQuestionsStore.getState().outcomes.has("frm_recovered")).toBe(false)
+    expect(useRecoverableQuestionsStore.getState().outcomes.has("session-a\u0000frm_recovered")).toBe(false)
   })
 
   test("a duplicate submission reuses the first send", async () => {
@@ -6117,7 +7443,7 @@ describe("sendRecoveredFormAnswer", () => {
     await sendRecoveredFormAnswer(question, "the answer")
 
     expect(sendMessageCalls).toHaveLength(1)
-    expect(useRecoverableQuestionsStore.getState().outcomes.has("frm_recovered")).toBe(false)
+    expect(useRecoverableQuestionsStore.getState().outcomes.has("session-a\u0000frm_recovered")).toBe(false)
   })
 })
 

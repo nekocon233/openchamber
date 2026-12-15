@@ -1,6 +1,7 @@
 import { useSpacesStore } from '@/lib/spaces/spaces-store';
+import { useNodesStore } from '@/lib/locations/nodes-store';
 import { useSpaceArchivesStore } from '@/lib/spaces/space-archives';
-import { resetSpaceModelAccess } from '@/lib/spaces/space-model-access';
+import { resetSpaceModelAccess } from '@/lib/spaces/space-model-offer';
 import { resetSpaceCreationRequests } from '@/lib/spaces/space-creation-requests';
 import { useGuestsStore } from '@/lib/guests/store';
 import { useGuestOauthStore } from '@/lib/guests/oauth-store';
@@ -38,6 +39,7 @@ import { useCommandsStore } from '@/stores/useCommandsStore';
 import { useAgentsStore } from '@/stores/useAgentsStore';
 import { useAgentMemoryStore } from '@/stores/useAgentMemoryStore';
 import { useWorkflowRunsStore } from '@/lib/workflows/store';
+import { useWorkflowPanelStore } from '@/lib/workflows/panel';
 import { useUIStore } from '@/stores/useUIStore';
 import { useFilesViewTabsStore } from '@/stores/useFilesViewTabsStore';
 import { useTerminalStore } from '@/stores/useTerminalStore';
@@ -57,6 +59,7 @@ import { resetSessionOrdering } from '@/sync/session-ordering';
 import { resetSessionActivityTiming } from '@/sync/session-activity-timing';
 import { syncDesktopSettings } from '@/lib/persistence';
 import { useSidebarStateStore } from '@/stores/useSidebarStateStore';
+import { useMcpConfigStore } from '@/stores/useMcpConfigStore';
 import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
 
 export const reconnectAppForTransportSwitch = (): void => {
@@ -90,12 +93,14 @@ export const resetAppForRuntimeEndpointChange = (detail: RuntimeEndpointChangedD
   useProjectContextStore.getState().reset();
   useGlobalSessionsStore.getState().resetForRuntimeSwitch();
   useSpacesStore.getState().resetForRuntimeSwitch();
+  useNodesStore.getState().resetForRuntimeSwitch(detail.runtimeKey);
   useSpaceArchivesStore.getState().resetForRuntimeSwitch();
   resetSpaceModelAccess();
   resetSpaceCreationRequests();
   useMultiRunStore.getState().resetForRuntimeSwitch();
   useSessionMultiSelectStore.getState().disable();
   useCommandsStore.getState().resetForRuntimeSwitch();
+  useMcpConfigStore.getState().resetForRuntimeSwitch();
   useAgentsStore.getState().resetForRuntimeSwitch();
   replaceGlobalSessionStatusById(new Map());
   resetGlobalBlockingRequests();
@@ -132,6 +137,7 @@ export const resetAppForRuntimeEndpointChange = (detail: RuntimeEndpointChangedD
   useSkillsStore.getState().resetForRuntimeSwitch();
   useAgentMemoryStore.getState().reset();
   useWorkflowRunsStore.getState().reset();
+  useWorkflowPanelStore.getState().reset();
   useSessionUIStore.getState().restoreForRuntimeSwitch(detail.runtimeKey, detail.previousRuntimeKey);
   useSessionUIStore.setState({ worktreeDiscoveryByProject: new Map() });
   useUIStore.getState().setOpenGuestPage(null);

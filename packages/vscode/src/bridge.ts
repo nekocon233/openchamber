@@ -5,6 +5,7 @@ import { handleStandardGitBridgeMessage } from './bridge-git-runtime';
 import { handleSmallModelBridgeMessage, readOpenCodeSmallModelCatalog } from './bridge-small-model-runtime';
 import { handleFsBridgeMessage } from './bridge-fs-runtime';
 import { handleConfigBridgeMessage } from './bridge-config-runtime';
+import { handleExperimentalFlagBridgeMessage } from './bridge-experimental-flag-runtime';
 import { handleSystemBridgeMessage } from './bridge-system-runtime';
 import { handleProxyBridgeMessage } from './bridge-proxy-runtime';
 import { waitForWorktreeRemoval } from './gitService';
@@ -14,8 +15,10 @@ import { createSessionStateStore, getOpenChamberDataDir } from './openchamberSes
 import { openCodeTrust } from './opencodeTrust';
 import {
   fetchOpenCodeSkillsFromApi,
+  loadSkillBody,
   persistSettings,
-  readSettings,
+  readSettingsForBridge,
+  withSetAsideSettingsFiles,
   magicPrompts,
   projectSetupStore,
 } from './bridge-settings-runtime';
@@ -51,6 +54,8 @@ export interface BridgeResponse {
   data?: unknown;
   error?: string;
   code?: string;
+  status?: number;
+  directory?: string;
 }
 
 export interface BridgeContext {
@@ -86,10 +91,14 @@ export async function handleBridgeMessage(message: BridgeRequest, ctx?: BridgeCo
     }
     const smallModelResponse = await handleSmallModelBridgeMessage(
       { id, type, payload },
-      (directory) => readOpenCodeSmallModelCatalog(ctx?.manager, directory),
+      (directory) => readOpenCodeSmallModelCatalog(ctx?.manager, directory, openCodeTrust),
     );
     if (smallModelResponse) {
       return smallModelResponse;
+    }
+    const experimentalFlagResponse = await handleExperimentalFlagBridgeMessage({ id, type, payload }, ctx);
+    if (experimentalFlagResponse) {
+      return experimentalFlagResponse;
     }
     const projectSetupResponse = await handleProjectSetupBridgeMessage({ id, type, payload }, projectSetupStore);
     if (projectSetupResponse) {
@@ -115,16 +124,17 @@ export async function handleBridgeMessage(message: BridgeRequest, ctx?: BridgeCo
       { id, type, payload },
       ctx,
       {
-        readSettings,
+        readSettings: readSettingsForBridge,
         persistSettings,
         handleMagicPromptRequest: magicPrompts.handle,
         fetchOpenCodeSkillsFromApi,
+        loadSkillBody,
         homedir: os.homedir,
         clientReloadDelayMs: CLIENT_RELOAD_DELAY_MS,
       },
     );
     if (configResponse) {
-      return configResponse;
+      return type === 'api:config/settings:get' ? withSetAsideSettingsFiles(configResponse) : configResponse;
     }
     const systemResponse = await handleSystemBridgeMessage(
       { id, type, payload },

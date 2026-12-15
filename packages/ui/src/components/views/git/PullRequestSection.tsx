@@ -305,7 +305,7 @@ export const PullRequestSection: React.FC<{
   const confirmation = useConfirmDialog();
   const sourceControlAuthEntries = useSourceControlAuthStore((state) => state.entries);
   const { isMobile, hasTouchInput, screenWidth } = useDeviceInfo();
-  const openContextSurface = useUIStore((state) => state.openContextSurface);
+  const openContextPanelTab = useUIStore((state) => state.openContextPanelTab);
   const requestWalkthroughTarget = useWalkthroughStore((state) => state.requestTarget);
   const showWalkthroughAction = !isMobile && screenWidth >= 768 && !isVSCodeRuntime();
 
@@ -368,7 +368,7 @@ export const PullRequestSection: React.FC<{
     return parent?.state === 'open' ? parent : null;
   });
   const hostAuthChecked = useSourceControlAuthStore((state) => repositoryHost
-    ? state.entries[getSourceControlAuthKey(repositoryHost)]?.hasChecked === true
+    ? state.entries[getSourceControlAuthKey({ ...repositoryHost, directory })]?.hasChecked === true
     : false);
   const selectedRemoteName = readContext?.primaryRemote ?? null;
   const sourceControlAuthKey = React.useMemo(
@@ -397,7 +397,7 @@ export const PullRequestSection: React.FC<{
     let cancelled = false;
     const key = getSourceControlAuthKey(readContext);
     setCapabilityState({ key, status: 'loading', capabilities: null });
-    void sourceControl.capabilities(readContext)
+    void sourceControl.capabilities(readContext, readContext.directory)
       .then((capabilities) => {
         if (!cancelled) setCapabilityState({ key, status: 'ready', capabilities });
       })
@@ -644,9 +644,9 @@ export const PullRequestSection: React.FC<{
 
   React.useEffect(() => {
     const refreshWhenStale = () => {
-      const lastRefreshAt = useGitHubPrStatusStore.getState().entries[prStatusKey]?.lastRefreshAt ?? 0;
-      if (Date.now() - lastRefreshAt > 60_000) {
-        void refresh({ force: true, silent: true });
+      const entry = useGitHubPrStatusStore.getState().entries[prStatusKey];
+      if (Date.now() - (entry?.lastRefreshAt ?? 0) > 60_000) {
+        void refresh({ force: !entry?.error, silent: true });
       }
     };
     const onVisibility = () => {
@@ -925,7 +925,7 @@ export const PullRequestSection: React.FC<{
             <div className="min-w-0 typography-meta text-muted-foreground">
               {t('gitView.pullRequest.availableOnFeatureBranches')}
             </div>
-            {repositoryHost ? <SourceControlAccountControl identity={repositoryHost} /> : null}
+            {repositoryHost ? <SourceControlAccountControl identity={repositoryHost} directory={directory} /> : null}
           </div>
         </div>
       </section>
@@ -1121,7 +1121,7 @@ export const PullRequestSection: React.FC<{
                       },
                       context: readContext,
                     });
-                    openContextSurface(directory, 'walkthrough');
+                    openContextPanelTab(directory, { mode: 'walkthrough', targetDirectory: null });
                   }}
                   aria-label={t('walkthrough.action.open')}
                 >

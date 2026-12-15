@@ -3,8 +3,10 @@
 ## Purpose
 
 `packages/ui/src/lib/surfaces` owns the declarative registry of context panel
-surfaces, the desktop workspaces switched by the vertical rail
-(`components/layout/ContextPanelRail.tsx`) and rendered in the zones
+surfaces — the desktop workspaces switched by the rail of icons
+(`components/layout/ContextPanelRail.tsx`, pinned at the start edge in editor
+layout, or docked to the right or bottom edge in classic layout) and rendered
+in the zones
 around the chat by `components/layout/ContextPanel.tsx` (one per zone) and
 `components/layout/ContextSurfacePanes.tsx`.
 
@@ -17,10 +19,11 @@ Full-screen extension pages are separate from this rail registry. `contributes.p
   surfaces through `extras` on `sortContextSurfaces` /
   `getVisibleContextRailSurfaces`. Do not copy guest types out of
   `@openchamber/sdk`.
-- The rail's icons scroll when the window is too short for them, without a
+- The rail's icons scroll when the window is too short for them (too narrow,
+  for a rail at the bottom), without a
   scrollbar, with the scroll fades drawn as bands in the rail's background
   colour (`ScrollShadow` with `surface`), never a mask, which would keep a
-  GPU texture the height of the rail. Its configure button stays under the
+  GPU texture the height of the rail. Its configure button stays after the
   scroller, always in reach.
 - `availability: 'always'` surfaces are always present on the rail.
   `availability: 'has-content'` surfaces (chat) are hidden from the
@@ -101,8 +104,18 @@ window controls. Conversation title, tabs and actions occupy the chat frame's
 header. RTL mirrors this order.
 VS Code, hosted mobile and Capacitor keep their own layouts.
 
+In classic layout, the rail docks to the right edge or the bottom edge (Settings › General ›
+Panel rail position, `setContextRailDock`), and its edge is the zone a surface
+opens in until the user moves that surface: right for a rail on the right, bottom
+for a rail along the bottom (`*` entry in `contextSurfaceZones`). A bottom rail
+is a row under the workspace, from the session sidebar to the window's edge, with
+its tooltips above it. Moving the rail takes the surface on screen along, in every
+project, and collapses an expanded zone. In editor layout, the rail stays pinned
+at the start edge and defaults surfaces to `left` regardless of the classic rail
+dock setting.
+
 Every surface without a manual placement follows the layout default: left in
-`editor`, right in `classic`. This includes every built-in and guest panel,
+`editor`, or `railDockOf(placement)` (`right` or `bottom`) in `classic`. This includes every built-in and guest panel,
 including guests installed after the layout was selected. Tool entry points use this rule, including the rail and shortcuts. In editor
 layout document links select the resident editor without switching tools. Explicit
 zone commands and the Work Status card retain their own zone.
@@ -171,9 +184,12 @@ chat plus the right slot, excluding the editor. The left zone expands over the
 tool row, leaving navigation and the rail accessible.
 
 - Placement is per surface and per device: `useUIStore.contextSurfaceZones`
-  records explicit `left`, `right` or `bottom` choices. Missing modes follow
-  `getDefaultContextZone(workspaceLayout)`. Zone resolvers require that default
-  explicitly, so rendering, opening and visibility agree.
+  records explicit `left`, `right` or `bottom` choices, plus an optional `*`
+  entry (`bottom`) for the classic bottom rail dock. Missing modes follow
+  `getDefaultContextZone(workspaceLayout)` in editor layout (`left`) or
+  `railDockOf(placement)` (`right` or `bottom`) in classic layout. Zone
+  resolvers require that default explicitly, so rendering, opening and
+  visibility agree.
 - A layout change or hydration rehomes visible tabs atomically with the layout.
   When visible tabs meet in one zone, the most recently touched wins; ties keep
   the destination's existing tab. All tabs and dimensions survive. Closed
@@ -230,6 +246,17 @@ tool row, leaving navigation and the rail accessible.
 - A surface moves between zones whole; its tabs never split across zones.
   Showing a reference page beside a form by dragging one `pages` tab to
   another zone was weighed and rejected as not worth building.
+
+### Why the rail's edge is an entry of the placement and not a setting of its own
+
+Every reader of a surface's zone already takes the placement (`zoneOfMode`
+and the helpers built on it, some thirty call sites, the panel window's
+storage and the sync between windows). A separate setting would have to
+travel beside the placement through all of them, and a reader that forgot it
+would put surfaces on the right under a bottom rail. As the `*` entry the
+default is saved, hydrated, synced to other windows and kept out of the panel
+window (whose placement names every surface) by the code that already does
+that for the placement.
 
 ### Why an expanded zone stays in the layout and not over the chat
 
@@ -387,12 +414,16 @@ memory's tab goes with its tool.
 
 ## Shared pages
 
-The `pages` surface holds pages other people shared with the user by link
-(`components/chat/sharePages/received/`). It is on
-the rail while the server holds any received page (`receivedPagesShown`, the
-list fed by `receivedPagesStore.ts`), or a tab of it is open. Opened with no
-tab, it shows the list tab (no `targetPath`): every received page, newest
-first, with its title, the link's host (until pages carry a sender's name)
+The `pages` surface holds the pages the agents shared that still wait for
+someone's answer (`components/chat/sharePages/WaitingAnswersList.tsx`) and the
+pages other people shared with the user by link or account
+(`components/chat/sharePages/received/`). It is on the rail while either list
+has anything (`receivedPagesShown`, computed by `sharePages/sharedPagesShown.ts`
+from `waitingAnswersStore.ts` and `receivedPagesStore.ts`), or a tab of it is
+open. Opened with no tab, it shows the list tab (no `targetPath`): the
+waiting pages first under their own caption, each with Open chat and its
+recipients' rows, then every received page, newest
+first, with its title, the sender's name or the link's host,
 and where it stands: not opened (sent without its PIN), waiting for your
 answer, answer sent, read only, expired, withdrawn, locked after wrong PINs,
 already answered elsewhere, or a link that no longer works
@@ -403,11 +434,12 @@ the server's store. Each page tab is a keep-alive pane in
 `ContextSurfacePanes`, mounted the first time it shows, so a form's unsent
 choices survive switching away; the list tab is rendered by the zone and
 remounts. Received pages belong to the server, not a project: a link names
-no folder, so every project lists them all.
+no folder, so every project lists them all. The rail and phone workspace tab
+show a count of account pages still waiting for this person's answer.
 
 On the phone the list is a tab of the workspace drawer (`pages` in
 `lib/mobileWorkspaceTabs.ts`, never stored in the user's order), shown while
-the server holds any page, always right after Status (first when Status is
+either list has anything; Open chat closes the drawer, always right after Status (first when Status is
 hidden) so the strip, which scrolls past five tabs, never hides it; a row opens the page full screen with Back to the
 drawer, as a card's Open does from the chat.
 

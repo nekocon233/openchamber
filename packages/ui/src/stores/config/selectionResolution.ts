@@ -1,7 +1,7 @@
 import type { NativeAgentModel } from '@/lib/native-agents/combinations';
 import { parseModelIdentifier, parseModelSelection } from '@/lib/modelIdentifier';
 import { type Model, findCatalogModel, type Agent, nativeModelAliasVariant } from '@/lib/opencode/model';
-import { type ConfigStore, type CurrentVariantSelection, type DirectoryScopedConfig, type ProviderWithModelList, type ProviderModelSelection, type DefaultAgentModelSelection, type GitModelSelection } from './types';
+import { type ConfigStore, type CurrentVariantSelection, type DirectoryScopedConfig, type ProviderWithModelList, type ProviderModelSelection, type DefaultAgentModelSelection } from './types';
 import { listModelVariantIds, modelVariantNames, preferredModelVariant } from '@/lib/modelVariants';
 import { type EffortChoice, resolveEffortChoice, readRememberedEffort } from '@/lib/modelEfforts';
 import { isAutoModel } from '@/lib/routing/autoModel';
@@ -9,6 +9,7 @@ import { selectAutoReady, useRoutingStore } from '@/stores/useRoutingStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { type ModelRef } from '@/lib/settings/parsers';
 import { isPrimaryMode } from '@/components/chat/mobileControlsUtils';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { isAgentHidden } from '../useAgentsStore';
 
 export const defaultModelVariant = (model: Model | undefined, modelId: string): EffortChoice => {
@@ -23,8 +24,6 @@ export const defaultModelVariant = (model: Model | undefined, modelId: string): 
 
 const FALLBACK_PROVIDER_ID = "opencode";
 const FALLBACK_MODEL_ID = "big-pickle";
-const GIT_UTILITY_PROVIDER_ID = "zen";
-const GIT_UTILITY_PREFERRED_MODEL_ID = "big-pickle";
 
 export const resolveVariantFromSelection = (selection: CurrentVariantSelection): string | undefined => {
     if (selection.override === null) return undefined;
@@ -117,7 +116,36 @@ export const isMissingFromCatalog = (
     && !isAutoModel(providerId, modelId)
     && !hasProviderModel(providers, providerId, modelId);
 
-type ConfiguredDefault = { model: string | undefined; variant: string | undefined };
+const isReplaceableChoice = (providers: ProviderWithModelList[], catalogLoaded: boolean, providerId: string, modelId: string): boolean => (
+    isMissingFromCatalog(providers, catalogLoaded, providerId, modelId)
+    && (providerId === FALLBACK_PROVIDER_ID || providers.some((provider) => provider.id !== FALLBACK_PROVIDER_ID))
+);
+
+type ConfiguredDefault = { model: string | undefined; variant: string | undefined; fallbackVariant?: string };
+
+type ScopeAndSettingsDefaults = {
+    projectDefaultModel?: string;
+    projectDefaultVariant?: string;
+    settingsDefaultModel?: string;
+    settingsDefaultVariant?: string;
+};
+
+const isSameModel = (a: string | undefined, b: string | undefined): boolean => {
+    const left = a ? parseModelString(a) : null;
+    const right = b ? parseModelString(b) : null;
+    return !!left && !!right && left.providerId === right.providerId && left.modelId === right.modelId;
+};
+
+export const scopeDefaultCandidates = (defaults: ScopeAndSettingsDefaults): ConfiguredDefault[] => [
+    {
+        model: defaults.projectDefaultModel,
+        variant: defaults.projectDefaultVariant,
+        fallbackVariant: !defaults.projectDefaultVariant && isSameModel(defaults.projectDefaultModel, defaults.settingsDefaultModel)
+            ? defaults.settingsDefaultVariant
+            : undefined,
+    },
+    { model: defaults.settingsDefaultModel, variant: defaults.settingsDefaultVariant },
+];
 
 export const inheritedDefaultsFor = (
     agents: Agent[],
@@ -137,12 +165,12 @@ const pickConfiguredDefault = (
     catalogLoaded: boolean,
     candidates: ConfiguredDefault[],
     settingsDefaultsLoaded: boolean,
-): { providerId: string; modelId: string; variant: string | undefined } | null => {
+): { providerId: string; modelId: string; variant: string | undefined; fallbackVariant?: string } | null => {
     for (const candidate of candidates) {
         const parsed = candidate.model ? parseModelString(candidate.model) : null;
         if (!parsed || isStaleAutoSelection(settingsDefaultsLoaded, parsed.providerId, parsed.modelId)) continue;
-        if (isMissingFromCatalog(providers, catalogLoaded, parsed.providerId, parsed.modelId)) continue;
-        return { ...parsed, variant: candidate.variant };
+        if (isReplaceableChoice(providers, catalogLoaded, parsed.providerId, parsed.modelId)) continue;
+        return { ...parsed, variant: candidate.variant, fallbackVariant: candidate.fallbackVariant };
     }
     return null;
 };
@@ -180,10 +208,19 @@ export const resolveProviderModelSelection = ({
         return modelHasVariant(findProviderModel(providers, providerId, modelId), variant) ? variant : undefined;
     };
 
-    const pickVariant = (selection: { providerId: string; modelId: string; variant?: string | null }) => {
+    const pickVariant = (selection: { providerId: string; modelId: string; variant?: string | null; fallbackVariant?: string }) => {
         const model = findProviderModel(providers, selection.providerId, selection.modelId);
         if (selection.variant === null) return null;
-        if (selection.variant === undefined) return defaultModelVariant(model, selection.modelId);
+        if (selection.variant === undefined) {
+            if (!model) return undefined;
+            const variants = listModelVariantIds(model.variants);
+            return resolveEffortChoice([
+                nativeModelAliasVariant(model, selection.modelId),
+                readRememberedEffort(model.providerID, model.modelID),
+                selection.fallbackVariant,
+                preferredModelVariant(variants, model.providerID),
+            ], variants);
+        }
         return model ? resolveVariant(selection.providerId, selection.modelId, selection.variant) : selection.variant;
     };
 
@@ -206,6 +243,9 @@ export const resolveProviderModelSelection = ({
 
     const configured = pickConfiguredDefault(providers, catalogLoaded, configuredDefaults, fallbackPrefs.settingsDefaultsLoaded);
     if (configured) {
+        if (!hasProviderModel(providers, configured.providerId, configured.modelId)) {
+            return { providerId: configured.providerId, modelId: configured.modelId, variant: configured.variant };
+        }
         return {
             providerId: configured.providerId,
             modelId: configured.modelId,
@@ -222,7 +262,9 @@ export const resolveProviderModelSelection = ({
             variant: pickVariant(inherited),
         };
     }
-    const fallback = resolveLastSelectedModel(fallbackPrefs, providers, catalogLoaded) ?? resolveFallbackModel(providers, fallbackPrefs.hiddenModels);
+    const fallback = resolveLastSelectedModel(fallbackPrefs, providers, catalogLoaded)
+        ?? firstNamedChoice([...configuredDefaults, ...inheritedDefaults], fallbackPrefs)
+        ?? resolveFallbackModel(providers, fallbackPrefs.hiddenModels);
     if (!fallback) return null;
     return {
         ...fallback,
@@ -254,8 +296,22 @@ const resolveLastSelectedModel = (
     if (!parsed) return null;
     if (isModelHidden(hiddenModels, parsed.providerId, parsed.modelId)) return null;
     if (isStaleAutoSelection(settingsDefaultsLoaded, parsed.providerId, parsed.modelId)) return null;
-    if (isMissingFromCatalog(providers, catalogLoaded, parsed.providerId, parsed.modelId)) return null;
+    if (isReplaceableChoice(providers, catalogLoaded, parsed.providerId, parsed.modelId)) return null;
     return parsed;
+};
+
+const firstNamedChoice = (
+    candidates: ConfiguredDefault[],
+    { hiddenModels, lastSelectedModel, settingsDefaultsLoaded }: FallbackModelPrefs,
+): { providerId: string; modelId: string } | null => {
+    for (const { model } of candidates) {
+        const parsed = model ? parseModelString(model) : null;
+        if (parsed && !isStaleAutoSelection(settingsDefaultsLoaded, parsed.providerId, parsed.modelId)) return parsed;
+    }
+    const lastPick = lastSelectedModel ? parseModelString(lastSelectedModel) : null;
+    const standing = lastPick && !isModelHidden(hiddenModels, lastPick.providerId, lastPick.modelId)
+        && !isStaleAutoSelection(settingsDefaultsLoaded, lastPick.providerId, lastPick.modelId);
+    return standing ? lastPick : null;
 };
 
 const resolveFallbackModel = (
@@ -288,6 +344,7 @@ const resolveFallbackModel = (
 
 
 export const resolveDefaultAgentModelSelection = ({
+    directory,
     agents,
     providers,
     catalogLoaded,
@@ -306,6 +363,7 @@ export const resolveDefaultAgentModelSelection = ({
     allowFallback = true,
     fallbackPrefs,
 }: {
+    directory?: string | null;
     agents: Agent[];
     providers: ProviderWithModelList[];
     catalogLoaded: boolean;
@@ -346,7 +404,8 @@ export const resolveDefaultAgentModelSelection = ({
         }
     }
     if (!resolvedAgent) {
-        resolvedAgent = primaryAgents.find((agent) => agent.name === "build") || primaryAgents[0] || agents[0];
+        const preferred = nodeIdOfLocation(directory) ? primaryAgents[0] : primaryAgents.find((agent) => agent.name === "build");
+        resolvedAgent = preferred ?? primaryAgents[0] ?? agents[0];
     }
 
     const resolveAgentOrRememberedVariant = (includeModelDefault = false): EffortChoice => {
@@ -377,29 +436,34 @@ export const resolveDefaultAgentModelSelection = ({
             providerId: main?.model.providerID, modelId: main?.model.modelID, variant: main?.variant ?? null };
     }
 
-    const configured = pickConfiguredDefault(providers, catalogLoaded, [
-        { model: projectDefaultModel, variant: projectDefaultVariant },
-        { model: settingsDefaultModel, variant: settingsDefaultVariant },
-    ], fallbackPrefs.settingsDefaultsLoaded);
+    const configured = pickConfiguredDefault(providers, catalogLoaded, scopeDefaultCandidates({
+        projectDefaultModel, projectDefaultVariant, settingsDefaultModel, settingsDefaultVariant,
+    }), fallbackPrefs.settingsDefaultsLoaded);
     if (configured) {
         providerId = configured.providerId;
         modelId = configured.modelId;
         const model = findProviderModel(providers, configured.providerId, configured.modelId);
         variant = configured.variant !== undefined
             ? (model ? resolveVariant(configured.providerId, configured.modelId, configured.variant) : configured.variant)
-            : resolveAgentOrRememberedVariant(true);
+            : resolveAgentOrRememberedVariant(false);
     }
 
     if (providerId || !allowFallback) {
         if (variant === undefined) {
             variant = resolveAgentOrRememberedVariant();
         }
+        if (variant === undefined && providerId && modelId) {
+            variant = resolveVariant(providerId, modelId, configured?.fallbackVariant);
+        }
+        if (variant === undefined) {
+            variant = resolveAgentOrRememberedVariant(true);
+        }
         return { agentName: resolvedAgent?.name ?? projectDefaultAgent ?? settingsDefaultAgent, providerId, modelId, variant };
     }
 
     const agentModel = resolvedAgent?.model;
     if (agentModel?.providerID && agentModel.id
-        && !isMissingFromCatalog(providers, catalogLoaded, agentModel.providerID, agentModel.id)) {
+        && !isReplaceableChoice(providers, catalogLoaded, agentModel.providerID, agentModel.id)) {
         providerId = agentModel.providerID;
         modelId = agentModel.id;
         const model = findProviderModel(providers, providerId, modelId);
@@ -410,7 +474,7 @@ export const resolveDefaultAgentModelSelection = ({
 
     if (!providerId && opencodeDefaultModel) {
         const parsed = parseModelSelection(opencodeDefaultModel);
-        if (parsed && !isMissingFromCatalog(providers, catalogLoaded, parsed.providerID, parsed.modelID)) {
+        if (parsed && !isReplaceableChoice(providers, catalogLoaded, parsed.providerID, parsed.modelID)) {
             providerId = parsed.providerID;
             modelId = parsed.modelID;
             variant = parsed.variant !== undefined
@@ -422,7 +486,12 @@ export const resolveDefaultAgentModelSelection = ({
     }
 
     if (!providerId) {
-        const fallback = resolveLastSelectedModel(fallbackPrefs, providers, catalogLoaded) ?? resolveFallbackModel(providers, fallbackPrefs.hiddenModels);
+        const fallback = resolveLastSelectedModel(fallbackPrefs, providers, catalogLoaded)
+            ?? firstNamedChoice([
+                ...scopeDefaultCandidates({ projectDefaultModel, projectDefaultVariant, settingsDefaultModel, settingsDefaultVariant }),
+                ...inheritedDefaultsFor(resolvedAgent ? [resolvedAgent] : [], resolvedAgent?.name, opencodeDefaultModel),
+            ], fallbackPrefs)
+            ?? resolveFallbackModel(providers, fallbackPrefs.hiddenModels);
         providerId = fallback?.providerId;
         modelId = fallback?.modelId;
         variant = resolveAgentOrRememberedVariant(true);
@@ -433,42 +502,6 @@ export const resolveDefaultAgentModelSelection = ({
     }
 
     return { agentName: resolvedAgent?.name, providerId, modelId, variant };
-};
-
-export const resolveGitGenerationModelSelection = ({
-    providers,
-    settingsZenModel,
-}: {
-    providers: ProviderWithModelList[];
-    settingsZenModel?: string;
-}): GitModelSelection | null => {
-    const zenModel = normalizeOptionalString(settingsZenModel);
-
-    if (!Array.isArray(providers) || providers.length === 0) {
-        if (zenModel) {
-            return { providerId: GIT_UTILITY_PROVIDER_ID, modelId: zenModel };
-        }
-        return null;
-    }
-
-    if (zenModel && hasProviderModel(providers, GIT_UTILITY_PROVIDER_ID, zenModel)) {
-        return { providerId: GIT_UTILITY_PROVIDER_ID, modelId: zenModel };
-    }
-
-    if (hasProviderModel(providers, GIT_UTILITY_PROVIDER_ID, GIT_UTILITY_PREFERRED_MODEL_ID)) {
-        return { providerId: GIT_UTILITY_PROVIDER_ID, modelId: GIT_UTILITY_PREFERRED_MODEL_ID };
-    }
-
-    const zenProvider = providers.find((provider) => provider.id === GIT_UTILITY_PROVIDER_ID);
-    if (zenProvider?.models.length) {
-        const randomIndex = Math.floor(Math.random() * zenProvider.models.length);
-        const randomModelId = normalizeOptionalString(zenProvider.models[randomIndex]?.modelID);
-        if (randomModelId) {
-            return { providerId: GIT_UTILITY_PROVIDER_ID, modelId: randomModelId };
-        }
-    }
-
-    return null;
 };
 
 export const resolveConfiguredDefaultVariant = (
@@ -488,6 +521,16 @@ export const resolveConfiguredDefaultVariant = (
     if (isThisModel(defaults.projectDefaultModel)) return defaults.projectDefaultVariant;
     if (isThisModel(defaults.settingsDefaultModel)) return defaults.settingsDefaultVariant;
     return undefined;
+};
+
+export const resolveInheritedDefaultVariant = (
+    defaults: ScopeAndSettingsDefaults,
+    providerId: string,
+    modelId: string,
+): string | undefined => {
+    const [scope] = scopeDefaultCandidates(defaults);
+    const parsed = scope.model ? parseModelString(scope.model) : null;
+    return parsed?.providerId === providerId && parsed.modelId === modelId ? scope.fallbackVariant : undefined;
 };
 
 export const resolveSelectionWithManualGuard = ({

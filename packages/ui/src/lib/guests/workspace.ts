@@ -1,7 +1,8 @@
+import { listIntegrateCheckouts } from '@/lib/worktrees/integrateCheckouts';
 import { HostRequestError, type GuestLoadState, type GuestSessionRecord, type GuestWorkspaceQuery, type GuestWorkspaceSnapshot, type GuestWorktree } from '@openchamber/sdk';
 import type { Session } from '@/lib/opencode/model';
 import { useProjectsStore } from '@/stores/useProjectsStore';
-import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { ensureGlobalSessionsLoaded, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useGlobalSessionStatusStore } from '@/sync/global-session-status';
@@ -10,11 +11,18 @@ import { getLinkedIssues, isLinkedChange } from '@/lib/linkedIssues';
 import { isSessionInWork } from '@/lib/sessionWorkMetadata';
 import { isSessionUnread } from '@/sync/session-unread';
 import { currentLiveTool, useSessionLiveWorkStore } from '@/sync/session-live-work';
+import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
+import { storeAnswersFor } from '@/sync/session-request-hooks';
+import { readDeferredGlobalUpdates, subscribeDeferredGlobalUpdates, withDeferredGlobalUpdate } from '@/sync/session-event-router';
 import { findSessionModelKey, limitsForAnsweringModel } from '@/lib/routing/contextWindowLimits';
 import { normalizePath } from '@/lib/pathNormalization';
+import { requestGuestSessionFocus } from '@/lib/router/messageFocus';
+import { openSessionInOwner } from '@/lib/contextWindow/panel';
+import { afterDelay } from '@/lib/timing/afterDelay';
 import { checkoutHoldsDirectory, checkoutHoldsSubfolder } from '@/lib/worktrees/worktreePaths';
-import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
+import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import { useUIStore } from '@/stores/useUIStore';
+import { computeSessionTokenTotals } from '@/components/chat/work-status/contextUsage';
 import type { WorktreeMetadata } from '@/types/worktree';
 
 export const guestProject = (projectId: string) => {
@@ -60,7 +68,7 @@ const toolTarget = (path: string, directory: string): string => {
 
 const combinedState = (states: GuestLoadState[]): GuestLoadState => states.includes('error') ? 'error' : states.includes('loading') ? 'loading' : 'ready';
 
-const projectSession = (session: Session, projectId: string, guestId: string, worktrees: ReadonlyMap<string, GuestWorktree>): GuestSessionRecord => {
+export const projectSession = (session: Session, projectId: string, guestId: string, worktrees: ReadonlyMap<string, GuestWorktree>): GuestSessionRecord => {
   const directory = session.directory;
   const child = getDirectoryState(directory);
   const live = useGlobalSessionStatusStore.getState();
@@ -84,13 +92,15 @@ const projectSession = (session: Session, projectId: string, guestId: string, wo
   const contextLimit = reading?.state === 'measured'
     ? limitsForAnsweringModel(findSessionModelKey(session), useConfigStore.getState().providers).context
     : 0;
+  const blocking = useGlobalBlockingRequestsStore.getState().bySession.get(session.id);
+  const indexed = storeAnswersFor(child, session.id) ? undefined : blocking;
   let activity: GuestSessionRecord['activity'] = 'unknown';
   if (connected) {
     if (status?.type === 'busy') activity = 'running';
     else if (status?.type === 'retry') activity = 'retrying';
     else if (status?.type === 'idle' || (!statusInvalidated && (child?.sessionStatusReady || observed))) activity = 'idle';
-    if (child?.permission[session.id]?.length) activity = 'waiting-permission';
-    else if (child?.form[session.id]?.length) activity = 'waiting-question';
+    if (child?.permission[session.id]?.length || indexed?.permissions.length) activity = 'waiting-permission';
+    else if (child?.form[session.id]?.length || indexed?.forms.length || blocking?.pages.length) activity = 'waiting-question';
   }
   return {
     id: session.id, title: session.title || session.id, projectId, directory,
@@ -109,6 +119,7 @@ const projectSession = (session: Session, projectId: string, guestId: string, wo
     unread: isSessionUnread(session),
     tool: liveTool && activity === 'running' ? { name: liveTool.name, target: liveTool.path ? toolTarget(liveTool.path, directory) : null } : null,
     context: reading?.state === 'measured' ? { tokens: reading.tokens, limit: contextLimit > 0 ? contextLimit : null } : null,
+    tokens: computeSessionTokenTotals(withDeferredGlobalUpdate(session, readDeferredGlobalUpdates().get(session.id))),
   };
 };
 
@@ -127,6 +138,7 @@ export const readGuestWorkspace = (query: GuestWorkspaceQuery, guestId: string):
   const directories = new Set(project ? [path, ...worktrees.map((worktree) => normalizePath(worktree.directory) ?? worktree.directory)] : []);
   const manager = getSyncChildStores();
   const global = useGlobalSessionsStore.getState();
+  for (const checkout of listIntegrateCheckouts()) if (checkout.projectPaths.includes(path)) directories.add(checkout.path);
   const coverage = [...directories].map((directory) => {
     const bootstrap = manager.getBootstrapState(directory);
     const state: GuestLoadState = bootstrap === 'failed' || global.status === 'error' ? 'error' : global.status === 'ready' ? 'ready' : 'loading';
@@ -197,8 +209,10 @@ export const observeGuestWorkspace = (query: GuestWorkspaceQuery, guestId: strin
       unsubs.push(
         useGlobalSessionsStore.subscribe((state, previous) => { if (state.activeSessions !== previous.activeSessions || state.archivedSessions !== previous.archivedSessions || state.status !== previous.status) update(); }),
         useGlobalSessionStatusStore.subscribe(update),
+        subscribeDeferredGlobalUpdates(update),
         useConfigStore.subscribe((state, previous) => { if (state.isConnected !== previous.isConnected || state.providers !== previous.providers) update(); }),
         useSessionLiveWorkStore.subscribe(update),
+        useGlobalBlockingRequestsStore.subscribe(update),
         useUIStore.subscribe((state, previous) => { if (state.sessionWorkEnabled !== previous.sessionWorkEnabled) update(); }),
         manager.subscribeBootstrap(update),
         manager.subscribeAllSelected((state) => state.session, update),
@@ -207,9 +221,12 @@ export const observeGuestWorkspace = (query: GuestWorkspaceQuery, guestId: strin
         manager.subscribeAllSelected((state) => state.sessionStatusReady, update),
         manager.subscribeAllSelected((state) => state.sessionStatusInvalidated, update),
       );
+      void ensureGlobalSessionsLoaded().catch(() => undefined);
     }
     current.dispose = () => { disposed = true; for (const unsubscribe of unsubs) unsubscribe(); observers.delete(key); };
-    unsubs.push(subscribeRuntimeEndpointChanged(current.dispose));
+    unsubs.push(subscribeRuntimeEndpointWillChange(({ runtimeKey, previousRuntimeKey }) => {
+      if (runtimeKey !== previousRuntimeKey) current.dispose();
+    }));
     observers.set(key, current);
     observer = current;
   }
@@ -219,9 +236,17 @@ export const observeGuestWorkspace = (query: GuestWorkspaceQuery, guestId: strin
   return () => { current.listeners.delete(listener); if (current.listeners.size === 0) current.dispose(); };
 };
 
-export const openGuestSession = (sessionId: string): void => {
+export const openGuestSession = (sessionId: string, messageId?: string): void => {
   const session = getAllSyncSessionMap().get(sessionId) ?? useGlobalSessionsStore.getState().entityById.get(sessionId);
   if (!session?.directory) throw new HostRequestError('NO_SESSION', 'Session is not available.');
+  requestGuestSessionFocus(sessionId, messageId);
   useSessionUIStore.getState().setCurrentSession(sessionId, session.directory);
   useUIStore.getState().closeMainSurfaces();
+};
+
+export const openGuestSessionFromFrame = async (sessionId: string, messageId?: string, showChatAfterReply?: () => void): Promise<void> => {
+  const routed = openSessionInOwner(sessionId, messageId);
+  if (routed) await routed;
+  else openGuestSession(sessionId, messageId);
+  if (showChatAfterReply) afterDelay(0, showChatAfterReply);
 };

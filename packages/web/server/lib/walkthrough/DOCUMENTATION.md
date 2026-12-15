@@ -242,6 +242,11 @@ so the user can pick a roomier model. A walkthrough written against a silently
 clipped diff is confidently wrong in a way no reader can detect, which is worse
 than no walkthrough.
 
+Readiness and generation hold the prompt to the same limits (`small-model`,
+*Prompt shape*). A provider that still refuses it as too long ends in the same
+`409`, without sizes. That refusal is not a schema refusal: it triggers no
+schema-free retry and is not remembered against the model.
+
 ## Generated files
 
 `generated.js` excludes tool-produced files — lockfiles, minified bundles,
@@ -305,7 +310,7 @@ blocked walkthrough writes this setting too, so recovering from a refusal never
 silently changes the model behind commit messages.
 
 A settings or `opencode.json` `small_model` override can still name a provider
-with no usable login (neither `auth.json` nor `provider.<id>.options.apiKey`).
+with no usable login (OpenCode's catalog reports the model as not enabled).
 `describeSmallModel` reports that as `hasLogin: false`, readiness refuses with
 `reason: 'no-provider-login'` and omits the unusable model so the panel cannot
 present it as selected, and generation maps the same code to HTTP 401. The UI
@@ -376,18 +381,23 @@ half of all models, and treating unknown as unsupported would hide models that
 work.
 
 Providers that do not declare the capability sometimes reject the schema at
-request time. Fallback is limited to `structured-output-unsupported`, or a
-`400`/`422` whose message identifies `response_format`, JSON Schema, tool choice,
-or a JSON requirement. Authentication, permission, timeout, and rate-limit
+request time (for example Alibaba/Qwen's "'messages' must contain the word
+'json'"). Fallback is limited to `structured-output-unsupported`, a `4xx`
+request OpenCode classifies as `invalid_request`, or an untyped `400`/`422`
+whose message identifies `response_format`, JSON Schema, tool choice, or a JSON
+requirement. Authentication, permission, timeout, content-filter, and rate-limit
 responses (`401`, `403`, `408`, `429`) never trigger a second paid request, and
 neither does an unclassified `400`.
 
-If the schema request succeeds but its body cannot be parsed into a usable
-walkthrough, generation gets one prompt-only retry. That parse fallback is not a
-lasting capability verdict. A clear schema refusal is remembered only after the
-fallback itself parses successfully, scoped by provider, model, and transport.
-The fallback goes first for that exact scope from then on. The memory remains
-process-lifetime, so a restart retries schema support once.
+When schema refusal triggers fallback, generation retries once with the schema
+moved into the prompt and the tolerant parser handling the result. If the schema
+request succeeds but its body cannot be parsed into a usable walkthrough,
+generation also gets one prompt-only retry; that parse fallback is not a lasting
+capability verdict. A clear schema refusal is remembered only after the fallback
+itself parses successfully, scoped by provider, model, and transport, so a
+request refused with and without the schema is not remembered. The fallback goes
+first for that exact scope from then on. The memory remains process-lifetime, so
+a restart retries schema support once.
 
 The system prompt states "respond with a single JSON object" explicitly, which
 also satisfies the providers that scan the request for the word `json` before

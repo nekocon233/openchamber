@@ -38,5 +38,7 @@ describe('chat width migration', () => {
 
   test('runs once: a width picked after the migration stays', async () => {
     expect((await hydrate(30, { chatWidth: 'wider' })).chatWidth).toBe('wider');
+    expect((await hydrate(31, { chatWidth: 'default' })).chatWidth).toBe('default');
+    expect((await hydrate(31, { chatWidth: 'full' })).chatWidth).toBe('full');
   });
 });

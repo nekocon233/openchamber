@@ -10,6 +10,8 @@ import { WebSocket } from 'ws';
 
 import { createTerminalRuntime, loadTerminalPtyProvider } from './runtime.js';
 import { createTerminalWsControlFrame, readTerminalWsControlFrame } from './terminal-ws-protocol.js';
+import { createTunnelAuth } from '../tunnels/tunnel-auth.js';
+import { createRequestSecurityRuntime } from '../security/request-security.js';
 
 // Drives the raw upgrade handler by hand. A `ws` client hides the HTTP response
 // once the 101 lands, and a real client cannot be made to upgrade one socket
@@ -342,7 +344,7 @@ describe('terminal runtime', () => {
           stat: async () => ({ isDirectory: () => false }),
         },
       },
-      uiAuthController: { enabled: false },
+      uiAuthController: { enabled: false, socketCredentialOf: async () => ({ clientId: null }) },
       buildAugmentedPath: () => '',
       TERMINAL_INPUT_WS_HEARTBEAT_INTERVAL_MS: 1000,
       TERMINAL_INPUT_WS_REBIND_WINDOW_MS: 1000,
@@ -575,7 +577,7 @@ describe('terminal runtime', () => {
     } finally { await harness.runtime.shutdown(); }
   });
 
-  it('rejects invalid and unsupported login modes', async () => {
+  it('rejects invalid login modes and an explicit shell without login mode', async () => {
     const harness = createHarness({
       fs: {
         promises: {
@@ -598,6 +600,73 @@ describe('terminal runtime', () => {
       }
       expect(harness.processes).toHaveLength(0);
     } finally { await harness.runtime.shutdown(); }
+  });
+
+  it('starts the first Auto shell with login mode before shells without it', async () => {
+    const previousShell = process.env.OPENCHAMBER_TERMINAL_SHELL;
+    const previousUserShell = process.env.SHELL;
+    process.env.OPENCHAMBER_TERMINAL_SHELL = '/bin/sh';
+    process.env.SHELL = '/bin/zsh';
+    const executables = new Set(['/bin/sh', '/bin/zsh']);
+    const harness = createHarness({
+      searchPathFor: (name) => executables.has(`/bin/${name}`) ? `/bin/${name}` : null,
+      isExecutable: (candidate) => executables.has(candidate),
+    });
+    const shellOf = (spawned) => process.platform === 'win32' ? spawned.shell : spawned.args[4];
+    const argsOf = (spawned) => process.platform === 'win32' ? spawned.args : spawned.args.slice(5);
+    try {
+      const created = createResponse();
+      await harness.routes.post.get('/api/terminal/create')({ body: { sessionId: 'term-auto-login', cwd: '/repo', shell: 'auto', loginShell: true } }, created);
+      expect(created.statusCode).toBe(200);
+      expect(harness.processes).toHaveLength(1);
+      expect(shellOf(harness.processes[0])).toBe('/bin/zsh');
+      expect(argsOf(harness.processes[0])).toEqual(['-l']);
+
+      const plain = createResponse();
+      await harness.routes.post.get('/api/terminal/create')({ body: { sessionId: 'term-auto-plain', cwd: '/repo', shell: 'auto', loginShell: false } }, plain);
+      expect(plain.statusCode).toBe(200);
+      expect(shellOf(harness.processes[1])).toBe('/bin/sh');
+      expect(argsOf(harness.processes[1])).toEqual([]);
+    } finally {
+      if (previousShell === undefined) delete process.env.OPENCHAMBER_TERMINAL_SHELL;
+      else process.env.OPENCHAMBER_TERMINAL_SHELL = previousShell;
+      if (previousUserShell === undefined) delete process.env.SHELL;
+      else process.env.SHELL = previousUserShell;
+      await harness.runtime.shutdown();
+    }
+  });
+
+  it('falls back to an Auto shell without login mode when none can log in', async () => {
+    const previousShell = process.env.OPENCHAMBER_TERMINAL_SHELL;
+    process.env.OPENCHAMBER_TERMINAL_SHELL = '/bin/sh';
+    const harness = createHarness({
+      searchPathFor: (name) => name === 'sh' ? '/bin/sh' : null,
+      isExecutable: (candidate) => candidate === '/bin/sh',
+    });
+    try {
+      const created = createResponse();
+      await harness.routes.post.get('/api/terminal/create')({ body: { sessionId: 'term-auto-fallback', cwd: '/repo', shell: 'auto', loginShell: true } }, created);
+      expect(created.statusCode).toBe(200);
+      expect(harness.processes).toHaveLength(1);
+      expect(harness.processes[0].args).not.toContain('-l');
+
+      const restarted = createResponse();
+      await harness.routes.post.get('/api/terminal/:sessionId/restart')({ params: { sessionId: 'term-auto-fallback' }, body: { shell: 'auto', loginShell: true } }, restarted);
+      expect(restarted.statusCode).toBe(200);
+      expect(harness.processes).toHaveLength(2);
+      expect(harness.processes[1].args).not.toContain('-l');
+
+      const command = createResponse();
+      await harness.routes.post.get('/api/terminal/create')({ body: { sessionId: 'term-auto-command', cwd: '/repo', mode: 'command', command: 'printf ready', shell: 'auto', loginShell: true } }, command);
+      expect(command.statusCode).toBe(200);
+      expect(harness.processes).toHaveLength(3);
+      expect(harness.processes[2].args).not.toContain('-l');
+      expect(harness.processes[2].args).toContain('-c');
+    } finally {
+      if (previousShell === undefined) delete process.env.OPENCHAMBER_TERMINAL_SHELL;
+      else process.env.OPENCHAMBER_TERMINAL_SHELL = previousShell;
+      await harness.runtime.shutdown();
+    }
   });
 
   it('preserves the running process when a replacement shell is unavailable', async () => {
@@ -1079,6 +1148,103 @@ describe('terminal runtime', () => {
       await new Promise(resolve => server.close(resolve));
     }
   }, 15_000);
+
+  it('binds tunnel-authenticated terminal sockets to session expiry and revocation', async () => {
+    const { createUiAuth } = await import('../ui-auth/ui-auth.js');
+    const uiAuthController = createUiAuth({ password: crypto.randomBytes(24).toString('hex') });
+    const tunnelAuthController = createTunnelAuth();
+    const publicUrl = 'https://terminal-tunnel.example.test';
+    const tunnelId = 'terminal-test-tunnel';
+    tunnelAuthController.setActiveTunnel({ tunnelId, publicUrl });
+    const exchange = (sessionTtlMs) => {
+      const { token } = tunnelAuthController.issueBootstrapToken({ ttlMs: 60_000 });
+      const response = { cookie: null, setHeader(_name, value) { this.cookie = value.split(';')[0]; } };
+      const result = tunnelAuthController.exchangeBootstrapToken({
+        req: { headers: { host: new URL(publicUrl).host }, socket: { remoteAddress: '127.0.0.1' } },
+        res: response,
+        token,
+        sessionTtlMs,
+      });
+      expect(result.ok).toBe(true);
+      return response.cookie;
+    };
+
+    const server = http.createServer();
+    const otherUiOrigin = `${publicUrl}:8443`;
+    const security = createRequestSecurityRuntime({ readSettingsFromDiskMigrated: async () => ({ publicOrigin: otherUiOrigin }) });
+    // Stands in for a paired client's URL token, which the UI auth controller accepts on its own.
+    const pairedAwareUiAuth = {
+      enabled: true,
+      socketCredentialOf: async (req) => (req.url.endsWith('?pairedToken=valid') ? { clientId: 'paired' } : uiAuthController.socketCredentialOf(req)),
+    };
+    const { routes, processes, runtime } = createHarness({ server, uiAuthController: pairedAwareUiAuth, tunnelAuthController, ...security });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const socketUrl = `ws://127.0.0.1:${server.address().port}/api/terminal/ws`;
+    const sockets = [];
+    try {
+      await routes.post.get('/api/terminal/create')({ body: { sessionId: 'tunnel-terminal', cwd: '/repo' } }, createResponse());
+      expect(processes).toHaveLength(1);
+
+      const connect = (cookie, origin = publicUrl) => {
+        const socket = new WebSocket(socketUrl, {
+          origin,
+          headers: { Host: 'terminal-tunnel.example.test', Cookie: cookie },
+        });
+        sockets.push(socket);
+        const hello = new Promise(resolve => socket.once('message', raw => resolve(readTerminalWsControlFrame(raw))));
+        return new Promise((resolve, reject) => {
+          socket.once('error', reject);
+          socket.once('unexpected-response', (_request, response) => {
+            response.resume();
+            resolve({ socket, status: response.statusCode });
+          });
+          socket.once('open', () => {
+            resolve({ socket, status: 101, hello });
+          });
+        });
+      };
+      const opened = async (cookie) => {
+        const result = await connect(cookie);
+        expect(result.status).toBe(101);
+        expect(await result.hello).toEqual({ t: 'hello', v: 3 });
+        return result.socket;
+      };
+      const closed = socket => new Promise(resolve => socket.once('close', resolve));
+      const noSession = await connect('oc_tunnel_session=missing');
+      expect(noSession.status).toBe(401);
+      const paired = new WebSocket(`${socketUrl}?pairedToken=valid`, { origin: 'capacitor://localhost', headers: { Host: 'studio-mac.local' } });
+      sockets.push(paired);
+      await new Promise((resolve, reject) => { paired.once('open', resolve); paired.once('error', reject); });
+      paired.terminate();
+      const revocationCookie = exchange(60_000);
+      const revocationSocket = await opened(revocationCookie);
+      expect((await connect(revocationCookie, 'https://untrusted.example')).status).toBe(403);
+      expect((await connect(revocationCookie, otherUiOrigin)).status).toBe(403);
+      const revocationClose = closed(revocationSocket);
+      tunnelAuthController.revokeTunnelArtifacts(tunnelId);
+      await revocationClose;
+      expect(revocationSocket.readyState).toBe(WebSocket.CLOSED);
+      expect((await connect(revocationCookie)).status).toBe(401);
+      expect(processes[0].killed).toBe(false);
+
+      const expiring = exchange(500);
+      const expiringSocket = await opened(expiring);
+      await closed(expiringSocket);
+      expect((await connect(expiring)).status).toBe(401);
+      expect(processes[0].killed).toBe(false);
+      const replacedCookie = exchange(60_000);
+      const replacing = closed(await opened(replacedCookie));
+      tunnelAuthController.setActiveTunnel({ tunnelId: 'replacement-tunnel', publicUrl });
+      await replacing;
+      expect((await connect(replacedCookie)).status).toBe(401);
+      expect(processes[0].killed).toBe(false);
+    } finally {
+      for (const socket of sockets) socket.terminate();
+      await runtime.shutdown();
+      await new Promise(resolve => server.close(resolve));
+      uiAuthController.dispose();
+    }
+  });
 
   it('creates command-mode sessions and echoes the effective mode', async () => {
     const harness = createHarness({

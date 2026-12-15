@@ -11,7 +11,9 @@ import { Icon } from "@/components/icon/Icon";
 import { cn } from '@/lib/utils';
 import type { GitLogEntry, CommitFileEntry } from '@/lib/api/types';
 import { useI18n } from '@/lib/i18n';
-import { getCommitFileDiff, type CommitFileDiffResponse } from '@/lib/gitApi';
+import { getCommitFileDiff } from '@/lib/gitApi';
+import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
+type CommitFileDiffResponse = Awaited<ReturnType<typeof getCommitFileDiff>>;
 import { PierreDiffViewer } from '@/components/views/PierreDiffViewer';
 import { getLanguageFromExtension, isOfficePreviewFile } from '@/lib/toolHelpers';
 import { isDocumentVersions } from '@/components/views/files/documentVersions';
@@ -19,7 +21,6 @@ import { OfficeDocumentDiff } from '@/components/views/files/OfficeDocumentDiff'
 import type { LanedCommit } from './gitGraph';
 import { GitGraphSegment } from './GitGraphSegment';
 import { ButtonTooltip } from '@/components/ui/action-toolbar';
-import * as git from '@/lib/gitApi';
 import { toast } from '@/components/ui/toast';
 import { formatDateTimeForPreference } from '@/lib/timeFormat';
 import { useUIStore, type TimeFormatPreference } from '@/stores/useUIStore';
@@ -169,8 +170,9 @@ export const HistoryCommitRow = React.memo(({
   const [diffCache, setDiffCache] = React.useState<Map<string, HistoryDiffCacheValue>>(new Map());
   const [forceRenderLargePaths, setForceRenderLargePaths] = React.useState<Set<string>>(new Set());
 
+  const { git } = useRuntimeAPIs();
   const handleCheckout = async () => {
-    if (!directory) return;
+    if (!directory || !git.checkoutCommit) return;
     setActionLoading('checkout');
     try {
       await git.checkoutCommit(directory, entry.hash);
@@ -199,7 +201,7 @@ export const HistoryCommitRow = React.memo(({
   };
 
   const handleCherryPick = async () => {
-    if (!directory) return;
+    if (!directory || !git.cherryPick) return;
     setActionLoading('cherryPick');
     try {
       const result = await git.cherryPick(directory, entry.hash);
@@ -216,7 +218,7 @@ export const HistoryCommitRow = React.memo(({
   };
 
   const handleRevert = async () => {
-    if (!directory) return;
+    if (!directory || !git.revertCommit) return;
     setActionLoading('revert');
     try {
       const result = await git.revertCommit(directory, entry.hash);
@@ -233,7 +235,7 @@ export const HistoryCommitRow = React.memo(({
   };
 
   const handleReset = async (mode: 'soft' | 'mixed' | 'hard', force = false) => {
-    if (!directory || actionLoading !== null) return;
+    if (!directory || actionLoading !== null || !git.resetToCommit) return;
     setActionLoading('reset');
     try {
       await git.resetToCommit(directory, entry.hash, mode, force);
@@ -262,7 +264,7 @@ export const HistoryCommitRow = React.memo(({
   };
 
   const handleMerge = async () => {
-    if (!directory) return;
+    if (!directory || !git.merge) return;
     setActionLoading('merge');
     try {
       const result = await git.merge(directory, { branch: entry.hash });
@@ -279,7 +281,7 @@ export const HistoryCommitRow = React.memo(({
   };
 
   const handleRebase = async () => {
-    if (!directory) return;
+    if (!directory || !git.rebase) return;
     setActionLoading('rebase');
     try {
       const result = await git.rebase(directory, { onto: entry.hash });

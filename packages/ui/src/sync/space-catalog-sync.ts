@@ -1,6 +1,6 @@
 import { getRuntimeKey } from '@/lib/runtime-switch';
-import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
-import { getSpaceMark, isSpaceDirectoryStopped, useSpacesStore, type SpaceMark } from '@/lib/spaces/spaces-store';
+import { spaceIdOfLocation } from '@/lib/locations/location';
+import { getSpaceMark, isSpaceDirectoryStopped, isSpaceStopped, isStoppedSpaceEntry, useSpacesStore, type SpaceMark } from '@/lib/spaces/spaces-store';
 import { useConfigStore } from '@/stores/useConfigStore';
 
 const SOURCE = 'spaceProjectKnown';
@@ -19,23 +19,37 @@ const loadedSpaceFolders = (): string[] => {
   for (const [directory, snapshot] of Object.entries(config.directoryScoped)) {
     if (snapshot.providersLoaded === true) loaded.add(directory);
   }
-  return [...loaded].filter((directory) => spaceIdOfDirectory(directory) !== null && !isSpaceDirectoryStopped(directory));
+  return [...loaded].filter((directory) => spaceIdOfLocation(directory) !== null && !isSpaceDirectoryStopped(directory));
 };
 
 export const foldersOfSpaces = (spaceIds: ReadonlySet<string>, folders: readonly string[]): string[] => (
   folders.filter((directory) => {
-    const spaceId = spaceIdOfDirectory(directory);
+    const spaceId = spaceIdOfLocation(directory);
     return spaceId !== null && spaceIds.has(spaceId);
   })
 );
 
 export const spaceFoldersOfProject = (projectDirectory: string): string[] => loadedSpaceFolders().filter((directory) => {
-  const spaceId = spaceIdOfDirectory(directory);
+  const spaceId = spaceIdOfLocation(directory);
   return spaceId !== null && getSpaceMark(spaceId)?.projectDirectory === projectDirectory;
 });
 
+const reloadActiveCatalogOnStart = (state: SpacesSnapshot, previous: SpacesSnapshot): void => {
+  const config = useConfigStore.getState();
+  const spaceId = spaceIdOfLocation(config.activeDirectoryKey);
+  if (spaceId === null || state.journey === previous.journey) return;
+  const stopped = isSpaceStopped(spaceId);
+  const wasStopped = isStoppedSpaceEntry(previous.journey?.get(spaceId));
+  if (stopped === wasStopped || (stopped ? config.providersLoaded : state.journey?.get(spaceId)?.state !== 'running')) return;
+  void config.loadProviders({ directory: config.activeDirectoryKey, source: 'spaceStateChanged', fresh: true });
+};
+
+type SpacesSnapshot = ReturnType<typeof useSpacesStore.getState>;
+
 export const subscribeSpaceCatalogs = (runtimeKey: string): (() => void) => useSpacesStore.subscribe((state, previous) => {
-  if (state.spaces === previous.spaces || runtimeKey !== getRuntimeKey()) return;
+  if (runtimeKey !== getRuntimeKey()) return;
+  reloadActiveCatalogOnStart(state, previous);
+  if (state.spaces === previous.spaces) return;
   const changed = spacesWithNewProject(state.spaces, previous.spaces);
   if (changed.size === 0) return;
   const config = useConfigStore.getState();

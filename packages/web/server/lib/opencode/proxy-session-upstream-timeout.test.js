@@ -60,6 +60,7 @@ const createRequestDouble = (url = '/api/session', headers = {}) => ({
   headers,
   originalUrl: url,
   url,
+  query: Object.fromEntries(new URL(url, 'http://localhost').searchParams),
   get: (name) => headers[String(name).toLowerCase()],
   on: () => undefined,
   off: () => undefined,
@@ -86,7 +87,7 @@ const createRecordingApp = () => {
   };
 };
 
-const createStubDeps = (baseUrl, { realpath, getArchivedSessions, getStoredSessionMetadata } = {}) => ({
+const createStubDeps = (baseUrl, { realpath, getArchivedSessions, getStoredSessionState } = {}) => ({
   fs: { promises: { realpath: realpath ?? (async (value) => value) } },
   os: {},
   path: {},
@@ -99,7 +100,7 @@ const createStubDeps = (baseUrl, { realpath, getArchivedSessions, getStoredSessi
   buildOpenCodeUrl: (pathname) => `${baseUrl}${pathname}`,
   ensureOpenCodeApiPrefix: (pathname) => pathname,
   getArchivedSessions,
-  getStoredSessionMetadata,
+  getStoredSessionState,
 });
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -214,7 +215,7 @@ describe('session routes bound their upstream read', () => {
       // The detail route only intercepts when an overlay reader is present.
       registerOpenCodeProxy(
         app,
-        createStubDeps(baseUrl, { getArchivedSessions: async () => null, getStoredSessionMetadata: async () => null }),
+        createStubDeps(baseUrl, { getArchivedSessions: async () => null, getStoredSessionState: async () => null }),
       );
       const handler = app.routes.get('/api/session/:sessionID');
       expect(handler).toBeTypeOf('function');
@@ -344,7 +345,7 @@ describe('session list metadata', () => {
       const app = createRecordingApp();
       registerOpenCodeProxy(app, createStubDeps(`http://127.0.0.1:${upstream.address().port}`, {
         getArchivedSessions: async () => null,
-        getStoredSessionMetadata: async () => ({ ses_legacy: { openchamber: { knowledge_context_delivered: 'mg:b:2', pinned: true } } }),
+        getStoredSessionState: async () => ({ metadata: { ses_legacy: { openchamber: { knowledge_context_delivered: 'mg:b:2', pinned: true } } }, modes: new Map() }),
       }));
       const res = createResponseDouble();
       await app.routes.get('/api/session')(createRequestDouble('/api/session'), res, () => {});
@@ -358,3 +359,47 @@ describe('session list metadata', () => {
   }, 30_000);
 });
 
+
+describe('generic proxy failures on a prompt', () => {
+  const withProxyToClosedPort = async (run, runtime = { openCodePort: 1, isOpenCodeReady: true }) => {
+    const { default: express } = await import('express');
+    const app = express();
+    const deps = createStubDeps('http://127.0.0.1:1');
+    registerOpenCodeProxy(app, { ...deps, getRuntime: () => ({ ...deps.getRuntime(), ...runtime }) });
+    const server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      await run(`http://127.0.0.1:${server.address().port}`);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  };
+
+  it('marks a prompt whose connection to OpenCode was refused as never delivered', async () => {
+    await withProxyToClosedPort(async (origin) => {
+      const response = await fetch(`${origin}/api/session/ses_1/prompt`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: 'msg_1', text: 'hi' }),
+      });
+      expect(response.status).toBe(503);
+      expect(response.headers.get('x-openchamber-error')).toBe('opencode-unreachable');
+    });
+  }, 30_000);
+
+  it('marks a prompt held through an OpenCode restart as never delivered', async () => {
+    await withProxyToClosedPort(async (origin) => {
+      const response = await fetch(`${origin}/api/session/ses_1/prompt`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: 'msg_1', text: 'hi' }),
+      });
+      expect(response.status).toBe(503);
+      expect(response.headers.get('x-openchamber-error')).toBe('opencode-unreachable');
+    }, { openCodePort: null, isOpenCodeReady: false });
+  }, 30_000);
+
+  it('keeps the plain 503 for other routes whose connection was refused', async () => {
+    await withProxyToClosedPort(async (origin) => {
+      const response = await fetch(`${origin}/api/session/ses_1/abort`, { method: 'POST' });
+      expect(response.status).toBe(503);
+      expect(response.headers.get('x-openchamber-error')).toBeNull();
+    });
+  }, 30_000);
+});

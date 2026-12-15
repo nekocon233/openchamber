@@ -33,6 +33,10 @@ export interface AttachedFile {
     uploadState?: 'uploading' | 'ready' | 'failed';
     /** Machine-readable reason when uploadState is 'failed'. */
     uploadError?: 'too-large' | 'unsupported-runtime' | 'upload-failed';
+    draftAttachmentId?: string;
+    saveOnSend?: boolean;
+    saveCopyOnSend?: boolean;
+    original?: { mimeType: string; dataUrl: string; saveOnSend?: boolean };
 }
 
 export type EditPermissionMode = 'allow' | 'ask' | 'deny' | 'full';

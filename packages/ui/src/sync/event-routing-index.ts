@@ -1,5 +1,6 @@
 import { syncEventMessageID, syncEventSessionID, type SyncEvent } from "@/lib/opencode/events"
 import type { Message } from "@/lib/opencode/model"
+import { normalizePath } from "@/lib/pathNormalization"
 import { ChildStoreManager } from "./child-store"
 import { LOCATION_SCOPED_FORM_SESSION_ID } from "./location-scoped-forms"
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
@@ -7,6 +8,7 @@ import type { State } from "./types"
 import { EMPTY_MESSAGES } from "./sync-empty-values"
 import { type DirectoryEventBatch, getDirectoryEventState } from "./directory-event-batch"
 import { getActiveSession } from "./viewed-sessions"
+import { Binary } from "./binary"
 
 export type EventRoutingIndex = {
   sessionDirectoryById: Map<string, string>
@@ -24,8 +26,7 @@ export const normalizeEventDirectory = (rawDirectory: string): string => {
   if (!rawDirectory || rawDirectory === "global") {
     return rawDirectory
   }
-  const normalized = rawDirectory.replace(/\\/g, "/").replace(/^([a-z]):/, (_, l: string) => l.toUpperCase() + ":")
-  return normalized.length > 1 ? normalized.replace(/\/+$/, "") : normalized
+  return normalizePath(rawDirectory) ?? rawDirectory
 }
 
 export const setIndexedSessionDirectory = (routingIndex: EventRoutingIndex, sessionID: string, directory: string) => {
@@ -172,7 +173,7 @@ export const findSessionInChildStores = (
   for (const [dir, store] of childStores.children) {
     const state = getDirectoryEventState(store, batch)
     if (
-      state.session.some((s) => s.id === sessionID)
+      Binary.search(state.session, sessionID, (session) => session.id).found
       || Object.prototype.hasOwnProperty.call(state.message, sessionID)
       || Object.prototype.hasOwnProperty.call(state.session_status ?? {}, sessionID)
     ) {
@@ -192,7 +193,7 @@ const childStoreHasSessionState = (
   const store = childStores.getChild(directory)
   if (!store) return false
   const state = getDirectoryEventState(store, batch)
-  return state.session.some((session) => session.id === sessionID)
+  return Binary.search(state.session, sessionID, (session) => session.id).found
     || Object.prototype.hasOwnProperty.call(state.message, sessionID)
     || Object.prototype.hasOwnProperty.call(state.session_status ?? {}, sessionID)
 }
@@ -232,7 +233,7 @@ const isBlockingRequestEvent = (payload: SyncEvent): boolean => (
 
 export const directorySessionMovedTo = (state: State, directory: string, sessionID: string): string | null => {
   if (state.sessionDeletedRevision?.[sessionID] === undefined) return null
-  if (state.session.some((session) => session.id === sessionID)) return null
+  if (Binary.search(state.session, sessionID, (session) => session.id).found) return null
   const ownDirectory = resolveCachedSessionDirectory(sessionID)
   if (ownDirectory === null) return null
   return normalizeEventDirectory(ownDirectory) === normalizeEventDirectory(directory) ? null : ownDirectory

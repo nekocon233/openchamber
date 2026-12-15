@@ -2,10 +2,18 @@ import React from 'react';
 import { useIsEditorWorkspaceLayout } from './workspaceLayout';
 import { isRightToLeft, useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import { useWindowPointerRelease } from '@/hooks/useWindowPointerRelease';
 import { clampContextEditorTreeWidth, useUIStore } from '@/stores/useUIStore';
 import { SidebarFilesTree } from './SidebarFilesTree';
 
-export const EditorTreeColumn: React.FC<{ visible: boolean; active: boolean; fill?: boolean; side: 'left' | 'right' }> = ({ visible, active, fill = false, side }) => {
+export const EditorTreeColumn: React.FC<{
+  visible: boolean;
+  active?: boolean;
+  fill?: boolean;
+  stretch?: boolean;
+  side: 'left' | 'right';
+  children?: React.ReactNode;
+}> = ({ visible, active = true, fill = false, stretch = false, side, children }) => {
   const { t } = useI18n();
   const editorLayout = useIsEditorWorkspaceLayout();
   const width = useUIStore((state) => state.contextEditorTreeWidth);
@@ -16,6 +24,7 @@ export const EditorTreeColumn: React.FC<{ visible: boolean; active: boolean; fil
   const liveWidthRef = React.useRef<number | null>(null);
   const pointerIDRef = React.useRef<number | null>(null);
   const columnRef = React.useRef<HTMLDivElement | null>(null);
+  const gripRef = React.useRef<HTMLDivElement | null>(null);
 
   const applyLiveTreeWidth = React.useCallback((nextWidth: number) => {
     const column = columnRef.current;
@@ -57,23 +66,24 @@ export const EditorTreeColumn: React.FC<{ visible: boolean; active: boolean; fil
     applyLiveTreeWidth(nextWidth);
   };
 
-  const handlePointerEnd = (event: React.PointerEvent) => {
-    if (pointerIDRef.current !== event.pointerId) {
+  const finishResize = React.useCallback((releasedPointerID: number | null) => {
+    const pointerID = pointerIDRef.current;
+    if (pointerID === null || (releasedPointerID !== null && releasedPointerID !== pointerID)) {
       return;
     }
-    try {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    } catch {
-      // ignore
+    if (gripRef.current?.hasPointerCapture?.(pointerID)) {
+      gripRef.current.releasePointerCapture(pointerID);
     }
     const finalWidth = clampContextEditorTreeWidth(liveWidthRef.current ?? width);
     pointerIDRef.current = null;
     liveWidthRef.current = null;
     setIsResizing(false);
     setWidth(finalWidth);
-  };
+  }, [setWidth, width]);
+  useWindowPointerRelease(isResizing, finishResize);
 
   const appliedWidth = visible ? width : 0;
+  const stretched = editorLayout || (fill && stretch && visible);
 
   return (
     <div
@@ -83,11 +93,11 @@ export const EditorTreeColumn: React.FC<{ visible: boolean; active: boolean; fil
         fill && (side === 'left' ? 'me-auto' : 'ms-auto'),
       )}
       style={{
-        width: editorLayout ? '100%' : `${isResizing ? (liveWidthRef.current ?? appliedWidth) : appliedWidth}px`,
+        width: stretched ? '100%' : `${isResizing ? (liveWidthRef.current ?? appliedWidth) : appliedWidth}px`,
         maxWidth: fill ? '100%' : undefined,
         ['--oc-editor-tree-width' as string]: `${isResizing ? (liveWidthRef.current ?? width) : width}px`,
         overflowX: 'clip',
-        transitionProperty: isResizing ? 'none' : 'width',
+        transitionProperty: isResizing || stretch ? 'none' : 'width',
         transitionDuration: '200ms',
         transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)',
       }}
@@ -103,10 +113,9 @@ export const EditorTreeColumn: React.FC<{ visible: boolean; active: boolean; fil
             side === 'left' ? 'inset-e-0' : 'inset-s-0',
             isResizing && 'bg-[var(--interactive-border)]'
           )}
+          ref={gripRef}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerEnd}
-          onPointerCancel={handlePointerEnd}
           role="separator"
           aria-orientation="vertical"
           aria-label={t('contextPanel.actions.resizePanelAria')}
@@ -118,10 +127,10 @@ export const EditorTreeColumn: React.FC<{ visible: boolean; active: boolean; fil
           isResizing && 'pointer-events-none',
           !visible && 'pointer-events-none select-none opacity-0'
         )}
-        style={{ width: editorLayout ? '100%' : 'var(--oc-editor-tree-width)', maxWidth: fill ? '100%' : undefined }}
+        style={{ width: stretched ? '100%' : 'var(--oc-editor-tree-width)', maxWidth: fill ? '100%' : undefined }}
         aria-hidden={!visible}
       >
-        <SidebarFilesTree visible={visible && active} />
+        {children ?? <SidebarFilesTree visible={visible && active} />}
       </div>
     </div>
   );

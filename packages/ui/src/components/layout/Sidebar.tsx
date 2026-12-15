@@ -190,6 +190,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, cl
             ref={sidebarRef}
             data-left-sidebar=""
             data-workspace-overlay={overlay || undefined}
+            data-theme-part="sidebar"
             className={cn(
                 'flex h-full',
                 framed ? 'isolate bg-background' : 'border-e border-border bg-sidebar',

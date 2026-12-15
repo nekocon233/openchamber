@@ -12,6 +12,7 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { nativeAgentConfigurationOf } from '@/lib/native-agents/combinations';
 import { isUnifiedNativeSessionId } from '@/lib/native-agents/ids';
 import { agentCombinationDraftKey, useAgentCombinationDrafts, type AgentCombinationDraftTarget } from '@/lib/native-agents/combination-drafts';
+import { spaceOfferAllows, useActiveSpaceTarget, useSpaceModelOffer } from '@/lib/spaces/space-model-offer';
 import { useModelMissingFromCatalog } from './agentAvailability';
 import { useChatSessionSelection } from './chatColumnSession';
 
@@ -43,7 +44,14 @@ export const MobileModelButton: React.FC<MobileModelButtonProps> = ({ onOpenMode
         : getModelDisplayName(currentProvider, currentModelId, t('chat.modelControls.selectModel')));
     const columnDirectory = directory ?? undefined;
     const modelUnavailable = useModelMissingFromCatalog(model === undefined ? undefined : columnDirectory, currentProviderId, currentModelId);
-    const unavailableText = modelUnavailable
+    const activeTarget = useActiveSpaceTarget();
+    const spaceTarget = React.useMemo(() => {
+        if (model === undefined) return activeTarget;
+        return columnDirectory ? { requestId: null, directory: columnDirectory } : null;
+    }, [activeTarget, columnDirectory, model]);
+    const offer = useSpaceModelOffer(spaceTarget);
+    const refusedBySpace = Boolean(currentProviderId) && !spaceOfferAllows(offer, currentProviderId ?? '');
+    const unavailableText = refusedBySpace ? t('spaces.modelPicker.modelRefused', { model: modelLabel }) : modelUnavailable
         ? t('chat.modelControls.modelUnavailable', { model: modelLabel })
         : undefined;
 

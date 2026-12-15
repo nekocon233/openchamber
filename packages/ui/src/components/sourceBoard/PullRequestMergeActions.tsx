@@ -26,6 +26,7 @@ import { useTrackedRecords } from '@/stores/useTrackedItemsStore';
 import { landsWithIt, mergeChoiceOf } from './mergeChoice';
 import { newMutationKey } from './mutationKey';
 import { beginPullRequestAction, usePullRequestActionPending } from './pullRequestActions';
+import { claimChangeRequestWrite, releaseChangeRequestWrite, useChangeRequestWrite } from './changeRequestWrites';
 import { useSourceControlCapabilities } from '@/hooks/useSourceControlCapabilities';
 
 const MERGE_METHOD_LABELS = {
@@ -88,6 +89,7 @@ function PullRequestMergeActionsView({
     const descriptor = useSourceControlProvider(context.provider);
     const pullRef = { owner: pull.sourceRepo.owner, repo: pull.sourceRepo.repo, number: pull.number };
     const actionPending = usePullRequestActionPending(context, pullRef);
+    const activeWrite = useChangeRequestWrite(pull);
     const trackedPulls: TrackedThread<'pull'>[] = pull.state === 'open' ? [{
         provider: context.provider, instance: context.instance, accountId: context.accountId, kind: 'pull', ...pullRef,
     }] : [];
@@ -125,14 +127,18 @@ function PullRequestMergeActionsView({
         ? t(submitChain.length === 1 ? 'sourceBoard.submit.alsoBelow.one' : 'sourceBoard.submit.alsoBelow.other', { count: submitChain.length })
         : null;
     const target = { project: { owner: pullRef.owner, name: pullRef.repo }, number: pull.number, head: pull.head, base: pull.base, headSha: pull.headSha };
-    const pending = busy || actionPending;
+    const pending = busy || actionPending || activeWrite !== null;
 
     const merge = async (method: MergeMethod, origin: HTMLElement) => {
         if (!openPull || openPull.draft || !mergeMethods.includes(method) || submitBlocked || mergePending.current || !isCurrent()) return;
         const submits = method === 'submit';
         const cancel = method === 'squash' ? cancelAutoMerge : undefined;
+        if (!claimChangeRequestWrite(openPull, method === 'squash' ? 'merge' : 'confirm')) return;
         const action = beginPullRequestAction(context, pullRef);
-        if (!action) return;
+        if (!action) {
+            releaseChangeRequestWrite(openPull);
+            return;
+        }
         mergePending.current = true;
         let dispatched = false;
         const canReport = () => onMergeSubmitted ? action.isRuntimeCurrent() : isCurrent();
@@ -167,6 +173,7 @@ function PullRequestMergeActionsView({
                     action: t(submits ? MERGE_METHOD_LABELS.submit : 'sourceBoard.actions.merge'),
                 });
                 if (!approved || !isCurrent()) return;
+                claimChangeRequestWrite(openPull, 'merge', 'confirm');
             }
             setBusy(true);
             const request = sourceControl.changeRequestMerge({
@@ -210,6 +217,7 @@ function PullRequestMergeActionsView({
         } finally {
             mergePending.current = false;
             if (mounted.current) setBusy(false);
+            releaseChangeRequestWrite(openPull);
             action.finish();
             if (dispatched && canReport()) onChanged();
         }
@@ -217,8 +225,12 @@ function PullRequestMergeActionsView({
 
     const cancelMerge = async () => {
         if (!openPull || mergePending.current || !isCurrent()) return;
+        if (!claimChangeRequestWrite(openPull, 'merge')) return;
         const action = beginPullRequestAction(context, pullRef);
-        if (!action) return;
+        if (!action) {
+            releaseChangeRequestWrite(openPull);
+            return;
+        }
         mergePending.current = true;
         setBusy(true);
         try {
@@ -230,6 +242,7 @@ function PullRequestMergeActionsView({
             if (isCurrent()) toast.error(t('sourceBoard.toast.mergeCancelFailed', { reference }), { description: error instanceof Error ? error.message : String(error) });
         } finally {
             mergePending.current = false;
+            releaseChangeRequestWrite(openPull);
             if (isCurrent()) { setBusy(false); onChanged(); }
             action.finish();
         }
@@ -288,7 +301,7 @@ function PullRequestMergeActionsView({
                                 <ButtonTooltip label={t('contextTooltips.tracker.chooseMergeMethod')}>
                                     <DropdownMenuTrigger asChild>
                                         <Button size="sm" variant="outline" className="rounded-s-none border-s-0 px-1.5"
-                                            disabled={busy} aria-label={t('sourceBoard.merge.methodAria')}>
+                                            disabled={pending} aria-label={t('sourceBoard.merge.methodAria')}>
                                             <Icon name="arrow-down-s" className="size-3.5" />
                                         </Button>
                                     </DropdownMenuTrigger>

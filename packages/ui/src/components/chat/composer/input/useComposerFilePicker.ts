@@ -2,24 +2,34 @@ import type { useI18n } from '@/lib/i18n';
 import type { useComposerRuntime } from './useComposerRuntime';
 import type { useComposerFileIntake } from './useComposerFileIntake';
 import React from 'react';
-import { ACCEPTED_ATTACHMENT_EXTENSIONS } from '@/sync/attachment-files';
 import { toast } from '@/components/ui';
 import { isVSCodeRuntime } from '@/lib/desktop';
+import { releaseNativeCameraCaptures } from '@/lib/nativeCameraCaptures';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
+import { useInputStore } from '@/sync/input-store';
+import { useSessionUIStore } from '@/sync/session-ui-store';
 
 type Dependencies = {
-    fileIntake: Pick<ReturnType<typeof useComposerFileIntake>, 'attachFilesWithCitation'>;
+    fileIntake: Pick<ReturnType<typeof useComposerFileIntake>, 'attachFilesWithCitation' | 'trackAttachWork'>;
     runtime: Pick<ReturnType<typeof useComposerRuntime>, 'vscodeApi'>;
     i18n: Pick<ReturnType<typeof useI18n>, 't'>;
+};
+
+const openDraftId = () => {
+    const { newSessionDraft } = useSessionUIStore.getState();
+    return newSessionDraft.open ? newSessionDraft.draftId : null;
 };
 
 export function useComposerFilePicker({
     fileIntake, runtime, i18n,
 }: Dependencies) {
-    const { attachFilesWithCitation } = fileIntake;
+    const { attachFilesWithCitation, trackAttachWork } = fileIntake;
     const { vscodeApi } = runtime;
     const { t } = i18n;
 
     const fileInputRef = React.useRef<HTMLInputElement>(null);
+    const cameraInputRef = React.useRef<HTMLInputElement>(null);
+    const cameraTarget = React.useRef<(() => boolean) | null>(null);
 
     const attachFiles = React.useCallback(async (files: FileList | File[]) => {
         await attachFilesWithCitation(Array.isArray(files) ? files : Array.from(files));
@@ -27,7 +37,7 @@ export function useComposerFilePicker({
 
     const handleVSCodePickFiles = React.useCallback(async () => {
         try {
-            const data = (await vscodeApi?.pickFiles?.({ extensions: ACCEPTED_ATTACHMENT_EXTENSIONS })) as {
+            const data = (await vscodeApi?.pickFiles?.({})) as {
                 files?: Array<{ name: string; mimeType?: string; dataUrl?: string }>;
                 skipped?: Array<{ name?: string; reason?: string }>;
             } | undefined;
@@ -86,7 +96,44 @@ export function useComposerFilePicker({
         event.target.value = '';
     }, [attachFiles]);
 
+    const handlePickCameraPhoto = React.useCallback(() => {
+        const input = cameraInputRef.current;
+        if (!input) return;
+        const draftKey = useInputStore.getState().attachmentDraftKey;
+        const draftId = openDraftId();
+        const isCurrentRuntime = captureRuntimeInstance();
+        cameraTarget.current = () => isCurrentRuntime()
+            && useInputStore.getState().attachmentDraftKey === draftKey && openDraftId() === draftId;
+        input.click();
+    }, []);
+
+    const handleCameraPhotoSelect = React.useCallback((event: React.ChangeEvent<HTMLInputElement>): Promise<void> => {
+        const input = event.currentTarget;
+        const photo = input.files?.[0];
+        const isCurrentTarget = cameraTarget.current;
+        cameraTarget.current = null;
+        input.value = '';
+        if (!photo || !isCurrentTarget?.()) {
+            releaseNativeCameraCaptures();
+            return Promise.resolve();
+        }
+        return trackAttachWork((async () => {
+            let copy: File;
+            try {
+                copy = new File([await photo.arrayBuffer()], photo.name, { type: photo.type, lastModified: photo.lastModified });
+            } catch {
+                toast.error(t('chat.chatInput.toast.photoAttachFailed'));
+                return;
+            } finally {
+                releaseNativeCameraCaptures();
+            }
+            if (!isCurrentTarget()) return;
+            await attachFilesWithCitation([copy]).catch(() => undefined);
+        })());
+    }, [attachFilesWithCitation, trackAttachWork, t]);
+
     return {
         handlePickLocalFiles, fileInputRef, handleLocalFileSelect,
+        handlePickCameraPhoto, cameraInputRef, handleCameraPhotoSelect,
     };
 }

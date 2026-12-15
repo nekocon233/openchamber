@@ -9,7 +9,7 @@ import { ArchiveArtifact } from '../previews/ArchiveArtifact';
 import { NotebookArtifact } from '../previews/NotebookArtifact';
 import { PdfArtifact } from '../previews/PdfArtifact';
 import { FontArtifact } from '../previews/FontArtifact';
-import { ImageArtifact } from '../previews/ImageArtifact';
+import { ImageArtifact, type ImageArtifactProps } from '../previews/ImageArtifact';
 import { MediaArtifact } from '../previews/MediaArtifact';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { ContentLoadingState, ContentState } from '@/components/ui/content-state';
@@ -19,21 +19,24 @@ import { type useFileFreshness } from './useFileFreshness';
 import { type useFileKinds } from './useFileKinds';
 import { type useFileAssets } from './useFileAssets';
 import { TableArtifact, DataFileArtifact, OfficeArtifact } from './LazyFileArtifacts';
-import { type useFileDraft } from './useFileSaving';
+import { type useFileDraft, type useFileSaving } from './useFileSaving';
 import { type useFileDocument } from './useFileDocument';
 import { type useFileImageNavigation } from './useFileImageNavigation';
+import { type useFileImageFullscreen } from './useFileImageFullscreen';
 import { type useFileLayout } from './useFileLayout';
 import { type useFileTabs } from './useFileTabs';
 import { type useFileViewModes } from './useFilePreviewModes';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useI18n } from '@/lib/i18n';
 
-export function useArtifactPreview({ draft, fileAssets, fileDocument, fileFreshness, fileKinds, imageNavigation, layout, tabs, viewModes, files, t }: {
-  draft: Pick<ReturnType<typeof useFileDraft>, 'draftContent' | 'setDraftContent'>;
-  fileAssets: Pick<ReturnType<typeof useFileAssets>, 'assetAuthErrorFallback' | 'binaryFileActions' | 'downloadButton' | 'imageSrc' | 'isPdfAssetAuthLoading' | 'loadDataBytes' | 'loadOfficeBytes' | 'maxDataBytes' | 'pdfSrc' | 'rawAsset' | 'saveOfficeBytes'>;
+export function useArtifactPreview({ draft, fileSaving, fileAssets, fileDocument, fileFreshness, fileKinds, imageFullscreen, imageNavigation, layout, tabs, viewModes, files, t }: {
+  draft: Pick<ReturnType<typeof useFileDraft>, 'draftContent'>;
+  fileSaving: Pick<ReturnType<typeof useFileSaving>, 'editDraft'>;
+  fileAssets: Pick<ReturnType<typeof useFileAssets>, 'assetAuthErrorFallback' | 'binaryFileActions' | 'downloadButton' | 'imageSrc' | 'isPdfAssetAuthLoading' | 'loadDataBytes' | 'loadOfficeBytes' | 'maxDataBytes' | 'pdfSrc' | 'rawAsset' | 'saveOfficeBytes' | 'tableDelimiter'>;
   fileDocument: Pick<ReturnType<typeof useFileDocument>, 'artifactSize' | 'fileContent' | 'fileContentRevision' | 'fileError' | 'fileLoading'>;
   fileFreshness: Pick<ReturnType<typeof useFileFreshness>, 'reloadSelectedFile'>;
   fileKinds: Pick<ReturnType<typeof useFileKinds>, 'canEdit' | 'isMermaid' | 'isNotebook' | 'isSelectedFont' | 'isSelectedImage' | 'isSelectedMedia' | 'isSelectedPdf' | 'isSelectedVideo' | 'isSvgSource' | 'isTable' | 'isUnsupportedBinary'>;
+  imageFullscreen: Pick<ReturnType<typeof useFileImageFullscreen>, 'available' | 'setOpen'>;
   imageNavigation: Pick<ReturnType<typeof useFileImageNavigation>, 'imageNeighbors'>;
   layout: Pick<ReturnType<typeof useFileLayout>, 'suppressFileLoadingIndicator'>;
   tabs: Pick<ReturnType<typeof useFileTabs>, 'selectedFile' | 'selectedFileIsOutsideWorkspace'>;
@@ -41,8 +44,9 @@ export function useArtifactPreview({ draft, fileAssets, fileDocument, fileFreshn
   files: ReturnType<typeof useRuntimeAPIs>['files'];
   t: ReturnType<typeof useI18n>['t'];
 }) {
-  const { draftContent, setDraftContent } = draft;
-  const { assetAuthErrorFallback, binaryFileActions, downloadButton, imageSrc, isPdfAssetAuthLoading, loadDataBytes, loadOfficeBytes, maxDataBytes, pdfSrc, rawAsset, saveOfficeBytes } = fileAssets;
+  const { draftContent } = draft;
+  const { editDraft } = fileSaving;
+  const { assetAuthErrorFallback, binaryFileActions, downloadButton, imageSrc, isPdfAssetAuthLoading, loadDataBytes, loadOfficeBytes, maxDataBytes, pdfSrc, rawAsset, saveOfficeBytes, tableDelimiter } = fileAssets;
   const { artifactSize, fileContent, fileContentRevision, fileError, fileLoading } = fileDocument;
   const { reloadSelectedFile } = fileFreshness;
   const { canEdit, isMermaid, isNotebook, isSelectedFont, isSelectedImage, isSelectedMedia, isSelectedPdf, isSelectedVideo, isSvgSource, isTable, isUnsupportedBinary } = fileKinds;
@@ -59,18 +63,23 @@ export function useArtifactPreview({ draft, fileAssets, fileDocument, fileFreshn
     </ErrorBoundary>
   );
 
+  const renderImageArtifact = (file: FileNode, chrome: Pick<ImageArtifactProps, 'barClassName' | 'fullscreen' | 'lead'>) => (
+    <ImageArtifact
+      src={imageSrc}
+      name={file.name}
+      sizeBytes={artifactSize}
+      neighbors={imageNeighbors}
+      onRetry={reloadSelectedFile}
+      download={downloadButton}
+      {...chrome}
+    />
+  );
+
   const renderArtifactPreview = (file: FileNode): React.ReactNode => {
     if (isSelectedImage && !isSvgSource) {
-      return (
-        <ImageArtifact
-          src={imageSrc}
-          name={file.name}
-          sizeBytes={artifactSize}
-          neighbors={imageNeighbors}
-          onRetry={reloadSelectedFile}
-          download={downloadButton}
-        />
-      );
+      return renderImageArtifact(file, {
+        fullscreen: imageFullscreen.available ? { active: false, toggle: () => imageFullscreen.setOpen(true) } : undefined,
+      });
     }
     if (isSelectedPdf) {
       return <PdfArtifact src={pdfSrc} name={file.name} sizeBytes={artifactSize} download={downloadButton} />;
@@ -133,8 +142,9 @@ export function useArtifactPreview({ draft, fileAssets, fileDocument, fileFreshn
         <TableArtifact
           path={file.path}
           content={canEdit ? draftContent : fileContent}
+          delimiter={tableDelimiter}
           sizeBytes={artifactSize}
-          onContentChange={canEdit ? setDraftContent : undefined}
+          onContentChange={canEdit ? editDraft : undefined}
         />,
       );
     }
@@ -186,6 +196,6 @@ export function useArtifactPreview({ draft, fileAssets, fileDocument, fileFreshn
     />
   );
   return {
-  artifactPreview, fileLoadingState, renderFileErrorState,
+  artifactPreview, fileLoadingState, renderFileErrorState, renderImageArtifact,
   };
 }

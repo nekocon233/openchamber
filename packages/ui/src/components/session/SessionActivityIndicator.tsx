@@ -11,10 +11,10 @@ import { cn } from '@/lib/utils';
  * What a session row or aggregate is showing: its own turn running
  * (busy/retry), a pause kept open by a workflow run, a background subagent, a
  * background command, a native CLI's background tasks, background image work,
- * an agent waiting on a pull request or extension, or a finished turn the user
- * has not seen.
+ * an agent waiting on a pull request or extension, a failed turn, or a
+ * finished turn the user has not seen.
  */
-type SessionActivityIndicatorState = 'running' | 'workflow' | 'subagent' | 'shell' | 'tasks' | 'image' | 'pullRequest' | 'extensionWait' | 'unread';
+type SessionActivityIndicatorState = 'running' | 'workflow' | 'subagent' | 'shell' | 'tasks' | 'image' | 'pullRequest' | 'extensionWait' | 'failed' | 'unread';
 
 const PRESENTATION = {
   running: { icon: 'circle', colorClass: 'text-status-info', labelKey: 'sessions.sidebar.session.status.active' },
@@ -25,6 +25,7 @@ const PRESENTATION = {
   image: { icon: 'image', colorClass: 'text-status-info', labelKey: 'sessions.sidebar.session.status.backgroundImage' },
   pullRequest: { icon: 'circle', colorClass: 'text-status-info', labelKey: 'sessions.sidebar.session.status.waitingOnPullRequest' },
   extensionWait: { icon: 'timer', colorClass: 'text-status-info', labelKey: 'sessions.sidebar.session.status.waitingOnExtension' },
+  failed: { icon: 'error-warning', colorClass: 'text-status-error', labelKey: 'sessions.sidebar.session.status.failed' },
   unread: { icon: 'checkbox-circle', colorClass: 'text-status-success', labelKey: 'sessions.sidebar.session.status.unread' },
 } as const satisfies Record<SessionActivityIndicatorState, { icon: IconName; colorClass: string; labelKey: string }>;
 
@@ -47,7 +48,7 @@ export const SessionActivityIndicator: React.FC<{
   const paused = React.useContext(ClockPausedContext);
   const presentation = PRESENTATION[state];
   const label = t(presentation.labelKey);
-  const running = state !== 'unread';
+  const running = state !== 'unread' && state !== 'failed';
 
   const mark = (
     <span

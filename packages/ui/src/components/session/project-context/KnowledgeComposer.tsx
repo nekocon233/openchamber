@@ -3,10 +3,11 @@ import React from 'react';
 import { InlineDictationButton } from '@/components/dictation/InlineDictationButton';
 import { useEmojiPicker } from '@/components/emoji/useEmojiPicker';
 import { clearChatDraft, createChatDraftIdentity, readChatDraft } from '@/lib/chatDraftPersistence';
-import { isIMECompositionEvent } from '@/lib/ime';
 import { getRuntimeKey } from '@/lib/runtime-switch';
+import { isIMECompositionEvent } from '@/lib/ime';
 import { cn } from '@/lib/utils';
 import { useUIStore } from '@/stores/useUIStore';
+import { knowledgeFieldKey, knowledgePanelKey, type KnowledgeDraftKind } from '@/hooks/useKnowledgeDraft';
 import { KNOWLEDGE_ICON_BUTTON_CLASS } from './knowledgeRowStyle';
 import { useWorkspaceChildKey } from '@/hooks/useWorkspaceViewState';
 import { workspaceViewKey } from '@/stores/useWorkspaceViewStateStore';
@@ -18,8 +19,6 @@ import { Button } from '@/components/ui/button';
 const NO_PENDING_INPUTS: PendingWorkspaceInput[] = [];
 
 const COUNTER_THRESHOLD = 0.8;
-
-type KnowledgeDraftKind = 'note' | 'todo' | 'plan';
 
 export const KnowledgeComposer: React.FC<{
   placeholder: string;
@@ -37,10 +36,12 @@ export const KnowledgeComposer: React.FC<{
   const runtime = getRuntimeKey();
   const scopedOwner = useWorkspaceChildKey('new', draftKind);
   const owner = scopedOwner ?? workspaceViewKey(runtime, projectPath, 'knowledge', draftKind);
+  const identity = React.useMemo(
+    () => createChatDraftIdentity(runtime, projectPath, `knowledge:${draftKind}`),
+    [draftKind, projectPath, runtime],
+  );
   React.useLayoutEffect(() => {
-    if (!owner) return;
-    const identity = createChatDraftIdentity(runtime, projectPath, `knowledge:${draftKind}`);
-    if (!identity) return;
+    if (!owner || !identity) return;
     const legacy = readChatDraft(identity).text;
     if (!legacy) return;
     const store = useWorkspaceDraftStore.getState();
@@ -48,7 +49,7 @@ export const KnowledgeComposer: React.FC<{
     if (!current) store.write(owner, legacy, '');
     else if (current !== legacy && !store.pendingInputs[owner]?.some((item) => item.value === legacy)) store.stageInput(owner, legacy);
     clearChatDraft(identity);
-  }, [draftKind, owner, projectPath, runtime]);
+  }, [identity, owner]);
   const input = useWorkspaceDraft(owner);
   const { value: text, setValue: setText } = input;
   const fieldRef = React.useRef<HTMLTextAreaElement>(null);
@@ -141,8 +142,16 @@ export const KnowledgeComposer: React.FC<{
       ) : null}
       {dictation ? (
         <InlineDictationButton
+          fieldKey={owner ? `knowledge:${owner}` : knowledgeFieldKey(identity)}
+          panelKey={knowledgePanelKey(projectPath)}
           onTranscript={(spoken) => {
-            setText((current) => normalize(current.trim() ? `${current.trimEnd()} ${spoken}` : spoken));
+            const append = (current: string) => normalize(current.trim() ? `${current.trimEnd()} ${spoken}` : spoken);
+            if (owner) {
+              const store = useWorkspaceDraftStore.getState();
+              store.write(owner, append(store.drafts[owner]?.value ?? ''), '');
+            } else {
+              setText(append);
+            }
           }}
           disabled={disabled}
           buttonClassName={KNOWLEDGE_ICON_BUTTON_CLASS}

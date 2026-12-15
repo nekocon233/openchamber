@@ -20,7 +20,7 @@ const PROJECT = { id: createProjectIdFromPath('/workspace'), path: '/workspace' 
 let spaceArchives: SpaceArchive[] = [];
 // A settings save made while the stores load lands on a real timer, possibly mid-test. Its reply must
 // carry the projects the test registered, as a real server's would, or it replaces them with the fixture's.
-let registeredSettings = (): DesktopSettings => ({ projects: [PROJECT] });
+let registeredSettings = (): DesktopSettings => ({ projects: [PROJECT], messageSearchEnabled: true });
 let messageSearchRequests: URL[] = [];
 let messageSearchResponse: ((url: URL) => object) | null = null;
 let expandedRequests: URL[] = [];
@@ -56,7 +56,7 @@ const { I18nProvider } = await import('@/lib/i18n');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
-registeredSettings = () => ({ projects: useProjectsStore.getState().projects });
+registeredSettings = () => ({ projects: useProjectsStore.getState().projects, messageSearchEnabled: true });
 const { useGlobalSyncStore } = await import('@/sync/global-sync-store');
 const { ArchiveSessionsView, ArchiveView } = await import('./ArchiveView');
 const { refreshSpaceArchives, useSpaceArchivesStore } = await import('@/lib/spaces/space-archives');
@@ -306,7 +306,7 @@ test('the chats of a deleted space are grouped under its name and cannot be rest
   expect(document.querySelector('[aria-label="Delete Agent chat"]')).not.toBeNull();
 });
 
-test('right-clicking an archived row offers to copy its session ID', async () => {
+test('right-clicking an archived row offers to copy its session ID or link', async () => {
   useGlobalSessionsStore.setState({
     archivedSessions: [session('ses_copy1', 'Copy me')],
     activeSessions: [],
@@ -318,9 +318,16 @@ test('right-clicking an archived row offers to copy its session ID', async () =>
     row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
   });
   const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-  expect(items.map((item) => item.textContent)).toEqual(['Copy session ID', 'Restore', 'Delete']);
+  expect(items.map((item) => item.textContent)).toEqual(['Copy session ID', 'Copy session link', 'Restore', 'Delete']);
   await act(async () => { items[0]?.click(); });
   expect(await browser.navigator.clipboard.readText()).toBe('ses_copy1');
+  await act(async () => {
+    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
+  });
+  await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')][1]?.click(); });
+  const copied = new URL(await browser.navigator.clipboard.readText());
+  expect(copied.origin + copied.pathname).toBe(window.location.origin + window.location.pathname);
+  expect(copied.searchParams.get('session')).toBe('ses_copy1');
   // Copying keeps the archive open; only a plain click opens the session.
   expect(useUIStore.getState().isArchivePageOpen).toBe(true);
 });
@@ -477,7 +484,7 @@ const expandedHit = (id: string) => ({
 });
 
 async function renderSearch(layout: 'page' | 'mobile' = 'page', onLeave: () => void = () => undefined) {
-  useUIStore.setState({ messageSearchEnabled: true, messageSearchReasoningEnabled: false, showReasoningTraces: true });
+  useUIStore.setState({ messageSearchEnabled: true, showReasoningTraces: true });
   useGlobalSessionsStore.setState({ archivedSessions: [session('ses_content', 'Ordinary title')], activeSessions: [], status: 'ready' });
   await act(async () => root.render(<I18nProvider><ArchiveSessionsView layout={layout} onLeave={onLeave} /></I18nProvider>));
 }
@@ -515,8 +522,7 @@ test('excerpt and expanded message activation focus their message and leave with
   testRestorers.push(() => { open.mockRestore(); restore.mockRestore(); });
   let left = 0;
   messageSearchResponse = () => contentPage(['ses_content']);
-  expandedResponse = () => Response.json({ status: 'ok', hits: [{ ...expandedHit('msg_expanded'), role: 'reasoning' }], next: null, index: searchIndex });
-  const { isReasoningRevealTarget } = await import('@/components/chat/search/reasoningReveal');
+  expandedResponse = () => Response.json({ status: 'ok', hits: [expandedHit('msg_expanded')], next: null, index: searchIndex });
   await renderSearch('page', () => { left += 1; });
   await typeSearch('needle');
   await advance(250);
@@ -526,8 +532,6 @@ test('excerpt and expanded message activation focus their message and leave with
   await clickSearch('[data-conversation-more-matches]');
   await clickSearch('[data-archive-other-matches] button');
   expect(open.mock.calls.at(-1)).toEqual(['ses_content', 'msg_expanded']);
-  // A reasoning hit asks its collapsed turn and reasoning block to open.
-  expect(isReasoningRevealTarget('msg_expanded')).toBe(true);
   expect(left).toBe(2);
   expect(restore).not.toHaveBeenCalled();
 });
@@ -545,7 +549,6 @@ test('expanded archive matches keep the picked author, highlight snippets and fe
   await clickSearch('[data-conversation-more-matches]');
   expect(expandedRequests[0]?.searchParams.get('session')).toBe('ses_content');
   expect(expandedRequests[0]?.searchParams.get('role')).toBe('user');
-  expect(expandedRequests[0]?.searchParams.get('reasoning')).toBe('0');
   expect(expandedRequests[0]?.searchParams.get('lifecycle')).toBe('archived');
   expect(document.querySelector('[data-archive-other-matches] mark')?.textContent).toBe('needle');
   expect(/[\uE000\uE001]/.test(document.querySelector('[data-archive-other-matches]')?.textContent ?? '')).toBe(false);

@@ -35,7 +35,7 @@ export const WorkStatusSection: React.FC<{
   return (
     <section className={SECTION_CLASS}>
       <div data-work-status-heading className={cn('flex items-center gap-2', touch ? 'mb-1.5 min-h-6 px-2.5' : 'mb-0.5 h-6 px-1')}>
-        {touch ? null : <Icon name={icon} className="size-[13px] shrink-0 text-muted-foreground" />}
+        {touch ? null : <Icon name={icon} className="size-[0.8125rem] shrink-0 text-muted-foreground" />}
         <h3 className={cn(touch ? TOUCH_HEADING_CLASS : HEADING_CLASS, 'min-w-0 flex-1 truncate')}>
           {title}
         </h3>
@@ -55,71 +55,87 @@ export const WorkStatusCollapsibleSection: React.FC<{
   iconNode?: React.ReactNode;
   iconColor?: string;
   summary?: React.ReactNode;
+  titleAction?: React.ReactNode;
   action?: React.ReactNode;
   actionLayout?: 'inline' | 'below';
   defaultExpanded?: boolean;
   collapsedContent?: React.ReactNode;
   children: React.ReactNode;
-}> = ({ id, title, icon, iconNode, iconColor, summary, action, actionLayout = 'inline', defaultExpanded = false, collapsedContent, children }) => {
+}> = ({ id, title, icon, iconNode, iconColor, summary, titleAction, action, actionLayout = 'inline', defaultExpanded = false, collapsedContent, children }) => {
+  const titleId = React.useId();
+  const summaryId = React.useId();
   const stored = useUIStore(
     React.useCallback((state) => state.workStatusExpandedSections[id], [id]),
   );
   const setExpandedInStore = useUIStore((state) => state.setWorkStatusSectionExpanded);
   const touch = React.useContext(WorkStatusTouchContext);
   const expanded = stored ?? defaultExpanded;
+  const hasSummary = summary !== undefined && summary !== null;
   return (
     <section data-work-status-section={id} className={SECTION_CLASS}>
       <div data-work-status-heading className={cn('flex items-center gap-1', touch ? 'mb-1.5 min-h-9 ps-2.5' : 'mb-0.5', actionLayout === 'inline' && !touch && 'h-6')}>
-        <button
-          type="button"
-          aria-expanded={expanded}
-          onClick={() => setExpandedInStore(id, !expanded)}
-          className={cn(
-            'group/section flex min-w-0 flex-1 items-center gap-2 rounded-md text-start',
-            touch ? 'min-h-9' : 'px-1',
-            'transition-colors hover:text-foreground',
-          )}
-        >
-          {touch ? (iconNode ?? (icon ? (
-            <Icon
-              name={icon}
-              className={cn('size-3.5 shrink-0', !iconColor && 'text-muted-foreground')}
-              style={iconColor ? { color: iconColor } : undefined}
-            />
-          ) : null)) : (
-            <span className="relative inline-flex size-[13px] shrink-0 items-center justify-center">
-              {iconNode || icon ? (
-                <span className={cn('inline-flex transition-opacity', expanded ? 'opacity-0' : 'group-hover/section:opacity-0 group-focus-visible/section:opacity-0')}>
-                  {iconNode ?? (icon ? (
-                    <Icon
-                      name={icon}
-                      className={cn('size-[13px] shrink-0', !iconColor && 'text-muted-foreground')}
-                      style={iconColor ? { color: iconColor } : undefined}
-                    />
-                  ) : null)}
-                </span>
-              ) : null}
+        <div className="group/section relative flex min-w-0 flex-1 items-center">
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-labelledby={titleId}
+            aria-describedby={hasSummary ? summaryId : undefined}
+            onClick={() => setExpandedInStore(id, !expanded)}
+            className="absolute inset-0 rounded-md focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--interactive-focus-ring)]"
+          />
+          <div
+            className={cn(
+              'pointer-events-none relative flex min-w-0 flex-1 items-center gap-2 rounded-md text-start',
+              touch ? 'min-h-9' : 'px-1',
+              'transition-colors group-has-[>[aria-expanded]:hover]/section:text-foreground',
+            )}
+          >
+            {touch ? (iconNode ?? (icon ? (
+              <Icon
+                name={icon}
+                className={cn('size-3.5 shrink-0', !iconColor && 'text-muted-foreground')}
+                style={iconColor ? { color: iconColor } : undefined}
+              />
+            ) : null)) : (
+              <span className="relative inline-flex size-[0.8125rem] shrink-0 items-center justify-center">
+                {iconNode || icon ? (
+                  <span className={cn('inline-flex transition-opacity', expanded ? 'opacity-0' : 'group-has-[>[aria-expanded]:hover]/section:opacity-0 group-has-[>[aria-expanded]:focus-visible]/section:opacity-0')}>
+                    {iconNode ?? (icon ? (
+                      <Icon
+                        name={icon}
+                        className={cn('size-[0.8125rem] shrink-0', !iconColor && 'text-muted-foreground')}
+                        style={iconColor ? { color: iconColor } : undefined}
+                      />
+                    ) : null)}
+                  </span>
+                ) : null}
+                <Icon
+                  name={expanded ? 'arrow-down-s' : 'arrow-right-s'}
+                  className={cn(
+                    'absolute inset-0 size-[0.8125rem] text-muted-foreground transition-opacity rtl:-scale-x-100',
+                    !(iconNode || icon) || expanded ? 'opacity-100' : 'opacity-0 group-has-[>[aria-expanded]:hover]/section:opacity-100 group-has-[>[aria-expanded]:focus-visible]/section:opacity-100',
+                  )}
+                />
+              </span>
+            )}
+            <span id={titleId} className={cn(touch ? TOUCH_HEADING_CLASS : HEADING_CLASS, 'min-w-0 truncate transition-colors group-has-[>[aria-expanded]:hover]/section:text-foreground')}>{title}</span>
+            {titleAction ? (
+              <span className="pointer-events-auto -ms-1.5 inline-flex shrink-0 items-center">
+                {titleAction}
+              </span>
+            ) : null}
+            <span className="flex-1" />
+            {hasSummary ? (
+              <span id={summaryId} dir="auto" className={cn(SUMMARY_CLASS, touch ? SUMMARY_TOUCH_CLASS : SUMMARY_DESKTOP_CLASS)}>{summary}</span>
+            ) : null}
+            {touch ? (
               <Icon
                 name={expanded ? 'arrow-down-s' : 'arrow-right-s'}
-                className={cn(
-                  'absolute inset-0 size-[13px] text-muted-foreground transition-opacity rtl:-scale-x-100',
-                  !(iconNode || icon) || expanded ? 'opacity-100' : 'opacity-0 group-hover/section:opacity-100 group-focus-visible/section:opacity-100',
-                )}
+                className="me-2.5 size-3.5 shrink-0 text-muted-foreground rtl:-scale-x-100"
               />
-            </span>
-          )}
-          <span className={cn(touch ? TOUCH_HEADING_CLASS : HEADING_CLASS, 'min-w-0 truncate transition-colors group-hover/section:text-foreground')}>{title}</span>
-          <span className="flex-1" />
-          {summary !== undefined && summary !== null ? (
-            <span dir="auto" className={cn(SUMMARY_CLASS, touch ? SUMMARY_TOUCH_CLASS : SUMMARY_DESKTOP_CLASS)}>{summary}</span>
-          ) : null}
-          {touch ? (
-            <Icon
-              name={expanded ? 'arrow-down-s' : 'arrow-right-s'}
-              className="me-2.5 size-3.5 shrink-0 text-muted-foreground rtl:-scale-x-100"
-            />
-          ) : null}
-        </button>
+            ) : null}
+          </div>
+        </div>
         {actionLayout === 'inline' ? action : null}
       </div>
       {actionLayout === 'below' ? action : null}
@@ -142,6 +158,7 @@ type RowProps = {
   onClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
   ariaLabel?: string;
   expanded?: boolean;
+  controlsId?: string;
   tooltip?: React.ReactNode;
   className?: string;
   labelDir?: 'auto' | 'ltr';
@@ -159,6 +176,7 @@ export const WorkStatusRow: React.FC<RowProps> = ({
   onClick,
   ariaLabel,
   expanded,
+  controlsId,
   tooltip,
   className,
   labelDir,
@@ -170,7 +188,7 @@ export const WorkStatusRow: React.FC<RowProps> = ({
   const leadingNode = leading ?? (icon ? (
     <Icon
       name={icon}
-      className={cn('size-[13px] shrink-0', !iconColor && 'text-muted-foreground')}
+      className={cn('size-[0.8125rem] shrink-0', !iconColor && 'text-muted-foreground')}
       style={iconColor ? { color: iconColor } : undefined}
     />
   ) : null);
@@ -227,6 +245,7 @@ export const WorkStatusRow: React.FC<RowProps> = ({
         aria-label={ariaLabel}
         aria-labelledby={ariaLabel ? undefined : labelId}
         aria-expanded={expanded}
+        aria-controls={controlsId}
         className="absolute inset-0 rounded-[inherit] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--interactive-focus-ring)]"
       />
       <div className={cn('pointer-events-none relative flex min-w-0 flex-1 [&_a]:pointer-events-auto [&_button]:pointer-events-auto', twoLines ? 'items-start' : 'items-center', touch ? 'gap-3' : 'gap-2')}>
@@ -342,7 +361,7 @@ export const WorkStatusCallout: React.FC<{ children: React.ReactNode }> = ({ chi
       )}
       style={{ backgroundColor: 'var(--status-warning-background)', color: 'var(--status-warning)' }}
     >
-      <Icon name="alert" className={cn('shrink-0', touch ? 'size-4' : 'size-[13px]')} />
+      <Icon name="alert" className={cn('shrink-0', touch ? 'size-4' : 'size-[0.8125rem]')} />
       <span className="min-w-0 truncate">{children}</span>
     </div>
   );

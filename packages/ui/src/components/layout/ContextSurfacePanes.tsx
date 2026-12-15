@@ -1,6 +1,7 @@
 import { closeZoneOnEscape } from './zoneEscape';
 import { createPortal } from 'react-dom';
 import React from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useDefaultContextZone, useIsEditorWorkspaceLayout } from './workspaceLayout';
 import { FileEditorPane } from './FileEditorPane';
 
@@ -11,12 +12,22 @@ import { CiRunsView } from '@/components/views/CiRunsView';
 import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
 import { BrowserPane } from '@/components/browser/BrowserPane';
 import { ChatView } from '@/components/views/ChatView';
+import { SideChatSessionLine } from './SideChatSessionLine';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useGuestFullscreen } from '@/hooks/useGuestFullscreen';
-import { useDraftSpaceTarget } from '@/lib/spaces/useDraftSpaceTarget';
+import { useGuestTabsInScope } from '@/hooks/useGuestSurfaces';
+import { isSameUpstream } from '@/lib/locations/location';
+import { useDraftRemoteTarget } from '@/lib/locations/useDraftRemoteTarget';
+import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
 import { SpacePreparing } from '@/components/session/spaces/SpacePreparing';
-import { resolvePlanRequestOwner } from '@/hooks/useProjectContextOwner';
+import { FolderGonePane } from '@/components/session/FolderGonePane';
+import { useWatchedFolderGone } from '@/lib/locations/folderPresence';
+import { resolvePlanRequestOwner, useProjectContextOwner } from '@/hooks/useProjectContextOwner';
+import { useViewedNodePlan } from '@/lib/viewedNodePlan';
+import { browserPanelKey, useFieldDictationStore, useFieldPanelOpen } from '@/lib/dictation/fieldDictation';
+import { knowledgePanelKey } from '@/hooks/useKnowledgeDraft';
+import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useI18n } from '@/lib/i18n';
 import { resolveProjectContextId } from '@/lib/projectContextApi';
 import { cn } from '@/lib/utils';
@@ -46,20 +57,23 @@ import type { GuestStatusControlBinding } from '@/lib/guests/status-controls';
 import { getSessionIDFromDedupeKey } from './contextPanelSessionTitles';
 import { ReceivedPagePanel } from '@/components/chat/sharePages/received/ReceivedPagePanel';
 import { MovablePane } from './MovablePane';
+import { EditorTreeColumn } from './EditorTreeColumn';
 import { startZoneDragGesture } from './zoneDrag';
 import { ZoneSurfaceDragContext } from './zoneSurfaceDragContext';
 import { useZoneHostsStore } from './zoneHosts';
 import { useChatCoverageStore } from './chatCoverage';
-import { useOpenUntilSettled, useOpenWhenSettled } from './useOpenUntilSettled';
+import { useOpenUntilSettled, useOpenWhenSettled } from '@/hooks/useOpenUntilSettled';
 import { useClosingZoneTab } from './useClosingZoneTab';
-import { isZoneExposed, ZoneInteractiveContext } from './zoneInteractiveContext';
+import { isZoneDisplaced } from './zoneFitWatch';
+import { isZoneExposed, ZoneClosingContext, ZoneInteractiveContext } from './zoneInteractiveContext';
+import { guestPaneVisibility } from './guestPaneVisibility';
 import { PauseClock } from '@/components/ui/pause-clock';
 import { DockedPanelSurfaceContext } from '@/hooks/usePageColors';
-import { EditorTreeColumn } from './EditorTreeColumn';
 
+const GitView = lazyWithChunkRecovery(() => import('@/components/views/GitView').then((m) => ({ default: m.GitView })));
 const WalkthroughView = lazyWithChunkRecovery(() => import('@/components/views/walkthrough/WalkthroughView').then((m) => ({ default: m.WalkthroughView })));
 const DiffView = lazyWithChunkRecovery(() => import('@/components/views/DiffView').then((m) => ({ default: m.DiffView })));
-const GuestPanelContent = React.lazy(() => import('./GuestPanelContent').then((module) => ({ default: module.GuestPanelContent })));
+const GuestPanelContent = lazyWithChunkRecovery(() => import('./GuestPanelContent').then((module) => ({ default: module.GuestPanelContent })));
 
 const PluginPane = React.lazy(() => import('./PluginPane').then((module) => ({ default: module.PluginPane })));
 
@@ -106,6 +120,7 @@ type PanelBrowserTab = {
   id: string;
   targetPath: string | null;
   ownerSessionId: string | null;
+  usesUserLogins: boolean;
 };
 
 const browserTabRenderKey = (directory: string, tabId: string): string => `${directory}\u0000${tabId}`;
@@ -118,9 +133,11 @@ const ZonePane: React.FC<{
   directoryKey?: string | null;
   interactive?: boolean;
   hidden?: boolean;
+  active?: boolean;
+  inert?: boolean;
   className?: string;
   children: React.ReactNode;
-}> = ({ zone, host, isOpen, directoryKey, interactive = isOpen, hidden = !isOpen, className, children }) => {
+}> = ({ zone, host, isOpen, directoryKey, interactive = isOpen, hidden = !isOpen, active = true, inert, className, children }) => {
   const closeContextZone = useUIStore((state) => state.closeContextZone);
   const handleKeyDownCapture = React.useCallback((event: React.KeyboardEvent<HTMLElement>) => {
     if (host !== undefined) return;
@@ -130,10 +147,12 @@ const ZonePane: React.FC<{
   }, [closeContextZone, directoryKey, host, isOpen, zone]);
   return (
     <MovablePane zone={host === undefined ? zone : undefined} host={host}>
-      <div className={className} onKeyDownCapture={handleKeyDownCapture}>
+      <div className={className} inert={inert} onKeyDownCapture={handleKeyDownCapture}>
         <DockedPanelSurfaceContext.Provider value>
           <ZoneInteractiveContext.Provider value={interactive}>
-            <PauseClock paused={!isOpen || hidden}>{children}</PauseClock>
+            <ZoneClosingContext.Provider value={active && !isOpen && !hidden}>
+              <PauseClock paused={!isOpen || hidden}>{children}</PauseClock>
+            </ZoneClosingContext.Provider>
           </ZoneInteractiveContext.Provider>
         </DockedPanelSurfaceContext.Provider>
       </div>
@@ -156,7 +175,6 @@ function useVisitedRepositoryTabs<Tab extends { key: string }>(
   }, [ciKey, issueKey, pullKey, runtimeKey, tabs]);
   return tabs.filter(({ key }) => isActive(key) || (visited.runtimeKey === runtimeKey && visited.keys.has(key)));
 }
-
 export const ContextSurfacePanes: React.FC = () => {
   const editorLayout = useIsEditorWorkspaceLayout();
   const editorStatsOpen = useUIStore((state) => editorLayout && state.isEditorUsageStatsOpen);
@@ -170,10 +188,13 @@ export const ContextSurfacePanes: React.FC = () => {
     () => (effectiveDirectory ? normalizeContextPanelDirectoryKey(effectiveDirectory) : ''),
     [effectiveDirectory],
   );
-  const panelState = useUIStore((state) => (directoryKey ? state.contextPanelByDirectory[directoryKey] : undefined));
-  const draftSpace = useDraftSpaceTarget();
+  const panelState = useGuestTabsInScope(useUIStore((state) => (directoryKey ? state.contextPanelByDirectory[directoryKey] : undefined)));
+  const draftSpace = useDraftRemoteTarget();
   const spacePreparing = draftSpace?.kind === 'preparing';
+  const folderGone = useWatchedFolderGone(draftSpace ? null : effectiveDirectory || null);
+  const folderGonePane = folderGone ? <FolderGonePane directory={effectiveDirectory} /> : null;
   const draftSpaceDirectory = draftSpace?.kind === 'ready' ? draftSpace.directory : null;
+  const contentDirectory = panelContentDirectory(draftSpace, effectiveDirectory) ?? '';
   const placement = useUIStore((state) => state.contextSurfaceZones);
   const defaultZone = useDefaultContextZone();
   const contextPanelByDirectory = useUIStore((state) => state.contextPanelByDirectory);
@@ -237,6 +258,7 @@ export const ContextSurfacePanes: React.FC = () => {
   const fileZone = zoneFor('file');
   const chatZone = zoneFor('chat');
   const browserZone = zoneFor('browser');
+  const gitZone = zoneFor('git');
   const diffZone = zoneFor('diff');
   const diffListHost = useZoneHostsStore((state) => state.body[diffZone.zone]);
   const editorDiffState = getEditorDiffTabState(panelState, placement, defaultZone);
@@ -290,10 +312,10 @@ export const ContextSurfacePanes: React.FC = () => {
   const liveBrowserTabLimit = useUIStore((state) => state.liveBrowserTabLimit);
   const agentBrowserSharesLogins = useUIStore((state) => state.agentBrowserSharesLogins);
 
-  React.useEffect(() => registerBrowserOpener((url, context) => {
+  React.useEffect(() => registerBrowserOpener((url, context, options) => {
     const directory = context.directory ? normalizeContextPanelDirectoryKey(context.directory) : directoryKey;
     if (!directory) return null;
-    const tabId = openAgentBrowserTab(directory, url, context.sessionId);
+    const tabId = openAgentBrowserTab(directory, url, context.sessionId, options);
     if (tabId) wakeBrowserTab(directory, tabId);
     return tabId;
   }), [directoryKey, openAgentBrowserTab, wakeBrowserTab]);
@@ -311,6 +333,11 @@ export const ContextSurfacePanes: React.FC = () => {
   }), [effectiveDirectory, openContextFile]);
   React.useEffect(() => subscribeOpenchamberEvents((event) => {
     if (event.type !== 'plan-open-request') return;
+    if (event.nodePlan && event.sessionId && event.directory) {
+      useViewedNodePlan.setState({ plan: { ...event.nodePlan, directory: event.directory, sessionId: event.sessionId, title: event.title } });
+      useUIStore.getState().openContextPanelTab(event.directory, { mode: 'notes' });
+      return;
+    }
     const directory = event.directory ?? effectiveDirectory;
     const projectRef = resolvePlanRequestOwner(directory, event.projectId);
     if (!directory || !projectRef) return;
@@ -325,11 +352,12 @@ export const ContextSurfacePanes: React.FC = () => {
 
   const fileActiveTab = storedZones[fileZone.zone].activeTab;
   React.useEffect(() => {
-    if (editorLayout || !directoryKey || fileActiveTab?.mode !== 'file' || !fileActiveTab.targetPath) {
+    if (editorLayout || !contentDirectory || fileActiveTab?.mode !== 'file' || !fileActiveTab.targetPath) {
       return;
     }
-    setSelectedFilePath(directoryKey, fileActiveTab.targetPath, { allowOutsideRoot: true });
-  }, [directoryKey, editorLayout, fileActiveTab, setSelectedFilePath]);
+    const sameUpstream = isSameUpstream(fileActiveTab.targetPath, contentDirectory);
+    setSelectedFilePath(normalizeContextPanelDirectoryKey(contentDirectory), fileActiveTab.targetPath, { allowOutsideRoot: !draftSpace && sameUpstream });
+  }, [contentDirectory, draftSpace, editorLayout, fileActiveTab, setSelectedFilePath]);
 
   const hasOpenEditorFile = React.useMemo(
     () => tabs.some((tab) => tab.mode === 'file' && tab.targetPath),
@@ -382,7 +410,8 @@ export const ContextSurfacePanes: React.FC = () => {
     };
   }, [activeChatDirectory, activeChatSessionID]);
 
-  const diffActiveTab = tabs.find((tab) => tab.mode === 'diff');
+
+  const diffActiveTab = diffZone.activeTab?.mode === 'diff' ? diffZone.activeTab : tabs.find((tab) => tab.mode === 'diff');
   const handleDiffScopeChange = React.useCallback((nextScope: PendingDiffScope) => {
     if (!directoryKey || diffActiveTab?.mode !== 'diff') {
       return;
@@ -396,6 +425,14 @@ export const ContextSurfacePanes: React.FC = () => {
       diffScope: nextScope,
     }, { reveal: false });
   }, [diffActiveTab, directoryKey, openContextPanelTab]);
+
+  const recordingPanels = useFieldDictationStore(useShallow((state) => state.recordings.map((recording) => recording.panelKey)));
+  const notesZone = zoneFor('notes');
+  const knowledgeProject = useProjectContextOwner(useSessionUIStore((state) => state.currentSessionDirectory));
+  useFieldPanelOpen(
+    knowledgeProject ? knowledgePanelKey(knowledgeProject.path) : null,
+    notesZone.isOpen && tabs.some((tab) => tab.mode === 'notes'),
+  );
 
   const visibleBrowserTabId = browserZone.isOpen && browserZone.activeTab?.mode === 'browser' ? browserZone.activeTab.id : null;
   React.useEffect(() => {
@@ -439,15 +476,16 @@ export const ContextSurfacePanes: React.FC = () => {
         const key = browserTabRenderKey(directory, tab.id);
         const isUserTab = tab.ownerSessionId === null;
         const isLoaded = (isShownDirectory && tab.id === visibleBrowserTabId)
-          || (isUserTab ? liveUserTabs.has(key) : recent.has(key));
+          || (isUserTab ? liveUserTabs.has(key) : recent.has(key))
+          || recordingPanels.includes(browserPanelKey(directory, tab.id));
         if (!isLoaded && !isShownDirectory && isUserTab) continue;
-        const entry = { directory, id: tab.id, targetPath: tab.targetPath, ownerSessionId: tab.ownerSessionId };
+        const entry = { directory, id: tab.id, targetPath: tab.targetPath, ownerSessionId: tab.ownerSessionId, usesUserLogins: tab.usesUserLogins === true };
         (isLoaded ? loaded : sleeping).push(entry);
       }
     }
     loaded.sort((a, b) => (browserTabRenderKey(a.directory, a.id) < browserTabRenderKey(b.directory, b.id) ? -1 : 1));
     return { loadedBrowserTabs: loaded, sleepingBrowserTabs: sleeping };
-  }, [contextPanelByDirectory, directoryKey, liveBrowserTabLimit, recentBrowserTabs, visibleBrowserTabId]);
+  }, [contextPanelByDirectory, directoryKey, liveBrowserTabLimit, recentBrowserTabs, recordingPanels, visibleBrowserTabId]);
   React.useEffect(() => {
     if (!window.__OPENCHAMBER_ELECTRON__) return;
     const unregister = sleepingBrowserTabs.map((tab) => registerSleepingBrowserTab({
@@ -460,6 +498,7 @@ export const ContextSurfacePanes: React.FC = () => {
     return () => unregister.forEach((release) => release());
   }, [sleepingBrowserTabs, wakeBrowserTab]);
 
+  const gitTab = React.useMemo(() => tabs.find((tab) => tab.mode === 'git') ?? null, [tabs]);
   const diffTabs = React.useMemo(() => tabs.filter((tab) => tab.mode === 'diff'), [tabs]);
   const terminalTab = React.useMemo(
     () => tabs.find((tab) => tab.mode === 'terminal') ?? null,
@@ -510,12 +549,22 @@ export const ContextSurfacePanes: React.FC = () => {
           hidden={contentHidden(fileZone.zone)}
           className={cn('absolute inset-0 flex', fileTreeSide === 'left' && 'flex-row-reverse', isFileTabActive ? 'flex' : 'hidden')}
         >
-          {spacePreparing ? <SpacePreparing /> : <>
-          <div ref={setClassicEditorHost} className={cn('h-full min-w-0 flex-1', (editorLayout || (hasOpenEditorFile && !showsEditor) || (!hasOpenEditorFile && contextEditorTreeVisible)) && 'hidden')} />
-          <ContextPanelHeaderSlotProvider value={editorLayout ? headerSlotFor(fileZone.zone, isFileTabActive) : null}>
-            <EditorTreeColumn visible={editorLayout || contextEditorTreeVisible} active={fileZone.isOpen && isFileTabActive} fill={!showsEditor} side={editorLayout ? 'left' : fileTreeSide} />
-          </ContextPanelHeaderSlotProvider>
-          </>}
+          {spacePreparing || folderGonePane ? (
+            <div className="h-full min-w-0 flex-1">{folderGonePane ?? <SpacePreparing />}</div>
+          ) : (
+            <>
+              <div ref={setClassicEditorHost} className={cn('h-full min-w-0 flex-1', (editorLayout || (hasOpenEditorFile && !showsEditor) || (!hasOpenEditorFile && contextEditorTreeVisible)) && 'hidden')} />
+              <ContextPanelHeaderSlotProvider value={editorLayout ? headerSlotFor(fileZone.zone, isFileTabActive) : null}>
+                <EditorTreeColumn
+                  visible={editorLayout || contextEditorTreeVisible}
+                  active={fileZone.isOpen && isFileTabActive}
+                  fill={!showsEditor}
+                  stretch={!editorLayout && fileZone.zone === 'bottom'}
+                  side={editorLayout ? 'left' : fileTreeSide}
+                />
+              </ContextPanelHeaderSlotProvider>
+            </>
+          )}
         </ZonePane>
       ) : null}
       <FileEditorPane
@@ -523,7 +572,7 @@ export const ContextSurfacePanes: React.FC = () => {
         classicHost={classicEditorHost}
         classicVisible={!contentHidden(fileZone.zone) && isFileTabActive && showsEditor}
         classicSearchSlot={!editorLayout && fileZone.isOpen && isFileTabActive ? headerSlotFor(fileZone.zone, true) : null}
-        searchDirectory={spacePreparing ? '' : draftSpaceDirectory ?? directoryKey}
+        searchDirectory={spacePreparing || folderGone ? '' : draftSpaceDirectory ?? directoryKey}
         onDiffHostChange={setEditorDiffHost}
         onDesktopHostChange={setEditorDesktopHost}
         onDesktopHeaderSlotChange={setEditorDesktopHeaderSlot}
@@ -532,12 +581,15 @@ export const ContextSurfacePanes: React.FC = () => {
         <ZonePane key={chatActiveTab.id} zone={chatZone.zone} interactive={interactive[chatZone.zone]} isOpen={chatZone.isOpen} hidden={contentHidden(chatZone.zone)} className="absolute inset-0 bg-background">
           <section
             aria-label={t('contextPanel.iframe.sessionChatTitle', { sessionID: activeChatSessionID })}
-            className="h-full"
+            className="flex h-full flex-col"
           >
-            <ChatView
-              pinnedSession={activeChatPinnedSession}
-              readOnly={chatActiveTab.readOnly}
-            />
+            <SideChatSessionLine sessionId={activeChatSessionID} directory={activeChatDirectory} />
+            <div className="min-h-0 flex-1">
+              <ChatView
+                pinnedSession={activeChatPinnedSession}
+                readOnly={chatActiveTab.readOnly}
+              />
+            </div>
           </section>
         </ZonePane>
       ) : null}
@@ -555,15 +607,17 @@ export const ContextSurfacePanes: React.FC = () => {
           >
             <div className="h-full" aria-hidden={!shown || undefined}>
               <PauseClock paused={!shown}>
-              {tab.directory === directoryKey && spacePreparing ? <SpacePreparing /> : (
+              {tab.directory === directoryKey && folderGonePane ? folderGonePane : tab.directory === directoryKey && spacePreparing ? <SpacePreparing /> : (
                 <BrowserPane
-                  key={tab.ownerSessionId !== null && !agentBrowserSharesLogins ? `${siteDirectory}\u0000agent` : siteDirectory}
+                  key={tab.ownerSessionId !== null && !tab.usesUserLogins && !agentBrowserSharesLogins ? `${siteDirectory}\u0000agent` : siteDirectory}
                   initialUrl={tab.targetPath ?? ''}
                   directory={tab.directory}
                   siteDirectory={siteDirectory}
                   tabID={tab.id}
                   ownerSessionId={tab.ownerSessionId}
+                  usesUserLogins={tab.usesUserLogins}
                   visible={shown && browserZone.isOpen}
+                  panelOpen={tab.directory === directoryKey && browserZone.isOpen}
                 />
               )}
               </PauseClock>
@@ -571,6 +625,23 @@ export const ContextSurfacePanes: React.FC = () => {
           </ZonePane>
         );
       })}
+      {gitTab ? (
+        <ZonePane
+          key={gitTab.id}
+          zone={gitZone.zone}
+          active={gitZone.activeTab?.id === gitTab.id}
+          interactive={interactive[gitZone.zone]}
+          isOpen={gitZone.isOpen}
+          hidden={contentHidden(gitZone.zone)}
+          className={cn('absolute inset-0', gitZone.activeTab?.id !== gitTab.id && 'hidden')}
+        >
+          <React.Suspense fallback={null}>
+            <ContextPanelHeaderSlotProvider value={headerSlotFor(gitZone.zone, gitZone.activeTab?.id === gitTab.id)}>
+              {folderGonePane ?? <GitView isActive={gitZone.isOpen && gitZone.activeTab?.id === gitTab.id} />}
+            </ContextPanelHeaderSlotProvider>
+          </React.Suspense>
+        </ZonePane>
+      ) : null}
       {diffTabs.map((tab) => {
         const active = diffZone.activeTab?.id === tab.id;
         const detailVisible = editorLayout ? !editorStatsOpen && editorDiffState === 'active' : diffZone.isOpen && active;
@@ -578,6 +649,7 @@ export const ContextSurfacePanes: React.FC = () => {
           <ZonePane
             key={tab.id}
             zone={diffZone.zone}
+            active={active}
             interactive={interactive[diffZone.zone]}
             host={editorLayout ? editorDiffHost : undefined}
             isOpen={diffZone.isOpen}
@@ -586,7 +658,7 @@ export const ContextSurfacePanes: React.FC = () => {
           >
             <React.Suspense fallback={null}>
               <ContextPanelHeaderSlotProvider value={editorLayout ? null : headerSlotFor(diffZone.zone, active)}>
-                {spacePreparing && !tab.targetDirectory ? <SpacePreparing /> : <DiffView
+                {folderGonePane && !tab.targetDirectory ? folderGonePane : spacePreparing && !tab.targetDirectory ? <SpacePreparing /> : <DiffView
                   directory={tab.targetDirectory ?? draftSpaceDirectory}
                   visible={detailVisible}
                   fileListHost={editorLayout ? {
@@ -621,11 +693,11 @@ export const ContextSurfacePanes: React.FC = () => {
         >
           <ContextPanelHeaderSlotProvider value={headerSlotFor(terminalZone.zone, terminalZone.activeTab?.mode === 'terminal')}>
             <ZoneSurfaceDragContext.Provider value={terminalDragOut}>
-              <TerminalView
+              {folderGonePane && !terminalTab.targetDirectory ? folderGonePane : <TerminalView
                 visible={terminalZone.isOpen && terminalZone.activeTab?.mode === 'terminal'}
                 directory={terminalTab.targetDirectory}
                 onLastTabClosed={() => { if (directoryKey) closeContextPanelTab(directoryKey, terminalTab.id); }}
-              />
+              />}
             </ZoneSurfaceDragContext.Provider>
           </ContextPanelHeaderSlotProvider>
         </ZonePane>
@@ -652,7 +724,7 @@ export const ContextSurfacePanes: React.FC = () => {
         >
           <React.Suspense fallback={null}>
             <ContextPanelHeaderSlotProvider value={headerSlotFor(walkthroughZone.zone, walkthroughZone.activeTab?.mode === 'walkthrough')}>
-              <WalkthroughView directory={walkthroughTab.targetDirectory ?? effectiveDirectory} visible={walkthroughZone.isOpen && walkthroughZone.activeTab?.mode === 'walkthrough'} />
+              {folderGonePane && !walkthroughTab.targetDirectory ? folderGonePane : <WalkthroughView directory={walkthroughTab.targetDirectory ?? effectiveDirectory} visible={walkthroughZone.isOpen && walkthroughZone.activeTab?.mode === 'walkthrough'} />}
             </ContextPanelHeaderSlotProvider>
           </React.Suspense>
         </ZonePane>
@@ -711,6 +783,7 @@ export const ContextSurfacePanes: React.FC = () => {
         const isRemoteDesktop = tab.mode === DESKTOP_PANEL_MODE;
         const isFullscreen = isRemoteDesktop && surfaceMounted && guestFullscreen?.id === guestId && guestFullscreen.surface === 'panel';
         if (sharedSurface && !docking && !surfaceMounted) return null;
+        const paneVisibility = guestPaneVisibility(shown);
         return (
           <ZonePane
             key={tab.id}
@@ -719,7 +792,8 @@ export const ContextSurfacePanes: React.FC = () => {
             host={isFullscreen && fullscreenBody ? fullscreenBody : undefined}
             isOpen={pluginZone.isOpen}
             hidden={!isFullscreen && contentHidden(pluginZone.zone)}
-            className={cn('absolute inset-0', shown ? 'block' : 'hidden')}
+            className={cn('absolute inset-0', paneVisibility.className)}
+            inert={paneVisibility.inert}
           >
             <React.Suspense fallback={null}>
               {isRemoteDesktop ? (
@@ -730,7 +804,14 @@ export const ContextSurfacePanes: React.FC = () => {
                   onDismiss={() => closeContextPanelTab(directoryKey, tab.id)}
                 />
               ) : (
-                <GuestPanelContent mode={tab.mode} sharedSurface={sharedSurface} docking={docking ?? null} surfaceMounted={surfaceMounted} />
+                <GuestPanelContent
+                  mode={tab.mode}
+                  sharedSurface={sharedSurface}
+                  docking={docking ?? null}
+                  surfaceMounted={surfaceMounted}
+                  machinePageShown={shown && !contentHidden(pluginZone.zone)}
+                  panelOpen={Boolean(panelState && getZoneView(panelState, pluginZone.zone).isOpen) || isZoneDisplaced(directoryKey, pluginZone.zone)}
+                />
               )}
             </React.Suspense>
           </ZonePane>

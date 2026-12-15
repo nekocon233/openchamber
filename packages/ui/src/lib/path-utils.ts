@@ -111,7 +111,9 @@ export const isFilePathWithinDirectory = (filePath: string | null | undefined, d
 
   const comparablePath = toComparableFilePath(normalizedFilePath, options);
   const comparableDirectory = toComparableFilePath(normalizedDirectory);
-  if (comparableDirectory === '/' && comparablePath.startsWith('//')) return false;
+  if (comparableDirectory === '/' && comparablePath.startsWith('//')) {
+    return false;
+  }
   const prefix = comparableDirectory.endsWith('/') ? comparableDirectory : `${comparableDirectory}/`;
   return comparablePath === comparableDirectory || comparablePath.startsWith(prefix);
 };
@@ -135,7 +137,7 @@ export const getRelativeFilePath = (filePath: string | null | undefined, directo
     return normalizedFilePath;
   }
 
-  return normalizedFilePath.slice(normalizedDirectory.length + (normalizedDirectory.endsWith('/') ? 0 : 1));
+  return normalizedFilePath.slice(normalizedDirectory.endsWith('/') ? normalizedDirectory.length : normalizedDirectory.length + 1);
 };
 
 const endsWithPath = (path: string, tail: string): boolean => path === tail || path.endsWith(`/${tail}`);

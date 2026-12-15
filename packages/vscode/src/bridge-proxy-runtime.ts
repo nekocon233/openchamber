@@ -127,6 +127,14 @@ const buildReadCoalesceKey = (targetUrl: string, headers: Record<string, string>
   return `GET ${targetUrl}\n${canonicalHeaders}`;
 };
 
+const UNDELIVERED_FETCH_ERROR_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN']);
+
+const isUndeliveredFetchFailure = (error: unknown): boolean => {
+  const cause = error instanceof Error ? error.cause : undefined;
+  const code = cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined;
+  return typeof code === 'string' && UNDELIVERED_FETCH_ERROR_CODES.has(code);
+};
+
 const normalizeHeaderKeys = (headers: Record<string, string> | undefined): Record<string, string> =>
   Object.fromEntries(Object.entries(headers ?? {}).map(([name, value]) => [name.toLowerCase(), value]));
 
@@ -257,7 +265,7 @@ const createSessionDirectoryResolver = (ctx: BridgeContext | undefined) => (
     const apiUrl = await waitForApiUrl(ctx?.manager);
     if (!apiUrl) throw new Error('OpenCode is not available');
     const response = await fetch(new URL(`api/session/${encodeURIComponent(sessionID)}`, `${apiUrl.replace(/\/+$/, '')}/`), {
-      headers: { Accept: 'application/json', ...ctx?.manager?.getOpenCodeAuthHeaders() },
+      headers: { Accept: 'application/json', ...ctx?.manager?.getOpenCodeAuthHeaders(apiUrl) },
       signal: AbortSignal.timeout(15_000),
     });
     if (response.status === 404) return null;
@@ -341,7 +349,7 @@ export async function handleProxyBridgeMessage(
         return { id, type, success: true, data };
       }
 
-      const vcsInitRefused = vcsInitRefusal(normalizedMethod, resolvedPath, normalizeHeaderKeys(headers));
+      const vcsInitRefused = await vcsInitRefusal(normalizedMethod, resolvedPath, normalizeHeaderKeys(headers));
       if (vcsInitRefused) {
         const data: ApiProxyResponsePayload = {
           status: 400,
@@ -389,6 +397,7 @@ export async function handleProxyBridgeMessage(
       const isCoalescedRead = normalizedMethod === 'GET' && COALESCE_READ_PATH.test(normalizedPath);
       const abortController = isCoalescedRead ? null : new AbortController();
       if (abortController) proxyAbortControllers.set(id, abortController);
+
       try {
         const apiUrl = await waitForApiUrl(ctx?.manager);
         if (!apiUrl) {
@@ -418,7 +427,7 @@ export async function handleProxyBridgeMessage(
         const targetUrl = target.toString();
         const requestHeaders = mergeProxyRequestHeaders(
           headers,
-          ctx?.manager?.getOpenCodeAuthHeaders(),
+          ctx?.manager?.getOpenCodeAuthHeaders(apiUrl),
           deps,
         );
         const requestBody =
@@ -467,7 +476,8 @@ export async function handleProxyBridgeMessage(
     case 'api:session:message': {
       const apiUrl = await waitForApiUrl(ctx?.manager);
       if (!apiUrl) {
-        const data = deps.buildUnavailableApiResponse();
+        const unavailable = deps.buildUnavailableApiResponse();
+        const data = { ...unavailable, headers: { ...unavailable.headers, 'x-openchamber-error': 'opencode-unreachable' } };
         return { id, type, success: true, data };
       }
 
@@ -508,7 +518,7 @@ export async function handleProxyBridgeMessage(
       const targetUrl = new URL(normalizedPath.replace(/^\/+/, ''), base).toString();
       const requestHeaders = mergeProxyRequestHeaders(
         headers,
-        ctx?.manager?.getOpenCodeAuthHeaders(),
+        ctx?.manager?.getOpenCodeAuthHeaders(apiUrl),
         deps,
       );
       const timeoutSignal = AbortSignal.timeout(resolveApiProxyTimeoutMs('POST', normalizedPath));
@@ -549,14 +559,17 @@ export async function handleProxyBridgeMessage(
         const abortStatus = abortController.signal.aborted
           ? resolveProxyAbortStatus(abortController.signal)
           : null;
+        const isTimeout = abortStatus === 504;
         const body = JSON.stringify({
-          error: abortStatus === 504
+          error: isTimeout
             ? 'OpenCode message forward timed out'
             : error instanceof Error ? error.message : 'OpenCode message forward failed',
         });
         const data: ApiProxyResponsePayload = {
           status: abortStatus ?? 503,
-          headers: { 'content-type': 'application/json' },
+          headers: !isTimeout && abortStatus === null && isUndeliveredFetchFailure(error)
+            ? { 'content-type': 'application/json', 'x-openchamber-error': 'opencode-unreachable' }
+            : { 'content-type': 'application/json' },
           bodyText: body,
         };
         return { id, type, success: true, data };

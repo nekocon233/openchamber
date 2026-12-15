@@ -5,8 +5,11 @@ import type { DirectoryStore } from "./child-store"
 import { runBackgroundNetworkTask } from "@/lib/background-network"
 import { selectHeldSessionStatuses } from "./directory-recovery-snapshots"
 import { getReconnectCandidateSessionIds } from "./reconnect-recovery"
-import { readDirectoryStatuses, type DirectoryStatusSnapshot } from "./native-directory-snapshots"
+import { readDirectoryStatuses, readNativeStatuses, type DirectoryStatusSnapshot } from "./native-directory-snapshots"
+import { isNativeSessionId } from "@/lib/native-agents/ids"
 import { opencodeClient } from "@/lib/opencode/client"
+import { upstreamKeyOf, type UpstreamKey } from "@/lib/locations/location"
+import { captureRuntimeInstance, getRuntimeKey } from "@/lib/runtime-switch"
 import {
   applyGlobalSessionStatusSnapshot,
   getDirectoryOwnedSessionIds,
@@ -14,7 +17,6 @@ import {
   hasGlobalSessionStatusChangedSince,
   isGlobalSessionStatusOptimisticallyProtected,
 } from "./global-session-status"
-import { getRuntimeKey } from "@/lib/runtime-switch"
 import { getImperativeSessionMessageLoader } from "./session-message-loader"
 import { SESSION_MATERIALIZATION_MESSAGE_LIMIT } from "./session-materialization-recovery"
 import { getViewedSessionMaterializationTarget } from "./viewed-sessions"
@@ -28,7 +30,7 @@ function haveEquivalentSyncSnapshots(left: unknown, right: unknown): boolean {
 
 export const statusPollingDirectories = new Set<string>()
 
-const pendingMessageCompletionPolls = new Map<string, ReturnType<typeof setTimeout>>()
+const pendingMessageCompletionPolls = new Map<string, Map<StoreApi<DirectoryStore>, { directory: string; ids: Set<string> }>>()
 
 export const MESSAGE_COMPLETION_STATUS_POLL_DELAY_MS = 750
 
@@ -50,6 +52,24 @@ type DirectorySessionStatusSnapshot = NonNullable<
 >
 
 type StatusSnapshotMode = "monotonic" | "authoritative"
+
+const polls = new Map<string, Promise<DirectorySessionStatusSnapshot | null | undefined>>()
+
+export function retireStatusPolls(owner?: UpstreamKey) {
+  if (owner) polls.delete(`${getRuntimeKey()}\0${owner}`)
+  else polls.clear()
+}
+
+export function pollMachineStatuses(directory: string) {
+  const key = `${getRuntimeKey()}\0${upstreamKeyOf(directory)}`
+  const active = polls.get(key)
+  if (active) return active
+  const request: Promise<DirectorySessionStatusSnapshot | null | undefined> = runBackgroundNetworkTask(() => opencodeClient.getActiveSessionStatuses(directory), "active-session")
+    .then(result => polls.get(key) === request ? result : null)
+    .finally(() => { if (polls.get(key) === request) polls.delete(key) })
+  polls.set(key, request)
+  return request
+}
 
 export function applySessionStatusSnapshot(
   store: StoreApi<DirectoryStore>,
@@ -114,9 +134,15 @@ export async function resyncDirectorySessionStatuses(
   candidateSessionIds: string[],
   mode: StatusSnapshotMode,
   isStale: () => boolean = () => false,
-  signal?: AbortSignal,
+  optionsOrSignal?: AbortSignal | {
+    signal?: AbortSignal
+    readOpenCode?: (directory: string) => Promise<DirectorySessionStatusSnapshot | null | undefined>
+  },
 ): Promise<DirectoryStatusSnapshot | null> {
+  const isCurrent = captureRuntimeInstance()
   if (isStale()) return null
+  const signal = optionsOrSignal instanceof AbortSignal ? optionsOrSignal : optionsOrSignal?.signal
+  const readOpenCode = optionsOrSignal instanceof AbortSignal ? undefined : optionsOrSignal?.readOpenCode
   const invalidatedAtStart = store.getState().sessionStatusInvalidated
   const baselineRevision = getGlobalSessionStatusRevision()
   const currentStatuses = store.getState().session_status
@@ -130,7 +156,22 @@ export async function resyncDirectorySessionStatuses(
   const timeout = setTimeout(() => controller.abort(), SESSION_STATUS_REQUEST_TIMEOUT_MS)
   let snapshot: DirectoryStatusSnapshot | null
   try {
-    snapshot = await readDirectoryStatuses(directory, { signal: controller.signal })
+    if (readOpenCode) {
+      const hasNativeCandidate = candidateSessionIds.some(isNativeSessionId)
+      const [openCode, native] = await Promise.all([
+        readOpenCode(directory),
+        hasNativeCandidate ? readNativeStatuses(directory, { signal: controller.signal }) : Promise.resolve({}),
+      ])
+      snapshot = openCode == null
+        ? null
+        : {
+          statuses: { ...openCode, ...(native ?? {}) },
+          covers: native === null ? (id) => !isNativeSessionId(id) : () => true,
+          coversNativeSessions: native !== null,
+        }
+    } else {
+      snapshot = await readDirectoryStatuses(directory, { signal: controller.signal })
+    }
   } finally {
     clearTimeout(timeout)
     signal?.removeEventListener("abort", abort)
@@ -138,7 +179,7 @@ export async function resyncDirectorySessionStatuses(
   // null = fetch failed; preserve existing state. {} or populated = a snapshot
   // of active sessions — reconciled per `mode` (absence ≠ idle under monotonic).
   // Sessions the snapshot does not cover keep their state: their source failed.
-  if (snapshot === null || signal?.aborted || isStale()) return null
+  if (snapshot === null || signal?.aborted || !isCurrent() || isStale()) return null
   const currentInvalidated = store.getState().sessionStatusInvalidated
   const coveredSessionIds = candidateSessionIds.filter((id) => snapshot.covers(id)
     && (!currentInvalidated?.[id] || currentInvalidated === invalidatedAtStart))
@@ -183,34 +224,29 @@ export function maybePollStatusAfterMessageCompletion(
   const current = store.getState().session_status?.[sessionID]
   if (!current || current.type === "idle") return
 
-  const pendingKey = `${directory}\u0000${sessionID}`
-  if (pendingMessageCompletionPolls.has(pendingKey)) return
-
-  const timer = setTimeout(() => {
+  const isCurrent = captureRuntimeInstance()
+  const pendingKey = `${getRuntimeKey()}\0${upstreamKeyOf(directory)}`
+  const scheduled = pendingMessageCompletionPolls.get(pendingKey)
+  const batch = scheduled ?? new Map<StoreApi<DirectoryStore>, { directory: string; ids: Set<string> }>()
+  const group = batch.get(store)
+  if (group) group.ids.add(sessionID)
+  else batch.set(store, { directory, ids: new Set([sessionID]) })
+  if (scheduled) return
+  pendingMessageCompletionPolls.set(pendingKey, batch)
+  setTimeout(() => {
     pendingMessageCompletionPolls.delete(pendingKey)
-    const latest = store.getState().session_status?.[sessionID]
-    if (!latest || latest.type === "idle") return
-    if (statusPollingDirectories.has(directory)) return
-
-    statusPollingDirectories.add(directory)
-    void (async () => {
-      try {
-        const snapshot = await runBackgroundNetworkTask(() =>
-          resyncDirectorySessionStatuses(directory, store, [sessionID], "monotonic"), "active-session")
-        if (!snapshot?.covers(sessionID)) return
-        if (needsSnapshotAfterStatusPoll(store.getState(), sessionID, snapshot.statuses[sessionID])) {
-          await runBackgroundNetworkTask(() =>
-            resyncDirectorySessionStatuses(directory, store, [sessionID], "authoritative"), "active-session")
-        }
-      } catch {
-        // Best-effort — the watchdog poll retries on its own cadence.
-      } finally {
-        statusPollingDirectories.delete(directory)
-      }
-    })()
+    if (!isCurrent()) return
+    for (const [child, { directory: dir, ids }] of batch) {
+      const held = child.getState().session_status
+      const busy = [...ids].filter(id => held[id] && held[id].type !== "idle")
+      if (!busy.length) continue
+      void resyncDirectorySessionStatuses(dir, child, busy, "monotonic", undefined, { readOpenCode: pollMachineStatuses }).then(snapshot => {
+        if (!snapshot || !isCurrent()) return
+        const missing = busy.filter(id => snapshot.covers(id) && needsSnapshotAfterStatusPoll(child.getState(), id, snapshot.statuses[id]))
+        if (missing.length) return resyncDirectorySessionStatuses(dir, child, missing, "authoritative", undefined, { readOpenCode: pollMachineStatuses })
+      }).catch(() => undefined)
+    }
   }, MESSAGE_COMPLETION_STATUS_POLL_DELAY_MS)
-
-  pendingMessageCompletionPolls.set(pendingKey, timer)
 }
 
 export function needsSnapshotAfterStatusPoll(

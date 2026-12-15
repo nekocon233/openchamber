@@ -81,10 +81,6 @@ const buildModelMetadataKey = (providerId: string, modelId: string) => {
     return `${normalizedProvider}/${modelId}`;
 };
 
-
-
-
-
 const findDescriptiveMetadata = (
     metadata: ReadonlyMap<string, ModelMetadata>,
     model: ProviderModel,

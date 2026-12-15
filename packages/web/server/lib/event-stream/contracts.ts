@@ -1,4 +1,5 @@
 import type { UpstreamFetch, UpstreamResponse } from './upstream-reader.js';
+import type { TranslatedEvent } from './translate-v2.js';
 
 export type JsonValue = string | number | boolean | null | JsonValue[] | JsonObject;
 export interface JsonObject {
@@ -9,6 +10,7 @@ export interface SseEnvelope {
   eventId?: string | null | undefined;
   directory?: string | null | undefined;
   spaceId?: string | null;
+  nodeId?: string | null;
   source?: 'opencode' | 'native' | undefined;
   payload?: JsonValue;
 }
@@ -35,12 +37,12 @@ export interface StreamSocket {
   _ocBackpressureWarned?: boolean;
   send: (frame: string) => void;
   close: (code?: number, reason?: string) => void;
-  ping: () => void;
   on: (event: 'close' | 'error', handler: () => void) => void;
 }
 export interface EventRouting {
   eventId?: string | null | undefined;
   directory?: string | null;
+  remote?: boolean;
 }
 
 export interface WsEventFrame<T> {
@@ -58,6 +60,11 @@ export interface GlobalReadyFrame {
   cursor?: string;
 }
 
+export interface WsHeartbeat {
+  intervalMs: number;
+  upstreamAware: boolean;
+}
+
 export interface UpstreamConnection {
   buildOpenCodeUrl: (route: string, query: string) => string | URL;
   getOpenCodeAuthHeaders: () => Record<string, string>;
@@ -69,7 +76,7 @@ export interface UpstreamConnection {
 export type ForwardEventPayload = (
   payload: JsonValue,
   emit: (payload: JsonValue) => void,
-  options?: { spaceId: string | null },
+  options?: { spaceId: string | null; nodeId?: string | null; translated?: () => TranslatedEvent[] },
 ) => void;
 
 export interface BridgeOptions {

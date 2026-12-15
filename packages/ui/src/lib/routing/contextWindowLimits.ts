@@ -1,4 +1,5 @@
 import { NATIVE_PROVIDER_CLAUDE } from '@/lib/native-agents/ids';
+import { findLatestContextFill, type ContextFillMessage } from '@/stores/utils/tokenUtils';
 
 export type ContextWindowLimits = {
   context: number;
@@ -8,9 +9,16 @@ export type ContextWindowLimits = {
 const NO_CONTEXT_WINDOW_LIMITS: ContextWindowLimits = { context: 0, output: 0 };
 const CLAUDE_RESPONSE_FAMILY = /^claude-(opus|sonnet|fable|haiku)(?:-|$)/;
 
-type AnsweringMessage = { role?: string; providerID?: string; modelID?: string };
+type AnsweringMessage = ContextFillMessage & { providerID?: string; modelID?: string };
 
 export const findAnsweringModelKey = (messages: readonly AnsweringMessage[]): string | null => {
+  const fill = findLatestContextFill(messages);
+  if (fill?.state === 'compacted') return null;
+  if (fill) {
+    const fillMessage = messages[fill.index];
+    return fillMessage?.providerID && fillMessage.modelID ? `${fillMessage.providerID}/${fillMessage.modelID}` : null;
+  }
+
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
     if (message?.role !== 'assistant') continue;
@@ -46,4 +54,22 @@ export const limitsForAnsweringModel = (
     model = family ? models.find((entry) => entry.id === family) : undefined;
   }
   return { context: model?.limit?.context ?? 0, output: model?.limit?.output ?? 0 };
+};
+
+export const resolveContextLimits = ({
+  answeringModelKey,
+  sessionModelKey,
+  fallbackLimit,
+  providers,
+}: {
+  answeringModelKey: string | null;
+  sessionModelKey: string | null;
+  fallbackLimit?: { context?: number; output?: number };
+  providers: readonly ProviderLike[];
+}): ContextWindowLimits => {
+  const answering = limitsForAnsweringModel(answeringModelKey, providers);
+  if (answering.context > 0) return answering;
+  const onRecord = limitsForAnsweringModel(sessionModelKey, providers);
+  if (onRecord.context > 0) return onRecord;
+  return { context: fallbackLimit?.context ?? 0, output: fallbackLimit?.output ?? 0 };
 };

@@ -6,13 +6,15 @@ import {
     permissionPolicyWireSchema,
     policySnapshotFromWire,
     resolvePermissionMode,
+    linkedParentOf,
+    sessionPermissionModeOf,
+    withSessionPermissionMode,
     type PermissionMode,
     type PermissionModeMap,
     type PermissionPolicySnapshot,
 } from "./utils/permissionAutoAccept";
 import { getAllSyncSessionMap } from "@/sync/sync-refs";
 import { runtimeFetch, type RuntimeFetchOptions } from "@/lib/runtime-fetch";
-import { spaceIdOfDirectory } from "@/lib/spaces/space-route";
 import { isVSCodeRuntime } from "@/lib/desktop";
 import { createDeferredSafeJSONStorage } from "./utils/safeStorage";
 import {
@@ -21,23 +23,22 @@ import {
     supersedePendingDraftPermissionPolicy,
     useSessionUIStore,
 } from "@/sync/session-ui-store";
+import { useGlobalSessionsStore } from "./useGlobalSessionsStore";
 import { opencodeClient } from "@/lib/opencode/client";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 
 interface PermissionStore {
     modes: PermissionModeMap;
-    spaceModes: Readonly<Record<string, PermissionModeMap>>;
     /** What the authority answers for a session outside the policy. */
     defaultEnabled: boolean;
-    spaceDefaultEnabled: Readonly<Record<string, boolean>>;
+    pending: PermissionModeMap;
     loaded: boolean;
     saving: boolean;
     lastAppliedRevision: number;
     legacyCandidate: Record<string, boolean> | null;
     legacyRuntimeKey: string | null;
     hydrate: () => Promise<void>;
-    applySnapshot: (snapshot: PermissionPolicySnapshot, expectedRuntimeKey?: string, owner?: string) => void;
-    refreshSpaceModes: (spaceId: string) => Promise<boolean>;
+    applySnapshot: (snapshot: PermissionPolicySnapshot, expectedRuntimeKey?: string) => void;
     reset: () => void;
     getSessionMode: (sessionId: string) => PermissionMode;
     setSessionMode: (
@@ -66,14 +67,13 @@ const putSessionMode = (sessionId: string, mode: PermissionMode, directory?: str
     },
 );
 
-const modeOwnerOf = (directory: string | null | undefined): string => spaceIdOfDirectory(directory) ?? "";
-
-const sessionDirectoryOf = (sessionId: string, sessionById: ReadonlyMap<string, Session>): string | null => (
-    sessionById.get(sessionId)?.directory ?? useSessionUIStore.getState().getDirectoryForSession(sessionId)
+const knownSession = (sessionId: string): Session | undefined => (
+    getAllSyncSessionMap().get(sessionId) ?? useGlobalSessionsStore.getState().entityById.get(sessionId)
 );
 
-const spaceRevisions = new Map<string, number>();
-const spaceRevisionKey = (runtimeKey: string, spaceId: string) => `${runtimeKey}\n${spaceId}`;
+const sessionDirectoryOf = (sessionId: string): string | null => (
+    knownSession(sessionId)?.directory ?? useSessionUIStore.getState().getDirectoryForSession(sessionId)
+);
 
 const modeOf = (
     modes: PermissionModeMap,
@@ -87,6 +87,19 @@ const modeOf = (
     sessionID: sessionId,
     fallback: defaultEnabled ? "auto" : "ask",
 });
+
+const LINEAGE_LIMIT = 32;
+
+const metadataModeOf = (pending: PermissionModeMap, sessionId: string): PermissionMode => {
+    let current: string | undefined = sessionId;
+    for (let depth = 0; current && depth < LINEAGE_LIMIT; depth += 1) {
+        const session = knownSession(current);
+        const mode = pending[current] ?? sessionPermissionModeOf(session?.metadata);
+        if (mode) return mode;
+        current = session?.parentID ?? linkedParentOf(session?.metadata) ?? undefined;
+    }
+    return "ask";
+};
 
 type PermissionOperation = { generation: number; runtimeKey: string; sequence: number };
 let generation = 0;
@@ -131,11 +144,16 @@ const persistedV2Schema = z.object({
     legacyRuntimeKey: z.string().nullable().catch(null).default(null),
 }).catch({ legacyCandidate: null, legacyRuntimeKey: null });
 
+const withoutPending = (pending: PermissionModeMap, sessionId: string): PermissionModeMap => {
+    const next = { ...pending };
+    delete next[sessionId];
+    return next;
+};
+
 export const usePermissionStore = create<PermissionStore>()(persist((set, get) => ({
     modes: {},
-    spaceModes: {},
     defaultEnabled: false,
-    spaceDefaultEnabled: {},
+    pending: {},
     loaded: false,
     saving: false,
     lastAppliedRevision: -1,
@@ -143,6 +161,7 @@ export const usePermissionStore = create<PermissionStore>()(persist((set, get) =
     legacyRuntimeKey: null,
 
     hydrate: async () => {
+        if (!isVSCodeRuntime()) return;
         const operation = beginOperation();
         const legacyCandidate = get().legacyCandidate;
         let legacyRuntimeKey = get().legacyRuntimeKey;
@@ -174,34 +193,20 @@ export const usePermissionStore = create<PermissionStore>()(persist((set, get) =
         generation += 1;
         latestStartedSequence = 0;
         pendingSavingOperations.clear();
-        spaceRevisions.clear();
         set({
             modes: {},
-            spaceModes: {},
             defaultEnabled: false,
-            spaceDefaultEnabled: {},
+            pending: {},
             loaded: false,
             saving: false,
             lastAppliedRevision: -1,
         });
     },
 
-    applySnapshot: (snapshot, expectedRuntimeKey, owner = "") => {
+    applySnapshot: (snapshot, expectedRuntimeKey) => {
         if (expectedRuntimeKey && expectedRuntimeKey !== getRuntimeKey()) return;
         const { revision } = snapshot;
         const defaultEnabled = snapshot.defaultEnabled === true;
-        if (owner) {
-            const key = spaceRevisionKey(expectedRuntimeKey ?? getRuntimeKey(), owner);
-            if (revision !== undefined) {
-                if (revision < (spaceRevisions.get(key) ?? -1)) return;
-                spaceRevisions.set(key, revision);
-            }
-            set((state) => ({
-                spaceModes: { ...state.spaceModes, [owner]: snapshot.modes },
-                spaceDefaultEnabled: { ...state.spaceDefaultEnabled, [owner]: defaultEnabled },
-            }));
-            return;
-        }
         const applied = { modes: snapshot.modes, defaultEnabled, loaded: true };
         set((state) => {
             if (revision === undefined) {
@@ -212,25 +217,10 @@ export const usePermissionStore = create<PermissionStore>()(persist((set, get) =
         });
     },
 
-    refreshSpaceModes: async (spaceId) => {
-        const runtimeKey = getRuntimeKey();
-        let snapshot: PermissionPolicySnapshot;
-        try {
-            snapshot = await requestSnapshot("/api/permission-auto-accept", { directory: `/spaces/${spaceId}` });
-        } catch {
-            return false;
-        }
-        get().applySnapshot(snapshot, runtimeKey, spaceId);
-        return true;
-    },
-
     getSessionMode: (sessionId) => {
         if (!sessionId) return "ask";
-        const sessionById = getAllSyncSessionMap();
-        const owner = modeOwnerOf(sessionDirectoryOf(sessionId, sessionById));
-        const modes = owner ? get().spaceModes[owner] ?? {} : get().modes;
-        const defaultEnabled = owner ? get().spaceDefaultEnabled[owner] === true : get().defaultEnabled;
-        return modeOf(modes, defaultEnabled, sessionById, sessionId);
+        if (!isVSCodeRuntime()) return metadataModeOf(get().pending, sessionId);
+        return modeOf(get().modes, get().defaultEnabled, getAllSyncSessionMap(), sessionId);
     },
 
     setSessionMode: (sessionId, mode, options) => {
@@ -250,14 +240,31 @@ export const usePermissionStore = create<PermissionStore>()(persist((set, get) =
             latestExplicitPolicyOperation.set(operationKey, operation.sequence);
         }
         pendingSavingOperations.add(operation.sequence);
-        set({ saving: true });
+        set((state) => ({
+            saving: true,
+            ...(isVSCodeRuntime() ? {} : { pending: { ...state.pending, [sessionId]: mode } }),
+        }));
         return enqueueSessionPolicyMutation(operationKey, async () => {
             try {
                 if (superseded) await superseded.catch(() => undefined);
                 if (!isCurrentOperation(operation)) return;
-                const directory = sessionDirectoryOf(sessionId, getAllSyncSessionMap())
+                const directory = sessionDirectoryOf(sessionId)
                     ?? opencodeClient.getDirectory()
                     ?? undefined;
+                if (!isVSCodeRuntime()) {
+                    set((state) => ({ pending: { ...state.pending, [sessionId]: mode } }));
+                    const { patchSessionMetadata } = await import("@/sync/session-actions");
+                    await patchSessionMetadata(sessionId, directory, (metadata) => withSessionPermissionMode(metadata, mode), operation.runtimeKey);
+                    if (!isCurrentOperation(operation)) return;
+                    if (!preservePendingDraftIntent) {
+                        clearPendingDraftPermissionPolicy(
+                            sessionId,
+                            operation.runtimeKey,
+                            pendingToken ?? undefined,
+                        );
+                    }
+                    return;
+                }
                 const snapshot = await putSessionMode(sessionId, mode, directory);
                 if (!isCurrentOperation(operation)) return;
                 if (snapshot.revision === undefined && operation.sequence !== latestStartedSequence) return;
@@ -267,7 +274,7 @@ export const usePermissionStore = create<PermissionStore>()(persist((set, get) =
                     !preservePendingDraftIntent
                     && latestExplicitPolicyOperation.get(operationKey) !== operation.sequence
                 ) return;
-                get().applySnapshot(snapshot, operation.runtimeKey, modeOwnerOf(directory));
+                get().applySnapshot(snapshot, operation.runtimeKey);
                 if (!preservePendingDraftIntent) {
                     clearPendingDraftPermissionPolicy(
                         sessionId,
@@ -275,7 +282,7 @@ export const usePermissionStore = create<PermissionStore>()(persist((set, get) =
                         pendingToken ?? undefined,
                     );
                 }
-                if (isCurrentOperation(operation) && isVSCodeRuntime() && mode !== "ask") {
+                if (isCurrentOperation(operation) && mode !== "ask") {
                     const { reconcileVSCodePendingPermissions } = await import("@/sync/vscode-permission-auto-accept");
                     if (isCurrentOperation(operation)) {
                         void reconcileVSCodePendingPermissions(directory).catch(() => undefined);
@@ -290,7 +297,10 @@ export const usePermissionStore = create<PermissionStore>()(persist((set, get) =
                 }
                 if (isCurrentOperation(operation)) {
                     pendingSavingOperations.delete(operation.sequence);
-                    set({ saving: pendingSavingOperations.size > 0 });
+                    set((state) => ({
+                        saving: pendingSavingOperations.size > 0,
+                        pending: state.pending[sessionId] === mode ? withoutPending(state.pending, sessionId) : state.pending,
+                    }));
                 }
             }
         });

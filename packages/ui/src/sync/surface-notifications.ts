@@ -15,6 +15,7 @@ export const isUiAway = (): boolean => "document" in globalThis && !isUiFocused(
 export const handleUiNotificationEvent = (notification: OpenchamberNotification, fallbackDirectory: string): void => {
   const kind = trimmedOrUndefined(notification.kind)
   const sessionId = trimmedOrUndefined(notification.sessionId)
+  const messageId = trimmedOrUndefined(notification.messageId)
   const directory = trimmedOrUndefined(notification.directory)
     ?? (fallbackDirectory !== "global" ? fallbackDirectory : "")
   const title = trimmedOrUndefined(notification.title)
@@ -22,6 +23,17 @@ export const handleUiNotificationEvent = (notification: OpenchamberNotification,
   const tag = trimmedOrUndefined(notification.tag)
 
   if (kind === "share-answer" && notification.toastOnly === true) return
+
+  if (kind === "opencode-claude-retired" || kind === "opencode-claude-retired-unconnected") {
+    const dictionary = useI18nStore.getState().dictionary
+    const connected = kind === "opencode-claude-retired"
+    toast.info(formatMessage(dictionary, connected ? "chat.toast.claudePluginRetired.title" : "chat.toast.claudePluginRetired.unconnectedTitle"), {
+      id: "opencode-claude-retired",
+      description: formatMessage(dictionary, connected ? "chat.toast.claudePluginRetired.description" : "chat.toast.claudePluginRetired.unconnectedDescription"),
+      duration: Infinity,
+    })
+    return
+  }
 
   if (kind === "opencode-restart-interrupted" || kind === "opencode-restart-resuming") {
     const dictionary = useI18nStore.getState().dictionary
@@ -62,7 +74,10 @@ export const handleUiNotificationEvent = (notification: OpenchamberNotification,
     tag,
     kind,
     sessionId,
+    messageId,
     directory: directory || undefined,
+    itemUrl: trimmedOrUndefined(notification.itemUrl),
+    workflowRunId: trimmedOrUndefined(notification.workflowRunId),
     runtimeKey: getRuntimeKey(),
     requireHidden: notification.kind === "plugin" ? true : notification.requireHidden === true,
   }).catch((error) => {

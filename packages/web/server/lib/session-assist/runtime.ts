@@ -11,7 +11,8 @@ import type { NativeAssistRecord } from './context.js';
 import { buildAssistPrompt, buildAssistSystemPrompt } from './prompt.js';
 import type { AssistTargets } from './contracts.js';
 import type { createSessionLineage } from '../session-lineage.js';
-import type { TurnEndInput } from '../session-work/runtime.js';
+import type { TurnEndInput, TurnNotificationTargets, TurnNotificationVerdict } from '../session-work/runtime.js';
+import { fittingChars } from '../small-model/input-budget.js';
 import type { describeSmallModel, generateSmallModelText } from '../small-model/index.js';
 
 export interface SessionAssist {
@@ -56,7 +57,7 @@ export interface SessionAssistOptions {
     generateSmallModelText: typeof generateSmallModelText;
   }>;
   nativeSessions?: NativeSessionsAssistRuntime | null | undefined;
-  getTargets?: () => AssistTargets;
+  getTargets?: () => AssistTargets & Partial<TurnNotificationTargets>;
   quietMs?: number;
   persistSessionAssist?: ((sessionId: string, directory: string | undefined, assist: SessionAssist | null) => Promise<void> | void) | null;
   isSessionArchived?: (sessionId: string) => Promise<boolean>;
@@ -114,6 +115,8 @@ const getSessionAssistTargets = () => {
   return {
     recap: settings.sessionRecapEnabled !== false,
     suggestion: settings.sessionSuggestionEnabled !== false,
+    workDone: settings.notifyOnWorkDone === true,
+    waitingOnYou: settings.notifyOnWaitingOnYou === true,
   };
 };
 
@@ -358,8 +361,16 @@ export const createSessionAssistRuntime = ({
       return;
     }
     const system = buildAssistSystemPrompt(targets);
-    const prompt = buildAssistPrompt(turns, targets, described.inputCharBudget - system.length - 512);
+    const charBudget = described.inputCharBudget - system.length - 512;
+    const promptFit = (text: string) => fittingChars({ text, around: system, charBudget, tokenCap: described.inputTokenCap ?? null });
+    let prompt = buildAssistPrompt(turns, targets, charBudget);
     if (!prompt) return;
+    let fitting = promptFit(prompt.text);
+    while (fitting < prompt.text.length) {
+      prompt = buildAssistPrompt(turns, targets, fitting);
+      if (!prompt) return;
+      fitting = promptFit(prompt.text);
+    }
     let generated;
     try {
       generated = await generateSmallModelText({
@@ -441,24 +452,38 @@ export const createSessionAssistRuntime = ({
 
   const ALL_FIELDS = { recap: true, suggestion: true };
 
-  const onTurnEnd = (sessionId: string, directory: string) => {
+  const onTurnEnd = (sessionId: string, directory: string, notificationReplyId: string | undefined) => {
     clearTimer(sessionId);
     const armedAt = Date.now();
     const enabled = getTargets();
-    if (!enabled.recap && !enabled.suggestion) {
+    const notifications = notificationReplyId ? {
+      workDone: enabled.workDone === true,
+      waitingOnYou: enabled.waitingOnYou === true,
+    } : null;
+    const classify = notifications && (notifications.workDone || notifications.waitingOnYou);
+    const hasAssist = enabled.recap || enabled.suggestion;
+    if (!hasAssist) {
       gates.delete(sessionId);
       announce(sessionId);
-      return;
+      if (!classify) return;
     }
     if (!evaluateTurn) {
-      armTimer(sessionId, directory, armedAt, ALL_FIELDS);
+      if (hasAssist) armTimer(sessionId, directory, armedAt, ALL_FIELDS);
       return;
     }
     const gate = { armedAt };
-    gates.set(sessionId, gate);
-    announce(sessionId, directory);
-    Promise.resolve()
-      .then(() => evaluateTurn({ sessionId, directory, assist: enabled }))
+    if (hasAssist) {
+      gates.set(sessionId, gate);
+      announce(sessionId, directory);
+    }
+    let verdict: TurnNotificationVerdict | null = null;
+    const input: TurnEndInput = { sessionId, directory, assist: { recap: enabled.recap, suggestion: enabled.suggestion } };
+    if (classify && notifications) {
+      input.notifications = notifications;
+      input.notificationReplyId = notificationReplyId;
+      input.onVerdict = (result) => { verdict = result; };
+    }
+    const evaluated = evaluateTurn(input)
       .catch(() => null)
       .then((allowed) => {
         if (stopped || gates.get(sessionId) !== gate) return;
@@ -466,11 +491,13 @@ export const createSessionAssistRuntime = ({
         const fields = allowed ?? ALL_FIELDS;
         if (fields.recap || fields.suggestion) armTimer(sessionId, directory, armedAt, fields);
         announce(sessionId);
+        return;
       });
+    if (classify) return evaluated.then(() => verdict);
   };
 
   let parkedNoticeLogged = false;
-  const processPayload = (payload: AssistEvent | null | undefined, directoryHint = '') => {
+  const processPayload = (payload: AssistEvent | null | undefined, directoryHint = '', notificationReplyId?: string) => {
     if (stopped) return;
     const status = extractSessionStatus(payload);
     const userMessage = extractUserMessage(payload);
@@ -485,7 +512,7 @@ export const createSessionAssistRuntime = ({
     }
     if (status) {
       if (status.type === 'idle') {
-        if (lineage?.isChild(status.sessionId) !== true) onTurnEnd(status.sessionId, status.directory || directoryHint);
+        if (lineage?.isChild(status.sessionId) !== true) return onTurnEnd(status.sessionId, status.directory || directoryHint, notificationReplyId);
       }
       else {
         invalidate(status.sessionId);
@@ -508,5 +535,5 @@ export const createSessionAssistRuntime = ({
     ready.clear();
     for (const { controller } of inflight.values()) controller.abort();
   };
-  return { processPayload, stop };
+  return { processPayload, stop, hasLiveWork: () => announced.size > 0 };
 };

@@ -27,6 +27,7 @@ import { useSessionWorktreeStore } from '@/sync/session-worktree-store';
 import { formatSessionWorktreeBadge } from '@/sync/session-worktree-contract';
 import { useDirectoryStore as useAppDirectoryStore } from '@/stores/useDirectoryStore';
 import { isChatDirectoryForHome } from '@/lib/chatDirectories';
+import { useOpenProjectLabel } from '@/components/session/useOpenProjectLabel';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useGitBranchLabel } from '@/stores/useGitStore';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
@@ -39,8 +40,10 @@ import { useDeviceInfo, useTabletStandalonePwaRuntime } from '@/lib/device';
 import { cn } from '@/lib/utils';
 import { useKeybinds } from '@/hooks/useKeybind';
 
-import { useDraftSpaceTarget } from '@/lib/spaces/useDraftSpaceTarget';
+import { nodeIdOfLocation, spaceIdOfLocation } from '@/lib/locations/location';
+import { useDraftRemoteTarget } from '@/lib/locations/useDraftRemoteTarget';
 import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
+import { HeaderPlaceMark } from '@/components/session/spaces/HeaderPlaceMark';
 import { SessionSwitcherDropdown } from '@/components/session/SessionSwitcherDropdown';
 import { SessionTabsStrip, type SessionTabMenuArgs } from './SessionTabsStrip';
 import { SessionMenuItemHint } from '@/components/session/SessionMenuItemHint';
@@ -50,6 +53,7 @@ import { dropdownSessionMenuSlots } from '@/components/session/sidebar/sessions/
 import { useSessionMarkdownExport } from '@/components/session/sidebar/sessions/useSessionMarkdownExport';
 import { HeaderContextUsage } from './HeaderContextUsage';
 import { HeaderProjectControls } from './HeaderProjectControls';
+import { DESKTOP_HEADER_ICON_BUTTON_CLASS, DESKTOP_HEADER_QUIET_ICON_BUTTON_CLASS } from './headerIconButtonClass';
 import { canUseElectronDesktopIPC, getMiniChatRuntimeArgs, invokeDesktop, isDesktopShell, isVSCodeRuntime, startDesktopWindowDrag } from '@/lib/desktop';
 import { Icon } from "@/components/icon/Icon";
 import { getInlineStartSide, useI18n } from '@/lib/i18n';
@@ -67,9 +71,6 @@ import { useIsEditorWorkspaceLayout, useTitlebarControlsOverSidebar } from './wo
 import { useLayoutAnimationMs } from '@/hooks/useLayoutAnimationMs';
 import { findWorktreeHoldingDirectory } from '@/lib/worktrees/worktreePaths';
 import { ChatSessionActions } from './ChatSessionActions';
-
-const DESKTOP_HEADER_ICON_BUTTON_CLASS = 'app-region-no-drag inline-flex h-6 w-6 items-center justify-center gap-2 rounded-md typography-ui-label font-medium text-muted-foreground hover:text-foreground data-[popup-open]:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 transition-colors';
-
 
 const normalize = (value: string): string => {
   if (!value) return '';
@@ -122,26 +123,7 @@ export const Header: React.FC = () => {
     },
     [currentSessionId],
   )));
-  const activeProject = useProjectsStore(useShallow((state) => {
-    if (!state.activeProjectId) {
-      return null;
-    }
-    const project = state.projects.find((candidate) => candidate.id === state.activeProjectId);
-    return project ? { id: project.id, path: project.path, label: project.label } : null;
-  }));
-  const activeProjectLabel = React.useMemo(() => {
-    if (!activeProject) {
-      return null;
-    }
-
-    const trimmedLabel = activeProject.label?.trim();
-    if (trimmedLabel) {
-      return trimmedLabel;
-    }
-
-    const pathSegments = activeProject.path.split(/[\\/]/).filter(Boolean);
-    return pathSegments[pathSegments.length - 1] ?? null;
-  }, [activeProject]);
+  const activeProjectLabel = useOpenProjectLabel();
 
   const { isMobile } = useDeviceInfo();
   const headerRef = React.useRef<HTMLElement | null>(null);
@@ -338,7 +320,7 @@ export const Header: React.FC = () => {
   const selectedSessionDirectory = useSessionUIStore((state) => state.currentSessionDirectory);
   const homeDirectory = useAppDirectoryStore((state) => state.homeDirectory);
 
-  const draftSpace = useDraftSpaceTarget();
+  const draftSpace = useDraftRemoteTarget();
   const openDirectory = React.useMemo(() => {
     return worktreeDirectory || sessionDirectory || (panelContentDirectory(draftSpace, draftDirectory) ?? '');
   }, [draftDirectory, draftSpace, sessionDirectory, worktreeDirectory]);
@@ -369,7 +351,7 @@ export const Header: React.FC = () => {
   // Whether the title carries a second line under it. Hoisted because the
   // session menu's vertical alignment depends on the same answer.
   const showHeaderMetaRow = !isChatContext
-    && Boolean(activeProjectLabel || currentBranchLabel || (!isNewSessionDraftOpen && worktreeBadgeKind));
+    && Boolean(activeProjectLabel || currentBranchLabel || spaceIdOfLocation(openDirectory) || nodeIdOfLocation(openDirectory) || (!isNewSessionDraftOpen && worktreeBadgeKind));
 
 
 
@@ -558,7 +540,6 @@ export const Header: React.FC = () => {
 
 
 
-
   const desktopHeaderIconButtonClass = DESKTOP_HEADER_ICON_BUTTON_CLASS;
   const isRtl = direction === 'rtl';
   // Clearance for the OS window controls (macOS traffic lights /
@@ -588,7 +569,8 @@ export const Header: React.FC = () => {
       return;
     }
     document.documentElement.style.setProperty('--oc-titlebar-start-inset', titlebarStartInset);
-  }, [titlebarStartInset]);
+    document.documentElement.style.setProperty('--oc-titlebar-end-inset', titlebarEndInset);
+  }, [titlebarEndInset, titlebarStartInset]);
 
   // Space reserved at the header's start for the persistent overlay when the
   // sidebar is collapsed (the overlay sits over the header then). Split into two
@@ -819,11 +801,11 @@ export const Header: React.FC = () => {
             <TooltipContent side="bottom">{t('header.mainSurface.backToChat')}</TooltipContent>
           </Tooltip>
           <div className="me-3 flex min-w-0 flex-col items-start px-1 py-0.5 -my-0.5 text-start">
-            <span className="truncate typography-ui-label text-[0.875rem] font-normal leading-tight text-foreground max-w-full">
+            <span className="oc-truncate typography-ui-label text-[0.875rem] font-normal leading-tight text-foreground max-w-full">
               {activeSurfaceHeader.title}
             </span>
             {activeSurfaceHeader.subtitle ? (
-              <span className="truncate typography-micro text-[0.65625rem] font-normal leading-tight text-muted-foreground max-w-full">
+              <span className="oc-truncate typography-micro text-[0.65625rem] font-normal leading-tight text-muted-foreground max-w-full">
                 {activeSurfaceHeader.subtitle}
               </span>
             ) : null}
@@ -890,7 +872,7 @@ export const Header: React.FC = () => {
                   </button>
                 </form>
               ) : isNewSessionDraftOpen ? (editorLayout ? <span className="truncate typography-ui-label">{t('sessions.switcher.draftTitle')}</span> : null) : (
-                <span dir="auto" className="oc-ui-start-align truncate typography-ui-label text-[14px] font-normal leading-tight text-foreground max-w-full">
+                <span dir="auto" className="oc-ui-start-align oc-truncate typography-ui-label text-[0.875rem] font-normal leading-tight text-foreground max-w-full">
                   {currentSessionTitle}
                 </span>
               )}
@@ -904,12 +886,7 @@ export const Header: React.FC = () => {
                     : 'typography-micro text-[0.65625rem] text-muted-foreground',
                 )}>
                   {activeProjectLabel ? <span dir="auto" className="truncate">{activeProjectLabel}</span> : null}
-                  {currentBranchLabel ? (
-                    <span className="inline-flex min-w-0 items-center gap-0.5">
-                      <Icon name="git-branch" className={cn('flex-shrink-0 text-muted-foreground', isNewSessionDraftOpen ? 'h-3.5 w-3.5' : 'h-3 w-3')} />
-                      <span dir="ltr" className={cn('truncate', isNewSessionDraftOpen && 'text-muted-foreground')}>{currentBranchLabel}</span>
-                    </span>
-                  ) : null}
+                  <HeaderPlaceMark directory={openDirectory || null} branch={currentBranchLabel} draft={isNewSessionDraftOpen} />
                   {!isNewSessionDraftOpen && worktreeBadgeKind ? (
                     <span className={cn(
                       "inline-flex min-w-0 items-center gap-0.5",
@@ -1010,7 +987,7 @@ export const Header: React.FC = () => {
                   </button>
                 </form>
               ) : (
-                <span dir="auto" className="block overflow-hidden whitespace-nowrap oc-ui-start-align text-[0.8125rem] font-medium leading-4 text-foreground max-w-full">
+                <span dir="auto" className="block oc-ui-start-align text-[0.8125rem] font-medium leading-4 text-foreground max-w-full">
                   {isNewSessionDraftOpen ? t('sessions.switcher.draftTitle') : currentSessionTitle}
                 </span>
               )}
@@ -1025,7 +1002,7 @@ export const Header: React.FC = () => {
           {!isVSCode && !activeSurfaceHeader ? (
             <>
               <HeaderContextUsage buttonClassName={DESKTOP_HEADER_ICON_BUTTON_CLASS} />
-              <HeaderProjectControls buttonClassName={DESKTOP_HEADER_ICON_BUTTON_CLASS} />
+              <HeaderProjectControls buttonClassName={DESKTOP_HEADER_QUIET_ICON_BUTTON_CLASS} />
             </>
           ) : null}
           {showMiniChatHeaderAction ? (
@@ -1035,7 +1012,7 @@ export const Header: React.FC = () => {
                   type="button"
                   aria-label={isNewSessionDraftOpen ? t('header.actions.newMiniChatAria') : t('header.actions.openSessionMiniChatAria')}
                   onClick={handleOpenCurrentMiniChat}
-                  className={DESKTOP_HEADER_ICON_BUTTON_CLASS}
+                  className={DESKTOP_HEADER_QUIET_ICON_BUTTON_CLASS}
                 >
                   <Icon name="picture-in-picture-2" className="h-4 w-4" />
                 </button>
@@ -1059,9 +1036,8 @@ export const Header: React.FC = () => {
                   aria-label={t('header.workStatusPanel.toggleAria')}
                   onClick={handleWorkStatusToggle}
                   className={cn(
-                    DESKTOP_HEADER_ICON_BUTTON_CLASS,
-                    // On is full strength, off rests muted like any header button.
-                    workStatusOverlayOpen && 'text-foreground',
+                    DESKTOP_HEADER_QUIET_ICON_BUTTON_CLASS,
+                    workStatusOverlayOpen && 'oc-selected text-interactive-selection-foreground hover:text-interactive-selection-foreground',
                   )}
                 >
                   <Icon name="panel-card" className="h-4 w-4" />
@@ -1123,12 +1099,12 @@ export const Header: React.FC = () => {
     </div>
   );
 
-  const headerClassName = 'header-safe-area relative z-10 bg-background';
+  const headerClassName = 'header-safe-area relative z-10';
 
   return (
     <>
       <header
-        ref={headerRef}
+        ref={headerRef} data-theme-part="header"
         className={headerClassName}
         style={{ ['--padding-scale' as string]: '1' } as React.CSSProperties}
       >

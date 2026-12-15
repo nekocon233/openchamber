@@ -1,6 +1,7 @@
 import { isString } from '../shared/guards.js';
 import { getRepositoryRoot } from '../git/service.js';
 import { describeSmallModel, generateSmallModelText } from '../small-model/index.js';
+import { buildSchemaInstruction, fittingChars } from '../small-model/input-budget.js';
 import { buildDigest } from './digest.js';
 import { indexHunks } from './hunks.js';
 import { normalizeLanguage } from './languages.js';
@@ -66,6 +67,7 @@ interface GenerationFailure {
   message?: unknown;
   status?: unknown;
   statusCode?: unknown;
+  reason?: unknown;
   requiredChars?: unknown;
   availableChars?: unknown;
 }
@@ -131,6 +133,9 @@ const SCHEMA_ERROR_PATTERN = /response[_ -]?format|json[_ -]?schema|structured o
 const refusesSchema = (error: GenerationFailure | null | undefined) => {
   if (error?.code === 'structured-output-unsupported') return true;
   const status = Number(error?.status ?? error?.statusCode);
+  if (error?.reason !== undefined) {
+    return error.reason === 'invalid_request' && status >= 400 && status < 500;
+  }
   return (status === 400 || status === 422)
     && SCHEMA_ERROR_PATTERN.test(String(error?.message || ''));
 };
@@ -363,14 +368,14 @@ function computeReadiness({ model, digest, files, fileCount, hunkCount, generate
     return { ready: false, reason: 'structured-output-unsupported', model, requiredChars };
   }
 
-  if (requiredChars > model.inputCharBudget) {
-    return {
-      ready: false,
-      reason: 'context-too-small',
-      model,
-      requiredChars,
-      availableChars: model.inputCharBudget,
-    };
+  const availableChars = fittingChars({
+    text: system + prompt,
+    around: schemaRefusedBy.has(modelKey(model)) ? JSON_RESPONSE_INSTRUCTION : buildSchemaInstruction(responseSchema),
+    charBudget: model.inputCharBudget,
+    tokenCap: model.inputTokenCap ?? null,
+  });
+  if (requiredChars > availableChars) {
+    return { ready: false, reason: 'context-too-small', model, requiredChars, availableChars };
   }
 
   return { ready: true, model, requiredChars, availableChars: model.inputCharBudget, hunkCount, fileCount };

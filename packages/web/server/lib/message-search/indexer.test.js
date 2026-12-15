@@ -2,7 +2,7 @@ import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 
 import { createMessageSearchIndexer } from './indexer.js';
 import { loadSqliteOpener } from './sqlite.js';
-import { buildSnippet, MATCH_END, MATCH_START, openMessageSearchStore, toMatchExpression } from './store.js';
+import { buildSnippet, countMatches, MATCH_END, MATCH_START, openMessageSearchStore, toMatchExpression } from './store.js';
 
 // A fake OpenCode that pages the way v2 does (message.ts): ascending order,
 // an opaque cursor naming the last item of the page, filtered by type.
@@ -149,37 +149,6 @@ describe.skipIf(!open)('message search index', () => {
     expect(hit.text).toContain('reinstall');
   });
 
-  it('indexes reasoning as its own row of the same message when asked, and can leave it out of a search', async () => {
-    indexer = createMessageSearchIndexer({
-      store,
-      createClient: () => fake.client,
-      pageSize: 2,
-      liveDebounceMs: 0,
-      backfillPauseMs: 0,
-      includeReasoning: () => true,
-      logger: { warn: () => {} },
-    });
-    fake.session('a');
-    fake.assistant('a', 'r1', [
-      { type: 'reasoning', text: 'weighing the packaging options' },
-      { type: 'text', text: 'Use the packaging script.' },
-    ]);
-    await backfill();
-
-    expect(search('packaging').map((hit) => [hit.id, hit.role])).toEqual([['r1', 'reasoning'], ['r1', 'assistant']]);
-    expect(search('packaging', { includeReasoning: false }).map((hit) => hit.role)).toEqual(['assistant']);
-    expect(search('weighing', { role: 'reasoning' })).toHaveLength(1);
-
-    // Pages by row, so a reply and its reasoning both come through.
-    const [first] = search('packaging', { limit: 1 });
-    const rest = search('packaging', { before: { createdAt: first.createdAt, id: first.rowId } });
-    expect(rest.map((hit) => hit.role)).toEqual(['assistant']);
-
-    store.deleteRole('reasoning');
-    expect(search('weighing')).toEqual([]);
-    expect(search('packaging')).toHaveLength(1);
-  });
-
   it('keeps excluded sessions in grouped hits while removing them from totals', () => {
     store.upsertSession({ id: 'a', directory: '/repo/a', title: 'A', lifecycleKnown: true });
     store.upsertSession({ id: 'b', directory: '/repo/b', title: 'B', lifecycleKnown: true });
@@ -216,33 +185,6 @@ describe.skipIf(!open)('message search index', () => {
 
     await indexer.processPayload({ type: 'session.unarchived', properties: { sessionID: 'a' } });
     expect(store.readSession('a')).toMatchObject({ archived_at: null, lifecycle_known: 1 });
-  });
-
-  it('reads agent records again after rereadAssistantRecords, picking up reasoning it skipped', async () => {
-    let includeReasoning = false;
-    indexer = createMessageSearchIndexer({
-      store,
-      createClient: () => fake.client,
-      pageSize: 2,
-      liveDebounceMs: 0,
-      backfillPauseMs: 0,
-      includeReasoning: () => includeReasoning,
-      logger: { warn: () => {} },
-    });
-    fake.session('a');
-    fake.user('a', 'u1', 'plan the release');
-    fake.assistant('a', 'r1', [{ type: 'reasoning', text: 'thinking about changelog order' }, { type: 'text', text: 'Done.' }]);
-    await backfill();
-    expect(search('changelog')).toEqual([]);
-
-    includeReasoning = true;
-    await backfill();
-    expect(search('changelog')).toEqual([]);
-
-    store.rereadAssistantRecords();
-    await backfill();
-    expect(search('changelog').map((hit) => hit.role)).toEqual(['reasoning']);
-    expect(search('release')).toHaveLength(1);
   });
 
   it('matches inside words in any script and ignores case', async () => {
@@ -409,6 +351,29 @@ describe.skipIf(!open)('message search index', () => {
     expect(store.readSession('a')).toMatchObject({ archived_at: 123, lifecycle_known: 1 });
   });
 
+  it('takes the root sessions from the session index instead of walking the list', async () => {
+    const client = {
+      session: {
+        get: async () => { throw new Error('no record read expected'); },
+        list: async () => { throw new Error('the list must not be walked'); },
+        message: { get: async () => { throw new Error('message does not exist'); } },
+      },
+      message: { list: async () => ({ data: [], cursor: {} }) },
+    };
+    indexer = createMessageSearchIndexer({
+      store,
+      createClient: () => client,
+      getArchivedSessions: async () => ({}),
+      listRootSessions: async () => [{ id: 'root', title: 'Root', location: { directory: '/repo' }, time: { created: 1, updated: 2 } }],
+      liveDebounceMs: 0,
+      backfillPauseMs: 0,
+      logger: { warn: () => {} },
+    });
+    indexer.onConnected();
+    await indexer.idle();
+    expect(store.readSession('root')).toMatchObject({ title: 'Root', directory: '/repo', lifecycle_known: 1 });
+  });
+
   it('keeps the effective active state while an archive event waits for an explicit restore overlay', async () => {
     const overlayRequested = Promise.withResolvers();
     let resolveOverlay;
@@ -557,7 +522,7 @@ describe.skipIf(!open)('message search index', () => {
     await indexer.idle();
 
     expect(store.readSession('a')).toMatchObject({ archived_at: 123, lifecycle_known: 1 });
-    expect(indexer.status().lifecycleComplete).toBe(true);
+    expect((await indexer.status()).lifecycleComplete).toBe(true);
   });
 
   it('preserves a live restore event that arrives after a pending archived walk snapshot', async () => {
@@ -674,7 +639,7 @@ describe.skipIf(!open)('message search index', () => {
 
     expect(store.readSession('kept')).toMatchObject({ archived_at: 77, lifecycle_known: 1 });
     expect(store.readSession('partial-0')).toBeNull();
-    expect(indexer.status().lifecycleComplete).toBe(true);
+    expect((await indexer.status()).lifecycleComplete).toBe(true);
   });
 
   it('filters by session, directory and author, and pages without repeats', async () => {
@@ -695,6 +660,56 @@ describe.skipIf(!open)('message search index', () => {
     const ids = [...first, ...second].map((hit) => hit.id);
     expect(new Set(ids).size).toBe(6);
     expect(search('shared', { sessionId: 'a', order: 'asc', limit: 1 })[0].id).toBe('a0');
+  });
+
+  it('optimizes FTS once after dropping deleted sessions during backfill', async () => {
+    fake.session('keep');
+    fake.session('drop');
+    fake.user('keep', 'uk', 'kept term');
+    fake.user('drop', 'ud', 'dropped term');
+    await backfill();
+
+    const optimizeSpy = vi.spyOn(store, 'optimizeFts');
+    fake.removeSession('drop');
+    await backfill();
+    expect(optimizeSpy).toHaveBeenCalledTimes(1);
+
+    await backfill();
+    expect(optimizeSpy).toHaveBeenCalledTimes(1);
+    optimizeSpy.mockRestore();
+  });
+
+  it('warns and continues indexing remaining sessions if optimizeFts fails', async () => {
+    fake.session('keep');
+    fake.session('drop');
+    fake.user('keep', 'uk', 'initial kept term');
+    fake.user('drop', 'ud', 'dropped term');
+    await backfill();
+
+    fake.removeSession('drop');
+    fake.user('keep', 'uk2', 'freshly indexed term');
+    fake.touch('keep');
+
+    const warnings = [];
+    indexer.stop();
+    indexer = createMessageSearchIndexer({
+      store: {
+        ...store,
+        optimizeFts: () => {
+          throw new Error('corrupt FTS segment');
+        },
+      },
+      createClient: () => fake.client,
+      pageSize: 2,
+      liveDebounceMs: 0,
+      backfillPauseMs: 0,
+      logger: { warn: (...args) => warnings.push(args.join(' ')) },
+    });
+
+    await backfill();
+
+    expect(warnings.some((line) => line.includes('FTS optimize failed'))).toBe(true);
+    expect(search('freshly')).toHaveLength(1);
   });
 });
 
@@ -721,5 +736,12 @@ describe('snippets', () => {
   it('centres on the longest word of the query', () => {
     const text = `see github first ${'filler '.repeat(40)} then git rebase later`;
     expect(mark(buildSnippet(text, ['git', 'rebase'], 20))).toContain('[rebase]');
+  });
+});
+
+describe('match counts', () => {
+  it('counts each word of the query in any case, the way the chat paints matches', () => {
+    expect(countMatches('Git rebase onto github, then GIT push', ['git', 'rebase'])).toBe(4);
+    expect(countMatches('aaaa', ['aaa'])).toBe(1);
   });
 });

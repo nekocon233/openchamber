@@ -2,7 +2,8 @@ import * as React from 'react';
 
 import { ReferencePreview } from '@/components/references/ReferencePreview';
 import type { ReferenceCommentActions } from '@/components/references/ReferenceComments';
-import { canChangeDiscussionState, DEFAULT_REPOSITORY_FILTER, type ReferencePickerItem } from '@/components/references/referencePickerItems';
+import { canChangeReferenceState, DEFAULT_REPOSITORY_FILTER, type ReferencePickerItem } from '@/components/references/referencePickerItems';
+import { branchWriteAllowed } from '@/components/references/referenceControls';
 import {
     forgetRepositoryPullStatus,
     useRepositoryPullStatuses,
@@ -14,9 +15,10 @@ import {
 import { IDLE_PULL_STATUS } from '@/components/references/useReferenceBrowser';
 import { SourceBoardActions, SourceBoardPullLinks, SourceBoardStateMenuItems } from '@/components/sourceBoard/SourceBoardActions';
 import { SourceBoardChecksDialog } from '@/components/sourceBoard/SourceBoardChecksDialog';
-import { SourceBoardLabels, SourceBoardReviewers } from '@/components/sourceBoard/SourceBoardMetaEditors';
+import { SourceBoardAssignees, SourceBoardLabels, SourceBoardReviewerPicker } from '@/components/sourceBoard/SourceBoardMetaEditors';
 import { SourceBoardReply } from '@/components/sourceBoard/SourceBoardReply';
 import { SourceBoardTrackerStatus } from '@/components/sourceBoard/SourceBoardTrackerStatus';
+import { TrackerReply } from '@/components/references/TrackerReply';
 import { isSameRepositoryItemLink, settleTrackerItemRequest, trackerTargetOfUrl, useShowTrackerItem, wasTrackerItemRequested } from '@/components/sourceBoard/openTrackerItem';
 import { useLinkRepository } from '@/components/sourceBoard/boardRepository';
 import { usePullAttachments } from '@/components/sourceBoard/pullAttachments';
@@ -68,7 +70,7 @@ export const TrackerItemView: React.FC<TrackerItemViewProps> = (props) => {
     const content = !target
         ? <UnavailableState url={url} />
         : target.source === 'tracker'
-            ? <TrackerWorkItem url={url} provider={target.provider} identifier={target.identifier} visible={props.visible} onUnavailable={fallBack} onShown={settle} />
+            ? <TrackerWorkItem url={url} provider={target.provider} identifier={target.identifier} instance={target.instance} visible={props.visible} onUnavailable={fallBack} onShown={settle} />
             : <RepositoryTrackerItem {...props} kind={target.kind} onUnavailable={fallBack} onShown={settle} />;
 
     return <div className="h-full min-h-0">{content}</div>;
@@ -230,26 +232,25 @@ const RepositoryTrackerItem: React.FC<TrackerItemViewProps & { kind: RepositoryR
                 includeDiff={false}
                 onIncludeDiffChange={() => undefined}
                 now={now}
-                footer={<SourceBoardActions item={item} project={null} context={context} onStartWorktree={() => undefined}
-                    onChanged={() => void refreshItem()} worktreeAvailable={false} stack={stack} />}
+                footer={<SourceBoardActions item={item} project={null} context={context} onStartWorktree={() => undefined} onChanged={refreshItem} worktreeAvailable={false} stack={stack} branchWriteAccess={branchWriteAllowed(detail)} />}
                 onOpenStackLayer={(layer) => { showTrackerItem(layer.url, directory); }}
                 onOpenChecks={pull && context ? () => setChecksOpen(true) : undefined}
                 onRefresh={context ? refreshFromHost : undefined}
                 onSaveText={saveText}
                 threadActions={threadActions}
                 commentActions={commentActions}
-                stateMenu={reference.state !== 'merged' && writeContext
-                    && (reference.kind !== 'discussion' || canChangeDiscussionState(reference, detail.status === 'ready' ? detail.value.discussion : undefined)) ? (
-                    <SourceBoardStateMenuItems item={item} context={writeContext} onChanged={() => void refreshItem()} />
+                stateMenu={writeContext && canChangeReferenceState(reference, detail) ? (
+                    <SourceBoardStateMenuItems item={item} context={writeContext} writeAccess={detail.status === 'ready' ? detail.value.writeAccess : undefined} onChanged={() => void refreshItem()} />
                 ) : undefined}
                 commentAttachments={{ onAttach: attachments.attachComment, onAttachAll: attachments.attachComments }}
                 labelsControl={writeContext ? <SourceBoardLabels reference={reference} context={writeContext} onChanged={refreshItem} /> : undefined}
-                reviewersControl={pull && writeContext ? (
-                    <SourceBoardReviewers pull={pull} detail={detail} context={writeContext} onChanged={refreshItem} />
+                assigneesControl={reference.kind === 'issue' && reference.linked !== true && writeContext ? (
+                    <SourceBoardAssignees issue={reference} detail={detail} writeAccess={detail.status === 'ready' ? detail.value.writeAccess : undefined} context={writeContext} onChanged={refreshItem} />
                 ) : undefined}
-                reply={writeContext && (detail.status !== 'ready' || detail.value.discussion?.canComment !== false)
-                    ? <SourceBoardReply reference={reference} context={writeContext} onRefresh={refreshItem} />
-                    : undefined}
+                reviewersControl={pull && writeContext ? (
+                    <SourceBoardReviewerPicker pull={pull} detail={detail} context={writeContext} onChanged={refreshItem} />
+                ) : undefined}
+                reply={writeContext ? <SourceBoardReply reference={reference} context={writeContext} onRefresh={refreshItem} /> : undefined}
                 pullLinks={pull && context ? (
                     <SourceBoardPullLinks
                         pull={pull}
@@ -258,6 +259,7 @@ const RepositoryTrackerItem: React.FC<TrackerItemViewProps & { kind: RepositoryR
                         context={context}
                         projectOwnsDirectory={path => sourceProject ? projectFor(path)?.id === sourceProject.id : !foreign}
                         currentDirectory={panelDirectory}
+                        writeAccess={detail.status === 'ready' ? detail.value.writeAccess : undefined}
                     />
                 ) : null}
             />
@@ -278,13 +280,14 @@ const TrackerWorkItem: React.FC<{
     url: string;
     provider: string;
     identifier: string;
+    instance?: string;
     visible: boolean;
     onUnavailable: FallBack;
     onShown: () => void;
-}> = ({ url, provider, identifier, visible, onUnavailable, onShown }) => {
+}> = ({ url, provider, identifier, instance, visible, onUnavailable, onShown }) => {
     const { t } = useI18n();
     const source = useTrackerSourceStatus(provider);
-    const { detail, refresh, followed } = useTrackerItemDetail(source === 'ready' ? { provider, id: identifier } : null, true);
+    const { detail, refresh, refreshFromHost, followed } = useTrackerItemDetail(source === 'ready' ? { provider, id: identifier, identifier, instance } : null, true);
     useTrackedItems(visible ? followed : NO_FOLLOWED);
     const showTrackerItem = useShowTrackerItem();
     const now = useMinuteTickerNow(true);
@@ -320,7 +323,9 @@ const TrackerWorkItem: React.FC<{
             now={now}
             footer={<SourceBoardActions item={item} project={null} context={null} onStartWorktree={() => undefined} onChanged={() => void refresh()} worktreeAvailable={false} />}
             trackerStateControl={<SourceBoardTrackerStatus item={detail.value} onChanged={() => void refresh()} />}
+            reply={<TrackerReply item={detail.value} onRefresh={() => void refreshFromHost()} />}
             onOpenTrackerItem={(child) => { showTrackerItem(child.url, null); }}
+            onRefresh={refreshFromHost}
         />
     );
 };

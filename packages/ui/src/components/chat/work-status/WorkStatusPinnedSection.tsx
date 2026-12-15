@@ -130,7 +130,7 @@ export const WorkStatusPinnedSection: React.FC<Props> = ({ sessionId, directory 
                     }}
                     className="shrink-0 rounded p-0.5 transition-opacity hover:opacity-70 disabled:opacity-40"
                   >
-                    <Icon name="pushpin-2-fill" className="size-[13px]" style={{ color: 'var(--primary)' }} />
+                    <Icon name="pushpin-2-fill" className="size-[0.8125rem]" style={{ color: 'var(--primary)' }} />
                   </button>
                 </span>
               </TooltipTrigger>
@@ -141,7 +141,7 @@ export const WorkStatusPinnedSection: React.FC<Props> = ({ sessionId, directory 
           label={entry.text ?? t('chat.workStatus.pinned.unavailable')}
           labelDir={entry.text ? 'auto' : undefined}
           value={inFlightId === entry.id
-            ? <Icon name="loader-4" className="size-[13px] animate-spin text-muted-foreground" aria-hidden />
+            ? <Icon name="loader-4" className="size-[0.8125rem] animate-spin text-muted-foreground" aria-hidden />
             : undefined}
           onClick={() => handleReveal(entry.id)}
           ariaLabel={t('chat.workStatus.pinned.reveal')}

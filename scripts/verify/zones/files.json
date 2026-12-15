@@ -33,7 +33,7 @@
         {
           "id": "tab-back",
           "kind": "path",
-          "title": "Switching to Changes and back keeps the tree's rows and where it was scrolled",
+          "title": "Switching to Git and back keeps the tree's rows and where it was scrolled",
           "steps": [
             {"do": "file.write", "path": "src/gen/f{n}.ts", "content": "export {}\n", "times": 40},
             {"do": "session.create", "as": "s", "title": "Files tab back"},
@@ -45,12 +45,12 @@
             {"do": "wheel", "on": "files.row", "path": "src/gen/f01.ts", "dy": 400, "times": 2},
             {"do": "see", "on": "files.row", "path": "src/gen/f30.ts", "text": "f30.ts", "inView": true},
             {"do": "see", "on": "files.row", "path": "src", "text": "src", "exact": true, "inView": true, "count": 0, "timeout": 1},
-            {"do": "click", "on": "panel.surface", "surface": "diff"},
+            {"do": "click", "on": "panel.surface", "surface": "git"},
             {"do": "gone", "on": "files.row", "path": "src/gen/f30.ts"},
             {"do": "click", "on": "panel.surface", "surface": "editor"},
             {"do": "see", "on": "files.row", "path": "src/gen/f30.ts", "text": "f30.ts", "inView": true},
             {"do": "see", "on": "files.row", "path": "src", "text": "src", "exact": true, "inView": true, "count": 0, "timeout": 1},
-            {"do": "click", "on": "panel.surface", "surface": "diff"},
+            {"do": "click", "on": "panel.surface", "surface": "git"},
             {"do": "click", "on": "panel.surface", "surface": "editor"},
             {"do": "see", "on": "files.row", "path": "src/gen/f30.ts", "text": "f30.ts", "inView": true},
             {"do": "see", "on": "files.row", "path": "src", "text": "src", "exact": true, "inView": true, "count": 0, "timeout": 1}
@@ -315,7 +315,7 @@
     {
       "id": "open",
       "name": "Opening a file",
-      "sources": ["packages/ui/src/components/layout/SidebarFilesTree.tsx", "packages/ui/src/components/layout/sidebarFilesTree/useFileTreeOpening.ts", "packages/ui/src/components/layout/sidebarFilesTree/FileRow.tsx", "packages/ui/src/components/views/FilesView.tsx", "packages/ui/src/components/views/files/view/", "packages/ui/src/components/layout/ContextPanel.tsx", "packages/ui/src/components/chat/markdown/MarkdownLink.tsx", "packages/web/server/lib/fs/routes.ts"],
+      "sources": ["packages/ui/src/components/layout/SidebarFilesTree.tsx", "packages/ui/src/components/layout/sidebarFilesTree/useFileTreeOpening.ts", "packages/ui/src/components/layout/sidebarFilesTree/FileRow.tsx", "packages/ui/src/components/views/FilesView.tsx", "packages/ui/src/components/views/files/view/", "packages/ui/src/components/layout/ContextPanel.tsx", "packages/ui/src/components/chat/markdown/MarkdownLink.tsx", "packages/ui/src/components/chat/markdown/MarkdownMermaid.tsx", "packages/ui/src/components/chat/MarkdownRendererImpl.tsx", "packages/ui/src/components/chat/message/ToolOutputDialog.tsx", "packages/web/server/lib/fs/routes.ts"],
       "what": "A file opens in a tab of the editor beside the chat, from the tree or from a path in an answer.",
       "reach": "Click a file in the Files tree, or click a file path the agent wrote in the chat.",
       "proof": "A tab with the file's name, the editor shows its content, a Markdown file shows rendered.",
@@ -336,6 +336,24 @@
             {"do": "click", "on": "files.row", "path": "README.md"},
             {"do": "see", "on": "files.tab", "text": "README.md"},
             {"do": "see", "on": "files.preview", "text": "A small support inbox"}
+          ]
+        },
+        {
+          "id": "mermaid-popup",
+          "kind": "path",
+          "title": "Clicking a diagram in a Markdown preview opens the fullscreen preview; Escape closes it alone",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Mermaid preview"},
+            {"do": "file.write", "path": "diagram.md", "content": ["# Demo doc", "", "```mermaid", "graph TD", "  A[Start] --> B[Finish]", "```", ""]},
+            {"do": "open", "session": "s"},
+            {"do": "click", "on": "panel.surface", "surface": "editor"},
+            {"do": "click", "on": "files.row", "path": "diagram.md"},
+            {"do": "see", "on": "files.mermaidBlock"},
+            {"do": "click", "on": "files.mermaidBlock"},
+            {"do": "see", "on": "mermaidPopup"},
+            {"do": "press", "key": "Escape"},
+            {"do": "gone", "on": "mermaidPopup"},
+            {"do": "see", "on": "files.mermaidBlock"}
           ]
         },
         {
@@ -434,10 +452,10 @@
     {
       "id": "edit",
       "name": "Editing a file",
-      "sources": ["packages/ui/src/components/views/FilesView.tsx", "packages/ui/src/components/views/files/view/", "packages/ui/src/components/layout/SidebarFilesTree.tsx", "packages/ui/src/components/layout/sidebarFilesTree/useFileTreeListing.ts", "packages/web/server/lib/fs/routes.ts"],
-      "what": "The editor saves what the user types to disk and shows a change made to the open file outside the app; the tree shows files added or removed outside the app the next time it is shown.",
+      "sources": ["packages/ui/src/components/views/FilesView.tsx", "packages/ui/src/components/views/files/view/", "packages/ui/src/components/layout/SidebarFilesTree.tsx", "packages/ui/src/components/layout/sidebarFilesTree/useFileTreeListing.ts", "packages/web/server/lib/fs/routes.ts", "packages/web/server/lib/fs/text-write.ts"],
+      "what": "The editor saves what the user types to disk and shows a change made to the open file outside the app; reopening the tree after 30 seconds catches disk changes it was not notified about.",
       "reach": "Open a file in Files, type, press Cmd/Ctrl+S; or change the file outside the app while it is open.",
-      "proof": "The file on disk holds the typed text after saving; the editor shows text written outside the app; after closing and opening the panel the tree matches the disk.",
+      "proof": "The file on disk holds the typed text after saving; the editor shows text written outside the app; after the panel has been closed for 30 seconds, reopening it makes the tree match the disk.",
       "scenarios": [
         {
           "id": "save",
@@ -479,16 +497,17 @@
         {
           "id": "deleted",
           "kind": "break",
-          "title": "Files deleted and added on disk show after the panel is opened again",
+          "title": "Unreported disk changes show when Files reopens after 30 seconds",
           "steps": [
             {"do": "session.create", "as": "s", "title": "Files deleted"},
             {"do": "open", "session": "s"},
             {"do": "click", "on": "panel.surface", "surface": "editor"},
             {"do": "see", "on": "files.row", "path": "tsconfig.json"},
-            {"do": "file.delete", "path": "tsconfig.json"},
-            {"do": "file.write", "path": "notes.md", "content": "new file\n"},
             {"do": "click", "on": "panel.surface", "surface": "editor"},
             {"do": "gone", "on": "panel.surfaceOn", "surface": "editor"},
+            {"do": "file.delete", "path": "tsconfig.json"},
+            {"do": "file.write", "path": "notes.md", "content": "new file\n"},
+            {"do": "pause", "ms": 31000},
             {"do": "click", "on": "panel.surface", "surface": "editor"},
             {"do": "see", "on": "files.row", "path": "notes.md"},
             {"do": "gone", "on": "files.row", "path": "tsconfig.json"}
@@ -510,6 +529,42 @@
             {"do": "press", "key": "End"},
             {"do": "type", "text": " // autosaved"},
             {"do": "file.expect", "path": "src/api/client.ts", "contains": "export const markRead = (id: string) => // autosaved\n"}
+          ]
+        },
+        {
+          "id": "bom-save",
+          "kind": "break",
+          "title": "Cmd/Ctrl+S on a UTF-8 file with a byte order mark keeps the mark",
+          "steps": [
+            {"do": "file.write", "path": "bom.txt", "content": ["﻿first line", "second line", ""]},
+            {"do": "session.create", "as": "s", "title": "Files BOM save"},
+            {"do": "open", "session": "s"},
+            {"do": "click", "on": "panel.surface", "surface": "editor"},
+            {"do": "click", "on": "files.row", "path": "bom.txt"},
+            {"do": "see", "on": "files.line", "text": "second line"},
+            {"do": "click", "on": "files.line", "text": "second line"},
+            {"do": "press", "key": "End"},
+            {"do": "type", "text": " saved"},
+            {"do": "see", "on": "files.line", "text": "second line saved"},
+            {"do": "press", "key": "s", "mods": ["mod"]},
+            {"do": "file.expect", "path": "bom.txt", "equals": "﻿first line\nsecond line saved\n"}
+          ]
+        },
+        {
+          "id": "bom-autosave",
+          "kind": "break",
+          "title": "Auto-save on a UTF-8 file with a byte order mark keeps the mark",
+          "steps": [
+            {"do": "file.write", "path": "bom.txt", "content": ["﻿first line", "second line", ""]},
+            {"do": "session.create", "as": "s", "title": "Files BOM autosave"},
+            {"do": "open", "session": "s"},
+            {"do": "click", "on": "panel.surface", "surface": "editor"},
+            {"do": "click", "on": "files.row", "path": "bom.txt", "clicks": 2},
+            {"do": "see", "on": "files.line", "text": "second line"},
+            {"do": "click", "on": "files.line", "text": "second line"},
+            {"do": "press", "key": "End"},
+            {"do": "type", "text": " autosaved"},
+            {"do": "file.expect", "path": "bom.txt", "equals": "﻿first line\nsecond line autosaved\n"}
           ]
         },
         {

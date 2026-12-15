@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { ModelSelector } from '@/components/sections/agents/ModelSelector';
+import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useCallableModelProviders } from '@/hooks/useCallableModelProviders';
@@ -8,6 +9,7 @@ import { useI18n } from '@/lib/i18n';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { updateDesktopSettings } from '@/lib/persistence';
 import type { WalkthroughBlockedState, WalkthroughModel } from '@/lib/walkthrough/types';
+import { useWalkthroughBlockedText } from './useWalkthroughBlockedText';
 
 interface WalkthroughBlockerProps {
   directory?: string;
@@ -16,10 +18,8 @@ interface WalkthroughBlockerProps {
   requiredChars?: number;
   availableChars?: number;
   onRetry: () => void;
+  onModelSaved: () => void;
 }
-
-const modelLabel = (model?: WalkthroughModel) =>
-  model ? `${model.providerID}/${model.modelID}` : '';
 
 export const WalkthroughBlocker = ({
   // Part of the blocker's props but not read: the remedy needs the reason and
@@ -30,6 +30,7 @@ export const WalkthroughBlocker = ({
   requiredChars,
   availableChars,
   onRetry,
+  onModelSaved,
 }: WalkthroughBlockerProps) => {
   const { t } = useI18n();
   const modelsMetadata = useConfigStore((state) => state.modelsMetadata);
@@ -46,15 +47,16 @@ export const WalkthroughBlocker = ({
       const value = `${providerId}/${modelId}`;
       setSaving(true);
       try {
-        await updateDesktopSettings({ walkthroughModelOverride: value, walkthroughModelVariant: '' });
-        onRetry();
+        const { ok } = await updateDesktopSettings({ walkthroughModelOverride: value, walkthroughModelVariant: '' });
+        if (ok) onModelSaved();
+        else toast.error(t('settings.common.status.saveFailed'));
       } catch (error) {
         console.warn('Failed to save small model override:', error);
       } finally {
         setSaving(false);
       }
     },
-    [onRetry, saving]
+    [onModelSaved, saving, t]
   );
 
   const isStructuredOutputCapable = useCallback(
@@ -63,39 +65,7 @@ export const WalkthroughBlocker = ({
     [modelsMetadata]
   );
 
-  const label = modelLabel(model);
-
-  const description = () => {
-    if (reason === 'no-model') return t('walkthrough.blocked.noModel.description');
-    if (reason === 'empty-diff') return t('walkthrough.blocked.emptyDiff.description');
-    if (reason === 'only-generated') return t('walkthrough.blocked.onlyGenerated.description');
-    if (reason === 'server-unsupported') return t('walkthrough.blocked.serverUnsupported.description');
-    if (reason === 'output-exhausted') {
-      return label
-        ? t('walkthrough.blocked.outputExhausted.description', { model: label })
-        : t('walkthrough.blocked.outputExhausted.descriptionUnknownModel');
-    }
-    if (reason === 'structured-output-unsupported') {
-      return label
-        ? t('walkthrough.blocked.structuredOutput.description', { model: label })
-        : t('walkthrough.blocked.structuredOutput.descriptionUnknownModel');
-    }
-    const required = Math.ceil((requiredChars ?? 0) / 1000);
-    const available = Math.ceil((availableChars ?? 0) / 1000);
-    return label
-      ? t('walkthrough.blocked.contextTooSmall.description', { model: label, required, available })
-      : t('walkthrough.blocked.contextTooSmall.descriptionUnknownModel', { required, available });
-  };
-
-  const title = () => {
-    if (reason === 'no-model') return t('walkthrough.blocked.noModel.title');
-    if (reason === 'empty-diff') return t('walkthrough.blocked.emptyDiff.title');
-    if (reason === 'only-generated') return t('walkthrough.blocked.onlyGenerated.title');
-    if (reason === 'server-unsupported') return t('walkthrough.blocked.serverUnsupported.title');
-    if (reason === 'output-exhausted') return t('walkthrough.blocked.outputExhausted.title');
-    if (reason === 'structured-output-unsupported') return t('walkthrough.blocked.structuredOutput.title');
-    return t('walkthrough.blocked.contextTooSmall.title');
-  };
+  const text = useWalkthroughBlockedText({ reason, model, requiredChars, availableChars });
 
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
@@ -103,8 +73,8 @@ export const WalkthroughBlocker = ({
         name={reason === 'empty-diff' || reason === 'only-generated' ? 'information' : 'error-warning'}
         className="size-6 text-muted-foreground"
       />
-      <h3 className="typography-ui-label font-semibold text-foreground">{title()}</h3>
-      <p className="typography-meta max-w-md text-muted-foreground">{description()}</p>
+      <h3 className="typography-ui-label font-semibold text-foreground">{text.title}</h3>
+      <p className="typography-meta max-w-md text-muted-foreground">{text.description}</p>
 
       {canChooseModel && (
         <div className="flex flex-col items-center gap-2 pt-2">

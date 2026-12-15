@@ -20,10 +20,11 @@ import { DraftRecoveryNotice } from '@/components/ui/draft-recovery-notice';
 import { useWorkspaceDraftStore } from '@/stores/useWorkspaceDraftStore';
 import { Textarea } from '@/components/ui/textarea';
 import { getRuntimeKey } from '@/lib/runtime-switch';
+import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
 
 const NOTE_SAVE_DEBOUNCE_MS = 400;
 
-const NoteEditor = React.lazy(() => import('./NoteEditor').then((module) => ({ default: module.NoteEditor })));
+const NoteEditor = lazyWithChunkRecovery(() => import('./NoteEditor').then((module) => ({ default: module.NoteEditor })));
 
 const PREVIEW_FADE_MIN_CHARS = 180;
 const PREVIEW_FADE_MIN_LINES = 4;
@@ -135,7 +136,12 @@ const NoteView: React.FC<{
   showBack: boolean;
 }> = ({ note, pinned, onSaveBody, onTogglePinned, onDelete, onClose , showBack}) => {
   const { t } = useI18n();
-  const input = useWorkspaceDraft(useWorkspaceChildKey('note', note.id), note.body);
+  // The store trims a saved body. While the stored body is the saved text
+  // trimmed, the editor keeps that text as typed; any other body is a change
+  // made elsewhere. Set before the acknowledgement that re-renders the view.
+  const savedTextRef = React.useRef<string | null>(null);
+  const body = savedTextRef.current !== null && savedTextRef.current.trim() === note.body ? savedTextRef.current : note.body;
+  const input = useWorkspaceDraft(useWorkspaceChildKey('note', note.id), body);
   const scrollKey = useWorkspaceChildKey('note-scroll', note.id);
   const { value: draft, setValue: setDraft, canSave, acknowledge } = input;
   const lastSavedRef = React.useRef(note.body);
@@ -145,7 +151,7 @@ const NoteView: React.FC<{
     if (!canSave || !value.trim() || savingRef.current === value) return;
     savingRef.current = value;
     void onSaveBody(note.id, value).then(ok => {
-      if (ok) { lastSavedRef.current = value; acknowledge(value); }
+      if (ok) { lastSavedRef.current = value; savedTextRef.current = value; acknowledge(value); }
     }).finally(() => { if (savingRef.current === value) savingRef.current = null; });
   }, [acknowledge, canSave, note.id, onSaveBody]);
 
@@ -157,8 +163,8 @@ const NoteView: React.FC<{
   }, []);
 
   React.useEffect(() => {
-    if (!input.dirty) lastSavedRef.current = note.body;
-  }, [input.dirty, note.body]);
+    if (!input.dirty) lastSavedRef.current = body;
+  }, [input.dirty, body]);
 
   React.useEffect(() => {
     if (!input.canSave || draft === lastSavedRef.current) {

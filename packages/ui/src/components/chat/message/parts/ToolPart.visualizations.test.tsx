@@ -128,7 +128,7 @@ test('renders structured task, checklist, coordination, file context, shell insi
     const row = () => container.querySelector<HTMLElement>('[role="button"][aria-expanded]');
 
     try {
-        useUIStore.setState({ conciseTranscript: true });
+        useUIStore.setState({ chatTranscriptStyle: 'claude-code' });
 
         // 1. AGY update_steps: JSON-encoded steps with skipped + failed + inline active preview
         const updateSteps = part('steps', 'update_steps', {
@@ -337,7 +337,7 @@ test('renders structured task, checklist, coordination, file context, shell insi
     } finally {
         await act(async () => { root.unmount(); });
         await useI18nStore.getState().setLocale('en');
-        useUIStore.setState({ conciseTranscript: useUIStore.getInitialState().conciseTranscript });
+        useUIStore.setState({ chatTranscriptStyle: useUIStore.getInitialState().chatTranscriptStyle });
         await happyWindow.happyDOM.abort();
         for (const [name, descriptor] of previous) {
             if (descriptor) Object.defineProperty(globalThis, name, descriptor);

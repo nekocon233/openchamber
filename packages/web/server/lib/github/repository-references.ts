@@ -88,12 +88,12 @@ async function readRepositoryReferencePage(input: SearchInput, repo: ReferenceRe
     if (input.kind === 'pull') return listRepositoryPullRequests(args);
   }
   const canonical = await resolveGitHubReferenceRepository(input.octokit, repo);
-  return searchGitHubReferences({ ...input, repos: [canonical] }, { host, alias: repo });
+  return searchGitHubReferences({ ...input, repos: [canonical] }, host, { host, alias: repo });
 }
 
 export async function readGitHubReferencePage(input: SearchInput, host: string) {
   const bound = input.repos[0];
-  if (input.scope !== 'repository' || !bound || input.repos.length !== 1) return searchGitHubReferences(input);
+  if (input.scope !== 'repository' || !bound || input.repos.length !== 1) return searchGitHubReferences(input, host);
   const page = await readRepositoryReferencePage(input, bound, host);
   const sourceRepo = { owner: bound.owner, repo: bound.repo, source: bound.source };
   return { ...page, items: page.items.map(item => ({ ...item, sourceRepo })) };

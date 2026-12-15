@@ -1,5 +1,6 @@
 import type { Session } from '@/lib/opencode/model';
 import { isBtwSession } from '@/lib/sessionBtwMetadata';
+import { isSessionlessWorkflowAgent } from '@/lib/sessionWorkflowMetadata';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
 import { EMPTY_SESSION_ORDER_RANKS, orderSessionsByLifecycleScopes, useSessionOrderingStore } from '@/sync/session-ordering';
@@ -11,7 +12,7 @@ export const orderVisibleRootSessions = (
   ranks: ReadonlyMap<string, number>,
   openTurnSessionIds?: ReadonlySet<string>,
 ): Session[] => orderSessionsByLifecycleScopes(
-  activeSessions.filter((session) => !isBtwSession(session) && !session.parentID),
+  activeSessions.filter((session) => !isBtwSession(session) && !isSessionlessWorkflowAgent(session) && !session.parentID),
   pinnedIds,
   ranks,
   undefined,

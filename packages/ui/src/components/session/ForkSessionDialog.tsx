@@ -12,7 +12,8 @@ import { ModelSelector } from '@/components/sections/agents/ModelSelector';
 import { isNativeProviderId } from '@/lib/native-agents/ids';
 import { AgentSelector } from '@/components/sections/commands/AgentSelector';
 import { ThinkingPill } from '@/components/session/ThinkingPill';
-import { useConfigStore } from '@/stores/useConfigStore';
+import { useRemoteCatalogDirectory } from '@/lib/locations/useRemoteCatalogDirectory';
+import { selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { useAgentsStore } from '@/stores/useAgentsStore';
 import { isPrimaryMode } from '@/components/chat/mobileControlsUtils';
 import { EXECUTION_FORK_DEFAULT_INSTRUCTIONS, EXECUTION_FORK_GOAL_INSTRUCTIONS } from '@/lib/messages/executionMeta';
@@ -21,7 +22,8 @@ import { isVSCodeRuntime } from '@/lib/desktop';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useGitStore, useIsGitRepo } from '@/stores/useGitStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { isSpaceDirectory } from '@/lib/spaces/space-route';
+import { modelForSpaceOffer, spaceOfferAllows, useSpaceModelOffer } from '@/lib/spaces/space-model-offer';
+import { traitsOf } from '@/lib/locations/traits';
 import { listModelVariantIds, type ModelVariantSource } from '@/lib/modelVariants';
 
 export type ForkSessionExecution = {
@@ -58,9 +60,10 @@ export function ForkSessionDialog(props: ForkSessionDialogProps) {
   const loadProviders = useConfigStore((state) => state.loadProviders);
   const loadConfigAgents = useConfigStore((state) => state.loadAgents);
   const loadAgentsStoreAgents = useAgentsStore((state) => state.loadAgents);
+  const spaceCatalog = useRemoteCatalogDirectory(projectDirectory);
   // The session this starts is OpenCode's, which cannot run a CLI's model; a
   // native session's current model falls back to OpenCode's first.
-  const allProviders = useConfigStore((state) => state.providers);
+  const allProviders = useConfigStore((state) => selectProvidersForDirectory(state, spaceCatalog));
   const providers = React.useMemo(() => allProviders.filter((provider) => !isNativeProviderId(provider.id)), [allProviders]);
   const currentProviderID = useConfigStore((state) => state.currentProviderId);
   const currentModelID = useConfigStore((state) => state.currentModelId);
@@ -74,7 +77,7 @@ export function ForkSessionDialog(props: ForkSessionDialogProps) {
   const [instructions, setInstructions] = React.useState(EXECUTION_FORK_DEFAULT_INSTRUCTIONS);
   const [createWorktree, setCreateWorktree] = React.useState(false);
   const [runAsGoal, setRunAsGoal] = React.useState(false);
-  const showCreateWorktree = !isVSCodeRuntime() && isGitRepository === true && !isSpaceDirectory(projectDirectory) && !isSpaceDirectory(resolvedWorktreeProjectDirectory);
+  const showCreateWorktree = !isVSCodeRuntime() && isGitRepository === true && !traitsOf(projectDirectory).isolated && !traitsOf(resolvedWorktreeProjectDirectory).isolated;
   const showRunAsGoal = React.useMemo(() => !isVSCodeRuntime(), []);
 
   const handleToggleRunAsGoal = React.useCallback((next: boolean) => {
@@ -85,6 +88,9 @@ export function ForkSessionDialog(props: ForkSessionDialogProps) {
       return current;
     });
   }, []);
+
+  const spaceTarget = React.useMemo(() => ({ requestId: null, directory: projectDirectory }), [projectDirectory]);
+  const offer = useSpaceModelOffer(spaceTarget);
 
   React.useEffect(() => {
     if (!open) return;
@@ -112,6 +118,14 @@ export function ForkSessionDialog(props: ForkSessionDialogProps) {
 
   React.useEffect(() => {
     if (!open || providers.length === 0) return;
+    if (offer?.held && !spaceOfferAllows(offer, providerID)) {
+      const usable = modelForSpaceOffer(offer, providers);
+      setProviderID(usable?.providerId ?? '');
+      setModelID(usable?.modelId ?? '');
+      setVariant('');
+      return;
+    }
+    if (providerID && modelID) return;
 
     const provider = providers.find((item) => item.id === providerID) ?? providers[0];
     const models = Array.isArray(provider?.models) ? provider.models : [];
@@ -123,7 +137,7 @@ export function ForkSessionDialog(props: ForkSessionDialogProps) {
     setProviderID(provider?.id ?? '');
     setModelID(hasModel ? modelID : fallbackModelID);
     setVariant('');
-  }, [open, providers, providerID, modelID]);
+  }, [offer, open, providers, providerID, modelID]);
 
   const agentFilter = React.useCallback((candidate: { mode?: string }) => isPrimaryMode(candidate.mode), []);
 
@@ -183,6 +197,7 @@ export function ForkSessionDialog(props: ForkSessionDialogProps) {
               modelId={modelID}
               className="max-w-[320px] justify-between"
               dropdownPortalToBody
+              spaceDirectory={projectDirectory}
               onChange={(nextProviderID, nextModelID) => {
                 setProviderID(nextProviderID);
                 setModelID(nextModelID);

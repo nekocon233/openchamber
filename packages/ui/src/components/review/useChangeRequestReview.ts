@@ -10,6 +10,7 @@ import { useI18n } from '@/lib/i18n';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useSourceControlProvider } from '@/lib/source-control/providers/registry';
+import { reviewThreadCapability } from '@/lib/source-control/reviewThreads';
 import { formatChangeRequestLabel } from '@/lib/source-control/providers/terminology';
 import type {
     ChangeRequest,
@@ -31,6 +32,7 @@ export type ChangeRequestReviewTarget = {
     number: number;
     headSha: string | undefined;
     directory: string;
+    writeAccess?: boolean;
 };
 
 export type ReviewSubmission = { body?: string } & (
@@ -44,14 +46,40 @@ export type ChangeRequestReview = {
     submissionPending: boolean;
     summaryDraftKey: string;
     fileComments: boolean;
+    canWrite: boolean;
     addComment: (position: ReviewCommentPosition, body: string, headSha?: string) => Promise<boolean>;
     updateComment: (commentId: string, body: string) => Promise<boolean>;
     deleteComment: (commentId: string) => Promise<boolean>;
-    reply: (threadId: string, body: string) => Promise<boolean>;
-    setResolved: (threadId: string, resolved: boolean) => Promise<boolean>;
+    reply?: (threadId: string, body: string) => Promise<boolean>;
+    setResolved?: (threadId: string, resolved: boolean) => Promise<boolean>;
     attachThread: (thread: ReviewThread) => void;
     submit: (submission: ReviewSubmission, onVerdictDispatched?: () => void) => Promise<boolean>;
     discard: () => Promise<boolean>;
+};
+
+const reviewKeyOf = (context: SourceControlReadContext, owner: string, name: string, number: number) => (
+    JSON.stringify([context.provider, context.instance, context.accountId, context.repositoryId, owner, name, number])
+);
+
+const writeDenials = new Set<string>();
+const writeDenialListeners = new Set<() => void>();
+const subscribeWriteDenials = (listener: () => void) => {
+    writeDenialListeners.add(listener);
+    return () => { writeDenialListeners.delete(listener); };
+};
+
+export const rememberReviewWriteAccess = (
+    context: SourceControlReadContext,
+    project: { owner: string; name: string },
+    number: number,
+    writeAccess: boolean | undefined,
+) => {
+    if (writeAccess === undefined) return;
+    const key = reviewKeyOf(context, project.owner, project.name, number);
+    if (writeDenials.has(key) === !writeAccess) return;
+    if (writeAccess) writeDenials.delete(key);
+    else writeDenials.add(key);
+    for (const listener of writeDenialListeners) listener();
 };
 
 const threadForAgent = (thread: ReviewThread): string => thread.comments
@@ -76,12 +104,20 @@ export function useChangeRequestReview(target: ChangeRequestReviewTarget | null)
     const reviewKey = available && context && owner !== undefined && name && number
         ? workspaceViewKey(runtime, context.directory, 'review', workspaceRepositoryIdentity(context), owner, name, number)
         : null;
+    const accessKey = available && context && owner !== undefined && name && number
+        ? reviewKeyOf(context, owner, name, number)
+        : null;
     const state = snapshot?.key === reviewKey ? snapshot.state : null;
     const readFailed = reviewKey !== null && failedKey === reviewKey;
     const pullRef = React.useMemo(() => (
         reviewKey && owner !== undefined && name && number ? { owner, repo: name, number } : null
     ), [name, number, owner, reviewKey]);
     const submissionPending = usePullRequestActionPending(context, pullRef);
+    const explicitAccess = target?.writeAccess;
+    const denied = React.useSyncExternalStore(
+        subscribeWriteDenials,
+        () => explicitAccess === false || (explicitAccess === undefined && accessKey !== null && writeDenials.has(accessKey)),
+    );
     const currentKey = React.useRef<string | null>(null);
     const readSequence = React.useRef(0);
     const read = React.useCallback(async () => {
@@ -150,32 +186,36 @@ export function useChangeRequestReview(target: ChangeRequestReviewTarget | null)
             }
         };
         const mutation = () => ({ ...context, idempotencyKey: newMutationKey() });
+        const threads = reviewThreadCapability(descriptor);
+        const canWrite = !denied;
+        const canSubmit = descriptor.features.reviews;
         return {
             state,
             readFailed,
             submissionPending,
             summaryDraftKey: reviewKey,
             fileComments: descriptor.features.reviewDraftFileComments,
-            addComment: (position, body, commentHead = reviewed.headSha) => write(
+            canWrite,
+            addComment: (position, body, commentHead = reviewed.headSha) => (canWrite ? write(
                 () => sourceControl.changeRequestReviewComment({ ...mutation(), target: { ...reviewed, headSha: commentHead }, ...position, body }),
                 t('review.toast.addFailed', { reference: label }),
-            ),
-            updateComment: (commentId, body) => write(
+            ) : Promise.resolve(false)),
+            updateComment: (commentId, body) => (canWrite ? write(
                 () => sourceControl.changeRequestReviewCommentUpdate({ ...mutation(), target: existing, commentId, body }),
                 t('review.toast.updateFailed', { reference: label }),
-            ),
-            deleteComment: (commentId) => write(
+            ) : Promise.resolve(false)),
+            deleteComment: (commentId) => (canWrite ? write(
                 () => sourceControl.changeRequestReviewCommentDelete({ ...mutation(), target: existing, commentId }),
                 t('review.toast.deleteFailed', { reference: label }),
-            ),
-            reply: (threadId, body) => write(
+            ) : Promise.resolve(false)),
+            reply: threads.reply ? (threadId, body) => write(
                 () => sourceControl.changeRequestReplyToThread({ ...mutation(), target: existing, threadId, body }),
                 t('sourceBoard.thread.toast.replyFailed', { reference: label }),
-            ),
-            setResolved: (threadId, resolved) => write(
+            ) : undefined,
+            setResolved: threads.resolve ? (threadId, resolved) => write(
                 () => sourceControl.changeRequestResolveThread({ ...mutation(), target: existing, threadId, resolved }),
                 t(resolved ? 'sourceBoard.thread.toast.resolveFailed' : 'sourceBoard.thread.toast.unresolveFailed', { reference: label }),
-            ),
+            ) : undefined,
             attachThread: (thread) => {
                 const into = readComposerDraftTarget(directory);
                 if (!into) {
@@ -196,7 +236,7 @@ export function useChangeRequestReview(target: ChangeRequestReviewTarget | null)
                 if (!draftId) toast.error(t('inlineComment.toast.noRoom'));
             },
             submit: async (submission, onVerdictDispatched) => {
-                if (currentKey.current !== reviewKey) return false;
+                if (!canSubmit || currentKey.current !== reviewKey) return false;
                 const action = beginPullRequestAction(context, pullRef);
                 if (!action) return false;
                 const verdict = submission.verdict;
@@ -229,12 +269,12 @@ export function useChangeRequestReview(target: ChangeRequestReviewTarget | null)
                     action.finish();
                 }
             },
-            discard: () => write(
+            discard: () => (canWrite ? write(
                 () => sourceControl.changeRequestReviewDiscard({ ...mutation(), target: existing }),
                 t('review.toast.discardFailed', { reference: label }),
-            ),
+            ) : Promise.resolve(false)),
         };
-    }, [context, descriptor, directory, headSha, name, number, owner, pullRef, read, readFailed, reviewKey, sourceControl, state, submissionPending, t, target?.provider]);
+    }, [context, denied, descriptor, directory, headSha, name, number, owner, pullRef, read, readFailed, reviewKey, sourceControl, state, submissionPending, t, target?.provider]);
 }
 
 type ComparisonReview = {

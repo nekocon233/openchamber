@@ -1,5 +1,5 @@
 import type { ResolvedChangeRequestSource } from '../source-control/provider-contract.js';
-import type { spawn, ChildProcess } from 'node:child_process';
+import type { GitProcess, StartGit } from '../git-process/index.js';
 import type fs from 'node:fs/promises';
 import type path from 'node:path';
 import type { Stats } from 'node:fs';
@@ -36,8 +36,8 @@ export type PhaseControls = {
   onCancellationRequested(listener: () => void): () => void;
 };
 export type ExecutionControls = PhaseControls & {
-  attachChild(child: ChildProcess, options?: { allowAfterCancellation?: boolean }): void;
-  detachChild(child: ChildProcess): void;
+  attachChild(child: GitProcess, options?: { allowAfterCancellation?: boolean }): void;
+  detachChild(child: GitProcess): void;
   markTransferStarted(role?: string | undefined): PromiseLike<StoredNetworkSnapshot | RegistrySnapshot | void> | void;
   hasTransferStarted(role?: string): boolean;
   markIntegrationStarted(): PromiseLike<StoredNetworkSnapshot | RegistrySnapshot | void> | void;
@@ -52,6 +52,12 @@ export type Completion = {
   stepResults?: { step: string; status: string; error?: PublicFailure }[];
 };
 export type HydrationFailure = { status: string; error: { code: string; message: string } };
+type HydrationFailurePart = HydrationFailure & { path: string };
+export type CheckoutHydrationFailure = Readonly<{
+  status: string;
+  submodules: HydrationFailurePart[];
+  lfs: HydrationFailurePart[];
+}>;
 export type RepositoryAuthority = {
   directory?: string;
   repositoryId: string;
@@ -74,7 +80,7 @@ export type HydrationPlan = HydrationInput & {
   plannedRequirements?: HydrationRequirement[];
   plannedSourceRequired?: boolean | undefined;
   expectedHeadSha?: string;
-  preparedHydrationFailure?: HydrationFailure;
+  preparedHydrationFailure?: CheckoutHydrationFailure;
   hydrateSubmodules?: boolean;
 };
 export type AuxiliaryAuthority = {
@@ -181,6 +187,7 @@ export type TransportPlan = {
   transportMode: TransportMode;
   credentialId?: string | undefined;
   auxiliaryKind?: 'submodule' | 'lfs';
+  lfsDerivedFromRemote?: string | undefined;
   transportRole?: string;
   target: { operation: string };
 };
@@ -241,7 +248,7 @@ export type NetworkOperationsOptions = Omit<PlannerOptions, 'resolveRef' | 'reso
   credentialResolver?: ReturnType<typeof createGitCredentialResolver>;
   credentialBroker?: ReturnType<typeof createGitCredentialBroker>;
   registry?: ReturnType<typeof createNetworkOperationRegistry>;
-  spawnImpl?: typeof spawn;
+  spawnImpl?: StartGit;
   gitBinary?: string;
   inheritedEnv?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
@@ -267,7 +274,7 @@ export type PhaseOptions = { controls?: ExecutionControls | undefined; deadline?
 export type TrustedDirectoriesOptions = {
   gitBinary?: string;
   inheritedEnv?: NodeJS.ProcessEnv;
-  spawnImpl?: typeof spawn;
+  spawnImpl?: StartGit;
   fsImpl?: typeof fs;
   pathImpl?: typeof path;
   tmpdir?: () => string;
@@ -278,5 +285,5 @@ export type CopiedCheckoutEntry =
   | { path: string; kind: 'symlink'; snapshot: LstatSnapshot; link: string }
   | { path: string; kind: 'file'; snapshot: LstatSnapshot; contentDigest: string };
 export type HydrationInspectionInput = HydrationInput & PhaseOptions;
-export type HydrationRequirementWithEndpoint = HydrationRequirement & { rawEndpoint: string; transferReady: boolean };
+export type HydrationRequirementWithEndpoint = HydrationRequirement & { rawEndpoint: string; transferReady: boolean; derivedFromRemote?: string };
 export type { CheckoutHydration, HydrationPart, PostCheckoutHookAction };

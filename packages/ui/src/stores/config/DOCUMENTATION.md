@@ -17,10 +17,15 @@ the OpenCode client owns transport and wire-to-domain conversion.
   per-directory reads.
 - Directory snapshots and active fields update together. Persisted catalogs
   provide startup continuity; successful live loads establish catalog readiness.
+- `followModel` moves the selection without making it a manual choice; spaces use it.
 - Manual model, agent and effort choices retain their existing precedence over
   resolved defaults. A failed load preserves the previous catalog.
 - Persistence keeps the existing `config-store` key, version, runtime check and
   selection-only snapshots. Catalog persistence stays in `../configCatalogCache.ts`.
+- Startup fails only for a problem of the server or OpenCode. An agent load that
+  fails for a reason owned by the opened folder (invalid project config, a folder
+  awaiting trust, a missing folder, a worktree whose setup failed) completes
+  startup, and that reason is shown for the folder.
 
 ## Decisions
 

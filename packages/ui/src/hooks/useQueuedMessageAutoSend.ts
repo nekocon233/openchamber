@@ -16,6 +16,8 @@ import type { FollowUpQueueSendConfig } from '@/lib/api/types';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { createInputHistorySubmission } from '@/stores/useInputHistoryStore';
 import { isFollowUpQueueClaimAvailable } from '@/lib/followUpQueue';
+import { queuedContextToParts } from '@/components/chat/composer/submit/buildOutgoingMessage';
+import { buildSkillMentionInstruction } from '@/lib/skillMentionInstruction';
 
 type SessionStatusType = 'idle' | 'busy' | 'retry';
 
@@ -96,8 +98,11 @@ export const buildQueuedAutoSendPayload = (queue: QueuedMessage[]) => {
     historySubmissions: [createInputHistorySubmission(queued.content, queued.attachments ?? [])],
     primaryText: queued.content,
     primaryAttachments: queued.attachments ?? [],
-    agentMentionName: queued.agentMentionName,
-    additionalParts: queued.additionalParts ?? [],
+    agentMentionName: queued.agentMentionName ?? queued.agentMention,
+    skillNames: queued.skills ?? [],
+    additionalParts: queued.additionalParts?.length
+      ? queued.additionalParts
+      : queuedContextToParts(queued.context ?? []),
     sendConfig: queued.sendConfig,
     goal: queued.goal ?? null,
   };
@@ -139,6 +144,7 @@ export const sendQueuedAutoSendPayload = (
       subagentModel: resolved.subagentModel,
       interruptAntigravity: mode === 'manual' && (nativeBackendOfSessionId(target.sessionId) === 'antigravity' || Boolean(expectedNativeSource)),
       expectedNativeSource,
+      ...(payload.skillNames.length > 0 && { skills: { names: payload.skillNames, instructionFor: buildSkillMentionInstruction } }),
     },
   );
 };
@@ -217,7 +223,7 @@ export const sendClaimedFollowUp = async (
         assertCurrent();
         const execution = unifiedNativeSessionState(session.metadata);
         if (!execution || execution.preparing || (mode === 'auto' && !execution.switchReady)) {
-          await useMessageQueueStore.getState().release(target, itemId, claimId, item.status, context);
+          await useMessageQueueStore.getState().release(target, itemId, claimId, item.status ?? 'queued', context);
           return false;
         }
         source = execution.backend === 'antigravity' ? execution.sourceSessionID ?? undefined : undefined;
@@ -234,7 +240,7 @@ export const sendClaimedFollowUp = async (
     const payload = buildQueuedAutoSendPayload([item]);
     if (!payload || !config.providerID || !config.modelID) throw new Error('Queued message has no send configuration');
     if (stillEligible && !stillEligible()) {
-      await useMessageQueueStore.getState().release(target, itemId, claimId, item.status, context);
+      await useMessageQueueStore.getState().release(target, itemId, claimId, item.status ?? 'queued', context);
       return false;
     }
     sending = true;

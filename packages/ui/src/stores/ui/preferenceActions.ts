@@ -6,6 +6,7 @@ import type { UIStoreSlice } from './types';
 export const createPreferenceActions: UIStoreSlice<
   | 'setFollowUpBehavior'
   | 'setPersistChatDraft'
+  | 'setChatTranscriptStyle'
   | 'setConciseTranscript'
   | 'setTranscriptFileChangesOnly'
   | 'setTranscriptHideFileOperations'
@@ -14,10 +15,11 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setTerminalCloseOnExit'
   | 'setTerminalOpenOnProjectAction'
   | 'setShowReasoningTraces'
-  | 'setStreamingAutoFollowEnabled'
   | 'setSessionRecapEnabled'
   | 'setSessionSuggestionEnabled'
   | 'setSessionWorkEnabled'
+  | 'setSessionDoneHintEnabled'
+  | 'setSessionWorkAutoDoneDays'
   | 'setSessionReviewOfferEnabled'
   | 'setSessionGoalEnabled'
   | 'setSessionGoalChecker'
@@ -26,7 +28,6 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setSessionGoalDefaultBudget'
   | 'setCollapsibleThinkingBlocks'
   | 'setExpandReasoningWhileStreaming'
-  | 'setActivityRenderMode'
   | 'setShowDeletionDialog'
   | 'setAutoDeleteEnabled'
   | 'setMergedWorktreeCleanupEnabled'
@@ -35,6 +36,7 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setFileEditorWrapLines'
   | 'setConfirmFileTreeMove'
   | 'setLayoutAnimations'
+  | 'setSidebarEdgePeekEnabled'
   | 'setOpenLinksInBrowserPanel'
   | 'setLiveBrowserTabLimit'
   | 'setAgentBrowserSharesLogins'
@@ -60,6 +62,8 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setDiffHideWhitespace'
   | 'setWalkthroughTocWidth'
   | 'setGitChangesViewMode'
+  | 'setGitShowAllRepositories'
+  | 'setLastGitPanelScope'
   | 'setToolJsonViewMode'
   | 'setInputBarOffset'
   | 'setMobileKeyboardMode'
@@ -72,6 +76,7 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setShowOpenCodeUpdateNotifications'
   | 'setInputSpellcheckEnabled'
   | 'setLargeTextPasteBehavior'
+  | 'setDocumentAttachBehavior'
   | 'setEnterToSend'
   | 'setEnterToSendConfigured'
   | 'setMobileReturnKeySends'
@@ -82,6 +87,9 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setCopyMessagesAsPlainText'
   | 'setShowToolFileIcons'
   | 'setShowTurnChangedFiles'
+  | 'setKeepEarlierReplies'
+  | 'setKeepStepNotes'
+  | 'setExpandAllSteps'
   | 'setTimeFormatPreference'
   | 'setWeekStartPreference'
   | 'setDesktopWindowControlsPosition'
@@ -94,6 +102,8 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setShowSplitAssistantMessageActions'
   | 'setAllowPromptingSubagentSessions'
   | 'setSavePastedImagesAsFiles'
+  | 'setSnippetPickerEnabled'
+  | 'setKeepModelOnAgentSwitch'
   | 'setReportUsage'
   | 'setShortcutOverride'
   | 'clearShortcutOverride'
@@ -106,6 +116,9 @@ export const createPreferenceActions: UIStoreSlice<
   },
   setPersistChatDraft: (value) => {
     set({ persistChatDraft: value });
+  },
+  setChatTranscriptStyle: (style) => {
+    set({ chatTranscriptStyle: style, conciseTranscript: style === 'claude-code' });
   },
   setConciseTranscript: (value) => {
     set({ conciseTranscript: value });
@@ -135,10 +148,6 @@ export const createPreferenceActions: UIStoreSlice<
     set({ showReasoningTraces: value });
   },
 
-  setStreamingAutoFollowEnabled: (value) => {
-    set({ streamingAutoFollowEnabled: value });
-  },
-
   setSessionRecapEnabled: (value) => {
     set({ sessionRecapEnabled: value });
   },
@@ -149,6 +158,15 @@ export const createPreferenceActions: UIStoreSlice<
 
   setSessionWorkEnabled: (value) => {
     set({ sessionWorkEnabled: value });
+  },
+
+  setSessionDoneHintEnabled: (value) => {
+    set({ sessionDoneHintEnabled: value });
+  },
+
+  setSessionWorkAutoDoneDays: (days) => {
+    const normalized = Number.isFinite(days) ? Math.max(0, Math.min(365, Math.round(days))) : 0;
+    set({ sessionWorkAutoDoneDays: normalized });
   },
 
   setSessionReviewOfferEnabled: (value) => {
@@ -184,10 +202,6 @@ export const createPreferenceActions: UIStoreSlice<
     set({ expandReasoningWhileStreaming: value });
   },
 
-  setActivityRenderMode: (value) => {
-    set({ activityRenderMode: value });
-  },
-
   setShowDeletionDialog: (value) => {
     set({ showDeletionDialog: value });
   },
@@ -218,6 +232,10 @@ export const createPreferenceActions: UIStoreSlice<
 
   setLayoutAnimations: (value) => {
     set({ layoutAnimations: value });
+  },
+
+  setSidebarEdgePeekEnabled: (value) => {
+    set({ sidebarEdgePeekEnabled: value });
   },
 
   setOpenLinksInBrowserPanel: (value) => {
@@ -333,6 +351,14 @@ export const createPreferenceActions: UIStoreSlice<
     set({ gitChangesViewMode: mode });
   },
 
+  setGitShowAllRepositories: (show) => {
+    set({ gitShowAllRepositories: show });
+  },
+
+  setLastGitPanelScope: (scope) => {
+    set({ lastGitPanelScope: scope });
+  },
+
   setToolJsonViewMode: (mode) => {
     set({ toolJsonViewMode: mode });
   },
@@ -381,6 +407,10 @@ export const createPreferenceActions: UIStoreSlice<
     set({ largeTextPasteBehavior: normalizeLargeTextPasteBehavior(value) });
   },
 
+  setDocumentAttachBehavior: (value) => {
+    set({ documentAttachBehavior: value });
+  },
+
   setEnterToSend: (value) => {
     set({ enterToSend: value });
   },
@@ -415,6 +445,18 @@ export const createPreferenceActions: UIStoreSlice<
 
   setShowToolFileIcons: (value) => {
     set({ showToolFileIcons: value });
+  },
+
+  setKeepEarlierReplies: (value) => {
+    set({ keepEarlierReplies: value });
+  },
+
+  setKeepStepNotes: (value) => {
+    set({ keepStepNotes: value });
+  },
+
+  setExpandAllSteps: (value) => {
+    set({ expandAllSteps: value });
   },
 
   setShowTurnChangedFiles: (value) => {
@@ -467,6 +509,14 @@ export const createPreferenceActions: UIStoreSlice<
 
   setSavePastedImagesAsFiles: (value) => {
     set({ savePastedImagesAsFiles: value });
+  },
+
+  setSnippetPickerEnabled: (value) => {
+    set({ snippetPickerEnabled: value });
+  },
+
+  setKeepModelOnAgentSwitch: (value) => {
+    set({ keepModelOnAgentSwitch: value });
   },
 
   setReportUsage: (value) => {

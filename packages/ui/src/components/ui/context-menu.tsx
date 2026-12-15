@@ -5,15 +5,18 @@ import { cn } from "@/lib/utils";
 import {
   dropdownMenuItemClass,
   dropdownMenuPopupClass,
+  dropdownMenuScrollClass,
   dropdownMenuSeparatorClass,
   dropdownMenuSubTriggerClass,
 } from "./dropdown-menu.styles";
 import { Icon } from "@/components/icon/Icon";
 import { GlassRedrawGuard } from "./glass-redraw-guard"
 import { PopupOverlayScrollbar } from "./AttachedOverlayScrollbar";
+import { usePopupScrollerRef } from "./popup-scroller-ref";
 import { handleDropdownNavigationKey } from "./dropdown-navigation";
 import { useMenuWindowDismiss } from "./menu-window-dismiss";
 import { openContextMenuFromKeyboard } from "./contextMenuKeyboard";
+import { useMenuDisabledReason } from "./menu-disabled-reason";
 
 function ContextMenu({ open, defaultOpen, onOpenChange, ...props }: Omit<React.ComponentProps<typeof BaseContextMenu.Root>, "actionsRef">) {
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen ?? false);
@@ -76,7 +79,7 @@ function ContextMenuContent({ className, positionerClassName, children, style, o
             color: "var(--surface-elevated-foreground)",
             ...style,
           }}
-          className={cn(dropdownMenuPopupClass, "overlay-scrollbar-target", className)}
+          className={cn(dropdownMenuPopupClass, dropdownMenuScrollClass, className)}
           {...props}
           onKeyDown={handleKeyDown}
         >
@@ -89,8 +92,9 @@ function ContextMenuContent({ className, positionerClassName, children, style, o
   );
 }
 
-function ContextMenuItem({ className, ...props }: React.ComponentProps<typeof BaseContextMenu.Item>) {
-  return <BaseContextMenu.Item className={cn(dropdownMenuItemClass, className)} {...props} />;
+function ContextMenuItem({ className, ...props }: Omit<React.ComponentProps<typeof BaseContextMenu.Item>, "onSelect"> & { onSelect?: never }) {
+  const reason = useMenuDisabledReason();
+  return <BaseContextMenu.Item className={cn(dropdownMenuItemClass, className)} {...props} disabled={Boolean(reason) || props.disabled} />;
 }
 
 function ContextMenuSeparator({ className, ...props }: React.ComponentProps<typeof BaseContextMenu.Separator>) {
@@ -100,30 +104,34 @@ function ContextMenuSeparator({ className, ...props }: React.ComponentProps<type
 const ContextMenuSub = BaseContextMenu.SubmenuRoot;
 
 function ContextMenuSubTrigger({ className, children, ...props }: React.ComponentProps<typeof BaseContextMenu.SubmenuTrigger>) {
+  const reason = useMenuDisabledReason();
   return (
-    <BaseContextMenu.SubmenuTrigger className={cn(dropdownMenuSubTriggerClass, className)} {...props}>
+    <BaseContextMenu.SubmenuTrigger className={cn(dropdownMenuSubTriggerClass, className)} {...props} disabled={Boolean(reason) || props.disabled}>
       {children}
       <Icon name="arrow-right-s" className="ms-auto size-3.5" />
     </BaseContextMenu.SubmenuTrigger>
   );
 }
 
-function ContextMenuSubContent({ className, children, style, ...props }: React.ComponentProps<typeof BaseContextMenu.Popup>) {
+function ContextMenuSubContent({ className, children, style, ref, ...props }: React.ComponentProps<typeof BaseContextMenu.Popup>) {
+  const [popup, setPopupRef] = usePopupScrollerRef(ref);
   return (
     <BaseContextMenu.Portal>
       <BaseContextMenu.Positioner className="app-region-no-drag z-50">
         <BaseContextMenu.Popup
+          ref={setPopupRef}
           data-slot="dropdown-menu-sub-content"
           style={{
             color: "var(--surface-elevated-foreground)",
             ...style,
           }}
-          className={cn(dropdownMenuPopupClass, className)}
+          className={cn(dropdownMenuPopupClass, dropdownMenuScrollClass, className)}
           {...props}
         >
           {children}
           <GlassRedrawGuard />
         </BaseContextMenu.Popup>
+        <PopupOverlayScrollbar scroller={popup} />
       </BaseContextMenu.Positioner>
     </BaseContextMenu.Portal>
   );

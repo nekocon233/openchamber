@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createRemoteClientAuthRuntime } from '../client-auth/remote-clients.js';
+import { consumeRelayProof, relayProofHeaders } from '../relay/provenance.js';
 import { createUiAuth } from '../ui-auth/ui-auth.js';
 import { createApnsRuntime } from './apns-runtime.js';
 import { configureNotificationAuthValidator, createClientNotificationAuth, createUiSessionNotificationAuth } from './auth-runtime.js';
@@ -81,7 +82,7 @@ describe('client push access', () => {
       }),
       PUSH_SUBSCRIPTIONS_FILE_PATH: path.join(dir, 'push-subscriptions.json'),
       readSettingsFromDiskMigrated: async () => ({}),
-      writeSettingsToDisk: async () => {},
+      updateSettingsFromDisk: async (mutate) => mutate({}),
       getInvalidSessionKeys,
     });
     access = createClientPushAccess({
@@ -179,7 +180,9 @@ describe('client push access', () => {
     expect(await access.isLocalOnlyRequest({ headers: { authorization: `Bearer ${created.token}` } }, 'cookie-session')).toBe(true);
     expect(await notify()).toEqual({ phones: ['phone-anywhere'], browsers: [] });
 
-    await clients.authenticateBearerToken(created.token, { headers: { 'x-openchamber-relay-connection': '1' } });
+    const relayed = { headers: { 'x-openchamber-relay-connection': '1', ...relayProofHeaders() } };
+    consumeRelayProof(relayed);
+    await clients.authenticateBearerToken(created.token, relayed);
 
     expect(await access.isLocalOnlyRequest(noBearer, clientToken(created.client))).toBe(false);
     expect(await notify()).toEqual({ phones: ['phone-anywhere', 'phone-home'], browsers: ['https://push.test/home'] });
@@ -207,5 +210,18 @@ describe('client push access', () => {
     await expect(push.sendPushToAllUiSessions({ title: 't', body: 'b' })).rejects.toThrow();
     expect(relayedTokens).toEqual([]);
     expect(webPushed).toEqual([]);
+  });
+});
+
+describe('push recipients the server no longer accepts', () => {
+  it('counts a client its access check refuses as invalid, the way authentication does', async () => {
+    const listed = [{ id: 'kept', revokedAt: null, expiresAt: null }, { id: 'lapsed', revokedAt: null, expiresAt: null }];
+    const access = createClientPushAccess({
+      listClients: async () => listed,
+      removeDevicesOfSessions: [],
+      authenticateBearerClient: async () => null,
+      isClientUsable: async (id) => id !== 'lapsed',
+    });
+    expect([...await access.invalidSessionKeys()]).toEqual([clientSessionKeyFor('lapsed')]);
   });
 });

@@ -22,9 +22,14 @@ export function useDraftHeading(projectLabel: string | null): string {
   const copy = useEasterEggCopy();
   const visit = useDraftVisit((state) => state.visit);
   const moment = useDraftVisit((state) => state.moment);
+  const lead = useSessionUIStore((state) => state.newSessionDraft.lead === true);
+  if (lead) {
+    return projectLabel
+      ? t('chat.emptyState.leadDraftTitleWithProject')
+      : t('chat.emptyState.leadDraftTitle');
+  }
   if (!projectLabel) return t('chat.emptyState.draftTitle');
   const line = copy ? draftTitleLine(copy, moment, SEED + visit) : null;
-  return line
-    ? line.replace('{project}', () => projectLabel)
-    : t('chat.emptyState.draftTitleWithProject', { project: projectLabel });
+  if (!line) return t('chat.emptyState.draftTitleWithProject');
+  return line;
 }

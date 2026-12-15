@@ -3,7 +3,7 @@ import { isWorkItem, threadInstance, trackedItemKey } from './items.js';
 import { joinProjectPath } from '../source-control/project-path.js';
 import type {
   CachedTrackedState, PublicTrackedItemState, ServerTrackedItemState, ThreadRef, ThreadSummary, TrackedItem,
-  TrackedItemRefresh, TrackedItemsReadResult, TrackedItemsServiceOptions, TrackedItemState,
+  TrackedItemRefresh, TrackedItemsReadResult, TrackedItemsServiceOptions, TrackedItemState, WorkItemsReadInput,
 } from './contracts.js';
 
 interface Entry extends TrackedItemState {
@@ -58,7 +58,7 @@ const MAX_ENTRIES = 500;
 const WORK_ITEM_BATCH_LIMIT = 50;
 
 const groupOf = (item: TrackedItem) => {
-  if (isWorkItem(item)) return item.provider;
+  if (isWorkItem(item)) return `${item.provider}|${item.instance?.toLowerCase() ?? ''}`;
   const account = item.accountId ? `@${item.accountId}` : '';
   return `${item.provider}|${threadInstance(item)}${account}`;
 };
@@ -106,6 +106,7 @@ export function createTrackedItemsService({
   const entries = new Map<string, Entry>();
   const connections = new Map<string, { keys: Set<string>; visible: boolean }>();
   const serverInterests = new Map<string, Map<string, TrackedItem>>();
+  const queueRemovalOwners = new Set<string>();
   const serverListeners = new Set<(states: ServerTrackedItemState[]) => void>();
   const forced = new Set<string>();
   const backoff = new Map<string, { failures: number; until: number }>();
@@ -269,20 +270,25 @@ export function createTrackedItemsService({
   const readBatch = async (batch: Batch) => {
     const first = firstItem(batch);
     if (isWorkItem(first)) {
-      return readers.workItems({ provider: first.provider, identifiers: batch.map(([, entry]) => workIdentifier(entry.item)) });
+      const input: WorkItemsReadInput = { provider: first.provider, identifiers: batch.map(([, entry]) => workIdentifier(entry.item)) };
+      if (first.instance) input.instance = first.instance;
+      return readers.workItems(input);
     }
     const refsOf = (kind: 'pull' | 'issue' | 'discussion') => batch.filter(([, entry]) => entry.item.kind === kind).map(([, entry]) => threadRef(entry.item));
+    const wantsQueueRemoval = (key: string) => [...queueRemovalOwners].some((owner) => serverInterests.get(owner)?.has(key));
+    const pulls = batch.filter(([, entry]) => entry.item.kind === 'pull')
+      .map(([key, entry]) => (wantsQueueRemoval(key) ? { ...threadRef(entry.item), queueRemoval: true } : threadRef(entry.item)));
     return readers.sourceControl({
       provider: first.provider,
       instance: threadInstance(first),
       accountId: first.accountId ?? null,
-      pulls: refsOf('pull'),
+      pulls,
       issues: refsOf('issue'),
       discussions: refsOf('discussion'),
     });
   };
 
-  const refreshGroup = async (group: string, groupEntries: Batch, changed: Set<string>) => {
+  const refreshGroup = async (group: string, groupEntries: Batch, changed: Set<string>, refreshed: Set<string>) => {
     const limit = batchLimitOf(firstItem(groupEntries));
     for (let start = 0; start < groupEntries.length; start += limit) {
       const batch = groupEntries.slice(start, start + limit);
@@ -297,6 +303,7 @@ export function createTrackedItemsService({
       if (result?.status === 'ok') {
         backoff.delete(group);
         applyAnswers(batch, answersFor(batch, result), changed, requestedAt);
+        for (const [key] of batch) refreshed.add(key);
         continue;
       }
       for (const [key] of batch) forced.delete(key);
@@ -318,11 +325,14 @@ export function createTrackedItemsService({
     }
     if (groups.size === 0) return;
     const changed = new Set<string>();
-    await Promise.all([...groups].map(([group, groupEntries]) => refreshGroup(group, groupEntries, changed)));
+    const refreshed = new Set<string>();
+    await Promise.all([...groups].map(([group, groupEntries]) => refreshGroup(group, groupEntries, changed, refreshed)));
     if (disposed) return;
     broadcast(changed);
-    notifyServerListeners(changed);
     if (changed.size > 0) schedulePersist();
+    const observed = new Set(changed);
+    for (const key of addServerKeys(new Set())) if (refreshed.has(key)) observed.add(key);
+    notifyServerListeners(observed);
   };
 
   const runTick = async (): Promise<void> => {
@@ -383,12 +393,15 @@ export function createTrackedItemsService({
       return known;
     },
 
-    setServerInterest(owner: string, items: Map<string, TrackedItem>) {
+    setServerInterest(owner: string, items: Map<string, TrackedItem>, { queueRemovals = false }: { queueRemovals?: boolean } = {}) {
       if (items.size === 0) {
         serverInterests.delete(owner);
+        queueRemovalOwners.delete(owner);
         return;
       }
       serverInterests.set(owner, new Map(items));
+      if (queueRemovals) queueRemovalOwners.add(owner);
+      else queueRemovalOwners.delete(owner);
       for (const [key, item] of items) {
         if (!entries.has(key)) entries.set(key, { item, state: null, fetchedAt: 0, checkedAt: 0 });
       }

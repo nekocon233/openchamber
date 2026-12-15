@@ -1,5 +1,6 @@
 import type { NotificationPayload, NotificationsAPI } from '@openchamber/ui/lib/api/types';
 import { isBrowserPushRegistrationConfirmed } from '@openchamber/ui/lib/browserPushRegistration';
+import { navigateFromNotification } from '@openchamber/ui/lib/router/notificationNavigation';
 
 const SW_READY_TIMEOUT_MS = 1500;
 const NOTIFICATION_DEDUPE_TTL_MS = 5000;
@@ -12,28 +13,49 @@ const isClientFocused = (): boolean => {
   return document.hasFocus();
 };
 
-const buildSessionTargetUrl = (sessionId?: string, directory?: string): string | null => {
+const buildSessionTargetUrl = (sessionId?: string, directory?: string, messageId?: string): string | null => {
   if (typeof sessionId !== 'string') return null;
   const trimmed = sessionId.trim();
   if (!trimmed) return null;
   const search = new URLSearchParams({ session: trimmed });
   const trimmedDirectory = typeof directory === 'string' ? directory.trim() : '';
   if (trimmedDirectory) search.set('directory', trimmedDirectory);
+  const trimmedMessageId = typeof messageId === 'string' ? messageId.trim() : '';
+  if (trimmedMessageId) search.set('message', trimmedMessageId);
   return `/?${search.toString()}`;
+};
+
+const buildTrackerItemTargetUrl = (itemUrl?: string, directory?: string): string | null => {
+  const url = itemUrl?.trim() ?? '';
+  if (!url) return null;
+  const params = new URLSearchParams({ item: url });
+  const folder = directory?.trim() ?? '';
+  if (folder) params.set('itemDir', folder);
+  return `/?${params.toString()}`;
+};
+
+const buildWorkflowRunTargetUrl = (runId?: string, directory?: string): string | null => {
+  const run = runId?.trim() ?? '';
+  const folder = directory?.trim() ?? '';
+  return run && folder ? `/?${new URLSearchParams({ workflowRun: run, workflowDir: folder }).toString()}` : null;
 };
 
 type NotificationTarget = {
   url: string;
-  sessionId: string;
+  sessionId?: string;
   directory?: string;
   type?: string;
 };
 
 const getNotificationTarget = (payload?: NotificationPayload): NotificationTarget | undefined => {
   const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
-  if (!sessionId) return undefined;
+  if (!sessionId) {
+    const url = buildWorkflowRunTargetUrl(payload?.workflowRunId, payload?.directory)
+      ?? buildTrackerItemTargetUrl(payload?.itemUrl, payload?.directory);
+    return url ? { url } : undefined;
+  }
   const directory = typeof payload?.directory === 'string' ? payload.directory.trim() : '';
-  const url = buildSessionTargetUrl(sessionId, directory);
+  const url = buildSessionTargetUrl(sessionId, directory, payload?.messageId);
   if (!url) return undefined;
   // The owning directory rides along so the in-app deep-link handler can
   // resolve the session without guessing the active directory.
@@ -47,6 +69,7 @@ const getNotificationTarget = (payload?: NotificationPayload): NotificationTarge
 
 type NotificationOptionsWithTarget = NotificationOptions & {
   data?: NotificationTarget;
+  renotify?: boolean;
 };
 
 const withNotificationTarget = (
@@ -57,6 +80,9 @@ const withNotificationTarget = (
     body: payload?.body,
     tag: payload?.tag,
   };
+  if (payload?.tag) {
+    options.renotify = true;
+  }
   if (target) {
     options.data = target;
   }
@@ -72,6 +98,7 @@ const focusOrOpenNotificationTarget = (target?: NotificationTarget): void => {
     if (!target) return;
     const current = `${window.location.pathname}${window.location.search}`;
     if (current === target.url) return;
+    if (navigateFromNotification(target.url)) return;
     window.location.assign(target.url);
   } catch {
     // Navigation is best-effort; the notification was already shown.
@@ -270,7 +297,10 @@ const notifyWithDesktop = async (payload?: NotificationPayload): Promise<boolean
         tag: payload?.tag,
         kind: payload?.kind,
         sessionId: payload?.sessionId,
+        messageId: payload?.messageId,
         directory: payload?.directory,
+        itemUrl: payload?.itemUrl,
+        workflowRunId: payload?.workflowRunId,
         // Forward the owning runtime only when the caller named one: the main
         // process owns the final identity, and a payload without a key must not
         // grow an undefined one on the way through the bridge.

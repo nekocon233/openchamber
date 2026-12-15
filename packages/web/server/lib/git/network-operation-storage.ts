@@ -7,6 +7,7 @@ import os from 'node:os';
 import { constants as fsConstants } from 'node:fs';
 import { withSourceControlFileLock } from '../source-control/file-lock.js';
 import { isLoopbackHost } from './loopback-http.js';
+import { isPrivateNetworkHost } from '../source-control/private-network-host.js';
 import type { JsonObject, JsonValue } from '../shared/json-values.js';
 import type {
   BuildNetworkRecordInput, NetworkOperationOwner, NetworkOperationState, NetworkOperationStoreOptions,
@@ -55,7 +56,7 @@ const ERROR_CODES = new Set([
   'INVALID_REQUEST', 'NOT_FOUND', 'STALE_REPOSITORY', 'STALE_BINDING', 'STALE_CONFIG',
   'REMOTE_CHANGED', 'AUTHENTICATION_REQUIRED', 'AUTHENTICATION_FAILED', 'TRANSPORT_FAILED',
   'CONFLICT', 'CANCELLED', 'TIMEOUT', 'OUTCOME_UNKNOWN', 'RUNTIME_UNSUPPORTED', 'UNKNOWN',
-  'GIT_LFS_CLIENT_MISSING', 'CHECKOUT_TOO_LARGE', 'PR_DIFF_TOO_LARGE',
+  'GIT_LFS_CLIENT_MISSING', 'CHECKOUT_TOO_LARGE', 'PR_DIFF_TOO_LARGE', 'SUBMODULE_SOURCE_LOCAL', 'LFS_SOURCE_LOCAL',
 ]);
 const FAILURE_ERROR_CODES = new Set([
   'INVALID_REQUEST', 'AUTHENTICATION_REQUIRED', 'AUTHENTICATION_FAILED', 'TRANSPORT_FAILED',
@@ -160,17 +161,17 @@ const redactDisplayEndpoint = (value: JsonValue | undefined) => {
 const isSafeDisplayEndpoint = (value: unknown): value is string => {
   if (!isString(value) || value.length > 4096 || /[\0\r\n]/.test(value)) return false;
   if (!value.includes('://')) {
-    const match = value.match(/^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?:([^\s:\\]+)$/);
+    const match = value.match(/^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?:([^\s:\\]+)$/);
     return Boolean(match && !/[?#]/.test(value) && !occupied(match[1]).startsWith('-')
       && occupied(match[1]).split('/').every((part) => part && part !== '.' && part !== '..'));
   }
   try {
     const endpoint = new URL(value);
     const pathname = decodeURIComponent(endpoint.pathname);
-    return (['https:', 'ssh:'].includes(endpoint.protocol) || (endpoint.protocol === 'http:' && isLoopbackHost(endpoint.hostname)))
+    return (['https:', 'ssh:'].includes(endpoint.protocol) || (endpoint.protocol === 'http:' && (isLoopbackHost(endpoint.hostname) || isPrivateNetworkHost(endpoint.hostname))))
       && !endpoint.username && !endpoint.password && !endpoint.search && !endpoint.hash
       && Boolean(endpoint.hostname && endpoint.pathname && endpoint.pathname !== '/')
-      && !/[\0-\x20\x7f\\]/.test(pathname)
+      && /^[\x20-\x5b\x5d-\x7e\u0080-\uffff]*$/.test(pathname)
       && pathname.split('/').slice(1).every((part) => part && part !== '.' && part !== '..');
   } catch {
     return false;

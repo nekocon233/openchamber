@@ -176,12 +176,23 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     usePullRequestSelectionStore.getState().requestOpen({ workspaceDirectory: '/repo', sourceDirectory: '/source', url: `https://github.com/other/app/pull/${number}${suffix}`, failureBehavior });
     useUIStore.getState().openContextPanelTab('/repo', { mode: 'pr' });
   });
+  const { EditorView } = await import('@codemirror/view');
   const linked = () => document.querySelector<HTMLElement>('[data-linked-pull-request-url]');
-  const fill = async (input: HTMLInputElement | HTMLTextAreaElement, text: string) => act(async () => {
-    const prototype = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-    Object.getOwnPropertyDescriptor(prototype, 'value')?.set?.call(input, text);
+  const fill = async (input: HTMLInputElement, text: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, text);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
+  const replyHost = (host: Element | null | undefined) => host?.querySelector<HTMLElement>('.composer-editor') ?? null;
+  const replyValue = (host: Element | null | undefined) => {
+    const editor = host?.querySelector<HTMLElement>('.cm-editor');
+    return editor ? EditorView.findFromDOM(editor)?.state.doc.toString() : undefined;
+  };
+  const fillReply = async (host: Element | null | undefined, text: string) => {
+    const editor = host?.querySelector<HTMLElement>('.cm-editor');
+    const view = editor ? EditorView.findFromDOM(editor) : null;
+    if (!view) throw new Error('Missing reply editor view');
+    await act(async () => { view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } }); });
+  };
   const goBack = async () => act(async () => linked()?.querySelector('button')?.click());
   const sendReview = async (preview: () => Element | null | undefined, label: string) => {
     const button = () => [...(preview()?.querySelectorAll('button') ?? [])]
@@ -231,7 +242,7 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     const rowDetails = right.querySelector<HTMLButtonElement>('button[aria-label="View PR #7 details"]');
     if (!rowDetails) throw new Error('Missing Details in the PR list');
     await act(async () => rowDetails.click());
-    await until(() => Boolean(right.querySelector('textarea')));
+    await until(() => Boolean(replyHost(right)));
     const backToList = [...right.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Back to list');
     if (!backToList) throw new Error('Missing return from PR details');
     await act(async () => backToList.click());
@@ -251,7 +262,7 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
       expect(useUIStore.getState().contextPanelByDirectory['/repo']?.editorDiffTab).toBe('active');
     };
     await openRowChanges();
-    await until(() => Boolean(right.querySelector('textarea')));
+    await until(() => Boolean(replyHost(right)));
     const section = (name: string) => [...right.querySelectorAll<HTMLButtonElement>('button[aria-expanded][aria-controls]')]
       .find(button => button.textContent?.trim() === name);
     const details = section('Pull Request');
@@ -270,15 +281,15 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     await until(() => Boolean(right.querySelector('[role="listitem"]')));
     expect(useUIStore.getState().contextPanelByDirectory['/repo']?.editorDiffTab).toBe('closed');
     expect(right.querySelector('input')?.value).toBe('retained search');
-    const hiddenReply = right.querySelector('textarea');
+    const hiddenReply = replyHost(right);
     expect(Boolean(hiddenReply && !hiddenReply.closest('[hidden], .hidden'))).toBe(false);
 
     await act(async () => useUIStore.getState().setWorkspaceLayout('classic'));
     await act(async () => right.querySelector<HTMLButtonElement>('button[aria-label="View PR #7 details"]')?.click());
-    await until(() => Boolean(right.querySelector('textarea')));
-    const originalReply = right.querySelector('textarea');
+    await until(() => Boolean(replyHost(right)));
+    const originalReply = replyHost(right);
     if (!originalReply) throw new Error('Missing normal reply');
-    await fill(originalReply, 'normal PR draft');
+    await fillReply(originalReply, 'normal PR draft');
 
     // An already-visited source pane keeps its binding ready while another workspace hosts the link.
     await act(async () => {
@@ -301,18 +312,18 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     await until(() => Boolean(document.querySelector('[aria-label="Back to PR #7"]')));
     expect(document.querySelector('button[aria-label="View PR #7 details"]')).toBeNull();
     await act(async () => container.querySelector<HTMLButtonElement>('[data-chat-pr-link]')?.click());
-    await until(() => Boolean(linked()?.querySelector('textarea')));
+    await until(() => Boolean(replyHost(linked())));
     await act(async () => useUIStore.getState().openContextPanelTab('/repo', { mode: 'diff', diffScope: 'pr' }));
     await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Back to PR #7"]')?.click());
     expect(linked()).toBeNull();
-    expect(right.querySelector('textarea')?.value).toBe('normal PR draft');
+    expect(replyValue(replyHost(right))).toBe('normal PR draft');
 
     // Exercise the reported path through the actual chat entry, rather than the project PR list.
     await act(async () => container.querySelector<HTMLButtonElement>('[data-chat-pr-link]')?.click());
-    await until(() => Boolean(linked()?.querySelector('textarea')));
-    const chatReply = linked()?.querySelector('textarea');
+    await until(() => Boolean(replyHost(linked())));
+    const chatReply = replyHost(linked());
     if (!chatReply) throw new Error('Missing chat PR reply');
-    await fill(chatReply, 'chat PR draft');
+    await fillReply(chatReply, 'chat PR draft');
     const changes = [...(linked()?.querySelectorAll('button') ?? [])].find(button => button.textContent?.trim() === 'Changes');
     if (!changes) throw new Error('Missing linked PR Changes action');
     await act(async () => changes.click());
@@ -320,8 +331,8 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     const returnToChatPr = document.querySelector<HTMLButtonElement>('[aria-label="Back to PR #12"]');
     if (!returnToChatPr) throw new Error('Missing linked PR return action');
     await act(async () => returnToChatPr.click());
-    await until(() => linked()?.querySelector('textarea') === chatReply);
-    expect(chatReply.value).toBe('chat PR draft');
+    await until(() => replyHost(linked()) === chatReply);
+    expect(replyValue(chatReply)).toBe('chat PR draft');
     expect(linked()?.textContent).toContain('acme PR 12');
     await goBack();
 
@@ -375,12 +386,12 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     await until(() => referenceProbe()?.textContent?.includes('external PR 79 via github.com#7') === true);
     expect(requests.some(url => url.searchParams.get('directory') === '/repo' && url.searchParams.get('linked') === '1'
       && url.searchParams.get('query') === externalUrl)).toBe(true);
-    expect(referenceProbe()?.querySelector('textarea')).toBeNull();
+    expect(replyHost(referenceProbe())).toBeNull();
     await closeReferenceTab(externalUrl);
     await act(async () => useProjectsStore.setState({ projects }));
 
     await openLink(77, '/files?view=split#diff-1');
-    await until(() => Boolean(linked()?.querySelector('textarea')));
+    await until(() => Boolean(replyHost(linked())));
     expect(linked()?.textContent).toContain('other PR 77 via github.com#8');
     expect(useDirectoryStore.getState().currentDirectory).toBe('/repo');
     expect(useSessionUIStore.getState().currentSessionId).toBe('conversation-A');
@@ -390,9 +401,9 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     expect(sourceReads.length).toBeGreaterThan(0);
     expect(sourceReads.every(url => url.searchParams.get('accountId') === 'github.com#8')).toBe(true);
     expect(usePullRequestSelectionStore.getState().openRequests.has(pullRequestNavigationKey(getRuntimeKey(), '/repo'))).toBe(false);
-    const reply = linked()?.querySelector('textarea');
+    const reply = replyHost(linked());
     if (!reply) throw new Error('Missing linked reply');
-    await fill(reply, 'linked PR draft');
+    await fillReply(reply, 'linked PR draft');
     const reading = linked()?.querySelector<HTMLElement>('.overlay-scrollbar-target');
     if (!reading) throw new Error('Missing linked detail scroll');
     await act(async () => { reading.scrollTop = 160; reading.dispatchEvent(new Event('scroll')); });
@@ -400,8 +411,8 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     await until(() => useSessionUIStore.getState().currentSessionId === 'conversation-A');
     expect(useDirectoryStore.getState().currentDirectory).toBe('/repo');
     expect(useProjectsStore.getState().activeProjectId).toBe('host');
-    expect(linked()?.querySelector('textarea')).toBe(reply);
-    expect(reply.value).toBe('linked PR draft');
+    expect(replyHost(linked())).toBe(reply);
+    expect(replyValue(reply)).toBe('linked PR draft');
     expect(reading.scrollTop).toBe(160);
 
     const draft: NewSessionDraftState = { ...useSessionUIStore.getInitialState().newSessionDraft, draftId: 314, open: true,
@@ -410,22 +421,22 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     await changesAndReturn(77);
     expect(useSessionUIStore.getState().currentSessionId).toBeNull();
     expect(useSessionUIStore.getState().newSessionDraft).toEqual(draft);
-    expect(linked()?.querySelector('textarea')).toBe(reply);
-    expect(reply.value).toBe('linked PR draft');
+    expect(replyHost(linked())).toBe(reply);
+    expect(replyValue(reply)).toBe('linked PR draft');
     await act(async () => useSessionUIStore.setState({ currentSessionId: 'conversation-A', currentSessionDirectory: '/repo', newSessionDraft: { ...useSessionUIStore.getInitialState().newSessionDraft } }));
     await openLink(77);
-    expect(linked()?.querySelector('textarea')).toBe(reply);
-    expect(reply.value).toBe('linked PR draft');
+    expect(replyHost(linked())).toBe(reply);
+    expect(replyValue(reply)).toBe('linked PR draft');
     await act(async () => useUIStore.getState().openContextPanelTab('/repo', { mode: 'notes' }));
     const beforeHidden = requests.length;
     await act(async () => { revalidateReferences(); window.dispatchEvent(new Event('focus')); });
     expect(requests.length).toBe(beforeHidden);
     await act(async () => useUIStore.getState().openContextPanelTab('/repo', { mode: 'pr' }));
-    expect(linked()?.querySelector('textarea')).toBe(reply);
+    expect(replyHost(linked())).toBe(reply);
     await act(async () => useUIStore.getState().moveContextSurfaceToZone('pr', 'left'));
     expect(left.contains(reply)).toBe(true);
     await goBack();
-    expect(left.querySelector('textarea')?.value).toBe('normal PR draft');
+    expect(replyValue(replyHost(left))).toBe('normal PR draft');
     expect(left.querySelector('input')?.value).toBe('retained search');
 
     await openLink(90);

@@ -10,17 +10,30 @@ import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import type { GitHubReference, SourceControlReadContext } from '@/lib/api/types';
 import { I18nProvider } from '@/lib/i18n';
 import type { GitHubPendingReviewAction } from '@/lib/source-control/pendingReview';
-import { githubLikeDescriptor } from '@/lib/source-control/providers/descriptor.fixture';
+import { githubLikeDescriptor, gitlabLikeDescriptor } from '@/lib/source-control/providers/descriptor.fixture';
 import { useSourceControlProviderRegistry } from '@/lib/source-control/providers/registry';
 import type { ReviewChangeRequestInput } from '@/lib/source-control/types';
 import { createWebAPIs } from '../../../../web/src/api/index';
-import { ReviewSubmitForm } from './ReviewSubmitButton';
+import { ReviewSubmitButton, ReviewSubmitForm } from './ReviewSubmitButton';
 import { useChangeRequestReview, useComparisonReview, type ChangeRequestReview, type ReviewSubmission } from './useChangeRequestReview';
 
 describe('sending a review', () => {
     let browser: Window;
     let root: Root;
     let restoreGlobals: () => void;
+    let restoreProviders: () => void;
+
+    const seedProvider = (reviews: boolean) => {
+        const previous = useSourceControlProviderRegistry.getState();
+        restoreProviders = () => useSourceControlProviderRegistry.setState(previous);
+        const descriptor = githubLikeDescriptor();
+        useSourceControlProviderRegistry.setState({
+            byId: new Map([['github', { ...descriptor, features: { ...descriptor.features, reviews } }]]),
+            ordered: [{ ...descriptor, features: { ...descriptor.features, reviews } }],
+            status: 'ready',
+            holdsList: true,
+        });
+    };
 
     beforeEach(() => {
         browser = new Window({ url: 'http://localhost/' });
@@ -43,6 +56,7 @@ describe('sending a review', () => {
         const host = document.createElement('div');
         document.body.append(host);
         root = createRoot(host);
+        seedProvider(true);
     });
 
     afterEach(async () => {
@@ -50,6 +64,7 @@ describe('sending a review', () => {
         await browser.happyDOM.abort();
         browser.close();
         restoreGlobals();
+        restoreProviders();
     });
 
     const review = (submit: ChangeRequestReview['submit']): ChangeRequestReview => ({
@@ -64,11 +79,16 @@ describe('sending a review', () => {
         submissionPending: false,
         summaryDraftKey: 'review-fixture',
         fileComments: true,
+        canWrite: true,
         addComment: async () => true, updateComment: async () => true, deleteComment: async () => true,
         reply: async () => true, setResolved: async () => true, attachThread: () => undefined, discard: async () => true,
         submit,
     });
     const button = (label: string) => [...document.querySelectorAll('button')].find((entry) => entry.textContent?.includes(label));
+    const reviewWithoutDraft = (submit: ChangeRequestReview['submit']): ChangeRequestReview => {
+        const base = review(submit);
+        return { ...base, state: { ...base.state!, draft: null } };
+    };
 
     test('the send button waits with a spinner and takes no second press', async () => {
         let finish: (sent: boolean) => void = () => undefined;
@@ -238,6 +258,10 @@ describe('sending a review', () => {
     });
 
     test('board reply requests changes without a comment body', async () => {
+        // The reply offers verdicts only where the item's host serves reviews.
+        const gitlab = gitlabLikeDescriptor();
+        const { byId, ordered } = useSourceControlProviderRegistry.getState();
+        useSourceControlProviderRegistry.setState({ byId: new Map([...byId, [gitlab.id, gitlab]]), ordered: [...ordered, gitlab] });
         let received: ReviewChangeRequestInput | null = null;
         const apis = createWebAPIs();
         const refreshes: Array<Parameters<typeof apis.sourceControl.refreshProviderReads>> = [];
@@ -300,5 +324,57 @@ describe('sending a review', () => {
         });
         expect(received).not.toHaveProperty('body');
         expect(refreshes).toEqual([[context, { lists: true }]]);
+    });
+
+    test('a draft-only host keeps the draft and its discard, without send or verdicts', async () => {
+        seedProvider(false);
+        const submit = mock(async () => true);
+        await act(async () => root.render(<I18nProvider><ReviewSubmitForm review={review(submit)} provider="github" onDone={() => undefined} /></I18nProvider>));
+
+        expect(button('Send 2 comments')).toBeFalsy();
+        expect(button('Approve')).toBeFalsy();
+        expect(button('Request changes')).toBeFalsy();
+        expect(button('Discard review')).toBeTruthy();
+        expect(document.querySelector('textarea')).toBeNull();
+    });
+
+    test('an account denied write access keeps the draft in view without its discard', async () => {
+        seedProvider(false);
+        const denied = { ...review(mock(async () => true)), canWrite: false };
+        await act(async () => root.render(<I18nProvider><ReviewSubmitForm review={denied} provider="github" onDone={() => undefined} /></I18nProvider>));
+        expect(button('Discard review')).toBeFalsy();
+
+        await act(async () => root.render(<I18nProvider><ReviewSubmitButton review={denied} provider="github" /></I18nProvider>));
+        expect(button('Review')).toBeFalsy();
+    });
+
+    test('a host with reviews keeps sending and the verdicts', async () => {
+        const submit = mock(async () => true);
+        await act(async () => root.render(<I18nProvider><ReviewSubmitForm review={review(submit)} provider="github" onDone={() => undefined} /></I18nProvider>));
+
+        expect(button('Send 2 comments')).toBeTruthy();
+        expect(button('Approve')).toBeTruthy();
+        expect(button('Discard review')).toBeTruthy();
+        expect(document.querySelector('textarea')).toBeTruthy();
+    });
+
+    test('the review trigger is absent on a draft-only host with nothing to send', async () => {
+        seedProvider(false);
+        await act(async () => root.render(<I18nProvider><ReviewSubmitButton review={reviewWithoutDraft(async () => true)} provider="github" /></I18nProvider>));
+        expect(button('Review')).toBeFalsy();
+    });
+
+    test('a failed first read on a draft-only host keeps the trigger and says so in its form', async () => {
+        seedProvider(false);
+        const failed = { ...review(async () => true), state: null, readFailed: true };
+        await act(async () => root.render(<I18nProvider><ReviewSubmitButton review={failed} provider="github" /></I18nProvider>));
+        expect(button('Review')).toBeTruthy();
+        await act(async () => root.render(<I18nProvider><ReviewSubmitForm review={failed} provider="github" onDone={() => undefined} /></I18nProvider>));
+        expect(document.body.textContent).toContain("This review couldn't be read.");
+    });
+
+    test('the review trigger stays on a host that serves reviews', async () => {
+        await act(async () => root.render(<I18nProvider><ReviewSubmitButton review={reviewWithoutDraft(async () => true)} provider="github" /></I18nProvider>));
+        expect(button('Review')).toBeTruthy();
     });
 });

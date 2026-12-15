@@ -1,11 +1,5 @@
-import { normalizeToolName, opencodeNamespaceTool } from '@/lib/opencode/tools';
-import {
-  isEditTool,
-  isPatchTool,
-  isShellTool,
-  isSubagentTool,
-  isWriteTool,
-} from '@/lib/opencode/tools';
+import { CANCEL_TOOL, CANCEL_TOOL_METADATA } from '@/lib/opencode/cancelTool';
+import { isEditTool, isPatchTool, isShellTool, isSubagentTool, isWriteTool, normalizeToolName, opencodeNamespaceTool } from '@/lib/opencode/tools';
 
 const readInputPath = (input: Record<string, unknown> | undefined): string | null => {
   const value = input?.path ?? input?.filePath ?? input?.file_path ?? input?.sourcePath;
@@ -24,6 +18,22 @@ export interface ToolMetadata {
   }[];
   category: 'file' | 'search' | 'code' | 'system' | 'ai' | 'web';
 }
+
+const OPENCHAMBER_TOOL_NAMES: [string, string][] = [
+  ['openchamber', 'OpenChamber'],
+  ['openchamber_schedule', 'OpenChamber Schedule'],
+  ['openchamber_web', 'OpenChamber Web'],
+  ['openchamber_memory', 'OpenChamber Memory'],
+  ['openchamber_knowledge', 'OpenChamber Knowledge'],
+  ['openchamber_notify', 'OpenChamber Notify'],
+  ['openchamber_usage', 'OpenChamber Usage'],
+  ['openchamber_render', 'OpenChamber Render'],
+  ['openchamber_image', 'OpenChamber Image'],
+  ['openchamber_secret', 'OpenChamber Secret'],
+  ['openchamber_workflow', 'OpenChamber Workflow'],
+  ['openchamber_terminal', 'OpenChamber Terminal'],
+  ['openchamber_actions', 'OpenChamber Project Actions'],
+];
 
 const TOOL_METADATA: Record<string, ToolMetadata> = {
 
@@ -76,7 +86,7 @@ const TOOL_METADATA: Record<string, ToolMetadata> = {
   },
 
   shell: {
-    displayName: 'Shell Command',
+    displayName: 'Shell',
     category: 'system',
     outputLanguage: 'text',
     inputFields: [
@@ -118,6 +128,8 @@ const TOOL_METADATA: Record<string, ToolMetadata> = {
       { key: 'agent', label: 'Agent', type: 'text' }
     ]
   },
+
+  [CANCEL_TOOL]: { ...CANCEL_TOOL_METADATA, inputFields: [...CANCEL_TOOL_METADATA.inputFields] },
 
   webfetch: {
     displayName: 'Fetch URL',
@@ -174,82 +186,7 @@ const TOOL_METADATA: Record<string, ToolMetadata> = {
       inputFields: []
     },
 
-    openchamber: {
-      displayName: 'OpenChamber',
-      category: 'system',
-      outputLanguage: 'json',
-      inputFields: []
-    },
-
-    openchamber_schedule: {
-      displayName: 'OpenChamber Schedule',
-      category: 'system',
-      outputLanguage: 'json',
-      inputFields: []
-    },
-
-    openchamber_web: {
-      displayName: 'OpenChamber Web',
-      category: 'system',
-      outputLanguage: 'json',
-      inputFields: []
-    },
-
-    openchamber_memory: {
-      displayName: 'OpenChamber Memory',
-      category: 'system',
-      outputLanguage: 'json',
-      inputFields: []
-    },
-
-    openchamber_knowledge: {
-      displayName: 'OpenChamber Knowledge',
-      category: 'system',
-      outputLanguage: 'json',
-      inputFields: []
-    },
-
-    openchamber_notify: {
-      displayName: 'OpenChamber Notify',
-      category: 'system',
-      outputLanguage: 'json',
-      inputFields: []
-    },
-
-    openchamber_usage: {
-      displayName: 'OpenChamber Usage',
-      category: 'system',
-      outputLanguage: 'json',
-      inputFields: []
-    },
-
-    openchamber_render: {
-      displayName: 'OpenChamber Render',
-      category: 'system',
-      outputLanguage: 'json',
-      inputFields: []
-    },
-
-    openchamber_image: {
-      displayName: 'OpenChamber Image',
-      category: 'system',
-      outputLanguage: 'json',
-      inputFields: []
-    },
-
-    openchamber_secret: {
-      displayName: 'OpenChamber Secret',
-      category: 'system',
-      outputLanguage: 'json',
-      inputFields: []
-    },
-
-    openchamber_workflow: {
-      displayName: 'OpenChamber Workflow',
-      category: 'system',
-      outputLanguage: 'json',
-      inputFields: []
-    },
+    ...Object.fromEntries(OPENCHAMBER_TOOL_NAMES.map(([name, displayName]) => [name, { displayName, category: 'system', outputLanguage: 'json', inputFields: [] }])),
 
     plan_enter: {
       displayName: 'Plan Mode',

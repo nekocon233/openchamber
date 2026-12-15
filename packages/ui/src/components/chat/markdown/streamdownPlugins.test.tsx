@@ -4,12 +4,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Window } from 'happy-dom';
 import { Streamdown } from 'streamdown';
 import { getMarkdownCjk, getMarkdownProcessingOptions, markdownMath, remarkLiteralText } from './streamdownPlugins';
+import { parseMarkdownBlocksWithMath } from './mathBlocks';
 import { prepareUserMarkdownContent } from '../message/parts/userTextPartContent';
 
 const dom = new Window();
-function render(source: string, raw = false, vscode = false, singleTilde = false) {
+function render(source: string, raw = false, vscode = false, singleTilde = false, streaming = false) {
   const html = renderToStaticMarkup(<Streamdown
-    mode="static" parseIncompleteMarkdown={false} controls={false}
+    mode={streaming ? 'streaming' : 'static'} parseIncompleteMarkdown={false} controls={false}
+    parseMarkdownIntoBlocksFn={streaming ? parseMarkdownBlocksWithMath : undefined}
     plugins={{ math: markdownMath, cjk: getMarkdownCjk(singleTilde) }}
     {...getMarkdownProcessingOptions(raw, vscode, singleTilde)}
     urlTransform={(value) => value}
@@ -28,6 +30,79 @@ function render(source: string, raw = false, vscode = false, singleTilde = false
 }
 
 describe('Streamdown processing policy', () => {
+  test('renders blank lines inside display math without consuming surrounding content', () => {
+    const source = 'Before\n\n\\[\n\\boxed{x+\n\ny}\n\\]\n\nAfter';
+    const result = render(source);
+    expect(result.querySelector('.katex-display annotation')?.textContent).toBe('\n\\boxed{x+\n\ny}\n');
+    expect(result.textContent).toContain('Before');
+    expect(result.textContent).toContain('After');
+    const blocks = parseMarkdownBlocksWithMath(source);
+    expect(blocks.join('')).toBe(source);
+    expect(blocks).toHaveLength(3);
+    expect(render(blocks[1]).querySelector('.katex-display')).not.toBeNull();
+    expect(render('```\n\\[\nx\n\ny\n\\]\n```').querySelector('.katex')).toBeNull();
+    expect(render('\\[\nx\n\ny').textContent).toContain('y');
+    for (const equation of ['\\[\nx\n+ y\n\\]', 'text\n\\[\nx\n\ny\n\\]', '\\[\nx\n\ny\n    \\]']) {
+      expect(render(equation).querySelector('.katex-display')).not.toBeNull();
+      expect(parseMarkdownBlocksWithMath(equation)).toHaveLength(1);
+    }
+    expect(render('> \\[\n> x\nnot quoted\n\n> \\]').querySelector('.katex-display')).toBeNull();
+  });
+  test('closes display math at the first line ending in a bracket, in static and streaming rendering', () => {
+    const source = '\\[\nx\\]\n\nOrdinary prose.\n\n\\]';
+    for (const streaming of [false, true]) {
+      const result = render(source, false, false, false, streaming);
+      expect(Array.from(result.querySelectorAll('.katex-display annotation')).map(node => node.textContent)).toEqual(['\nx']);
+      expect(Array.from(result.querySelectorAll('p')).map(node => node.textContent)).toContain('Ordinary prose.');
+      const closedInLine = render('\\[\na\n\nb\\]\n\nAfter', false, false, false, streaming);
+      expect(closedInLine.querySelector('.katex-display annotation')?.textContent).toBe('\na\n\nb');
+      expect(Array.from(closedInLine.querySelectorAll('p')).map(node => node.textContent)).toEqual(['After']);
+      const blankLines = render('Before\n\n\\[\n\\boxed{x+\n\ny}\n\\]\n\nAfter', false, false, false, streaming);
+      expect(blankLines.querySelector('.katex-display annotation')?.textContent).toBe('\n\\boxed{x+\n\ny}\n');
+      expect(Array.from(blankLines.querySelectorAll('p')).map(node => node.textContent)).toEqual(['Before', 'After']);
+      const quoted = render('Before\n\n> \\[\n> x\n>\n> y\n> \\]\n\nAfter', false, false, false, streaming);
+      expect(quoted.querySelector('blockquote .katex-display annotation')?.textContent).toBe('\nx\n\ny\n');
+      expect(Array.from(quoted.querySelectorAll('p')).filter(node => !node.closest('blockquote')).map(node => node.textContent)).toEqual(['Before', 'After']);
+    }
+  });
+  test('preserves blank-line display math inside quotes and list items', () => {
+    for (const [container, equation] of [
+      ['blockquote', '> \\[\n> x\n>\n> y\n> \\]'],
+      ['ul li', '- item\n\n  \\[\n  x\n\n  y\n  \\]'],
+      ['ol li', '1. item\n\n   \\[\n   x\n\n   y\n   \\]'],
+    ]) {
+      const source = `Before\n\n${equation}\n\nAfter`;
+      const blocks = parseMarkdownBlocksWithMath(source);
+      expect(blocks.join('')).toBe(source);
+      const result = render(source);
+      expect(result.querySelectorAll('.katex-display')).toHaveLength(1);
+      expect(result.querySelector(`${container} .katex-display annotation`)?.textContent).toBe('\nx\n\ny\n');
+      expect(Array.from(result.querySelectorAll('p')).filter(node => !node.closest(container)).map(node => node.textContent)).toEqual(['Before', 'After']);
+      expect(blocks.flatMap(block => Array.from(render(block).querySelectorAll(`${container} .katex-display annotation`))).map(node => node.textContent)).toEqual(['\nx\n\ny\n']);
+    }
+  });
+  test('keeps adjacent multiline equations intact and accepts tabs on delimiters', () => {
+    const source = '\\[\nx\n\\]\n\\[\ny\n\nz\n\\]';
+    const blocks = parseMarkdownBlocksWithMath(source);
+    expect(blocks.join('')).toBe(source);
+    expect(blocks.flatMap(block => Array.from(render(block).querySelectorAll('.katex-display')))).toHaveLength(2);
+    for (const source of ['\\[\t\nx\n\ny\n\\]', '\\[\nx\n\ny\n\t\\]']) {
+      expect(render(source).querySelector('.katex-display')).not.toBeNull();
+    }
+  });
+  test('keeps a code span over bracket lines and windows prose after a fenced example in a list', () => {
+    for (const streaming of [false, true]) {
+      const result = render('`sample\n\\[\nx\n\\]\nfinish`', false, false, false, streaming);
+      expect(result.querySelector('.katex')).toBeNull();
+      expect(result.querySelector('p code')?.textContent).toBe('sample \\[ x \\] finish');
+    }
+    const source = `- item\n\n  \`\`\`text\n  \\[\n  \`\`\`\n\n${Array.from({ length: 20 }, (_, i) => `P${i}`).join('\n\n')}\n\n\\]\n`;
+    expect(parseMarkdownBlocksWithMath(source)).toHaveLength(22);
+  });
+  test('keeps an unclosed bracket line in its paragraph', () => {
+    const result = render('text\n\\[\nnext');
+    expect(result.querySelectorAll('p')).toHaveLength(1);
+  });
   test('keeps blockquoted disclosures inside their container in both HTML policies', () => {
     const source = '> <details><summary>S</summary>\n>\n> Body $100$ and $$x$$\n>\n> </details>\n\nAfter';
     for (const raw of [false, true]) {
@@ -134,6 +209,52 @@ describe('Streamdown processing policy', () => {
     expect(render('![bad](data:image/png;base64,bad)').querySelector('img')?.getAttribute('data-oc-media-source')).toBeNull();
   });
 
+  test('links a bare session id in prose, never in code, a longer word or a path', () => {
+    const id = 'ses_0123456789abcdefABCDEF01';
+    const links = (source: string) => Array.from(render(source).querySelectorAll('a')).map(a => [a.textContent, a.getAttribute('href')]);
+    expect(links(`See ${id}, and (${id}).`)).toEqual([[id, `openchamber://session/${id}`], [id, `openchamber://session/${id}`]]);
+    expect(links(`\`${id}\` and\n\n\`\`\`\n${id}\n\`\`\`\n`)).toEqual([]);
+    expect(links(`x${id} ${id}_x ${id}-1 logs/${id} ${id}.json ses_short openchamber://session/${id}`)).toEqual([[`openchamber://session/${id}`, `openchamber://session/${id}`]]);
+  });
+
+  test('links an address written without a protocol, and leaves names, files and code as text', () => {
+    const links = (source: string, raw = false, streaming = false) => Array.from(render(source, raw, false, false, streaming).querySelectorAll('a')).map(a => [a.textContent, a.getAttribute('href')]);
+    expect(links('See github.com/openchamber/openchamber, models.dev. Try (z.ai), prozorro.gov.ua and api.example.com:8443/v1?x=1#top.')).toEqual([
+      ['github.com/openchamber/openchamber', 'https://github.com/openchamber/openchamber'],
+      ['models.dev', 'https://models.dev'],
+      ['z.ai', 'https://z.ai'],
+      ['prozorro.gov.ua', 'https://prozorro.gov.ua'],
+      ['api.example.com:8443/v1?x=1#top', 'https://api.example.com:8443/v1?x=1#top'],
+    ]);
+    expect(links('Відкрий localhost:5173/mobile.html або 127.0.0.1:3000, потім en.wikipedia.org/wiki/Rust_(programming_language).')).toEqual([
+      ['localhost:5173/mobile.html', 'http://localhost:5173/mobile.html'],
+      ['127.0.0.1:3000', 'http://127.0.0.1:3000'],
+      ['en.wikipedia.org/wiki/Rust_(programming_language)', 'https://en.wikipedia.org/wiki/Rust_(programming_language)'],
+    ]);
+    for (const text of [
+      'GitHub.com and GitLab.com/self-hosted', 'AGENTS.md README.md main.rs deploy.sh backup.zip OpenChamber.app', 'user.name user.email test.run', 'Rozetka.ua and site.uah',
+      'me@example.com', 'src/routes.dev and .env.dev', 'models.dev.ts', 'example.community', 'localhost and localhost:', 'x.models.devtools',
+      '`models.dev`', '```\nmodels.dev\n```', '$models.dev', 'git@github.com:a/b.git',
+    ]) {
+      expect(links(text).filter(([, href]) => !href?.startsWith('mailto:'))).toEqual([]);
+    }
+    expect(links('[models.dev](https://other.test) and <https://models.dev> and https://models.dev/x')).toEqual([
+      ['models.dev', 'https://other.test'], ['https://models.dev', 'https://models.dev'], ['https://models.dev/x', 'https://models.dev/x'],
+    ]);
+    const wiki = `https://en.wikipedia.org/wiki/${encodeURIComponent('Україна')}`;
+    expect(links('Див. en.wikipedia.org/wiki/Україна, а також en.wikipedia.org/wiki/Україна?mova=укр#Історія.')).toEqual([
+      ['en.wikipedia.org/wiki/Україна', wiki],
+      ['en.wikipedia.org/wiki/Україна?mova=укр#Історія', `${wiki}?mova=${encodeURIComponent('укр')}#${encodeURIComponent('Історія')}`],
+    ]);
+    expect(links('Use example.com:8/api or localhost:8/x.')).toEqual([
+      ['example.com:8/api', 'https://example.com:8/api'], ['localhost:8/x', 'http://localhost:8/x'],
+    ]);
+    expect(links('example.com:123456/api example.com:80:90/api localhost:123456')).toEqual([]);
+    expect(links('example.com/a|b example.com/a^b example.com/a{b} example.com/a→b example.com/a\\b')).toEqual([]);
+    expect(links('Still typing models.dev/gu', false, true)).toEqual([['models.dev/gu', 'https://models.dev/gu']]);
+    expect(links('<a href="https://other.test">models.dev</a> then models.dev', true)).toEqual([['models.dev', 'https://other.test'], ['models.dev', 'https://models.dev']]);
+  });
+
   test('preserves real fence language and metastring while stripping authored classes', () => {
     const result = render('```rust title="file.rs"\nlet x = 1;\n```\n\n<code class="language-rust">raw</code> <code class="language-ts fixed">mixed</code> <span class="language-ts">span</span>', true);
     expect(result.querySelector('pre code')?.getAttribute('class')).toBe('language-rust');
@@ -192,6 +313,44 @@ describe('Streamdown math and CJK compatibility', () => {
     expect(result.textContent).toContain('$100$');
     expect(result.textContent).toContain('$5 and $10');
     expect(result.textContent).toContain('$50M to $72M');
+  });
+
+  test('keeps currency-prefixed prices literal without breaking real formulas (#8357)', () => {
+    const cases = [
+      'HK$158 это примерно **$20,3 в месяц**, и НДС в этой цене нет. Гонконгский доллар привязан к американскому, курс держится около 7,8 HK$ за $1, поэтому пересчёт почти не меняется:',
+      '**Американская цена без налога.** $19,99 и $99,99 указаны до налога с продаж, в некоторых штатах это до 10%. В Гонконге налога нет, и 158 HK$ это окончательная сумма.',
+      'HK$158 is about **$20.3 a month**, about 7.8 HK$ to $1.',
+      'It costs $20, or US$ 20 in total, or HK$ 158, or R$ 100, or C$ 27, or A$ 30.',
+      'It costs $20, or **HK$ 158** a month, or *US$ 20* total.',
+      'Price is $50 (HK$ 390) or about 30 AU$ / 33 NZ$ / 158 HKD$.',
+      '价格是 $20，约158 HK$。',
+      '价格是 $20（HK$ 158）。',
+    ];
+    for (const source of cases) {
+      const result = render(source);
+      expect(result.querySelectorAll('.katex')).toHaveLength(0);
+    }
+    const first = render(cases[0]);
+    expect(first.querySelector('strong')?.textContent).toBe('$20,3 в месяц');
+    expect(first.textContent).toContain('7,8 HK$ за $1');
+    const second = render(cases[1]);
+    expect(second.textContent).toContain('10%. В Гонконге налога нет, и 158 HK$ это окончательная сумма.');
+    const english = render(cases[2]);
+    expect(english.querySelector('strong')?.textContent).toBe('$20.3 a month');
+    expect(english.textContent).toContain('7.8 HK$ to $1.');
+
+    const mixed = render('HK$158($x$) and $20 (about 158 HK$) with $a$, $x^2$, $P = NP$, $x \\in HK$, $10 R$, and For $R$ 2-tuples.');
+    expect(Array.from(mixed.querySelectorAll('.katex annotation')).map(node => node.textContent)).toEqual([
+      'x',
+      'a',
+      'x^2',
+      'P = NP',
+      'x \\in HK',
+      '10 R',
+      'R',
+    ]);
+    expect(mixed.textContent).toContain('HK$158(');
+    expect(mixed.textContent).toContain('$20 (about 158 HK$)');
   });
 
   test('bracket display math may own a line inside a list item or a quote', () => {

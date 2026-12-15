@@ -12,6 +12,7 @@ import { searchPathFor } from './cli-executables.js';
 import { requestServerShutdown } from './cli-http.js';
 import { isProcessRunning, stopInstanceProcess, SERVER_SHUTDOWN_GRACE_MS } from './cli-process.js';
 import { injectedEnvKeys } from '../../server/lib/injected-env.js';
+import { createOpenCodeEnvRuntime } from '../../server/lib/opencode/env-runtime.js';
 import { fileURLToPath } from 'node:url';
 
 const STARTUP_SERVICE_ID = 'dev.openchamber.web';
@@ -138,7 +139,17 @@ function collectStartupEnv(options: StartupOptions = {}) {
   );
 
   if (options.envSnapshot !== false) {
-    const opencodeBinary = process.env.OPENCODE_BINARY || searchPathFor('opencode');
+    let opencodeBinary = process.env.OPENCODE_BINARY;
+    if (!opencodeBinary) {
+      const envRuntime = createOpenCodeEnvRuntime({
+        state: {},
+        normalizeDirectoryPath: () => { throw new TypeError('normalizeDirectoryPath is not a function'); },
+        readSettingsFromDiskMigrated: () => { throw new TypeError('readSettingsFromDiskMigrated is not a function'); },
+      });
+      if (!envRuntime.isBundledOpenCodePath(envRuntime.resolveOpencodeCliPath())) {
+        opencodeBinary = searchPathFor('opencode') ?? undefined;
+      }
+    }
     if (isStartupText(opencodeBinary) && opencodeBinary.trim().length > 0) {
       env.OPENCODE_BINARY = opencodeBinary.trim();
     }
@@ -156,11 +167,64 @@ function collectStartupEnv(options: StartupOptions = {}) {
   return env;
 }
 
+const LINUX_VOLATILE_ENV_KEYS = new Set([
+  'ALACRITTY_SOCKET',
+  'ALACRITTY_WINDOW_ID',
+  'DBUS_SESSION_BUS_ADDRESS',
+  'DESKTOP_SESSION',
+  'DESKTOP_STARTUP_ID',
+  'DISPLAY',
+  'GDMSESSION',
+  'GHOSTTY_SURFACE_ID',
+  'GTK_IM_MODULE',
+  'ICEAUTHORITY',
+  'INVOCATION_ID',
+  'JOURNAL_STREAM',
+  'KDE_FULL_SESSION',
+  'KDE_SESSION_UID',
+  'KDE_SESSION_VERSION',
+  'KITTY_CHILD_CMDLINE',
+  'KITTY_COMMON_OPTS',
+  'KITTY_HOLD',
+  'KITTY_INSTALLATION_DIR',
+  'KITTY_LISTEN_ON',
+  'KITTY_PID',
+  'KITTY_PIPE_DATA',
+  'KITTY_PUBLIC_KEY',
+  'KITTY_SHELL_INTEGRATION',
+  'KITTY_WINDOW_ID',
+  'KONSOLE_DBUS_SERVICE',
+  'KONSOLE_DBUS_SESSION',
+  'KONSOLE_DBUS_WINDOW',
+  'MANAGERPID',
+  'QT_IM_MODULE',
+  'QT_IM_MODULES',
+  'SESSION_MANAGER',
+  'SSH_CLIENT',
+  'SSH_CONNECTION',
+  'SSH_TTY',
+  'SYSTEMD_EXEC_PID',
+  'WAYLAND_DISPLAY',
+  'WEZTERM_PANE',
+  'WEZTERM_UNIX_SOCKET',
+  'WINDOWID',
+  'XAUTHORITY',
+  'XDG_ACTIVATION_TOKEN',
+  'XDG_CURRENT_DESKTOP',
+  'XDG_SEAT',
+  'XDG_SEAT_PATH',
+  'XDG_VTNR',
+  'XMODIFIERS',
+]);
+
 function shouldPersistStartupEnv(key: string, value: string | undefined) {
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) return false;
   if (!isStartupText(value)) return false;
   if (/[\r\n]/.test(value)) return false;
   if (key.toUpperCase() === 'PATH') return false;
+  if (process.platform === 'linux' && (
+    LINUX_VOLATILE_ENV_KEYS.has(key) || /^(?:MEMORY_PRESSURE_|XDG_SESSION_)/.test(key)
+  )) return false;
 
   const volatileKeys = new Set([
     '_',

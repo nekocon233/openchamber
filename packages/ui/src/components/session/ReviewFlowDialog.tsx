@@ -17,9 +17,11 @@ import {
 } from '@/components/ui/dialog';
 import { isPrimaryMode } from '@/components/chat/mobileControlsUtils';
 import { useI18n } from '@/lib/i18n';
-import { useConfigStore } from '@/stores/useConfigStore';
+import { useRemoteCatalogDirectory } from '@/lib/locations/useRemoteCatalogDirectory';
+import { selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { useAgentsStore } from '@/stores/useAgentsStore';
 import { isAutoReviewAvailable } from '@/stores/useAutoReviewStore';
+import { modelForSpaceOffer, spaceOfferAllows, useSpaceModelOffer } from '@/lib/spaces/space-model-offer';
 import { listModelVariantIds, type ModelVariantSource } from '@/lib/modelVariants';
 
 export type ReviewFlowExecution = {
@@ -64,9 +66,10 @@ function ReviewFlowDialogView({
   const loadProviders = useConfigStore((state) => state.loadProviders);
   const loadConfigAgents = useConfigStore((state) => state.loadAgents);
   const loadAgentsStoreAgents = useAgentsStore((state) => state.loadAgents);
+  const spaceCatalog = useRemoteCatalogDirectory(projectDirectory);
   // A review runs in a session of its model's kind, so a CLI's model reviews
   // in that CLI's own session.
-  const providers = useConfigStore((state) => state.providers);
+  const providers = useConfigStore((state) => selectProvidersForDirectory(state, spaceCatalog));
   const currentProviderID = useConfigStore((state) => state.currentProviderId);
   const currentModelID = useConfigStore((state) => state.currentModelId);
   const currentVariant = useConfigStore((state) => state.currentVariant || '');
@@ -78,6 +81,9 @@ function ReviewFlowDialogView({
     variant: currentVariant,
     agent: currentAgentName,
   }));
+
+  const spaceTarget = React.useMemo(() => ({ requestId: null, directory: projectDirectory }), [projectDirectory]);
+  const offer = useSpaceModelOffer(spaceTarget);
 
   React.useEffect(() => {
     if (!open) return;
@@ -98,6 +104,13 @@ function ReviewFlowDialogView({
 
   React.useEffect(() => {
     if (!open || providers.length === 0) return;
+    if (offer?.held && !spaceOfferAllows(offer, execution.providerID)) {
+      const usable = modelForSpaceOffer(offer, providers);
+      if (!usable && !execution.providerID) return;
+      setExecution((prev) => ({ ...prev, providerID: usable?.providerId ?? '', modelID: usable?.modelId ?? '', variant: '' }));
+      return;
+    }
+    if (execution.providerID && execution.modelID) return;
 
     const provider = providers.find((item) => item.id === execution.providerID) ?? providers[0];
     const models = Array.isArray(provider?.models) ? provider.models : [];
@@ -112,7 +125,7 @@ function ReviewFlowDialogView({
       modelID: hasModel ? prev.modelID : fallbackModelID,
       variant: '',
     }));
-  }, [open, providers, execution.providerID, execution.modelID]);
+  }, [offer, open, providers, execution.providerID, execution.modelID]);
 
   // A CLI runs as its build agent or in plan mode.
   const nativeModel = isNativeProviderId(execution.providerID);
@@ -199,6 +212,7 @@ function ReviewFlowDialogView({
               dropdownPortalToBody
               allowNativeModels
               selectedVariant={execution.variant || null}
+              spaceDirectory={projectDirectory}
               onChange={(providerID, modelID, favoriteVariant) => {
                 setExecution((prev) => ({
                   ...prev,

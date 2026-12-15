@@ -1,6 +1,6 @@
 import { GLOBAL_EVENT_SOURCE_NATIVE, GLOBAL_EVENT_SOURCE_OPENCODE } from './global-hub.js';
-import { sendMessageStreamWsEvent, sendMessageStreamWsFrame, sendSerializedMessageStreamWsFrame, serializeMessageStreamWsEvent } from './protocol.js';
-import type { BridgeOptions, GlobalReadyFrame, InitialStreamError, StreamSocket } from './contracts.js';
+import { sendMessageStreamWsFrame, sendMessageStreamWsHeartbeat, sendSerializedMessageStreamWsFrame, serializeMessageStreamWsEvent } from './protocol.js';
+import type { BridgeOptions, GlobalReadyFrame, InitialStreamError, StreamSocket, WsHeartbeat } from './contracts.js';
 import type { GlobalMessageStreamHub, ReplayEntry } from './global-hub.js';
 import type { UpstreamResponse } from './upstream-reader.js';
 
@@ -31,6 +31,7 @@ export function createGlobalMessageStreamWsBridge({
 }: GlobalBridgeOptions) {
   const clients = new Set<StreamSocket>();
   const clientLastEventIds = new Map<StreamSocket, string>();
+  const scopedGapClients = new WeakSet<StreamSocket>();
   const readyClients = new Set<StreamSocket>();
 
   const removeClient = (socket: StreamSocket) => {
@@ -56,7 +57,7 @@ export function createGlobalMessageStreamWsBridge({
     }
 
     globalHub.flushPending();
-    const replay = globalHub.replayAfter(requestedLastEventId);
+    const replay = globalHub.replayAfter(requestedLastEventId, scopedGapClients.has(socket));
     const ready: GlobalReadyFrame = { type: 'ready', scope: 'global' };
     if (replay === null) ready.replayReset = true;
     else if (requestedLastEventId) ready.replayed = true;
@@ -117,8 +118,8 @@ export function createGlobalMessageStreamWsBridge({
     processForwardedEventPayload(payload, (syntheticPayload) => {
       if (readyClients.size === 0) return;
       broadcastSerialized(serializeMessageStreamWsEvent(syntheticPayload, { directory: 'global' }));
-    }, { spaceId: event.spaceId });
-  }, { sources: [GLOBAL_EVENT_SOURCE_OPENCODE, GLOBAL_EVENT_SOURCE_NATIVE], spaces: true });
+    }, { spaceId: event.spaceId, nodeId: event.nodeId, translated: event.translated });
+  }, { sources: [GLOBAL_EVENT_SOURCE_OPENCODE, GLOBAL_EVENT_SOURCE_NATIVE], remotes: true, spaces: true });
 
   const unsubscribeStatus = globalHub.subscribeStatus((status) => {
     if (status.type === 'connect') {
@@ -128,15 +129,13 @@ export function createGlobalMessageStreamWsBridge({
           continue;
         }
 
-        if (status.wasReady) {
-          const sent = sendMessageStreamWsFrame(socket, {
-            type: 'ready',
-            scope: 'global',
-            cursor: globalHub.cursor(),
-          });
-          if (!sent) {
-            removeClient(socket);
-          }
+        const sent = sendMessageStreamWsFrame(socket, {
+          type: 'ready',
+          scope: 'global',
+          cursor: globalHub.cursor(),
+        });
+        if (!sent) {
+          removeClient(socket);
         }
       }
       return;
@@ -169,29 +168,23 @@ export function createGlobalMessageStreamWsBridge({
     }
   });
 
-  const accept = (socket: StreamSocket, { requestedLastEventId = '' } = {}) => {
-    const pingInterval = setInterval(() => {
-      if (socket.readyState !== 1) {
-        return;
-      }
+  const sendUpstreamUnavailable = (socket: StreamSocket) => sendMessageStreamWsFrame(socket, { type: 'upstream-unavailable' });
 
-      try {
-        socket.ping();
-      } catch {
-        void 0;
-      }
-    }, heartbeatIntervalMs);
-
+  const accept = (socket: StreamSocket, {
+    requestedLastEventId = '',
+    scopedGaps = false,
+    heartbeat = { intervalMs: heartbeatIntervalMs, upstreamAware: false },
+  }: { requestedLastEventId?: string; heartbeat?: WsHeartbeat; scopedGaps?: boolean } = {}) => {
+    if (scopedGaps) scopedGapClients.add(socket);
     const heartbeatInterval = setInterval(() => {
-      if (!globalHub.isConnected()) {
-        return;
+      if (globalHub.isConnected()) {
+        sendMessageStreamWsHeartbeat(socket);
+      } else if (heartbeat.upstreamAware) {
+        sendUpstreamUnavailable(socket);
       }
-
-      sendMessageStreamWsEvent(socket, { type: 'openchamber:heartbeat', timestamp: Date.now() }, { directory: 'global' });
-    }, heartbeatIntervalMs);
+    }, heartbeat.intervalMs);
 
     socket.on('close', () => {
-      clearInterval(pingInterval);
       clearInterval(heartbeatInterval);
       removeClient(socket);
       stopHubIfUnused();
@@ -206,6 +199,8 @@ export function createGlobalMessageStreamWsBridge({
     globalHub.start();
     if (globalHub.isConnected()) {
       markReady(socket, requestedLastEventId);
+    } else if (heartbeat.upstreamAware && globalHub.hasConnected()) {
+      sendUpstreamUnavailable(socket);
     }
   };
 

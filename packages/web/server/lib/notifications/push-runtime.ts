@@ -2,6 +2,7 @@ import { deliverableDevices } from './registered-devices.js';
 import {
   type NotificationAuth,
   type NotificationRegistrationFilter,
+  createUiSessionNotificationAuth,
   normalizeNotificationAuth,
   notificationAuthMatchesSelector,
   parseNotificationRegistrationAuth,
@@ -9,6 +10,9 @@ import {
 import { pairedSessionKey } from './session-key.js';
 import { hasStatusCode, isJsonObject, isMissingFile, isNumber, isString } from './inputs.js';
 import type { JsonValue, PushSettings } from './contracts.js';
+import type { UpdateSettingsFromDisk } from '../settings/settings-write-queue.js';
+import { beforePushDeadline } from './push-deadline.js';
+import type { PushDeadline } from './push-deadline.js';
 
 interface PushStore {
   version: number;
@@ -30,6 +34,12 @@ interface PushSubscription {
   platform: string | undefined;
 }
 
+interface UiVisibility {
+  visible: boolean;
+  updatedAt: number;
+  platform: string | undefined;
+}
+
 interface PushDependencies {
   fsPromises: Pick<typeof import('node:fs/promises'), 'readFile' | 'mkdir' | 'writeFile'>;
   path: Pick<typeof import('node:path'), 'dirname'>;
@@ -44,13 +54,21 @@ interface PushDependencies {
   }>;
   PUSH_SUBSCRIPTIONS_FILE_PATH: string;
   readSettingsFromDiskMigrated: () => Promise<PushSettings>;
-  writeSettingsToDisk: (settings: PushSettings) => Promise<void>;
+  updateSettingsFromDisk: UpdateSettingsFromDisk;
   getInvalidSessionKeys?: () => Promise<Set<string>>;
 }
 
 const PUSH_SUBSCRIPTIONS_VERSION = 2;
 const UNSUPPORTED_PUSH_SUBSCRIPTIONS_VERSION = 'UNSUPPORTED_PUSH_SUBSCRIPTIONS_VERSION';
 const UI_VISIBILITY_TTL_MS = 30_000;
+const MAX_VISIBILITY_CLIENTS_PER_TOKEN = 32;
+
+const hasVapidKeys = (settings: PushSettings): settings is PushSettings & {
+  vapidKeys: { publicKey: string; privateKey: string };
+} => {
+  const keys = settings?.vapidKeys;
+  return isJsonObject(keys) && isString(keys.publicKey) && isString(keys.privateKey);
+};
 
 const isLoopbackHttpOrigin = (value: string) => {
   return value.startsWith('http://localhost')
@@ -65,7 +83,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
     loadWebPush,
     PUSH_SUBSCRIPTIONS_FILE_PATH,
     readSettingsFromDiskMigrated,
-    writeSettingsToDisk,
+    updateSettingsFromDisk,
     getInvalidSessionKeys = async () => new Set<string>(),
   } = deps;
 
@@ -78,10 +96,15 @@ export const createPushRuntime = (deps: PushDependencies) => {
     registrationsByIdentity: {},
   });
 
-  const uiVisibilityByIdentity = new Map<string, { auth: NotificationAuth; visible: boolean; updatedAt: number; platform: string | undefined }>();
+  const uiVisibilityByIdentity = new Map<string, { auth: NotificationAuth; clients: Map<string, UiVisibility> }>();
   const pruneUiVisibility = (now = Date.now()) => {
-    for (const [identity, state] of uiVisibilityByIdentity) {
-      if (!state || now - state.updatedAt > UI_VISIBILITY_TTL_MS) {
+    for (const [identity, entry] of uiVisibilityByIdentity) {
+      for (const [clientId, state] of entry.clients) {
+        if (now - state.updatedAt > UI_VISIBILITY_TTL_MS) {
+          entry.clients.delete(clientId);
+        }
+      }
+      if (entry.clients.size === 0) {
         uiVisibilityByIdentity.delete(identity);
       }
     }
@@ -149,23 +172,26 @@ export const createPushRuntime = (deps: PushDependencies) => {
 
   const getOrCreateVapidKeys = async () => {
     const settings = await readSettingsFromDiskMigrated();
-    const existing = settings?.vapidKeys;
-    if (isJsonObject(existing) && isString(existing.publicKey) && isString(existing.privateKey)) {
-      return { publicKey: existing.publicKey, privateKey: existing.privateKey };
+    if (hasVapidKeys(settings)) {
+      return { publicKey: settings.vapidKeys.publicKey, privateKey: settings.vapidKeys.privateKey };
     }
 
     const webPush = await loadWebPush();
     const generated = webPush.generateVAPIDKeys();
-    const next = {
-      ...settings,
-      vapidKeys: {
-        publicKey: generated.publicKey,
-        privateKey: generated.privateKey,
-      },
-    };
+    const next = await updateSettingsFromDisk((current) => {
+      if (hasVapidKeys(current)) {
+        return current;
+      }
+      return {
+        ...current,
+        vapidKeys: {
+          publicKey: generated.publicKey,
+          privateKey: generated.privateKey,
+        },
+      };
+    });
 
-    await writeSettingsToDisk(next);
-    return { publicKey: generated.publicKey, privateKey: generated.privateKey };
+    return { publicKey: next.vapidKeys.publicKey, privateKey: next.vapidKeys.privateKey };
   };
 
   const normalizePushSubscriptions = (record: JsonValue | undefined): PushSubscription[] => {
@@ -243,11 +269,14 @@ export const createPushRuntime = (deps: PushDependencies) => {
   };
 
   const removePushSubscription = async (authOrSelector: NotificationRegistrationFilter, endpoint?: string) => {
-    if (!authOrSelector) return;
+    const selector: NotificationRegistrationFilter = isString(authOrSelector) && !authOrSelector.startsWith('notify:')
+      ? createUiSessionNotificationAuth(authOrSelector)
+      : authOrSelector;
+    if (!selector) return;
 
     if (!endpoint) {
       for (const [identity, state] of uiVisibilityByIdentity) {
-        if (notificationAuthMatchesSelector(state?.auth, authOrSelector)) {
+        if (notificationAuthMatchesSelector(state?.auth, selector)) {
           uiVisibilityByIdentity.delete(identity);
         }
       }
@@ -257,7 +286,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
       const registrationsByIdentity = { ...(current.registrationsByIdentity || {}) };
       for (const [identity, rawRegistration] of Object.entries(registrationsByIdentity)) {
         const registration = normalizeRegistration(rawRegistration);
-        if (!registration || !notificationAuthMatchesSelector(registration.auth, authOrSelector)) continue;
+        if (!registration || !notificationAuthMatchesSelector(registration.auth, selector)) continue;
         if (!endpoint) {
           delete registrationsByIdentity[identity];
           uiVisibilityByIdentity.delete(identity);
@@ -318,7 +347,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
     });
   };
 
-  const sendPushToSubscription = async <Payload>(sub: PushSubscription, payload: Payload) => {
+  const sendPushToSubscription = async <Payload>(sub: PushSubscription, payload: Payload, deadline: PushDeadline) => {
     await ensurePushInitialized();
     const body = JSON.stringify(payload);
 
@@ -332,18 +361,21 @@ export const createPushRuntime = (deps: PushDependencies) => {
 
     try {
       const webPush = await loadWebPush();
+      if (!beforePushDeadline(deadline)) return false;
       await webPush.sendNotification(pushSubscription, body);
+      return true;
     } catch (error) {
       const statusCode = hasStatusCode(error) ? error.statusCode : null;
       if (statusCode === 410 || statusCode === 404) {
         await removePushSubscriptionFromAllSessions(sub.endpoint);
-        return;
+        return false;
       }
       console.warn('[Push] Failed to send notification:', error);
+      return false;
     }
   };
 
-  const sendPushToAllUiSessions = async <Payload>(payload: Payload, options: { requireNoSse?: boolean } = {}) => {
+  const sendPushToAllUiSessions = async <Payload>(payload: Payload, options: { requireNoSse?: boolean } & PushDeadline = {}) => {
     const requireNoSse = options.requireNoSse === true;
     const store = await readPushSubscriptionsFromDisk();
     const invalidSessionKeys = await getInvalidSessionKeys();
@@ -352,66 +384,77 @@ export const createPushRuntime = (deps: PushDependencies) => {
       return registration ? [{ auth: registration.auth, devices: registration.subscriptions }] : [];
     });
     const devices = await deliverableDevices(registrations, invalidSessionKeys, (device) => device.endpoint, removePushSubscription);
-    await Promise.all(devices.map(async (sub) => {
+    const sent = await Promise.all(devices.map(async (sub) => {
       if (requireNoSse) {
         const suppressed = isMobilePlatform(sub.platform) ? isAnyInteractiveClientVisible() : isAnyUiVisible();
-        if (suppressed) return;
+        if (suppressed) return false;
       }
-      await sendPushToSubscription(sub, payload);
+      return sendPushToSubscription(sub, payload, options);
     }));
+    return sent.includes(true);
   };
 
   const MOBILE_PLATFORMS = new Set(['ios', 'android']);
   const isMobilePlatform = (platform: string | undefined) => platform !== undefined && MOBILE_PLATFORMS.has(platform);
 
-  const updateUiVisibility = (authValue: NotificationAuth | null, visible: boolean, platform?: string) => {
-    const auth = normalizeNotificationAuth(authValue);
+  const updateUiVisibility = (authValue: NotificationAuth | string | null, visible: boolean, platform?: string, clientId?: string) => {
+    const auth = parseNotificationRegistrationAuth(authValue);
     if (!auth) return;
     const now = Date.now();
-    const nextVisible = Boolean(visible);
-    const existing = uiVisibilityByIdentity.get(auth.identity);
+    const clientKey = clientId ?? '';
+    let entry = uiVisibilityByIdentity.get(auth.identity);
+    if (!entry) {
+      entry = { auth, clients: new Map() };
+      uiVisibilityByIdentity.set(auth.identity, entry);
+    } else {
+      entry.auth = auth;
+    }
+    const existing = entry.clients.get(clientKey);
     const nextPlatform = isString(platform) && platform ? platform : existing?.platform;
-    uiVisibilityByIdentity.set(auth.identity, {
-      auth,
-      visible: nextVisible,
-      updatedAt: now,
-      platform: nextPlatform,
-    });
+    entry.clients.delete(clientKey);
+    entry.clients.set(clientKey, { visible: Boolean(visible), updatedAt: now, platform: nextPlatform });
+    if (entry.clients.size > MAX_VISIBILITY_CLIENTS_PER_TOKEN) {
+      const oldest = entry.clients.keys().next().value;
+      if (oldest !== undefined) entry.clients.delete(oldest);
+    }
   };
 
   const isAnyUiVisible = () => {
-    const now = Date.now();
-    pruneUiVisibility(now);
-    for (const state of uiVisibilityByIdentity.values()) {
-      if (state.visible === true && now - state.updatedAt <= UI_VISIBILITY_TTL_MS) {
-        return true;
+    pruneUiVisibility();
+    for (const entry of uiVisibilityByIdentity.values()) {
+      for (const state of entry.clients.values()) {
+        if (state.visible === true) {
+          return true;
+        }
       }
     }
     return false;
   };
 
   const isAnyInteractiveClientVisible = () => {
-    const now = Date.now();
-    pruneUiVisibility(now);
-    for (const state of uiVisibilityByIdentity.values()) {
-      if (
-        state.visible === true &&
-        now - state.updatedAt <= UI_VISIBILITY_TTL_MS &&
-        !isMobilePlatform(state.platform)
-      ) {
-        return true;
+    pruneUiVisibility();
+    for (const entry of uiVisibilityByIdentity.values()) {
+      for (const state of entry.clients.values()) {
+        if (state.visible === true && !isMobilePlatform(state.platform)) {
+          return true;
+        }
       }
     }
     return false;
   };
 
-  const isUiVisible = (authValue: NotificationAuth | null) => {
-    const auth = normalizeNotificationAuth(authValue);
+  const isUiVisible = (authValue: NotificationAuth | string | null) => {
+    const auth = parseNotificationRegistrationAuth(authValue);
     if (!auth) return false;
-    const now = Date.now();
-    pruneUiVisibility(now);
-    const state = uiVisibilityByIdentity.get(auth.identity);
-    return state?.visible === true && now - state.updatedAt <= UI_VISIBILITY_TTL_MS;
+    pruneUiVisibility();
+    const entry = uiVisibilityByIdentity.get(auth.identity);
+    if (!entry) return false;
+    for (const state of entry.clients.values()) {
+      if (state.visible === true) {
+        return true;
+      }
+    }
+    return false;
   };
 
   const resolveVapidSubject = async () => {

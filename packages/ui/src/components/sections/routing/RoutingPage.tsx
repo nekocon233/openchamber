@@ -1,7 +1,6 @@
 import React from 'react';
 import { ModelSelector } from '@/components/sections/agents/ModelSelector';
 import { AgentSelector } from '@/components/sections/commands/AgentSelector';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -9,12 +8,10 @@ import { Switch } from '@/components/ui/switch';
 import { Icon } from '@/components/icon/Icon';
 import { cn } from '@/lib/utils';
 import {
-  SETTINGS_CUSTOM_TRIGGER_CLASS,
   SETTINGS_DESCRIPTION_CLASS,
   SETTINGS_FIELDS_STACK_CLASS,
   SETTINGS_HELPER_CLASS,
   SETTINGS_OPTION_STACK_CLASS,
-  SETTINGS_SELECT_ROW_TRIGGER_CLASS,
   SettingsCheckboxRow,
   SettingsFieldRow,
   SettingsSection,
@@ -28,13 +25,11 @@ import { reportSettingsSaveState } from '@/lib/persistence';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import type { RoutingCategory, RoutingConfig } from '@/lib/routing/routingApi';
 import { useConfigStore } from '@/stores/useConfigStore';
-import { parseModelIdentifier } from '@/lib/modelIdentifier';
 import { modelVariantNames } from '@/lib/modelVariants';
-import { isAutoModel } from '@/lib/routing/autoModel';
 import { useRoutingStore } from '@/stores/useRoutingStore';
 import { JevAccessNote } from '@/components/sections/classification/JevAccessNote';
+import { useFallbackPrefill } from '@/hooks/useFallbackPrefill';
 
-const DEFAULT_VARIANT_VALUE = '__default__';
 const SAVE_DEBOUNCE_MS = 500;
 
 
@@ -61,35 +56,6 @@ const useModelVariants = (providerID: string | null | undefined, modelID: string
 const knownVariant = (value: string | null | undefined, variants: string[]): string | null => (
   value && (variants.length === 0 || variants.includes(value)) ? value : null
 );
-
-const VariantSelect: React.FC<{
-  providerID: string | null | undefined;
-  modelID: string | null | undefined;
-  value: string | null;
-  onChange: (variant: string | null) => void;
-  ariaLabel: string;
-  className?: string;
-}> = ({ providerID, modelID, value, onChange, ariaLabel, className }) => {
-  const { t } = useI18n();
-  const variants = useModelVariants(providerID, modelID);
-  const selected = knownVariant(value, variants) ?? DEFAULT_VARIANT_VALUE;
-  const label = (variant: string) => (variant === DEFAULT_VARIANT_VALUE
-    ? t('settings.routing.thinking.default')
-    : variant.charAt(0).toUpperCase() + variant.slice(1));
-  return (
-    <Select value={selected} onValueChange={(next) => onChange(next === DEFAULT_VARIANT_VALUE ? null : next)} disabled={variants.length === 0}>
-      <SelectTrigger className={cn(SETTINGS_SELECT_ROW_TRIGGER_CLASS, className)} aria-label={ariaLabel}>
-        <SelectValue>{label(selected)}</SelectValue>
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value={DEFAULT_VARIANT_VALUE}>{label(DEFAULT_VARIANT_VALUE)}</SelectItem>
-        {variants.map((variant) => (
-          <SelectItem key={variant} value={variant}>{label(variant)}</SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-};
 
 
 const CategoryRow: React.FC<{
@@ -143,26 +109,16 @@ const CategoryRow: React.FC<{
                 agentName={category.agent ?? ''}
                 onChange={(agentName) => onChange({ agent: agentName || null })}
                 filter={(agent) => isPrimaryMode(agent.mode)}
-                className={cn(SETTINGS_CUSTOM_TRIGGER_CLASS, 'w-full')}
               />
             </SettingsStackedField>
             <SettingsStackedField label={t('settings.routing.category.model')} info={t('settings.routing.category.modelInfo')} controlClassName="max-w-none">
               <ModelSelector
                 providerId={category.model?.providerID ?? ''}
                 modelId={category.model?.modelID ?? ''}
-                onChange={(providerID, modelID) => onChange({ model: { providerID, modelID }, variant: null })}
-                className={cn(SETTINGS_CUSTOM_TRIGGER_CLASS, 'w-full')}
+                onChange={(providerID, modelID) => onChange({ model: providerID && modelID ? { providerID, modelID } : null, variant: null })}
+                variant={category.variant}
+                onVariantChange={(variant) => onChange({ variant: variant ?? null })}
                 placeholder={t('settings.routing.model.useFallback')}
-              />
-            </SettingsStackedField>
-            <SettingsStackedField label={t('settings.routing.category.thinking')} controlClassName="max-w-none">
-              <VariantSelect
-                providerID={category.model?.providerID}
-                modelID={category.model?.modelID}
-                value={category.variant}
-                onChange={(variant) => onChange({ variant })}
-                ariaLabel={t('settings.routing.category.thinking')}
-                className="w-full"
               />
             </SettingsStackedField>
           </SettingsTwoColumn>
@@ -252,19 +208,6 @@ export const RoutingPage: React.FC = () => {
 
   const settingsDefaultModel = useConfigStore((state) => state.settingsDefaultModel);
   const settingsDefaultVariant = useConfigStore((state) => state.settingsDefaultVariant);
-  const prefilledRef = React.useRef(false);
-  React.useEffect(() => {
-    if (prefilledRef.current || !loaded || !serverConfig || serverConfig.fallback) return;
-    const parsed = parseModelIdentifier(settingsDefaultModel);
-    if (!parsed || isAutoModel(parsed.providerId, parsed.modelId)) return;
-    prefilledRef.current = true;
-    update((config) => (config.fallback ? config : {
-      ...config,
-      fallback: { model: { providerID: parsed.providerId, modelID: parsed.modelId }, variant: settingsDefaultVariant ?? null },
-    }));
-  // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded, serverConfig, settingsDefaultModel, settingsDefaultVariant]);
-
   const update = React.useCallback((mutate: (config: RoutingConfig) => RoutingConfig) => {
     setDraft((current) => {
       if (!current) return current;
@@ -275,6 +218,8 @@ export const RoutingPage: React.FC = () => {
       return next;
     });
   }, [flush]);
+
+  const chooseFallback = useFallbackPrefill(loaded, serverConfig, settingsDefaultModel, settingsDefaultVariant, update);
 
   const updateCategory = React.useCallback((id: string, patch: Partial<RoutingCategory>) => {
     update((config) => ({ ...config, categories: config.categories.map((category) => (category.id === id ? { ...category, ...patch } : category)) }));
@@ -370,22 +315,10 @@ export const RoutingPage: React.FC = () => {
                 <ModelSelector
                   providerId={draft.fallback?.model.providerID ?? ''}
                   modelId={draft.fallback?.model.modelID ?? ''}
-                  onChange={(providerID, modelID) => update((config) => ({ ...config, fallback: { model: { providerID, modelID }, variant: null } }))}
-                  className={SETTINGS_CUSTOM_TRIGGER_CLASS}
+                  onChange={chooseFallback}
+                  variant={draft.fallback?.variant ?? undefined}
+                  onVariantChange={(variant) => update((config) => (config.fallback ? { ...config, fallback: { ...config.fallback, variant: variant ?? null } } : config))}
                   placeholder={t('settings.routing.model.placeholder')}
-                />
-              </SettingsFieldRow>
-              <SettingsFieldRow
-                settingsItem="routing.fallback-thinking"
-                label={t('settings.routing.auto.fallbackThinking')}
-                info={t('settings.routing.auto.fallbackThinkingInfo')}
-              >
-                <VariantSelect
-                  providerID={draft.fallback?.model.providerID}
-                  modelID={draft.fallback?.model.modelID}
-                  value={draft.fallback?.variant ?? null}
-                  onChange={(variant) => update((config) => (config.fallback ? { ...config, fallback: { ...config.fallback, variant } } : config))}
-                  ariaLabel={t('settings.routing.auto.fallbackThinking')}
                 />
               </SettingsFieldRow>
             </div>

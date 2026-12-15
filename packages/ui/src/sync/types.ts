@@ -46,6 +46,7 @@ export type State = {
   sessionStatusReady?: boolean
   nativeSessionStatusReady?: boolean
   sessionStatusInvalidated?: Record<string, true>
+  requestCoverage?: ReadonlySet<string>
   permission: Record<string, PermissionRequest[]>
   form: Record<string, FormRequest[]>
   vcs: Vcs | undefined

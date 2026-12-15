@@ -12,7 +12,7 @@ const COMMON_FIELDS = `
   updatedAt
   body
   author { login avatarUrl }
-  labels(first: 6) { nodes { name color } }
+  labels(first: 100) { nodes { name color } }
   comments { totalCount }
   repository { ${REPOSITORY_FIELDS} }
 `;

@@ -4,10 +4,15 @@ import { useUIStore, type ContextPanelMode } from '@/stores/useUIStore';
 import { parseRoute, updateBrowserURL, hasRouteParams } from '@/lib/router';
 import { pushRouteEntry } from '@/lib/router/backGuard';
 import { isSessionOpenRedirect, openSessionFromRoute, openSessionLink } from '@/lib/router/openSessionFromRoute';
-import { listenForNotificationNavigation } from '@/lib/router/notificationNavigation';
+import { listenForNotificationNavigation, type BrowserHandoff } from '@/lib/router/notificationNavigation';
 import type { RouteState, AppRouteState } from '@/lib/router';
 import { resolveSettingsSlug } from '@/lib/settings/metadata';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
+import { isContextWindow } from '@/lib/contextWindow/role';
+import { openWorkflowRunFromLink } from '@/lib/workflows/panel';
+import { openTriggeredRunFromLink } from '@/lib/workflows/triggered';
+import { useDesktopWorkflowRunClicks } from './useDesktopWorkflowRunClicks';
+import { requestTrackerItemOpen } from '@/lib/trackerItemRequests';
 import { usePwaSessionRestore } from './usePwaSessionRestore';
 
 function isVSCodeContext(): boolean {
@@ -31,18 +36,19 @@ export function getCurrentAppRouteState(): AppRouteState {
 }
 
 export function useRouter({ pwaSessionRestoreReady = false }: { pwaSessionRestoreReady?: boolean } = {}): void {
-  const isVSCode = React.useMemo(() => isVSCodeContext(), []);
+  const isVSCode = React.useMemo(() => isVSCodeContext() || isContextWindow(), []);
+  useDesktopWorkflowRunClicks();
 
   const initializedRef = React.useRef(false);
   const isApplyingRouteRef = React.useRef(false);
-  const pendingRouteRef = React.useRef<{ route: RouteState; initial: boolean; normalize: boolean } | null>(null);
+  const pendingRouteRef = React.useRef<{ route: RouteState; initial: boolean; normalize: boolean; handoff?: BrowserHandoff | undefined } | null>(null);
 
   const setSettingsDialogOpen = useUIStore((state) => state.setSettingsDialogOpen);
   const setSettingsPage = useUIStore((state) => state.setSettingsPage);
   const navigateToDiff = useUIStore((state) => state.navigateToDiff);
 
   const applyRouteState = React.useCallback(
-    async (route: RouteState, initial: boolean) => {
+    async (route: RouteState, handoff?: BrowserHandoff, initial = false) => {
       if (!route.settingsPath && useUIStore.getState().isSettingsDialogOpen) {
         setSettingsDialogOpen(false);
       }
@@ -55,6 +61,17 @@ export function useRouter({ pwaSessionRestoreReady = false }: { pwaSessionRestor
             recordReselection: !initial || !window.history.state?.route,
           });
         }
+        if (route.workflowRunId) openWorkflowRunFromLink(route.sessionId, route.workflowRunId);
+      } else if (route.workflowRunId && route.workflowRunDirectory) {
+        openTriggeredRunFromLink(route.workflowRunDirectory, route.workflowRunId);
+      }
+
+      if (route.trackerItem) {
+        requestTrackerItemOpen({
+          url: route.trackerItem.url,
+          directory: route.trackerItem.directory,
+          loadedTab: initial && route.trackerItem.newTab,
+        }, handoff);
       }
 
       if (route.settingsPath) {
@@ -78,15 +95,16 @@ export function useRouter({ pwaSessionRestoreReady = false }: { pwaSessionRestor
     [setSettingsDialogOpen, setSettingsPage, navigateToDiff]
   );
 
-  const applyRoute = React.useCallback(async (route: RouteState, initial = false) => {
-    pendingRouteRef.current = { route, initial, normalize: hasRouteParams() };
+  const applyRoute = React.useCallback(async (route: RouteState, initial = false, handoff?: BrowserHandoff) => {
+    pendingRouteRef.current?.handoff?.release();
+    pendingRouteRef.current = { route, initial, normalize: hasRouteParams(), handoff };
     if (isApplyingRouteRef.current) return;
     isApplyingRouteRef.current = true;
     try {
       while (pendingRouteRef.current) {
         const request = pendingRouteRef.current;
         pendingRouteRef.current = null;
-        await applyRouteState(request.route, request.initial);
+        await applyRouteState(request.route, request.handoff, request.initial);
         if (!isVSCode && request.normalize && !request.route.messageId && !pendingRouteRef.current) {
           const state = getCurrentAppRouteState();
           const currentSessionState = useSessionUIStore.getState();
@@ -153,11 +171,11 @@ export function useRouter({ pwaSessionRestoreReady = false }: { pwaSessionRestor
   React.useEffect(() => {
     if (isVSCode) return;
 
-    return listenForNotificationNavigation((target) => {
+    return listenForNotificationNavigation((target, handoff) => {
       if (isApplyingRouteRef.current) return false;
       const route = parseRoute(target.searchParams);
       pushRouteEntry({}, target.href);
-      void applyRoute(route).catch((error) => {
+      void applyRoute(route, false, handoff).catch((error) => {
         console.error('[PWA] notification navigation failed:', error);
       });
       return true;

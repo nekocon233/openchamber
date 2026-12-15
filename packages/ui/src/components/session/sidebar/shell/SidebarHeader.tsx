@@ -106,6 +106,8 @@ export function SidebarHeader(props: Props): React.ReactNode {
 
 
   const detailedZoneRows = useSessionDisplayStore((state) => state.detailedZoneRows);
+  const showSubagentSessions = useSessionDisplayStore((state) => state.showSubagentSessions);
+  const setShowSubagentSessions = useSessionDisplayStore((state) => state.setShowSubagentSessions);
   const setDetailedZoneRows = useSessionDisplayStore((state) => state.setDetailedZoneRows);
   const worktreeNameByBranch = useSessionDisplayStore((state) => state.worktreeNameByBranch);
   const setWorktreeNameByBranch = useSessionDisplayStore((state) => state.setWorktreeNameByBranch);
@@ -194,6 +196,10 @@ export function SidebarHeader(props: Props): React.ReactNode {
       {toggleItem({ labelKey: 'sessions.sidebar.header.displayMode.detailedZoneRows', icon: 'list-check-2' }, detailedZoneRows, () => {
         setDetailedZoneRows(!detailedZoneRows);
         void updateDesktopSettings({ sidebarDetailedZoneRows: !detailedZoneRows });
+      })}
+      {toggleItem({ labelKey: 'sessions.sidebar.header.displayMode.showSubagents', icon: 'robot-2' }, showSubagentSessions, () => {
+        setShowSubagentSessions(!showSubagentSessions);
+        void updateDesktopSettings({ sidebarShowSubagentSessions: !showSubagentSessions });
       })}
       {toggleItem({ labelKey: 'sessions.sidebar.header.displayMode.worktreeNameByBranch', icon: 'git-branch' }, worktreeNameByBranch, () => {
         setWorktreeNameByBranch(!worktreeNameByBranch);
@@ -305,7 +311,7 @@ export function SidebarHeader(props: Props): React.ReactNode {
               </TooltipTrigger>
               <TooltipContent side="bottom" sideOffset={4}><p>{t('sessions.sidebar.header.displayMode.label')}</p></TooltipContent>
             </Tooltip>
-            <DropdownMenuContent align="end" className="min-w-[200px]">
+            <DropdownMenuContent align="start" className="min-w-[200px]">
               {displayMenuSections.map((section, index) => (
                 <React.Fragment key={index}>
                   {index > 0 ? <DropdownMenuSeparator /> : null}

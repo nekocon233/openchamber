@@ -4,12 +4,20 @@ import { useI18n } from '@/lib/i18n';
 import { isAutoModel } from '@/lib/routing/autoModel';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useInputStore } from '@/sync/input-store';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { attachmentWireName, attachmentsCitedIn } from '@/lib/attachmentIdentity';
 import { useMultiRunStore } from '@/stores/useMultiRunStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionGoalArmStore } from '@/stores/useSessionGoalArmStore';
 import { useUIStore } from '@/stores/useUIStore';
 import type { CreateMultiRunParams } from '@/types/multirun';
+import type { ParallelRunPlan } from '@/stores/ui/types';
+import { useProjectContextStore } from '@/stores/useProjectContextStore';
+import { parallelRunPlaceOf } from '@/lib/spaces/parallel-run-place';
+import { stoppedSpaceOfTarget } from '@/lib/spaces/space-model-access';
+import { activeSpaceTarget } from '@/lib/spaces/space-model-offer';
+import { runSpaceAction } from '@/lib/spaces/space-repair';
+import { refuseSpaceModel, stoppedSpaceText } from '../input/refuseSpaceModel';
 import type { ComposerText } from '../state/composerText';
 
 export type ParallelModel = {
@@ -35,6 +43,7 @@ export type ParallelComposerState = {
   baseBranch: string;
   setupCommands: string[] | null;
   fuse: ParallelFuseJudge | null;
+  plan: ParallelRunPlan | null;
 };
 
 export type ParallelComposerModelInput = Omit<ParallelModel, 'count'>;
@@ -55,14 +64,14 @@ export function useParallelComposer(input: {
   draftOpen: boolean;
   draftProjectId: string | null;
   text: ComposerText;
-  setMessage: (text: string) => void;
+  setMessage: (text: string, options?: { otherDraft?: boolean }) => void;
 }) {
   const { t } = useI18n();
   const { enabled, draftOpen, draftProjectId, text: composerText, setMessage } = input;
   const [state, setState] = React.useState<ParallelComposerState | null>(null);
   const [isLaunching, setIsLaunching] = React.useState(false);
 
-  const enter = React.useCallback((text = '') => {
+  const enter = React.useCallback((text = '', isolate = false, plan: ParallelRunPlan | null = null) => {
     const config = useConfigStore.getState();
     const providerID = config.currentProviderId;
     const modelID = config.currentModelId;
@@ -71,7 +80,7 @@ export function useParallelComposer(input: {
       ? [{ providerID, modelID, displayName: displayName || undefined, variant: config.currentVariant || undefined, count: 1 }]
       : [];
     if (text) setMessage(text);
-    setState({ variants: [{ id: 'A', text: '', models: seed }], active: 0, isolate: false, baseBranch: '', setupCommands: null, fuse: null });
+    setState({ variants: [{ id: 'A', text: '', models: seed }], active: 0, isolate, baseBranch: '', setupCommands: null, fuse: null, plan });
   }, [setMessage]);
 
   const exit = React.useCallback(() => setState(null), []);
@@ -84,7 +93,7 @@ export function useParallelComposer(input: {
   React.useEffect(() => {
     if (!request || !enabled || !draftOpen) return;
     useUIStore.getState().consumeParallelComposerRequest(request.id);
-    enter(request.prompt);
+    enter(request.prompt, request.isolate, request.plan);
   }, [draftOpen, enabled, enter, request]);
 
   const update = React.useCallback((recipe: (current: ParallelComposerState) => ParallelComposerState) => {
@@ -129,20 +138,22 @@ export function useParallelComposer(input: {
   }, [updateActiveModels]);
 
   const addVariant = React.useCallback(() => {
+    if (!state) return;
     update((current) => {
       const variants = current.variants.map((variant, index) => (index === current.active ? { ...variant, text: composerText.get() } : variant));
       const source = variants[current.active];
       const next: ParallelVariant = { id: variantId(variants.length), text: source.text, models: source.models.map((model) => ({ ...model })) };
       return { ...current, variants: [...variants, next], active: variants.length };
     });
-  }, [composerText, update]);
+    setMessage(composerText.get(), { otherDraft: true });
+  }, [composerText, setMessage, state, update]);
 
   const switchVariant = React.useCallback((target: number) => {
     const current = state;
     if (!current || target === current.active || !current.variants[target]) return;
     const variants = current.variants.map((variant, index) => (index === current.active ? { ...variant, text: composerText.get() } : variant));
     setState({ ...current, variants, active: target });
-    setMessage(variants[target].text);
+    setMessage(variants[target].text, { otherDraft: true });
   }, [composerText, setMessage, state]);
 
   const removeVariant = React.useCallback((target: number) => {
@@ -152,7 +163,7 @@ export function useParallelComposer(input: {
     const variants = withText.filter((_, index) => index !== target).map((variant, index) => ({ ...variant, id: variantId(index) }));
     const active = Math.min(target <= current.active && current.active > 0 ? current.active - 1 : current.active, variants.length - 1);
     setState({ ...current, variants, active });
-    setMessage(variants[active].text);
+    setMessage(variants[active].text, { otherDraft: target === current.active });
   }, [composerText, setMessage, state]);
 
   const setIsolate = React.useCallback((isolate: boolean) => update((current) => ({ ...current, isolate })), [update]);
@@ -169,6 +180,22 @@ export function useParallelComposer(input: {
       toast.error(t('chat.parallel.toast.incomplete'));
       return;
     }
+    const target = activeSpaceTarget();
+    const place = parallelRunPlaceOf(target);
+    if (place.kind === 'preparing') {
+      toast.info(t('spaces.draft.preparing'));
+      return;
+    }
+    const stopped = stoppedSpaceOfTarget(target);
+    if (stopped) {
+      toast.error(stoppedSpaceText(t, stopped.reason), stopped.start
+        ? { action: { label: t('spaces.actions.start'), onClick: () => { void runSpaceAction(stopped.spaceId, 'start'); } } }
+        : undefined);
+      return;
+    }
+    const providerIds = variants.flatMap((variant) => variant.models.map((model) => model.providerID)).concat(current.fuse?.providerID ?? []);
+    if (providerIds.some((providerId) => refuseSpaceModel(t, target, providerId))) return;
+    const spaceDirectory = place.kind === 'space' ? place.directory : undefined;
     const projects = useProjectsStore.getState();
     const projectId = draftProjectId ?? projects.activeProjectId;
     if (!projectId || !projects.projects.some((project) => project.id === projectId)) {
@@ -178,7 +205,19 @@ export function useParallelComposer(input: {
     if (projectId !== projects.activeProjectId) projects.setActiveProjectIdOnly(projectId);
 
     const title = runTitleFrom(variants[0].text) || t('chat.parallel.defaultTitle');
-    const attachments = attachmentsCitedIn(variants.map((variant) => variant.text).join('\n'), useInputStore.getState().attachedFiles);
+    const prompts = variants.map((variant) => variant.text).join('\n');
+    const cited = attachmentsCitedIn(prompts, useInputStore.getState().attachedFiles);
+    const projectPath = spaceDirectory ?? useProjectsStore.getState().projects.find((project) => project.id === projectId)?.path;
+    setIsLaunching(true);
+    const draftKey = useInputStore.getState().attachmentDraftKey;
+    const isLaunchRuntime = captureRuntimeInstance();
+    const unsaved = await useInputStore.getState().saveAttachmentsHeldForSend(null, projectPath, new Set(cited.map((file) => file.id)));
+    if (unsaved.length > 0 || !isLaunchRuntime() || useInputStore.getState().attachmentDraftKey !== draftKey) {
+      if (unsaved.length > 0) toast.error(t('chat.chatInput.toast.imageCopySaveFailed', { files: unsaved.join(', ') }));
+      setIsLaunching(false);
+      return;
+    }
+    const attachments = attachmentsCitedIn(prompts, useInputStore.getState().attachedFiles);
     const config = useConfigStore.getState();
     const ui = useUIStore.getState();
     const params: CreateMultiRunParams = {
@@ -194,12 +233,13 @@ export function useParallelComposer(input: {
         }))),
       })),
       agent: config.currentAgentName || undefined,
-      isolateRuns: current.isolate,
-      worktreeBaseBranch: current.isolate ? current.baseBranch || undefined : undefined,
+      spaceDirectory,
+      isolateRuns: current.isolate && !spaceDirectory,
+      worktreeBaseBranch: current.isolate && !spaceDirectory ? current.baseBranch || undefined : undefined,
       files: attachments.length > 0
         ? attachments.map((file) => ({ mime: file.mimeType, filename: attachmentWireName(file), url: file.dataUrl }))
         : undefined,
-      setupCommands: current.isolate ? current.setupCommands?.filter((command) => command.trim()) : undefined,
+      setupCommands: current.isolate && !spaceDirectory ? current.setupCommands?.filter((command) => command.trim()) : undefined,
       autoFusion: current.fuse
         ? { providerID: current.fuse.providerID, modelID: current.fuse.modelID, variant: current.fuse.variant, agent: config.currentAgentName || undefined }
         : undefined,
@@ -208,7 +248,6 @@ export function useParallelComposer(input: {
         : undefined,
     };
 
-    setIsLaunching(true);
     try {
       const result = await useMultiRunStore.getState().createMultiRun(params);
       if (!result) {
@@ -216,6 +255,7 @@ export function useParallelComposer(input: {
         return;
       }
       if (result.failedCount > 0) toast.error(t('multirun.launcher.toast.partialFailure', { failed: result.failedCount }));
+      if (current.plan && result.firstSessionId) void useProjectContextStore.getState().linkPlanSession(current.plan.projectRef, current.plan.planId, result.firstSessionId);
       setMessage('');
       useInputStore.getState().clearAttachedFiles();
       setState(null);

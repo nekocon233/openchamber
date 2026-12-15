@@ -33,6 +33,11 @@ function setStyle(element: HTMLElement, property: "height" | "width", value: str
   if (element.style[property] !== value) element.style[property] = value;
 }
 
+function toDevicePixel(value: number): number {
+  const ratio = globalThis.devicePixelRatio || 1;
+  return Math.round(value * ratio) / ratio;
+}
+
 function calculateThumb(viewportLength: number, contentLength: number, minThumbSize: number, trackStart = 0) {
   const trackLength = Math.max(viewportLength - TRACK_INSET * 2 - trackStart, 0);
   const scrollRange = Math.max(contentLength - viewportLength, 0);
@@ -137,12 +142,22 @@ function bindScrollbar(
     }
   };
 
+  let thumbY = Number.NaN;
+  let thumbX = Number.NaN;
   const positionThumbs = () => {
     if (!verticalThumb.hidden) {
-      verticalThumb.style.transform = `translate3d(0, ${TRACK_INSET + options.verticalTrackStart + container.scrollTop * verticalThumbPixelsPerScrollPixel}px, 0)`;
+      const y = toDevicePixel(TRACK_INSET + options.verticalTrackStart + container.scrollTop * verticalThumbPixelsPerScrollPixel);
+      if (y !== thumbY) {
+        thumbY = y;
+        verticalThumb.style.transform = `translate3d(0, ${y}px, 0)`;
+      }
     }
     if (!horizontalThumb.hidden) {
-      horizontalThumb.style.transform = `translate3d(${TRACK_INSET + (horizontalScrollOrigin + container.scrollLeft) * horizontalThumbPixelsPerScrollPixel}px, 0, 0)`;
+      const x = toDevicePixel(TRACK_INSET + (horizontalScrollOrigin + container.scrollLeft) * horizontalThumbPixelsPerScrollPixel);
+      if (x !== thumbX) {
+        thumbX = x;
+        horizontalThumb.style.transform = `translate3d(${x}px, 0, 0)`;
+      }
     }
   };
 
@@ -214,6 +229,10 @@ function bindScrollbar(
     thumb.setPointerCapture(event.pointerId);
   };
 
+  const keepFocusOnThumbPress = (event: MouseEvent) => {
+    if (getThumbAxis(event.target)) event.preventDefault();
+  };
+
   const onPointerMove = (event: PointerEvent) => {
     if (!drag || event.pointerId !== drag.pointerId) return;
     const pointer = drag.axis === "vertical" ? event.clientY : event.clientX;
@@ -252,7 +271,7 @@ function bindScrollbar(
   };
 
   const onContainerPointerEnter = (event: PointerEvent) => {
-    if (event.pointerType !== "mouse") return;
+    if (event.pointerType === "touch") return;
     pointerOverContainer = true;
     if (options.suppressVisibility && !options.alwaysVisible) return;
     hideDeadlineMs = performance.now() + options.hideDelayMs;
@@ -265,7 +284,7 @@ function bindScrollbar(
   };
 
   const onContainerPointerLeave = (event: PointerEvent) => {
-    if (event.pointerType !== "mouse") return;
+    if (event.pointerType === "touch") return;
     pointerOverContainer = false;
     if (options.suppressVisibility) return;
     hideDeadlineMs = performance.now() + options.hideDelayMs;
@@ -276,6 +295,7 @@ function bindScrollbar(
   container.addEventListener("pointerenter", onContainerPointerEnter);
   container.addEventListener("pointerleave", onContainerPointerLeave);
   root.addEventListener("pointerdown", onPointerDown);
+  root.addEventListener("mousedown", keepFocusOnThumbPress);
   root.addEventListener("pointermove", onPointerMove);
   root.addEventListener("pointerup", onPointerEnd);
   root.addEventListener("pointercancel", onPointerEnd);
@@ -375,6 +395,7 @@ function bindScrollbar(
       container.removeEventListener("pointerleave", onContainerPointerLeave);
       setUserIntentListeners(false);
       root.removeEventListener("pointerdown", onPointerDown);
+      root.removeEventListener("mousedown", keepFocusOnThumbPress);
       root.removeEventListener("pointermove", onPointerMove);
       root.removeEventListener("pointerup", onPointerEnd);
       root.removeEventListener("pointercancel", onPointerEnd);

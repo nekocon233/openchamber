@@ -7,7 +7,7 @@ import { discoversNestedRepos } from '@/lib/nestedRepositories';
 import { normalizePath } from '@/lib/pathNormalization';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { parseGitHubActionsRunLink } from '@/lib/source-control/githubActionsRunLink';
-import { defaultSourceControlIdentities } from '@/lib/source-control/identity';
+import { defaultSourceControlIdentities, gitRemoteOf } from '@/lib/source-control/identity';
 import { repositoryBindingOwner, useRepositoryBindings } from '@/lib/source-control/repository-binding';
 import { repositoryLinkFromRemotes } from '@/lib/source-control/repositoryUrl';
 import type { SourceControlProviderDescriptor } from '@/lib/source-control/providers/descriptor';
@@ -85,11 +85,10 @@ function useMatchingRepository(repositoryUrl: string | null, candidates: readonl
                 }
                 return {
                     directory,
-                    remotes: remotes.map((remote) => ({
-                        name: remote.name,
-                        fetchUrl: remote.fetch.displayUrl,
-                        pushUrl: githubInstance ? '' : remote.push.displayUrl,
-                    })),
+                    remotes: remotes.map((remote) => {
+                        const aliased = gitRemoteOf(remote);
+                        return githubInstance ? { ...aliased, pushUrl: '' } : aliased;
+                    }),
                 };
             }
             return { directory, remotes: binding?.status === 'error' ? [] : null };

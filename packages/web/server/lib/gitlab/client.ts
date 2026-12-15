@@ -1,5 +1,7 @@
-import { Gitlab } from '@gitbeaker/rest';
+import { createRequire } from 'node:module';
+import type { Gitlab } from '@gitbeaker/rest';
 import { isPlainObject, isString } from './validation.js';
+import { isInsecureHttpOrigin } from '../source-control/origin-instance.js';
 import type { SourceControlJson } from '@openchamber/sdk';
 import type { JsonValue } from '../shared/json-values.js';
 
@@ -146,16 +148,27 @@ export function createGitLabDownloader({ origin, token, tokenType = 'token', fet
     await response.body?.cancel().catch(() => {});
     const location = response.headers.get('location');
     const next = location ? new URL(location, url) : null;
-    if (!next || (next.protocol !== 'https:' && next.origin !== url.origin)) {
+    const leavesOrigin = next?.origin !== url.origin;
+    if (!next || (leavesOrigin && (next.protocol !== 'https:' || isInsecureHttpOrigin(url.origin)))) {
       throw new Error('GitLab redirected the file to an address it may not be read from');
     }
     return fetchImpl(new Request(next, { headers, redirect: 'error', signal: signal ?? null }));
   };
 }
 
+const require = createRequire(import.meta.url);
+let gitbeaker: typeof import('@gitbeaker/rest') | null = null;
+const loadGitbeaker = () => {
+  if (gitbeaker) return gitbeaker;
+  const loaded: typeof import('@gitbeaker/rest') = require('@gitbeaker/rest');
+  gitbeaker = loaded;
+  return loaded;
+};
+
 export function createGitLabClient({ origin, token, tokenType = 'token', fetch: fetchImpl = (request) => fetch(request) }: GitLabClientOptions): Gitlab {
   const requesterFn = createRequesterFn(fetchImpl);
+  const { Gitlab: GitlabClient } = loadGitbeaker();
   return tokenType === 'oauth'
-    ? new Gitlab({ host: origin, oauthToken: token, requesterFn })
-    : new Gitlab({ host: origin, token, requesterFn });
+    ? new GitlabClient({ host: origin, oauthToken: token, requesterFn })
+    : new GitlabClient({ host: origin, token, requesterFn });
 }

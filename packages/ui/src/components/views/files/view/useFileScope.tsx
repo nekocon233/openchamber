@@ -4,14 +4,12 @@ import { useGitStatus, useGitStore } from '@/stores/useGitStore';
 import { useDirectoryShowHidden } from '@/lib/directoryShowHidden';
 import { useFilesViewShowGitignored } from '@/lib/filesViewShowGitignored';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
-import { useDraftSpaceTarget } from '@/lib/spaces/useDraftSpaceTarget';
+import { useDraftRemoteTarget } from '@/lib/locations/useDraftRemoteTarget';
 import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
 import { normalizePath } from './fileViewPaths';
-import { type FilesViewOptions } from './fileViewTypes';
 
-export function useFileScope({ isMobile, mode, visible }: {
+export function useFileScope({ isMobile, visible }: {
   isMobile: boolean;
-  mode: FilesViewOptions['mode'];
   visible: boolean;
 }) {
   const showHidden = useDirectoryShowHidden();
@@ -19,10 +17,10 @@ export function useFileScope({ isMobile, mode, visible }: {
   const zoneInteractive = useZoneInteractive();
 
   const panelDirectory = useEffectiveDirectory() ?? '';
-  const currentDirectory = panelContentDirectory(useDraftSpaceTarget(), panelDirectory) ?? '';
+  const currentDirectory = panelContentDirectory(useDraftRemoteTarget(), panelDirectory) ?? '';
   const root = normalizePath(currentDirectory.trim());
   const panelRoot = normalizePath(panelDirectory.trim());
-  const treeEnabled = isMobile || mode === 'full';
+  const treeEnabled = isMobile;
   const treeActive = treeEnabled && visible;
   const runtimeKey = useGitStore((state) => state.runtimeKey);
   const fileScope = JSON.stringify([runtimeKey, root]);

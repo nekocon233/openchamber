@@ -2,13 +2,18 @@ import { z } from 'zod';
 import { validEditorSplitRatio } from '@/lib/workspace/editorSplit';
 import { clampContextPanelWidth } from './contextTabs';
 import { favoriteAgentCombinationIdsSchema } from '@/lib/native-agents/combinations';
-import { createDeferredSafeJSONStorage } from '../utils/safeStorage';
+import { createDeferredSafeJSONStorage, getSafeStorage, type DeferredPersistStorage } from '../utils/safeStorage';
+import { contextWindowOwnerId } from '@/lib/contextWindow/role';
+import { createContextWindowUIStorage } from '@/lib/contextWindow/storage';
+import type { ContextWindowRecord } from '@/lib/contextWindow/layoutState';
 import { EMPTY_NOTIFICATION_TEMPLATES, isLegacyDefaultTemplates } from '../utils/notificationTemplates';
 import { zonePlacementSchema, getDefaultContextZone } from '@/lib/workspace/zones';
 import { sanitizeWorkStatusSectionOrder, workStatusExpandedSectionsSchema, sanitizeWorkStatusHiddenSections } from '@/components/chat/work-status/sections';
 import type { PersistOptions } from 'zustand/middleware';
 import {
+  normalizeChatTranscriptStyle,
   normalizeLargeTextPasteBehavior,
+  documentAttachBehaviorSchema,
   normalizeFileEditorKeymap,
   DEFAULT_EDITOR_FONT_SIZE,
   DEFAULT_CONTEXT_EDITOR_TREE_WIDTH,
@@ -36,8 +41,29 @@ const persistedWorkspaceLayoutSchema = z.object({
   }).optional().catch(undefined),
 }).catch({});
 
-export const uiStorePersistOptions: PersistOptions<UIStore, unknown> = {
-  merge: (persistedState, currentState) => {
+let adoptingDepth = 0;
+
+export const adoptWithoutSaving = (apply: () => void): void => {
+  adoptingDepth += 1;
+  try {
+    apply();
+  } finally {
+    adoptingDepth -= 1;
+  }
+};
+
+const skippingAdoptions = <S>(storage: DeferredPersistStorage<S> | undefined): DeferredPersistStorage<S> | undefined => (
+  storage && {
+    ...storage,
+    setItem: (name, value) => {
+      if (adoptingDepth > 0 && !storage.hasPendingWrite(name)) return;
+      return storage.setItem(name, value);
+    },
+  }
+);
+
+export const uiStorePersistOptions = {
+  merge: (persistedState: unknown, currentState: UIStore): UIStore => {
     const layout = persistedWorkspaceLayoutSchema.parse(persistedState);
     const review = layout.pullRequestReviewLayout;
     const currentReview = currentState.pullRequestReviewLayout;
@@ -53,8 +79,11 @@ export const uiStorePersistOptions: PersistOptions<UIStore, unknown> = {
       } : currentReview,
     });
     const placement = zonePlacementSchema.parse(merged.contextSurfaceZones);
+    const chatTranscriptStyle = normalizeChatTranscriptStyle(merged.chatTranscriptStyle);
     return {
       ...merged,
+      chatTranscriptStyle,
+      conciseTranscript: chatTranscriptStyle === 'claude-code',
       showAllWorkspaceProjects: merged.showAllWorkspaceProjects === true,
       diffFileLayout: parseDiffFileLayouts(merged.diffFileLayout),
       favoriteAgentCombinations: favoriteAgentCombinationIdsSchema.safeParse(merged.favoriteAgentCombinations).data ?? currentState.favoriteAgentCombinations,
@@ -70,8 +99,7 @@ export const uiStorePersistOptions: PersistOptions<UIStore, unknown> = {
     };
   },
   name: 'ui-store',
-  storage: createDeferredSafeJSONStorage(),
-  version: 31,
+  version: 34,
   migrate: (persistedState, version) => {
     if (!persistedState || typeof persistedState !== 'object') {
       return persistedState;
@@ -92,6 +120,17 @@ export const uiStorePersistOptions: PersistOptions<UIStore, unknown> = {
 
     if (version < 29 && state.contextEditorTreeWidth === 240) {
       state.contextEditorTreeWidth = DEFAULT_CONTEXT_EDITOR_TREE_WIDTH;
+    }
+
+    if (version < 31) delete state.activityRenderMode;
+
+    if (version < 33) state.keepEarlierReplies = true;
+
+    if (version < 34) {
+      // Do not auto-migrate legacy conciseTranscript: true into claude-code;
+      // existing users start on the default OpenChamber transcript style.
+      state.chatTranscriptStyle = 'openchamber';
+      state.conciseTranscript = false;
     }
 
     if (version < 30) {
@@ -217,6 +256,8 @@ export const uiStorePersistOptions: PersistOptions<UIStore, unknown> = {
           error: { ...EMPTY_NOTIFICATION_TEMPLATES.error },
           question: { ...EMPTY_NOTIFICATION_TEMPLATES.question },
           subtask: { ...EMPTY_NOTIFICATION_TEMPLATES.subtask },
+          workDone: { ...EMPTY_NOTIFICATION_TEMPLATES.workDone },
+          waitingOnYou: { ...EMPTY_NOTIFICATION_TEMPLATES.waitingOnYou },
         };
       }
     }
@@ -277,6 +318,15 @@ export const uiStorePersistOptions: PersistOptions<UIStore, unknown> = {
       if (state.gitChangesViewMode !== 'flat' && state.gitChangesViewMode !== 'tree') {
         state.gitChangesViewMode = 'flat';
       }
+      if (
+        state.lastGitPanelScope !== 'working'
+        && state.lastGitPanelScope !== 'branch'
+        && state.lastGitPanelScope !== 'commit'
+        && state.lastGitPanelScope !== 'pr'
+        && state.lastGitPanelScope !== 'turn'
+      ) {
+        state.lastGitPanelScope = 'working';
+      }
     }
 
     delete state.linearIssueListStatus;
@@ -285,8 +335,11 @@ export const uiStorePersistOptions: PersistOptions<UIStore, unknown> = {
     delete state.linearIssueListTeamIdByRuntime;
     delete state.linearIssueListPriority;
 
+    state.chatTranscriptStyle = normalizeChatTranscriptStyle(state.chatTranscriptStyle);
+    state.conciseTranscript = state.chatTranscriptStyle === 'claude-code';
     state.fileEditorKeymap = normalizeFileEditorKeymap(state.fileEditorKeymap);
     state.largeTextPasteBehavior = normalizeLargeTextPasteBehavior(state.largeTextPasteBehavior);
+    state.documentAttachBehavior = documentAttachBehaviorSchema.parse(state.documentAttachBehavior);
 
     if (state.toolJsonViewMode !== 'summary'
       && state.toolJsonViewMode !== 'formatted'
@@ -328,7 +381,7 @@ export const uiStorePersistOptions: PersistOptions<UIStore, unknown> = {
     favoritePickerOrder: state.favoritePickerOrder,
     agentCombinationOrder: state.agentCombinationOrder,
     diffFileLayout: state.diffFileLayout,
-    conciseTranscript: state.conciseTranscript,
+    chatTranscriptStyle: state.chatTranscriptStyle,
     transcriptFileChangesOnly: state.transcriptFileChangesOnly,
     transcriptHideFileOperations: state.transcriptHideFileOperations,
     theme: state.theme,
@@ -346,6 +399,8 @@ export const uiStorePersistOptions: PersistOptions<UIStore, unknown> = {
     fileTreeSide: state.fileTreeSide,
     contextEditorVisible: state.contextEditorVisible,
     contextEditorTreeWidth: state.contextEditorTreeWidth,
+    gitSidebarWidth: state.gitSidebarWidth,
+    workflowsSidebarWidth: state.workflowsSidebarWidth,
     contextZoneSizes: state.contextZoneSizes,
     contextZoneExpandedChatSizes: state.contextZoneExpandedChatSizes,
     workStatusExpandedSections: state.workStatusExpandedSections,
@@ -363,10 +418,10 @@ export const uiStorePersistOptions: PersistOptions<UIStore, unknown> = {
     settingsRemoteInstancesSelectedId: state.settingsRemoteInstancesSelectedId,
     isSessionCreateDialogOpen: state.isSessionCreateDialogOpen,
     showReasoningTraces: state.showReasoningTraces,
-    streamingAutoFollowEnabled: state.streamingAutoFollowEnabled,
     sessionRecapEnabled: state.sessionRecapEnabled,
     sessionSuggestionEnabled: state.sessionSuggestionEnabled,
     sessionWorkEnabled: state.sessionWorkEnabled,
+    sessionDoneHintEnabled: state.sessionDoneHintEnabled,
     sessionReviewOfferEnabled: state.sessionReviewOfferEnabled,
     sessionGoalEnabled: state.sessionGoalEnabled,
     sessionGoalChecker: state.sessionGoalChecker,
@@ -375,13 +430,13 @@ export const uiStorePersistOptions: PersistOptions<UIStore, unknown> = {
     sessionGoalDefaultBudget: state.sessionGoalDefaultBudget,
     collapsibleThinkingBlocks: state.collapsibleThinkingBlocks,
     expandReasoningWhileStreaming: state.expandReasoningWhileStreaming,
-    activityRenderMode: state.activityRenderMode,
     showDeletionDialog: state.showDeletionDialog,
     autoDeleteEnabled: state.autoDeleteEnabled,
     autoSaveEnabled: state.autoSaveEnabled,
     fileEditorWrapLines: state.fileEditorWrapLines,
     confirmFileTreeMove: state.confirmFileTreeMove,
     layoutAnimations: state.layoutAnimations,
+    sidebarEdgePeekEnabled: state.sidebarEdgePeekEnabled,
     openLinksInBrowserPanel: state.openLinksInBrowserPanel,
     liveBrowserTabLimit: state.liveBrowserTabLimit,
     agentBrowserSharesLogins: state.agentBrowserSharesLogins,
@@ -431,6 +486,8 @@ export const uiStorePersistOptions: PersistOptions<UIStore, unknown> = {
     pullRequestReviewLayout: state.pullRequestReviewLayout,
     walkthroughTocWidth: state.walkthroughTocWidth,
     gitChangesViewMode: state.gitChangesViewMode,
+    gitShowAllRepositories: state.gitShowAllRepositories,
+    lastGitPanelScope: state.lastGitPanelScope,
     toolJsonViewMode: state.toolJsonViewMode,
     nativeNotificationsEnabled: state.nativeNotificationsEnabled,
     notificationMode: state.notificationMode,
@@ -443,6 +500,8 @@ export const uiStorePersistOptions: PersistOptions<UIStore, unknown> = {
     mobileKeepScreenAwake: state.mobileKeepScreenAwake,
     questionsInChat: state.questionsInChat,
     notifyOnCompletion: state.notifyOnCompletion,
+    notifyOnWorkDone: state.notifyOnWorkDone,
+    notifyOnWaitingOnYou: state.notifyOnWaitingOnYou,
     notifyOnPullRequests: state.notifyOnPullRequests,
     notifyOnError: state.notifyOnError,
     notifyOnQuestion: state.notifyOnQuestion,
@@ -456,13 +515,13 @@ export const uiStorePersistOptions: PersistOptions<UIStore, unknown> = {
     agentScheduleToolEnabled: state.agentScheduleToolEnabled,
     agentWebToolEnabled: state.agentWebToolEnabled,
     messageSearchEnabled: state.messageSearchEnabled,
-    messageSearchReasoningEnabled: state.messageSearchReasoningEnabled,
     browserProvider: state.browserProvider,
     agentMemoryToolEnabled: state.agentMemoryToolEnabled,
     agentKnowledgeToolEnabled: state.agentKnowledgeToolEnabled,
     agentNotifyToolEnabled: state.agentNotifyToolEnabled,
     agentUsageToolEnabled: state.agentUsageToolEnabled,
     agentTerminalToolEnabled: state.agentTerminalToolEnabled,
+    agentActionsToolEnabled: state.agentActionsToolEnabled,
     agentImageToolEnabled: state.agentImageToolEnabled,
     agentImageModel: state.agentImageModel,
     agentMemoryDreamingEnabled: state.agentMemoryDreamingEnabled,
@@ -476,6 +535,7 @@ export const uiStorePersistOptions: PersistOptions<UIStore, unknown> = {
     agentMemoryViewedAt: state.agentMemoryViewedAt,
     inputSpellcheckEnabled: state.inputSpellcheckEnabled,
     largeTextPasteBehavior: state.largeTextPasteBehavior,
+    documentAttachBehavior: state.documentAttachBehavior,
     enterToSend: state.enterToSend,
     enterToSendConfigured: state.enterToSendConfigured,
     mobileReturnKeySends: state.mobileReturnKeySends,
@@ -486,6 +546,9 @@ export const uiStorePersistOptions: PersistOptions<UIStore, unknown> = {
     selectionApprovalText: state.selectionApprovalText,
     showToolFileIcons: state.showToolFileIcons,
     showTurnChangedFiles: state.showTurnChangedFiles,
+    keepEarlierReplies: state.keepEarlierReplies,
+    keepStepNotes: state.keepStepNotes,
+    expandAllSteps: state.expandAllSteps,
     timeFormatPreference: state.timeFormatPreference,
     weekStartPreference: state.weekStartPreference,
     desktopWindowControlsPosition: state.desktopWindowControlsPosition,
@@ -499,9 +562,29 @@ export const uiStorePersistOptions: PersistOptions<UIStore, unknown> = {
     showSplitAssistantMessageActions: state.showSplitAssistantMessageActions,
     allowPromptingSubagentSessions: state.allowPromptingSubagentSessions,
     savePastedImagesAsFiles: state.savePastedImagesAsFiles,
+    snippetPickerEnabled: state.snippetPickerEnabled,
+    keepModelOnAgentSwitch: state.keepModelOnAgentSwitch,
     draftStartersVisible: state.draftStartersVisible,
     shortcutOverrides: state.shortcutOverrides,
     fileEditorKeymap: state.fileEditorKeymap,
     fileEditorVimMappings: state.fileEditorVimMappings,
-  })
+  }),
+} satisfies PersistOptions<UIStore, unknown>;
+
+export const contextWindowPersistOptions = (): PersistOptions<UIStore, unknown> => {
+  const ownerId = contextWindowOwnerId();
+  const layoutStorage = ownerId ? createDeferredSafeJSONStorage<ContextWindowRecord>() : undefined;
+  if (!ownerId || !layoutStorage) {
+    return { ...uiStorePersistOptions, storage: skippingAdoptions(createDeferredSafeJSONStorage()) };
+  }
+  return {
+    ...uiStorePersistOptions,
+    partialize: (state) => ({ ...uiStorePersistOptions.partialize(state), contextPanelByDirectory: state.contextPanelByDirectory }),
+    storage: createContextWindowUIStorage({
+      ownerId,
+      version: uiStorePersistOptions.version,
+      storage: getSafeStorage,
+      layoutStorage,
+    }),
+  };
 };

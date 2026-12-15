@@ -1,4 +1,5 @@
 import type { Application, RequestHandler } from '../shared/http-contracts.js';
+import { requestAccountOf } from '../client-auth/client-connections.js';
 import { isEnterpriseMode } from '../enterprise-mode.js';
 import { isNumber, isString } from '../shared/object-guards.js';
 import type {
@@ -580,7 +581,10 @@ export function createTunnelHttpRegistrar(dependencies: TunnelRoutesDependencies
           mode,
         });
 
-        const bootstrapToken = tunnelAuthController.issueBootstrapToken({ ttlMs: bootstrapTtlMs });
+        const bootstrapToken = tunnelAuthController.issueBootstrapToken({
+          ttlMs: bootstrapTtlMs,
+          account: requestAccountOf(_req),
+        });
         const connectUrl = `${publicUrl.replace(/\/$/, '')}/connect?t=${encodeURIComponent(bootstrapToken.token)}`;
         const isCloudflareProvider = activeProvider === TUNNEL_PROVIDER_CLOUDFLARE;
         const activeFrpcProxyType = activeProvider === TUNNEL_PROVIDER_FRPC

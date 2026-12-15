@@ -52,6 +52,11 @@ export type LfsClient =
   | Readonly<{ status: 'not-required' | 'available' }>
   | Readonly<{ status: 'missing'; code: 'GIT_LFS_CLIENT_MISSING'; action: 'install-git-lfs' }>;
 
+export const LFS_CLIENT_MISSING_ERROR = Object.freeze({
+  code: 'GIT_LFS_CLIENT_MISSING',
+  message: 'Install Git LFS on the server if needed, then run git lfs install and retry.',
+});
+
 export const LFS_DISCOVERY_LIMITS = Object.freeze({
   maxFilesBytes: 16 * 1024 * 1024,
   maxBatchBytes: 256 * 1024,
@@ -343,6 +348,11 @@ const httpsCandidate = (value: string, gitRemoteUrl: string) => {
   return candidate;
 };
 
+const httpsRemoteLfsEndpoint = (repositoryUrl: string) => {
+  const base = repositoryUrl.replace(/\/$/, '');
+  return `${base}${base.endsWith('.git') ? '' : '.git'}/info/lfs`;
+};
+
 const sshRemoteHttpsEndpoint = (gitRemote: ReturnType<typeof normalizeDiscoveryEndpoint>) => {
   const decodedPath = gitRemote.path.startsWith('/') ? gitRemote.path : `/${gitRemote.path}`;
   const repositoryPath = decodedPath.split('/').map((part) => part ? encodeURIComponent(part) : part).join('/');
@@ -363,9 +373,8 @@ export function resolveLfsPushConfig({ lfsConfigOutput, effectiveConfigOutput, g
   const configured = value('lfs.pushurl') || value('lfs.url')
     || effective.get(`remote.${gitRemoteName.toLowerCase()}.lfspushurl`) || value(remoteUrlKey);
   const remote = normalizeDiscoveryEndpoint(gitRemoteUrl, { ownRemote: true });
-  const base = remote.endpoint.replace(/\/$/, '');
   const endpoint = configured ? httpsCandidate(configured, gitRemoteUrl)
-    : remote.kind === 'https' ? httpsCandidate(`${base}${base.endsWith('.git') ? '' : '.git'}/info/lfs`, gitRemoteUrl) : null;
+    : remote.kind === 'https' ? httpsCandidate(httpsRemoteLfsEndpoint(remote.endpoint), gitRemoteUrl) : null;
   const storagePath = effective.get('lfs.storage') ?? null;
   if (storagePath !== null && (!storagePath || CONTROL_PATTERN.test(storagePath))) throw lfsError('LFS storage path is invalid');
   return { endpoint, storagePath };
@@ -453,7 +462,7 @@ export function discoverLfs({
     endpoint = Object.freeze({
       status: 'resolved',
       source: 'git-remote',
-      candidate: httpsCandidate(`${gitRemote.endpoint}/info/lfs`, gitRemoteUrl),
+      candidate: httpsCandidate(httpsRemoteLfsEndpoint(gitRemote.endpoint), gitRemoteUrl),
     });
   } else if (needed) {
     endpoint = Object.freeze({
@@ -470,7 +479,7 @@ export function discoverLfs({
   let client: LfsClient;
   if (!needed) {
     client = Object.freeze({ status: 'not-required' });
-  } else if (lfsBinaryAvailable) {
+  } else if (lfsBinaryAvailable && (effectiveConfig.has('filter.lfs.clean') || (!pointers.length && pointerScanComplete))) {
     client = Object.freeze({ status: 'available' });
   } else {
     client = Object.freeze({
@@ -479,11 +488,14 @@ export function discoverLfs({
       action: 'install-git-lfs',
     });
   }
+  const extensionConfigured = [...effectiveConfig.keys()].some((key) => key.startsWith('lfs.extension.'));
   return Object.freeze({
     needed,
     attributePaths: Object.freeze(attributePaths),
     pointers: Object.freeze(pointers),
     endpoint,
     client,
+    cleanFilter: effectiveConfig.get('filter.lfs.clean') === SAFE_FILTERS['filter.lfs.clean'] && !extensionConfigured
+      ? SAFE_FILTERS['filter.lfs.clean'] : null,
   });
 }

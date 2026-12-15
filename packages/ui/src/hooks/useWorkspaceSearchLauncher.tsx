@@ -40,12 +40,20 @@ export function useWorkspaceSearchLauncher({ directory, panelDirectory, enabled,
   React.useEffect(() => {
     if (!enabled) return;
     window.addEventListener('blur', gesture.reset);
+    const onGlobalSearch = (event: Event) => {
+      if (currentScope.current !== scope) return;
+      event.preventDefault();
+      const origin = document.activeElement instanceof HTMLElement ? document.activeElement : document.body;
+      setInvocation((current) => (current?.scope === scope ? current : { scope, origin, focusInput: true }));
+    };
+    window.addEventListener('openchamber:open-workspace-search', onGlobalSearch);
     const unsubscribe = subscribeRuntimeEndpointWillChange(() => {
       gesture.reset();
       setInvocation(null);
     });
     return () => {
       window.removeEventListener('blur', gesture.reset);
+      window.removeEventListener('openchamber:open-workspace-search', onGlobalSearch);
       gesture.reset();
       unsubscribe();
     };

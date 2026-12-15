@@ -5,11 +5,13 @@ import { getSyncSessions } from '@/sync/sync-refs';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
-import { getDefaultContextZone, getZoneView, resolveZoneActiveTabId, shownContextModes, zoneOfMode } from '@/lib/workspace/zones';
+import { getDefaultContextZone, shownContextModes, zoneOfMode } from '@/lib/workspace/zones';
+import { toggleExpandedContextZone } from '@/lib/workspace/toggleExpandedZone';
 import { useUpdateStore } from '@/stores/useUpdateStore';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { sessionEvents } from '@/lib/sessionEvents';
 import { createWorktreeSession } from '@/lib/worktreeSessionCreator';
+import { machineProjectInView } from '@/lib/worktrees/machineProjectInView';
 import { showOpenCodeStatus } from '@/lib/openCodeStatus';
 import { addSelectionToChat } from '@/lib/addSelectionToChat';
 import { navigateSessionHistory } from '@/lib/sessionNavigationHistory';
@@ -80,6 +82,7 @@ type MenuAction =
   | 'open-right-sidebar-git'
   | 'open-right-sidebar-files'
   | 'toggle-terminal'
+  | 'toggle-context-panel-expanded'
   | 'toggle-terminal-expanded'
   | 'copy'
   | 'add-selection-to-chat'
@@ -213,7 +216,7 @@ export const useMenuActions = (
 
         case 'new-worktree-session':
                 setSessionSwitcherOpen(false);
-          createWorktreeSession();
+          createWorktreeSession(machineProjectInView());
           break;
 
         case 'change-workspace':
@@ -223,25 +226,7 @@ export const useMenuActions = (
         case 'toggle-right-sidebar': {
           const directory = useDirectoryStore.getState().currentDirectory;
           if (!directory) break;
-          const uiState = useUIStore.getState();
-          const directoryKey = normalizeContextPanelDirectoryKey(directory);
-          const panelState = uiState.contextPanelByDirectory[directoryKey];
-          const rightTabId = panelState
-            ? resolveZoneActiveTabId(panelState.tabs, uiState.contextSurfaceZones, 'right', getZoneView(panelState, 'right').activeTabId, getDefaultContextZone(uiState.workspaceLayout))
-            : null;
-          if (panelState?.isOpen) {
-            uiState.closeContextPanel(directoryKey);
-          } else if (rightTabId) {
-            const rightTab = panelState?.tabs.find((tab) => tab.id === rightTabId);
-            if (uiState.workspaceLayout === 'editor' && rightTab?.mode === 'file') {
-              uiState.openContextSurface(directoryKey, 'file');
-            } else {
-              uiState.setActiveContextPanelTab(directoryKey, rightTabId);
-            }
-          } else {
-            uiState.moveContextSurfaceToZone('git', 'right');
-            uiState.openContextPanelTab(directoryKey, { mode: 'git' });
-          }
+          useUIStore.getState().toggleContextPanel(normalizeContextPanelDirectoryKey(directory));
           break;
         }
 
@@ -263,6 +248,13 @@ export const useMenuActions = (
           const directory = useDirectoryStore.getState().currentDirectory;
           if (!directory) break;
           useUIStore.getState().openContextSurface(normalizeContextPanelDirectoryKey(directory), 'terminal');
+          break;
+        }
+
+        case 'toggle-context-panel-expanded': {
+          const directory = useDirectoryStore.getState().currentDirectory;
+          if (!directory) break;
+          toggleExpandedContextZone(directory);
           break;
         }
 

@@ -5,28 +5,21 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
-import { replaceFileWithRetry } from './windows-file-replace.mjs';
+import { mutateDesktopSettings, parseJsonFileText } from './settings-writer.mjs';
+import { createDesktopMachines } from './desktop-machines.mjs';
+import {
+  installRemoteOpenChamber,
+  listRemoteOpenChambers,
+  parseVersionToken,
+  remoteHasBundledOpenCode,
+  resolveRemoteTool,
+  shellQuote,
+  startRemoteOpenChamber,
+} from '@openchamber/web/server/lib/ssh/remote-openchamber.js';
 
 const LOCAL_HOST_ID = 'local';
 const DEFAULT_CONNECTION_TIMEOUT_SEC = 60;
 const DEFAULT_LOCAL_BIND_HOST = '127.0.0.1';
-const REMOTE_USER_PREFIX = '$HOME/.openchamber/npm-global';
-const REMOTE_BUN_CANDIDATE = '"${BUN_INSTALL:-$HOME/.bun}/bin/bun"';
-const REMOTE_NVM_BIN = '${NVM_DIR:-$HOME/.nvm}/versions/node/v$(ls -1 "${NVM_DIR:-$HOME/.nvm}/versions/node" 2>/dev/null | sed "s/^v//" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)/bin';
-const REMOTE_OPENCODE_CANDIDATES = [
-  '"$HOME/.opencode/bin/opencode"',
-  '"${BUN_INSTALL:-$HOME/.bun}/bin/opencode"',
-  '"${XDG_CACHE_HOME:-$HOME/.cache}/.bun/bin/opencode"',
-  '"$HOME/.local/bin/opencode"',
-  '"$HOME/.openchamber/npm-global/bin/opencode"',
-  `"${REMOTE_NVM_BIN}/opencode"`,
-];
-const REMOTE_PATH_PREFIX = `$HOME/.opencode/bin:\${BUN_INSTALL:-$HOME/.bun}/bin:\${XDG_CACHE_HOME:-$HOME/.cache}/.bun/bin:$HOME/.local/bin:$HOME/.openchamber/npm-global/bin:${REMOTE_NVM_BIN}`;
-const REMOTE_BIN_CANDIDATES = [
-  '"$HOME/.openchamber/npm-global/bin/openchamber"',
-  '"${BUN_INSTALL:-$HOME/.bun}/bin/openchamber"',
-  '"${XDG_CACHE_HOME:-$HOME/.cache}/.bun/bin/openchamber"',
-];
 const DEFAULT_CONTROL_PERSIST_SEC = 300;
 const DEFAULT_READY_TIMEOUT_SEC = 30;
 const DEFAULT_RECONNECT_MAX_ATTEMPTS = 5;
@@ -42,7 +35,6 @@ const childProcessDiagnostics = new WeakMap();
 
 const nowMillis = () => Date.now();
 
-const shellQuote = (value) => `'${String(value).replace(/'/g, `'\\''`)}'`;
 
 const hasGlobWildcard = (value) => /[*?]/.test(value);
 
@@ -85,22 +77,10 @@ const expandSshIncludeToken = (token, baseDir) => {
 
 const readJsonRoot = (settingsFilePath) => {
   try {
-    const parsed = JSON.parse(fs.readFileSync(settingsFilePath, 'utf8'));
+    const parsed = parseJsonFileText(fs.readFileSync(settingsFilePath, 'utf8'));
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
   } catch {
     return {};
-  }
-};
-
-const writeJsonRoot = async (settingsFilePath, root) => {
-  await fsp.mkdir(path.dirname(settingsFilePath), { recursive: true });
-  const tmp = `${settingsFilePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  try {
-    await fsp.writeFile(tmp, JSON.stringify(root, null, 2));
-    await replaceFileWithRetry(tmp, settingsFilePath);
-  } catch (error) {
-    await fsp.rm(tmp, { force: true }).catch(() => {});
-    throw error;
   }
 };
 
@@ -427,16 +407,6 @@ const waitLocalForwardReady = async (localPort) => {
   throw new Error('Timed out waiting for forwarded OpenChamber health');
 };
 
-const parseVersionToken = (raw) => {
-  for (const token of String(raw).split(/\s+/)) {
-    let candidate = token.trim().replace(/^v/, '');
-    candidate = candidate.replace(/[,)]+$/g, '');
-    if (/^\d+(\.\d+)+(-[0-9A-Za-z.]+)?$/.test(candidate)) {
-      return candidate;
-    }
-  }
-  return null;
-};
 
 const parseProbeStatusLine = (line, prefix) => {
   if (!line || !line.startsWith(prefix)) return null;
@@ -450,8 +420,10 @@ const isLivenessHttpStatus = (status) => (status >= 200 && status <= 299) || isA
 export class ElectronSshManager {
   constructor(options) {
     this.settingsFilePath = options.settingsFilePath;
+    this.store = options.store || createDesktopMachines({ settingsFilePath: options.settingsFilePath, sanitizeSshInstance: (instance) => this.sanitizeInstance(instance) }).sshStore;
     this.appVersion = options.appVersion;
     this.emit = options.emit;
+    this.onForwardReady = options.onForwardReady || (() => {});
     this.platform = options.platform || process.platform;
     this.spawnProcess = options.spawn || spawn;
     this.logs = new Map();
@@ -693,8 +665,10 @@ export class ElectronSshManager {
       requiresUserAction,
       updatedAtMs: nowMillis(),
     };
+    const wasReady = this.statuses.get(id)?.phase === 'ready';
     this.statuses.set(id, status);
     this.emit(SSH_STATUS_EVENT, status);
+    if (phase === 'ready' && !wasReady) this.onForwardReady(id);
   }
 
   clearRetryAttempt(id) {
@@ -800,47 +774,20 @@ export class ElectronSshManager {
   }
 
   readInstances() {
-    const root = readJsonRoot(this.settingsFilePath);
-    return { instances: Array.isArray(root.desktopSshInstances) ? root.desktopSshInstances : [] };
+    return { instances: this.store.readInstances() };
   }
 
   async setInstances(config) {
-    const root = readJsonRoot(this.settingsFilePath);
-    const previousSshIds = new Set(
-      (Array.isArray(root.desktopSshInstances) ? root.desktopSshInstances : [])
-        .map((entry) => String(entry?.id || '').trim())
-        .filter((id) => id && id !== LOCAL_HOST_ID)
-    );
     const instances = Array.isArray(config?.instances) ? config.instances.map((instance) => this.sanitizeInstance(instance)) : [];
-    root.desktopSshInstances = instances;
-
-    const hosts = Array.isArray(root.desktopHosts) ? root.desktopHosts.filter(Boolean) : [];
+    const previousSshIds = new Set(this.store.readInstances().map((entry) => entry.id));
+    await this.store.setInstances(instances);
     const nextIds = new Set(instances.map((instance) => instance.id));
-
-    const filteredHosts = hosts.filter((entry) => {
-      const id = String(entry?.id || '').trim();
-      return id && id !== LOCAL_HOST_ID && !(previousSshIds.has(id) && !nextIds.has(id));
-    });
-
-    for (const instance of instances) {
-      const label = instance.nickname?.trim() || instance.sshParsed?.destination || instance.id;
-      const existing = filteredHosts.find((entry) => entry?.id === instance.id);
-      if (existing) {
-        existing.label = label;
-        if (!existing.url || !String(existing.url).trim()) {
-          existing.url = 'http://127.0.0.1/';
-        }
-      } else {
-        filteredHosts.push({ id: instance.id, label, url: 'http://127.0.0.1/' });
-      }
-    }
-
-    root.desktopHosts = filteredHosts;
+    const root = readJsonRoot(this.settingsFilePath);
     if (typeof root.desktopDefaultHostId === 'string' && previousSshIds.has(root.desktopDefaultHostId) && !nextIds.has(root.desktopDefaultHostId)) {
-      root.desktopDefaultHostId = LOCAL_HOST_ID;
+      await mutateDesktopSettings(this.settingsFilePath, (current) => {
+        current.desktopDefaultHostId = LOCAL_HOST_ID;
+      });
     }
-
-    await writeJsonRoot(this.settingsFilePath, root);
   }
 
   sanitizeStoredSecret(secret) {
@@ -930,20 +877,7 @@ export class ElectronSshManager {
   }
 
   async updateHostRuntime(instanceId, label, localUrl, clientToken = '') {
-    const root = readJsonRoot(this.settingsFilePath);
-    const hosts = Array.isArray(root.desktopHosts) ? root.desktopHosts : [];
-    const existing = hosts.find((entry) => entry?.id === instanceId);
-    const token = typeof clientToken === 'string' ? clientToken.trim() : '';
-    if (existing) {
-      existing.label = label;
-      existing.url = localUrl;
-      existing.apiUrl = localUrl;
-      if (token) existing.clientToken = token;
-    } else {
-      hosts.push({ id: instanceId, label, url: localUrl, apiUrl: localUrl, ...(token ? { clientToken: token } : {}) });
-    }
-    root.desktopHosts = hosts;
-    await writeJsonRoot(this.settingsFilePath, root);
+    await this.store.updateHostRuntime(instanceId, label, localUrl, typeof clientToken === 'string' ? clientToken : '');
   }
 
   async issueClientToken(localUrl, openchamberPassword) {
@@ -1005,31 +939,19 @@ export class ElectronSshManager {
   }
 
   async persistLocalPort(instanceId, localPort) {
-    const root = readJsonRoot(this.settingsFilePath);
-    const instances = Array.isArray(root.desktopSshInstances) ? root.desktopSshInstances : [];
-    for (const instance of instances) {
-      if (instance?.id !== instanceId) continue;
-      instance.localForward = instance.localForward && typeof instance.localForward === 'object' ? instance.localForward : {};
-      instance.localForward.preferredLocalPort = localPort;
-    }
-    root.desktopSshInstances = instances;
-    await writeJsonRoot(this.settingsFilePath, root);
+    await this.store.persistLocalPort(instanceId, localPort);
   }
 
-  async resolveSshConfig(parsed) {
-    const { code, stdout, stderr } = await this.runSshOutput(parsed, ['-G']);
+  async dumpSshConfig(destination, args) {
+    const { code, stdout, stderr } = await this.runSshOutput({ destination, args }, ['-G']);
     if (code !== 0) {
       throw new Error(stderr.trim() || 'Failed to resolve SSH config');
     }
-    const map = new Map();
-    for (const line of stdout.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      const [key, ...rest] = trimmed.split(' ');
-      if (!key || rest.length === 0) continue;
-      map.set(key.toLowerCase(), rest.join(' ').trim());
-    }
-    return map;
+    return stdout;
+  }
+
+  connectedSshParsed(id) {
+    return this.sessions.get(id)?.parsed ?? null;
   }
 
   ensureSessionDir(id) {
@@ -1086,88 +1008,24 @@ export class ElectronSshManager {
   }
 
   async resolveRemoteTool(parsed, controlPath, commandName, extraCandidates = []) {
-    const candidateList = [...extraCandidates, `"$(command -v ${commandName} 2>/dev/null)"`].join(' ');
-    const script = [
-      `for candidate in ${candidateList}; do`,
-      '  [ -n "$candidate" ] || continue;',
-      '  [ -x "$candidate" ] || continue;',
-      `  printf '%s' "$candidate";`,
-      '  exit 0;',
-      'done',
-    ].join(' ');
-
-    try {
-      const output = await this.runRemoteCommand(parsed, controlPath, script);
-      return output.trim() || null;
-    } catch {
-      return null;
-    }
+    return resolveRemoteTool((script) => this.runRemoteCommand(parsed, controlPath, script), commandName, extraCandidates);
   }
+
 
   async remoteOpenChamberCandidates(parsed, controlPath) {
-    const script = [
-      `for candidate in ${REMOTE_BIN_CANDIDATES.join(' ')} "$(command -v openchamber 2>/dev/null)"; do`,
-      '  [ -n "$candidate" ] || continue;',
-      '  [ -x "$candidate" ] || continue;',
-      `  printf '%s\t%s\n' "$candidate" "$("$candidate" --version 2>/dev/null | head -n 1)";`,
-      'done',
-    ].join(' ');
-
-    let output = '';
-    try {
-      output = await this.runRemoteCommand(parsed, controlPath, script);
-    } catch {
-      return [];
-    }
-
-    const candidates = [];
-    const seen = new Set();
-    for (const line of output.split(/\r?\n/)) {
-      const [binPath, versionRaw] = line.split('\t');
-      const trimmed = (binPath || '').trim();
-      if (!trimmed || seen.has(trimmed)) continue;
-      seen.add(trimmed);
-      candidates.push({ binPath: trimmed, version: parseVersionToken(versionRaw || '') });
-    }
-    return candidates;
+    return listRemoteOpenChambers((script) => this.runRemoteCommand(parsed, controlPath, script));
   }
+
 
   async installOpenChamberManaged(parsed, controlPath, version, preferred) {
-    const bunPath = await this.resolveRemoteTool(parsed, controlPath, 'bun', [
-      REMOTE_BUN_CANDIDATE,
-      '"${XDG_CACHE_HOME:-$HOME/.cache}/.bun/bin/bun"',
-    ]);
-    const npmPath = await this.resolveRemoteTool(parsed, controlPath, 'npm', [`"${REMOTE_NVM_BIN}/npm"`]);
-
-    const bunCommand = bunPath ? `${shellQuote(bunPath)} add -g @openchamber/web@${version}` : null;
-    const npmCommand = npmPath
-      ? `mkdir -p "${REMOTE_USER_PREFIX}" && PATH="$(dirname ${shellQuote(npmPath)}):$PATH" ${shellQuote(npmPath)} install -g --prefix "${REMOTE_USER_PREFIX}" @openchamber/web@${version}`
-      : null;
-
-    const commands = [];
-    if (preferred === 'npm') {
-      if (npmCommand) commands.push(npmCommand);
-      if (bunCommand) commands.push(bunCommand);
-    } else {
-      if (bunCommand) commands.push(bunCommand);
-      if (npmCommand) commands.push(npmCommand);
-    }
-
-    if (commands.length === 0) {
-      throw new Error('Remote host has neither bun nor npm available');
-    }
-
-    let lastError = null;
-    for (const command of commands) {
-      try {
-        await this.runRemoteCommand(parsed, controlPath, command);
-        return;
-      } catch (error) {
-        lastError = error;
-      }
-    }
-    throw lastError || new Error('Failed to install OpenChamber on remote host');
+    await installRemoteOpenChamber(
+      (script) => this.runRemoteCommand(parsed, controlPath, script),
+      `@openchamber/web@${version}`,
+      preferred,
+      (name, extra) => this.resolveRemoteTool(parsed, controlPath, name, extra),
+    );
   }
+
 
   async probeRemoteSystemInfo(parsed, controlPath, port, openchamberPassword) {
     return (await this.probeRemoteServer(parsed, controlPath, port, openchamberPassword)).info;
@@ -1221,26 +1079,23 @@ export class ElectronSshManager {
     }
   }
 
-  async startRemoteServerManaged(parsed, controlPath, instance, desiredPort, binPath) {
-    const opencodePath = await this.resolveRemoteTool(parsed, controlPath, 'opencode', REMOTE_OPENCODE_CANDIDATES);
-    if (!opencodePath) {
-      throw new Error('The opencode CLI is not installed on the remote machine. Install it there, then connect again');
-    }
-
-    const secret = this.configuredOpenChamberPassword(instance);
-    const remoteBindHost = instance.remoteOpenchamber?.bindHost === '0.0.0.0' ? '0.0.0.0' : '127.0.0.1';
-    if (remoteBindHost === '0.0.0.0' && !secret) {
-      throw new Error('Exposing the remote server to its network requires a UI password');
-    }
-
-    let envPrefix = `PATH="${REMOTE_PATH_PREFIX}:$PATH" OPENCODE_BINARY=${shellQuote(opencodePath)} OPENCHAMBER_RUNTIME=ssh-remote`;
-    if (secret) {
-      envPrefix += ` OPENCHAMBER_UI_PASSWORD=${shellQuote(secret)}`;
-    }
-    const output = await this.runRemoteCommand(parsed, controlPath, `${envPrefix} ${shellQuote(binPath)} serve --hostname ${remoteBindHost} --port ${desiredPort}`);
-    const port = output.split(/\s+/).map((token) => Number.parseInt(token, 10)).find((value) => Number.isFinite(value));
-    return port || desiredPort;
+  async remoteHasBundledOpenCode(parsed, controlPath, binPath) {
+    return remoteHasBundledOpenCode((script) => this.runRemoteCommand(parsed, controlPath, script), binPath);
   }
+
+
+  async startRemoteServerManaged(parsed, controlPath, instance, desiredPort, binPath) {
+    return startRemoteOpenChamber((script) => this.runRemoteCommand(parsed, controlPath, script), {
+      binPath,
+      port: desiredPort,
+      bindHost: instance.remoteOpenchamber?.bindHost === '0.0.0.0' ? '0.0.0.0' : '127.0.0.1',
+      password: this.configuredOpenChamberPassword(instance),
+    }, {
+      resolveTool: (name, extra) => this.resolveRemoteTool(parsed, controlPath, name, extra),
+      hasBundledOpenCode: (path) => this.remoteHasBundledOpenCode(parsed, controlPath, path),
+    });
+  }
+
 
   async stopRemoteServerBestEffort(parsed, controlPath, remotePort, remoteBinPath) {
     if (!remoteBinPath) return;
@@ -1460,7 +1315,7 @@ export class ElectronSshManager {
     const id = instance.id;
     this.setStatus(id, 'config_resolved', 'Resolving SSH command');
     const parsed = instance.sshParsed || parseSshCommand(instance.sshCommand);
-    await this.resolveSshConfig(parsed);
+    await this.dumpSshConfig(parsed.destination, parsed.args);
 
     this.setStatus(id, 'auth_check', 'Checking SSH connectivity');
     const sessionDir = this.ensureSessionDir(id);
@@ -1676,6 +1531,11 @@ export class ElectronSshManager {
       });
     this.connecting.set(trimmed, task);
     return task;
+  }
+
+  readyForwardPort(id) {
+    const status = this.statuses.get(id);
+    return status?.phase === 'ready' && Number.isFinite(status.localPort) ? status.localPort : null;
   }
 
   async disconnect(id) {

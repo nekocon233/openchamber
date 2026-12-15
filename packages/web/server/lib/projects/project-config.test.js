@@ -23,6 +23,50 @@ const createRuntime = async () => {
 };
 
 describe('project-config runtime', () => {
+  it('keeps an imported loop separate from an authored task with the same name', async () => {
+    const { runtime, cleanup } = await createRuntime();
+    const execution = { prompt: 'Summarize changes', providerID: 'provider', modelID: 'model' };
+    const schedule = { kind: 'cron', cron: '0 0 * * *', timezone: 'UTC' };
+    try {
+      const { task } = await runtime.upsertScheduledTask('project-test', { name: 'Report', schedule, execution });
+      const loop = {
+        scope: 'user', filePath: '/loop/report.md', accountImportId: 'loop:account:report',
+        definition: { name: task.name, schedule, execution, enabled: false },
+      };
+      expect(await runtime.reconcileLoopTasks('project-test', [loop])).toMatchObject([
+        { id: task.id, enabled: true }, { id: loop.accountImportId, loopFile: loop.filePath, enabled: false },
+      ]);
+      expect((await runtime.listScheduledTasks('project-test')).find(({ id }) => id === task.id)?.loopFile).toBeUndefined();
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('imports authored task definitions under the store lock without enabling them', async () => {
+    const { runtime, cleanup } = await createRuntime();
+    const incoming = {
+      input: { name: 'Report', schedule: { kind: 'daily', time: '23:00', timezone: 'UTC' }, execution: { prompt: 'Summarize changes', useDefaults: true } },
+      runsOn: 'device_a', enabled: true,
+    };
+    const hints = [];
+    runtime.configureTaskSyncDevice('device_b');
+    const stop = runtime.subscribeTasks((hint) => hints.push(hint));
+    try {
+      const empty = (current) => current === null;
+      expect(await runtime.importScheduledTask('project-test', 'preserved', incoming, empty, () => true, () => true)).toBe('applied');
+      expect(await runtime.importScheduledTask('project-test', 'preserved', null, empty, () => true, () => true)).toBe('changed');
+      expect(await runtime.listSyncTasks('project-test')).toMatchObject([{ id: 'preserved', enabled: false, runsOn: 'device_a' }]);
+      expect(runtime.ownsScheduledTask((await runtime.listSyncTasks('project-test'))[0])).toBe(false);
+      await runtime.upsertScheduledTask('project-test', { ...incoming.input, id: 'preserved', enabled: true }, { origin: 'user' });
+      expect(await runtime.listSyncTasks('project-test')).toMatchObject([{ enabled: true, runsOn: 'device_b' }]);
+      expect(runtime.ownsScheduledTask((await runtime.listSyncTasks('project-test'))[0])).toBe(true);
+      expect(hints).toEqual([undefined, { origin: 'user' }]);
+    } finally {
+      stop();
+      await cleanup();
+    }
+  });
+
   it.each([
     ['claim', 'stop'], ['claim', 'timeout'], ['discard', 'stop'],
     ['discard', 'timeout'], ['clear', 'stop'], ['clear', 'timeout'],
@@ -232,7 +276,7 @@ describe('project-config runtime', () => {
 
       // A branch with a space is not a ref, and says so instead of failing at 3am.
       await expect(runtime.upsertScheduledTask('project-test', { ...base, baseBranch: 'feature/with space' }))
-        .rejects.toThrow('baseBranch must be a branch name without spaces');
+        .rejects.toThrow('baseBranch is invalid: a branch name cannot contain spaces or control characters');
 
       // Turning isolation off keeps the pick for the next time it is on.
       const off = await runtime.upsertScheduledTask('project-test', {
@@ -296,8 +340,69 @@ describe('project-config runtime', () => {
       const before = await readFile(path.join(tempRoot, 'project-test.json'), 'utf8');
       await expect(runtime.upsertScheduledTask('project-test', {
         ...input, id: saved.task.id, baseBranch: `${input.baseBranch}x`,
-      })).rejects.toThrow('baseBranch must be at most 200 characters');
+      })).rejects.toThrow('baseBranch is invalid: at most 200 characters, got 201');
       expect(await readFile(path.join(tempRoot, 'project-test.json'), 'utf8')).toBe(before);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it.each([
+    ['prompt', 20_000, (task, value) => ({ ...task, execution: { ...task.execution, prompt: value } }), 'execution.prompt is invalid: at most 20000 characters, got 20001'],
+    ['name', 80, (task, value) => ({ ...task, name: value }), 'task.name is invalid: at most 80 characters, got 81'],
+  ])('refuses a %s over the limit on create and update, and saves one at the limit whole', async (_field, limit, withValue, message) => {
+    const { runtime, tempRoot, cleanup } = await createRuntime();
+    const input = {
+      name: 'Digest', enabled: false, schedule: { kind: 'daily', time: '09:00' },
+      execution: { prompt: 'Summarise', useDefaults: true },
+    };
+    const file = path.join(tempRoot, 'project-test.json');
+    try {
+      await expect(runtime.upsertScheduledTask('project-test', withValue(input, 'x'.repeat(limit + 1)))).rejects.toThrow(message);
+      expect(await runtime.listScheduledTasks('project-test')).toEqual([]);
+      await expect(readFile(file, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+
+      const saved = await runtime.upsertScheduledTask('project-test', withValue(input, 'x'.repeat(limit)));
+      const stored = await readFile(file, 'utf8');
+      expect(JSON.stringify(JSON.parse(stored).scheduledTasks[0])).toContain('x'.repeat(limit));
+
+      await expect(runtime.upsertScheduledTask('project-test', {
+        ...withValue(input, 'y'.repeat(limit + 1)), id: saved.task.id,
+      })).rejects.toThrow(message);
+      expect(await readFile(file, 'utf8')).toBe(stored);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('counts the limit after trimming, as the stored value is measured', async () => {
+    const { runtime, cleanup } = await createRuntime();
+    try {
+      const saved = await runtime.upsertScheduledTask('project-test', {
+        name: ` ${'n'.repeat(80)} `, enabled: false, schedule: { kind: 'daily', time: '09:00' },
+        execution: { prompt: `\n${'p'.repeat(20_000)}\n`, useDefaults: true },
+      });
+      expect(saved.task.name).toHaveLength(80);
+      expect(saved.task.execution.prompt).toHaveLength(20_000);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('still lists a stored task whose prompt or name is over the limit, cut to it', async () => {
+    const { runtime, tempRoot, cleanup } = await createRuntime();
+    try {
+      await writeFile(path.join(tempRoot, 'project-test.json'), JSON.stringify({
+        version: 1,
+        scheduledTasks: [{
+          id: 'task-long', name: 'n'.repeat(100), enabled: false, schedule: { kind: 'daily', times: ['09:00'], timezone: 'UTC' },
+          execution: { prompt: 'p'.repeat(23_499), useDefaults: true },
+        }],
+      }));
+      const [listed] = await runtime.listScheduledTasks('project-test');
+      expect(listed.id).toBe('task-long');
+      expect(listed.name).toHaveLength(80);
+      expect(listed.execution.prompt).toHaveLength(20_000);
     } finally {
       await cleanup();
     }
@@ -470,7 +575,9 @@ describe('project-config file naming', () => {
 
       const raw = JSON.parse(await readFile(filePath, 'utf8'));
       expect(raw.scheduledTasks).toHaveLength(1);
-      expect(raw['setup-worktree']).toEqual(['bun install']);
+      const setupPath = runtime.resolveSetupPath(projectID);
+      expect(path.basename(path.dirname(setupPath))).toBe(fileName.replace(/\.json$/, ''));
+      expect(JSON.parse(await readFile(setupPath, 'utf8'))['setup-worktree']).toEqual(['bun install']);
       expect(await runtime.listScheduledTasks(projectID)).toHaveLength(1);
       expect((await runtime.readProjectSetup(projectID)).setupWorktree).toEqual(['bun install']);
     } finally {
@@ -759,6 +866,19 @@ describe('project-config loop reconciliation', () => {
       expect(after[0].schedule.cron).toBe('0 9 * * *');
       expect(after[0].state.nextRunAt).toBe(123456);
       expect(after[0].state.lastStatus).toBe('success');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('turns off an enabled loop task when its imported file is held and unparseable', async () => {
+    const { runtime, cleanup } = await createRuntime();
+    try {
+      const filePath = '/home/.agents/loops/daily-digest.md';
+      await runtime.reconcileLoopTasks('project-test', [{ ...loop('daily-digest'), scope: 'user', filePath }]);
+      const after = await runtime.reconcileLoopTasks('project-test', [{ scope: 'user', filePath, definition: null, held: true }]);
+      expect(after.map((task) => [task.loopFile, task.enabled])).toEqual([[filePath, false]]);
+      expect((await runtime.listScheduledTasks('project-test'))[0].enabled).toBe(false);
     } finally {
       await cleanup();
     }

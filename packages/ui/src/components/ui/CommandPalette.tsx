@@ -1,4 +1,5 @@
 import React from 'react';
+import { useSettingsRuntimeContext } from '@/hooks/useSettingsRuntimeContext';
 import {
   Command,
   CommandEmpty,
@@ -16,7 +17,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useUIStore } from '@/stores/useUIStore';
-import { useEnterpriseMode, useJevBlockedByEnterprise } from '@/stores/useEnterprisePolicyStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useGlobalSessionsStore, resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
 import { orderVisibleRootSessions } from '@/lib/sessionListOrder';
@@ -38,10 +38,8 @@ import { useWorkspaceViewState } from '@/hooks/useWorkspaceViewState';
 import { workspaceKnowledgeKey } from '@/stores/useWorkspaceViewStateStore';
 import {
   addProject,
-  copyCurrentSessionId,
   openArchive,
   openMultiRun,
-  openNewWorktreeDialog,
   openNotes,
   openOverview,
   openTodos,
@@ -51,14 +49,15 @@ import {
   showContextUsage,
   showDiagnosticTimeline,
 } from '@/lib/paletteCommands';
+import { appearanceCommands } from './commandPaletteAppearance';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { toastContextFileOpenFailure, validateContextFileOpen } from '@/lib/contextFileOpenGuard';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import type { Session } from '@/lib/opencode/model';
-import { createWorktreeSession } from '@/lib/worktreeSessionCreator';
+import { createCommands, sessionCopyCommands, type CommandEntry } from './commandPaletteCreateCommands';
 import { formatShortcutForDisplay, getEffectiveShortcutCombo, shortcutRegistry, type ShortcutActionId } from '@/lib/shortcuts';
-import { canUseElectronDesktopIPC, getMiniChatRuntimeArgs, invokeDesktop, isDesktopShell, isVSCodeRuntime, isWebRuntime } from '@/lib/desktop';
-import { SETTINGS_PAGE_METADATA, type SettingsRuntimeContext } from '@/lib/settings/metadata';
+import { canUseElectronDesktopIPC, getMiniChatRuntimeArgs, invokeDesktop, isDesktopShell, isVSCodeRuntime } from '@/lib/desktop';
+import { SETTINGS_PAGE_METADATA } from '@/lib/settings/metadata';
 
 const EMPTY_PINNED_SESSION_IDS = new Set<string>();
 import { getSettingsNavIcon } from '@/lib/settings/metadata';
@@ -97,7 +96,6 @@ import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { rankConversationMetadata } from '@/lib/search/conversationSearch';
 import { Button } from './button';
-import type { CommandEntry } from './commandPaletteSessionRows';
 import { Matched, LeadingTruncated, SessionResultItem } from './commandPaletteSessionRows';
 
 type FileHit = { path: string; name: string; relativePath: string };
@@ -224,35 +222,10 @@ export const CommandPalette: React.FC = () => {
   const overviewAvailable = useUIStore((state) => state.overviewFeatureAvailable);
   const commands = React.useMemo<CommandEntry[]>(() => {
     const list: CommandEntry[] = [
-      {
-        id: 'new-session',
-        title: t('commandPalette.item.newSession'),
-        icon: <Icon name="add" className="me-2 h-4 w-4" />,
-        shortcutId: 'new_chat',
-        searchText: t('commandPalette.item.newSession'),
-        onSelect: run(() => {
-          setSessionSwitcherOpen(false);
-          openNewSessionDraft();
-        }),
-      },
-      {
-        id: 'new-worktree',
-        title: t('commandPalette.item.quickWorktree'),
-        icon: <Icon name="flashlight" className="me-2 h-4 w-4" />,
-        shortcutId: 'new_chat_worktree',
-        searchText: t('commandPalette.item.quickWorktree'),
-        onSelect: run(() => {
-          void createWorktreeSession();
-        }),
-      },
-      {
-        id: 'new-worktree-dialog',
-        title: t('commandPalette.item.newWorktreeDialog'),
-        icon: <Icon name="worktree" className="me-2 h-4 w-4" />,
-        shortcutId: 'open_new_worktree_dialog',
-        searchText: t('commandPalette.item.newWorktreeDialog'),
-        onSelect: run(openNewWorktreeDialog),
-      },
+      ...createCommands({ t, run, startSession: () => {
+        setSessionSwitcherOpen(false);
+        openNewSessionDraft();
+      } }),
       {
         id: 'add-project',
         title: t('commandPalette.item.addProject'),
@@ -298,17 +271,7 @@ export const CommandPalette: React.FC = () => {
         searchText: t('commandPalette.item.showContextUsage'),
         onSelect: run(showContextUsage),
       },
-      {
-        id: 'cycle-theme',
-        secondary: true,
-        title: t('commandPalette.item.cycleTheme'),
-        icon: <Icon name="palette" className="me-2 h-4 w-4" />,
-        shortcutId: 'cycle_theme',
-        searchText: t('commandPalette.item.cycleTheme'),
-        onSelect: run(() => {
-          shortcutRegistry.invoke('cycle_theme');
-        }),
-      },
+      ...appearanceCommands(t, run),
       {
         id: 'open-status',
         secondary: true,
@@ -392,15 +355,7 @@ export const CommandPalette: React.FC = () => {
         searchText: t('commandPalette.item.pinSession'),
         onSelect: run(pinCurrentSession(t)),
       },
-      {
-        id: 'copy-session-id',
-        secondary: true,
-        title: t('commandPalette.item.copySessionId'),
-        icon: <Icon name="file-copy" className="me-2 h-4 w-4" />,
-        shortcutId: 'copy_current_session_id',
-        searchText: t('commandPalette.item.copySessionId'),
-        onSelect: run(copyCurrentSessionId(t)),
-      },
+      ...sessionCopyCommands({ t, run }),
       {
         id: 'open-multi-run',
         secondary: true,
@@ -607,18 +562,11 @@ export const CommandPalette: React.FC = () => {
     return list;
   }, [guestActions, guestCommands, guestGuests, hasCurrentSession, run, runCurrentSessionGuestAction]);
 
-  const routingAvailable = useUIStore((state) => state.routingFeatureAvailable);
-  const enterpriseMode = useEnterpriseMode();
-  const jevBlockedByEnterprise = useJevBlockedByEnterprise();
-  const settingsRuntimeCtx = React.useMemo<SettingsRuntimeContext>(() => {
-    const isDesktop = isDesktopShell();
-    return { isVSCode: isVSCodeRuntime(), isWeb: !isDesktop && isWebRuntime(), isDesktop, isMobile, routingAvailable, enterpriseMode, jevBlockedByEnterprise };
-  }, [isMobile, routingAvailable, enterpriseMode, jevBlockedByEnterprise]);
+  const settingsRuntimeCtx = useSettingsRuntimeContext(isDesktopShell(), isMobile);
 
   const settingsEntries = React.useMemo<CommandEntry[]>(() => {
     return SETTINGS_PAGE_METADATA
-      .filter((p) => p.slug !== 'home')
-      .filter((p) => (p.isAvailable ? p.isAvailable(settingsRuntimeCtx) : true))
+      .filter((page) => page.slug !== 'home' && (page.isAvailable?.(settingsRuntimeCtx) ?? true))
       .map((page) => {
         const iconName = getSettingsNavIcon(page.slug) ?? 'settings-3';
         const keywords = (page.keywords ?? []).join(' ');
@@ -734,28 +682,23 @@ export const CommandPalette: React.FC = () => {
 
   const messageSearchEnabled = useUIStore((state) => state.messageSearchEnabled);
   const messageSearchSupported = messageSearchEnabled && !isVSCodeRuntime();
-  const reasoningIndexed = useUIStore((state) => state.messageSearchReasoningEnabled);
-  const showReasoningTraces = useUIStore((state) => state.showReasoningTraces);
-  const reasoningSearchable = reasoningIndexed && showReasoningTraces;
   const { state: messageSearch, loadMore: loadMoreMessages } = useMessageSearch({
     query: trimmedQuery,
     enabled: isCommandPaletteOpen && messageSearchSupported,
     limit: view === 'messages' ? MESSAGE_PAGE_SIZE : MESSAGE_PREVIEW_LIMIT,
-    includeReasoning: showReasoningTraces,
     lifecycle: 'all',
   });
   const { state: archivedMessageSearch, loadMore: loadMoreArchivedMessages } = useMessageSearch({
     query: trimmedQuery,
     enabled: isCommandPaletteOpen && messageSearchSupported,
     limit: view === 'messages' ? MESSAGE_PAGE_SIZE : MESSAGE_PREVIEW_LIMIT,
-    includeReasoning: showReasoningTraces,
     lifecycle: 'archived',
   });
   const [unavailableStatus, setUnavailableStatus] = React.useState<MessageSearchServerStatus['state'] | null>(null);
   const [runtimeGeneration, setRuntimeGeneration] = React.useState(0);
   React.useEffect(() => subscribeRuntimeEndpointChanged(() => setRuntimeGeneration((generation) => generation + 1)), []);
   const runtimeKey = getRuntimeKey();
-  const unavailableProbeKey = `${runtimeKey}\u0000${runtimeGeneration}\u0000${debouncedQuery}\u0000${showReasoningTraces}`;
+  const unavailableProbeKey = `${runtimeKey}\u0000${runtimeGeneration}\u0000${debouncedQuery}`;
   const unavailableProbeKeyRef = React.useRef(unavailableProbeKey);
   unavailableProbeKeyRef.current = unavailableProbeKey;
   React.useEffect(() => {
@@ -777,7 +720,6 @@ export const CommandPalette: React.FC = () => {
   }, [isCommandPaletteOpen, messageSearch.status, messageSearchSupported, unavailableProbeKey]);
   const messageHits = ('hits' in messageSearch ? messageSearch.hits : []).flatMap((hit) => {
     if (!isSessionDirectoryAdmitted(hit.directory, projects, worktreesByProject)) return [];
-    if (hit.role === 'reasoning' && !reasoningSearchable) return [];
     if (archivedSessionIds.has(hit.sessionId)) return [{ ...hit, archived: true }];
     if (activeSessionIds.has(hit.sessionId)) return [{ ...hit, archived: false }];
     return [hit];
@@ -789,7 +731,6 @@ export const CommandPalette: React.FC = () => {
     !listedMessageKeys.has(`${hit.role}:${hit.id}`)
     && !activeSessionIds.has(hit.sessionId)
     && isSessionDirectoryAdmitted(hit.directory, projects, worktreesByProject)
-    && (hit.role !== 'reasoning' || reasoningSearchable)
   )) : [];
   const moreArchivedMessages = archivedAnswerUsable && archivedMessageSearch.status === 'ready' && archivedMessageSearch.next !== null;
 
@@ -932,7 +873,7 @@ export const CommandPalette: React.FC = () => {
   const handleOpenMessage = React.useCallback(
     (hit: MessageSearchHit) => {
       close();
-      requestReasoningReveal(hit.role === 'reasoning' ? hit.id : null);
+      requestReasoningReveal(null);
       void openSessionLink(hit.sessionId, hit.id);
     },
     [close],

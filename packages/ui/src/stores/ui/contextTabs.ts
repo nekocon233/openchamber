@@ -134,7 +134,7 @@ const normalizeContextPanelTabDedupeKey = (
   targetPath: string | null,
   dedupeKey: string | null | undefined,
 ): string => {
-  if (mode === 'diff') {
+  if (mode === 'diff' || mode === 'git') {
     return mode;
   }
 
@@ -182,6 +182,7 @@ export const createContextPanelTab = (descriptor: ContextPanelTabDescriptor): Co
     diffScope: normalizePendingDiffScope(descriptor.diffScope) ?? (descriptor.stagedDiff === true ? 'staged' : null),
     preview: descriptor.mode === 'file' && descriptor.preview === true,
     ownerSessionId: normalizeBrowserTabOwner(descriptor.mode, descriptor.ownerSessionId),
+    usesUserLogins: descriptor.mode === 'browser' && descriptor.usesUserLogins === true,
     touchedAt: nextTabTouchAt(),
   };
 };
@@ -234,6 +235,7 @@ export const sanitizeContextPanelTabs = (tabs: unknown): ContextPanelTab[] => {
       diffScope?: unknown;
       preview?: unknown;
       ownerSessionId?: unknown;
+      usesUserLogins?: unknown;
       touchedAt?: unknown;
     };
 
@@ -249,12 +251,13 @@ export const sanitizeContextPanelTabs = (tabs: unknown): ContextPanelTab[] => {
     const targetDirectory = contextPanelModeKeepsTargetDirectory(candidate.mode)
       ? normalizeContextTargetDirectory(candidate.targetDirectory)
       : null;
+    const mode: ContextPanelMode = candidate.mode;
     const dedupeKey = normalizeContextPanelTabDedupeKey(
-      candidate.mode,
+      mode,
       targetPath,
       typeof candidate.dedupeKey === 'string' ? candidate.dedupeKey : null,
     );
-    const id = buildContextPanelTabID(candidate.mode, dedupeKey);
+    const id = buildContextPanelTabID(mode, dedupeKey);
     if (!id || seen.has(id)) {
       continue;
     }
@@ -262,7 +265,7 @@ export const sanitizeContextPanelTabs = (tabs: unknown): ContextPanelTab[] => {
     seen.add(id);
     result.push({
       id,
-      mode: candidate.mode,
+      mode,
       targetPath,
       targetDirectory,
       dedupeKey,
@@ -271,11 +274,12 @@ export const sanitizeContextPanelTabs = (tabs: unknown): ContextPanelTab[] => {
       readOnly: candidate.readOnly === true,
       stagedDiff: candidate.stagedDiff === true,
       diffScope: normalizePendingDiffScope(candidate.diffScope) ?? (candidate.stagedDiff === true ? 'staged' : null),
-      preview: candidate.mode === 'file' && candidate.preview === true,
+      preview: mode === 'file' && candidate.preview === true,
       ownerSessionId: normalizeBrowserTabOwner(
-        candidate.mode,
+        mode,
         typeof candidate.ownerSessionId === 'string' ? candidate.ownerSessionId : null,
       ),
+      usesUserLogins: mode === 'browser' && candidate.usesUserLogins === true,
       touchedAt: typeof candidate.touchedAt === 'number' && Number.isFinite(candidate.touchedAt)
         ? candidate.touchedAt
         : Date.now(),

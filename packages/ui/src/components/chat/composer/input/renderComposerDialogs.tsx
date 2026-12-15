@@ -31,7 +31,7 @@ import { GuestAttachDialog, ToolOutputDialog } from './ComposerLazyDialogs';
 type Dependencies = {
     referencePickerState: Pick<ReturnType<typeof useComposerReferencePickerState>, 'referencePicker' | 'setReferencePicker'>;
     mobileShell: Pick<ReturnType<typeof useComposerMobileShell>, 'mobileShell'>;
-    language: Pick<ReturnType<typeof useComposerLanguage>, 'referencePickerDirectory' | 'linkedReferences' | 'openSharedPageKey' | 'setOpenSharedPageKey'>;
+    language: Pick<ReturnType<typeof useComposerLanguage>, 'referencePickerDirectory' | 'referenceScope' | 'linkedReferences' | 'openSharedPageKey' | 'setOpenSharedPageKey'>;
     referencePicker: Pick<ReturnType<typeof useComposerReferencePicker>, 'attachReferences' | 'repositoryDescriptor' | 'openGitHubPicker'>;
     referenceDrafts: Pick<ReturnType<typeof useComposerReferenceDrafts>, 'attachDialogGuestId' | 'attachDialogItem' | 'setAttachDialogGuestId' | 'setAttachDialogItem' | 'updateLinkedReferences'>;
     sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'reviewDialogMounted' | 'reviewDialogOpen' | 'setReviewDialogOpen' | 'currentSessionDirectoryForSync' | 'currentDirectory'>;
@@ -39,10 +39,10 @@ type Dependencies = {
     attachmentPreview: Pick<ReturnType<typeof useComposerAttachmentPreview>, 'attachmentPreviewMounted' | 'attachmentPreview' | 'handleAttachmentPreviewOpenChange'>;
     preferences: Pick<ReturnType<typeof useComposerPreferences>, 'isMobile' | 'currentTheme'>;
     referenceActions: Pick<ReturnType<typeof useComposerReferenceActions>, 'openSharedPage' | 'trackerPickers' | 'guestAttachItems' | 'openGuestAttach'>;
-    filePicker: Pick<ReturnType<typeof useComposerFilePicker>, 'fileInputRef' | 'handleLocalFileSelect' | 'handlePickLocalFiles'>;
+    filePicker: ReturnType<typeof useComposerFilePicker>;
     mobilePanels: Pick<ReturnType<typeof useComposerMobilePanels>, 'mobileAttachMenuOpen' | 'setMobileAttachMenuOpen' | 'mobileDraftPicker'>;
     i18n: Pick<ReturnType<typeof useI18n>, 't'>;
-    draftTarget: Pick<ReturnType<typeof useComposerDraftTarget>, 'showDraftTargetSelectors' | 'selectedDraftProject' | 'draftProjects' | 'selectedDraftDirectory' | 'selectedDraftBranchLabel' | 'selectedDraftBranchIsKnown' | 'selectedDraftDirectoryHasUncommittedChanges' | 'projectRootBranchOption' | 'worktreeBranchOptions' | 'spaceBranchOptions' | 'draftBranchItems' | 'shouldShowDraftBranchSelector' | 'handleDraftProjectChange' | 'handleDraftDirectoryChange' | 'handleCreateSpace' | 'handleCreateCustomWorktree' | 'handleMobileDraftPickerChange' | 'newSpaceProject' | 'setNewSpaceProject' | 'newWorktreeProject' | 'setNewWorktreeProject' | 'handleCustomWorktreeCreated'>;
+    draftTarget: Pick<ReturnType<typeof useComposerDraftTarget>, 'showDraftTargetSelectors' | 'selectedDraftProject' | 'draftProjects' | 'selectedMachineId' | 'machineOptions' | 'handleDraftMachineChange' | 'selectedDraftDirectory' | 'selectedDraftBranchLabel' | 'selectedDraftBranchIsKnown' | 'selectedDraftDirectoryHasUncommittedChanges' | 'projectRootBranchOption' | 'worktreeBranchOptions' | 'spaceBranchOptions' | 'machineBranchOptions' | 'machineWorktreeOptions' | 'handleCreateMachineWorktree' | 'draftBranchItems' | 'shouldShowDraftBranchSelector' | 'handleDraftProjectChange' | 'handleDraftDirectoryChange' | 'handleCreateSpace' | 'handleCreateCustomWorktree' | 'handleMobileDraftPickerChange' | 'newSpaceProject' | 'setNewSpaceProject' | 'newWorktreeProject' | 'setNewWorktreeProject' | 'handleCustomWorktreeCreated'>;
 };
 
 export function renderComposerDialogs({
@@ -52,7 +52,7 @@ export function renderComposerDialogs({
 }: Dependencies) {
     const { referencePicker, setReferencePicker } = referencePickerState;
     const { mobileShell } = mobile;
-    const { referencePickerDirectory, linkedReferences, openSharedPageKey, setOpenSharedPageKey } = language;
+    const { referencePickerDirectory, referenceScope, linkedReferences, openSharedPageKey, setOpenSharedPageKey } = language;
     const { attachReferences, repositoryDescriptor, openGitHubPicker } = pickerActions;
     const {
         attachDialogGuestId, attachDialogItem, setAttachDialogGuestId, setAttachDialogItem,
@@ -66,14 +66,17 @@ export function renderComposerDialogs({
     const { attachmentPreviewMounted, attachmentPreview, handleAttachmentPreviewOpenChange } = preview;
     const { isMobile, currentTheme } = preferences;
     const { openSharedPage, trackerPickers, guestAttachItems, openGuestAttach } = referenceActions;
-    const { fileInputRef, handleLocalFileSelect, handlePickLocalFiles } = filePicker;
+    const {
+        fileInputRef, handleLocalFileSelect, handlePickLocalFiles,
+        cameraInputRef, handleCameraPhotoSelect, handlePickCameraPhoto,
+    } = filePicker;
     const { mobileAttachMenuOpen, setMobileAttachMenuOpen, mobileDraftPicker } = mobilePanels;
     const { t } = i18n;
     const {
-        showDraftTargetSelectors, selectedDraftProject, draftProjects, selectedDraftDirectory,
+        showDraftTargetSelectors, selectedDraftProject, draftProjects, selectedMachineId, machineOptions, handleDraftMachineChange, selectedDraftDirectory,
         selectedDraftBranchLabel, selectedDraftBranchIsKnown,
         selectedDraftDirectoryHasUncommittedChanges, projectRootBranchOption, worktreeBranchOptions,
-        spaceBranchOptions, draftBranchItems, shouldShowDraftBranchSelector, handleDraftProjectChange,
+        spaceBranchOptions, machineBranchOptions, machineWorktreeOptions, handleCreateMachineWorktree, draftBranchItems, shouldShowDraftBranchSelector, handleDraftProjectChange,
         handleDraftDirectoryChange, handleCreateSpace, handleCreateCustomWorktree,
         handleMobileDraftPickerChange, newSpaceProject, setNewSpaceProject, newWorktreeProject,
         setNewWorktreeProject, handleCustomWorktreeCreated,
@@ -92,6 +95,7 @@ export function renderComposerDialogs({
                 purpose="attach"
                 selection="multiple"
                 directory={referencePickerDirectory}
+                directories={referenceScope.directories}
                 initialGitHubKind={referencePicker.source === 'repository' ? referencePicker.kind : undefined}
                 onConfirm={attachReferences}
             />
@@ -145,6 +149,7 @@ export function renderComposerDialogs({
         ) : null}
 
         <AttachmentPickerInput ref={fileInputRef} onChange={handleLocalFileSelect} />
+        {isMobile ? <AttachmentPickerInput camera ref={cameraInputRef} onChange={handleCameraPhotoSelect} /> : null}
 
         {isMobile ? (
             <MobileOverlayPanel
@@ -152,6 +157,16 @@ export function renderComposerDialogs({
                 title={t('chat.chatInput.actions.addAttachment')}
                 onClose={() => setMobileAttachMenuOpen(false)}
             >
+                <MobileSheetRow
+                    icon="camera"
+                    onClick={() => {
+                        mobileShell.cancelOverlayCloseRestore();
+                        setMobileAttachMenuOpen(false);
+                        handlePickCameraPhoto();
+                    }}
+                >
+                    {t('chat.chatInput.actions.takePhoto')}
+                </MobileSheetRow>
                 <MobileSheetRow
                     icon="attachment-2"
                     onClick={() => {
@@ -204,6 +219,9 @@ export function renderComposerDialogs({
         {isMobile && showDraftTargetSelectors && selectedDraftProject ? (
             <MobileDraftTargetSheets
                 projects={draftProjects}
+                selectedMachineId={selectedMachineId}
+                machineOptions={machineOptions}
+                onMachineChange={handleDraftMachineChange}
                 selectedProject={selectedDraftProject}
                 selectedDirectory={selectedDraftDirectory}
                 selectedBranchLabel={selectedDraftBranchLabel}
@@ -212,6 +230,9 @@ export function renderComposerDialogs({
                 projectRootBranchOption={projectRootBranchOption}
                 worktreeBranchOptions={worktreeBranchOptions}
                 spaceBranchOptions={spaceBranchOptions}
+                machineBranchOptions={machineBranchOptions}
+                machineWorktreeOptions={machineWorktreeOptions}
+                onCreateMachineWorktree={handleCreateMachineWorktree}
                 branchItems={draftBranchItems}
                 showBranchSelector={shouldShowDraftBranchSelector}
                 onProjectChange={handleDraftProjectChange}

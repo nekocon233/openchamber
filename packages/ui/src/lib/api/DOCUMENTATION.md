@@ -2,7 +2,7 @@
 
 ## Ownership
 
-`types.ts` owns the wire and in-process contract every runtime surface implements: `RuntimeAPIs` plus the Git, files, terminal, settings, notifications, source-control, tracking, push, client-auth and skills types. Web, desktop, the VS Code extension and the Capacitor shells supply these operations; the shared UI in `packages/ui` consumes them and never talks to a server directly. Behaviour behind a member belongs to the runtime that implements it: the server routes, the VS Code bridge, the Electron main process. Git identity profiles live in `git-identity.ts`, filesystem error classification in `files-errors.ts`, and the reasons a Git path has no diff in `git-path-diff.ts`. Source-control and tracker item shapes are re-exported from their own modules rather than redefined here.
+`types.ts` owns the wire and in-process contract every runtime surface implements: `RuntimeAPIs` plus the Git, files, terminal, settings, notifications, source-control, tracking, push, client-auth and skills types. Web, desktop, the VS Code extension and the Capacitor shells supply these operations; the shared UI in `packages/ui` consumes them and never talks to a server directly. Behaviour behind a member belongs to the runtime that implements it: the server routes, the VS Code bridge, the Electron main process. Git identity profiles live in `git-identity.ts`, filesystem error classification in `files-errors.ts`, and the reasons a Git path has no diff in `git-path-diff.ts`. Source-control and tracker item shapes are re-exported from their own modules rather than redefined here. The reference picker's item detail, its comments and threads live here, its change request's reviewers, reviewer states and commits in `repositoryReferenceTypes.ts`, and a change request's reviews on `RepositoryReferenceDetail.pull.reviews` (a list-backed host sends them on `ChangeRequestContext.reviews` instead); a malformed review list is dropped, never defaulted to empty.
 
 ## Invariants
 
@@ -12,7 +12,7 @@
 - List payloads stay small: a reference list body is cut at 20 000 characters and its detail carries the whole body, a preview detail carries the newest 50 comments, a cross-repository search reads up to 100 repositories, and list statuses cover up to 30 change requests.
 - A display URL is redacted. `GitRemote.fetchUrl` and `pushUrl`, and every `GitNetworkRedactedEndpoint`, never contain HTTP userinfo, query data or fragments, so no transport credential reaches the UI.
 - A private ref carries the data needed to restore the work it names: `refs/openchamber/runs/<group>/<session>` and `refs/openchamber/archive/<id>`.
-- `GitStatus.aheadBase` is set only when the branch has no upstream and `ahead` counts commits missing from that base ref and from every remote branch. Absent or null means no such count was made, so `ahead: 0` alone never proves nothing is lost.
+- `GitStatus.aheadBase` is set only when the branch has no upstream, or its upstream's remote branch is gone, and `ahead` counts commits missing from that base ref and from every remote branch. On a branch without an upstream, absent or null means no such count was made, so `ahead: 0` alone never proves nothing is lost.
 - In `GitStatus.diffStats`, a file edited in both scopes appears in both maps, and the two maps are never summed into one another.
 - A `revision` in a working-tree range listing changes exactly when that file's patch can change. It is a cache key, not a content hash.
 - An identity profile with no `transport` predates the field and means system Git; read it through `identityTransport`.
@@ -25,6 +25,10 @@
 - `addChangeIdToHead` amends HEAD with a Change-Id trailer computed the way the review host's commit-msg hook does it, and refuses when HEAD is no longer the expected commit or already carries one.
 
 ## Decisions
+
+### Why the project menu asks which file manager the server can open
+
+Browsers and desktop windows can connect to a server on a different operating system. `files.getFileManager` reports the server's launcher, with `null` for a headless host. The menu hides the action until it has an answer after a server switch. The VS Code bridge reveals paths through VS Code's client and uses that client's platform label.
 
 ### Why runtimes omit a member and not answer a sentinel
 

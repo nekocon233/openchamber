@@ -46,6 +46,7 @@ export const HelpDialog: React.FC = () => {
   const isHelpDialogOpen = useUIStore((state) => state.isHelpDialogOpen);
   const setHelpDialogOpen = useUIStore((state) => state.setHelpDialogOpen);
   const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
+  const overviewFeatureAvailable = useUIStore((state) => state.overviewFeatureAvailable);
 
   const shortcuts: ShortcutSection[] = [
     {
@@ -135,6 +136,12 @@ export const HelpDialog: React.FC = () => {
           keys: '',
         },
         {
+          id: 'new_lead',
+          descriptionKey: "helpDialog.item.createNewLead",
+          icon: "lead",
+          keys: '',
+        },
+        {
           id: 'open_draft_project_picker',
           icon: 'folder',
           keys: '',
@@ -218,6 +225,11 @@ export const HelpDialog: React.FC = () => {
           keys: '',
         },
         {
+          id: 'toggle_session_goal',
+          icon: 'target',
+          keys: '',
+        },
+        {
           id: 'open_multi_run',
           icon: 'git-merge',
           keys: '',
@@ -285,6 +297,11 @@ export const HelpDialog: React.FC = () => {
           id: 'cycle_theme',
           descriptionKey: "helpDialog.item.cycleTheme",
           icon: "palette",
+          keys: '',
+        },
+        {
+          id: 'toggle_reasoning_traces',
+          icon: 'brain-ai-3',
           keys: '',
         },
         {
@@ -366,7 +383,7 @@ export const HelpDialog: React.FC = () => {
             const action = shortcut.id ? getShortcutAction(shortcut.id) : undefined;
             const descriptionKey = shortcut.descriptionKey
               ?? (action?.customizable ? action.settingsLabelKey : undefined);
-            if (!descriptionKey || (action && !isShortcutAvailable(action))) return null;
+            if (!descriptionKey || (action && !isShortcutAvailable(action, overviewFeatureAvailable))) return null;
             if (shortcut.id && !getEffectiveShortcutCombo(shortcut.id, shortcutOverrides)) {
               return null;
             }

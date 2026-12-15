@@ -1,3 +1,4 @@
+import { isServerOffline } from '@/lib/server-offline';
 import { z } from 'zod';
 import { create } from 'zustand';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
@@ -27,6 +28,7 @@ import {
   touchRuntimeStorage,
   claimLegacyStorage,
 } from './sessionFoldersStorageIndex';
+import { NO_REMOTE_SESSIONS, remoteSessionsOf, type RemoteSessionsByScope } from '@/lib/sessionFolders/remoteSessions';
 
 export interface SessionFolder {
   id: string;
@@ -41,6 +43,7 @@ export type SessionFoldersMap = Record<string, SessionFolder[]>;
 interface SessionFoldersState {
   foldersMap: SessionFoldersMap;
   collapsedFolderIds: Set<string>;
+  remoteSessions: RemoteSessionsByScope;
 }
 
 interface SessionFoldersActions {
@@ -347,6 +350,7 @@ const sendLegacySnapshot = async (foldersMap: SessionFoldersMap, deletedFolderId
 let pendingChanges: FolderChange[] = readPendingChanges(activeFolderRuntimeKey);
 let inflightChanges: readonly FolderChange[] = [];
 let serverRevision = 0;
+let remoteSessionsSource = 'null';
 let serverHydrated = false;
 let hydrationInFlight = false;
 let importRejected = false;
@@ -404,6 +408,11 @@ const isCurrent = (runtimeKey: string, generation: number): boolean => (
 const adoptServerSnapshot = (snapshot: FolderSnapshot): void => {
   if (snapshot.updatedAt < serverRevision) return;
   serverRevision = snapshot.updatedAt;
+  const remoteSource = JSON.stringify(snapshot.machineSessions ?? null);
+  if (remoteSource !== remoteSessionsSource) {
+    remoteSessionsSource = remoteSource;
+    useSessionFoldersStore.setState({ remoteSessions: remoteSessionsOf(snapshot.machineSessions) });
+  }
   const next = applyFolderChanges(snapshot.foldersMap, [...inflightChanges, ...pendingChanges]);
   const state = useSessionFoldersStore.getState();
   if (JSON.stringify(next) === JSON.stringify(state.foldersMap)) return;
@@ -422,7 +431,7 @@ const clearTimers = (): void => {
 
 const scheduleRetry = (): void => {
   if (retryTimer) return;
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  if (isServerOffline()) return;
   const delay = Math.min(1_000 * 2 ** retryAttempt, MAX_RETRY_DELAY_MS);
   retryAttempt += 1;
   retryTimer = setTimeout(() => {
@@ -630,6 +639,7 @@ export const useSessionFoldersStore = create<SessionFoldersStore>()(
       return {
         foldersMap: readPersistedFolders(),
         collapsedFolderIds: readPersistedCollapsed(),
+        remoteSessions: NO_REMOTE_SESSIONS,
 
         resetForRuntimeSwitch: (runtimeKey: string): void => {
           try { flushPendingBrowserPersistence(); } catch { /* deferred storage retains failed writes */ }
@@ -647,9 +657,11 @@ export const useSessionFoldersStore = create<SessionFoldersStore>()(
           refreshAgain = false;
           refreshFailed = false;
           retryAttempt = 0;
+          remoteSessionsSource = 'null';
           set({
             foldersMap: readPersistedFolders(runtimeKey),
             collapsedFolderIds: readPersistedCollapsed(runtimeKey),
+            remoteSessions: NO_REMOTE_SESSIONS,
           });
           queueMicrotask(() => void hydrateFromServer());
         },

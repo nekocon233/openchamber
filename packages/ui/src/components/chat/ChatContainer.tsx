@@ -1,7 +1,11 @@
 import React from 'react';
+import type { Session } from '@/lib/opencode/model';
 import { useUIStore } from '@/stores/useUIStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useGlobalSyncStore } from '@/sync/global-sync-store';
+import { useSessionSelector } from '@/sync/sync-context';
+import { useSessionRecordRefresh } from '@/sync/use-sync';
+import { isCachedTranscriptRecord } from '@/sync/transcript-cache';
 import ChatEmptyState from './ChatEmptyState';
 import { type MessageListHandle } from './MessageList';
 import { useScrollShadow } from '@/components/ui/useScrollShadow';
@@ -19,8 +23,8 @@ import { FormDockModeContext, resolveFormDockMode, resolveFormsInChat } from './
 import { ChatColumnProviders } from './column/ChatColumnProviders';
 import { ChatViewport } from './column/ChatViewport';
 import { ComposerSlot } from './column/ComposerSlot';
-import { HoistedUiPageSelection } from './column/HoistedUiPageSelection';
 import { ReturnToParentButton } from './column/ReturnToParentButton';
+import { LeadDigestRow } from './column/LeadDigestRow';
 import { resolveSessionPlaceholder } from './column/sessionPlaceholder';
 import { useAutoOpenDraft, useChatColumnSelection } from './column/useChatColumnSelection';
 import { useChatColumnScope } from './column/useChatColumnScope';
@@ -44,13 +48,17 @@ type ChatContainerProps = {
     autoOpenDraft?: boolean;
     readOnly?: boolean;
     pinnedSession?: { sessionId: string; directory: string | null };
+    registerParentSessionBack?: (handler: (() => void) | null) => void;
 };
+
+const selectSessionLastIdleAt = (session: Session | undefined): number | null => session?.time.idle ?? null;
 
 export const ChatContainer: React.FC<ChatContainerProps> = ({
     active = true,
     autoOpenDraft: autoOpenDraftProp = true,
     readOnly = false,
     pinnedSession,
+    registerParentSessionBack,
 }) => {
     const { t } = useI18n();
     const {
@@ -108,6 +116,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         sessionMessages,
         sync,
     });
+    const lastIdleAt = useSessionSelector(currentSessionId, effectiveSessionDirectory, selectSessionLastIdleAt);
     useColumnAutoReadAloud({
         pinned,
         currentSessionKey,
@@ -117,7 +126,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         sessionMessages,
         olderCompletedReplyIds: sessionMessageLoadState.olderCompletedReplyIds,
     });
-    const retryOverlay = useRetryOverlay(currentSessionId, sessionStatusForCurrent);
+    const retryOverlay = useRetryOverlay(currentSessionId, sessionStatusForCurrent, lastIdleAt);
 
     const { isMobile } = useDeviceInfo();
     const isVSCode = isVSCodeRuntime();
@@ -141,6 +150,13 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         effectiveSessionDirectory,
         sessionId: liveSessionId,
     });
+    const sessionBeingCreated = useSessionUIStore((s) => (currentSessionId ? s.pendingDraftSends.has(currentSessionId) : false));
+    useSessionRecordRefresh({
+        sessionID: currentSessionId ?? null,
+        directory: effectiveSessionDirectory ?? null,
+        ownsContextSources: active && !pinned && chatSurfaceMode !== 'mini-chat',
+        hasRenderableSnapshot: hasRenderableSessionSnapshot && !sessionBeingCreated,
+    }, sync.refreshSessionRecord);
     const messageListRef = React.useRef<MessageListHandle | null>(null);
 
     const hideReturnToParent = pinned && currentSessionId === pinnedOrigin?.sessionId;
@@ -160,6 +176,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         onIsAtEndChange,
         onListMetricsChange,
         onManualNavigation,
+        takeViewport,
         restoreSnapshot,
         onTimelineDataChange,
         goToBottom,
@@ -216,8 +233,6 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         chatQuoteHighlights,
         loadQuoteSource,
         scrollToQuoteSource,
-        resolveUiPageMessageId,
-        scrollToUiPageRow,
     } = useColumnQuoteNavigation({
         currentSessionKey,
         currentSessionKeyRef,
@@ -228,7 +243,15 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         checkLinkedMessage,
         handleLinkedMessageMissing,
     });
-    const { navigation, handlePromptNavigatorSelect, canLoadEarlierPrompts, showPromptNavigator } = useColumnTurnNavigation({
+    const {
+        navigation,
+        handlePromptNavigatorSelect,
+        canLoadEarlierPrompts,
+        showPromptNavigator,
+        promptTurnIds,
+        promptPreviewsByTurnId,
+        railActiveTurnId,
+    } = useColumnTurnNavigation({
         pinned,
         isMobile,
         chatSurfaceMode,
@@ -268,10 +291,10 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
 
     if (!currentSessionId && !draftOpen) {
         if (autoOpenDraft && !initError) {
-            return <div className="flex h-full flex-col bg-background" />;
+            return <div className="flex h-full flex-col" />;
         }
         return (
-            <div className="flex flex-col h-full bg-background">
+            <div className="flex flex-col h-full">
                 <ChatEmptyState />
             </div>
         );
@@ -285,6 +308,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         isDesktopExpandedInput,
         isSessionHydrating,
         messageCount: sessionMessages.length,
+        showsCachedRows: sessionMessages.some((message) => isCachedTranscriptRecord(message.info)),
         sessionIsWorking,
         spaceStopped,
         effectiveSessionDirectory,
@@ -307,6 +331,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
             isDesktopExpandedInput={isDesktopExpandedInput}
             isMobile={isMobile}
             formsInChat={formsInChat}
+            tableExpansion={!pinned}
             floatingComposer={floatingComposer}
             statusRowClearance={sessionIsWorking ? composerOverlayHeight : 0}
             directory={effectiveSessionDirectory}
@@ -330,8 +355,9 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
             isProgrammaticFollowActive={isFollowingProgrammatically}
             showLoadOlderButton={showLoadOlderButton}
             onLoadOlder={handleLoadOlderClick}
-            turnIds={timelineController.turnIds}
-            activeTurnId={timelineController.activeTurnId}
+            promptTurnIds={promptTurnIds}
+            promptPreviewsByTurnId={promptPreviewsByTurnId}
+            railActiveTurnId={railActiveTurnId}
             onSelectTurn={handlePromptNavigatorSelect}
             showPromptNavigator={showPromptNavigator}
             canLoadEarlierPrompts={canLoadEarlierPrompts}
@@ -346,7 +372,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
             data-chat-column={pinned ? 'pinned' : 'main'}
             data-chat-session-id={pinned ? currentSessionId ?? undefined : undefined}
             data-chat-working={pinned && sessionIsWorking ? 'true' : undefined}
-            className="flex h-full min-h-0 bg-background"
+            className="flex h-full min-h-0"
             style={chatTypographyStyle}
         >
             <ChatColumnProviders
@@ -360,22 +386,22 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                     scrollNode={scrollNode}
                     loadHistoryUntilMessage={loadQuoteSource}
                     scrollToMessage={scrollToQuoteSource}
-                    resolveUiPageMessageId={resolveUiPageMessageId}
-                    scrollToUiPageRow={scrollToUiPageRow}
                 />
-                {scrollNode && currentSessionId ? <HoistedUiPageSelection key={currentSessionKey ?? currentSessionId} scrollNode={scrollNode} sessionId={currentSessionId} /> : null}
                 <div
                     ref={chatRootRef}
                     data-composer-bound
-                    data-live-tail={sessionStatusForCurrent.type === 'busy' && isFollowingProgrammatically ? 'true' : undefined}
-                    className="relative flex min-w-0 flex-1 flex-col h-full bg-background"
+                    data-theme-part="chat"
+                    data-live-tail={(sessionStatusForCurrent.type === 'busy' || sessionStatusForCurrent.type === 'retry') && isFollowingProgrammatically ? 'true' : undefined}
+                    className="relative flex min-w-0 flex-1 flex-col h-full"
                 >
                     <ReturnToParentButton
                         sessionId={currentSessionId}
                         directory={effectiveSessionDirectory}
                         hidden={hideReturnToParent}
                         openSession={columnActions.openSession}
+                        registerParentSessionBack={registerParentSessionBack}
                     />
+                    {!pinned && !draftOpen ? <LeadDigestRow key={currentSessionId ?? ''} sessionId={currentSessionId} directory={effectiveSessionDirectory} /> : null}
                     {sessionSurface}
                     {chatSearch.open && currentSessionId && messageSearchEnabled ? (
                         <div className="pointer-events-none absolute inset-e-3 top-2 z-20">
@@ -384,6 +410,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                                 sessionId={currentSessionId}
                                 scrollNode={scrollNode}
                                 focusRequest={chatSearch.focusRequest}
+                                onTakeViewport={takeViewport}
                                 onClose={closeChatSearch}
                             />
                         </div>
@@ -413,7 +440,6 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                         sessionStatusType={sessionStatusForCurrent.type}
                         active={active}
                         scrollToBottomOnSend={scrollToBottomOnSend}
-                        resumeToLatestInstant={resumeToLatestInstant}
                     />
                     </FormDockModeContext.Provider>
 

@@ -53,6 +53,7 @@ const runningPlanExit = (sessionID: string): Array<{ info: Message; parts: Part[
 const makeSync = (recoverPendingQuestions: ReturnType<typeof useSync>['recoverPendingQuestions']): ReturnType<typeof useSync> => ({
   ensureSessionRenderable: async () => undefined,
   syncSession: async () => undefined,
+  refreshSessionRecord: async () => undefined,
   prefetchSession: async () => undefined,
   loadMore: async () => undefined,
   hasMore: () => false,
@@ -63,6 +64,7 @@ const makeSync = (recoverPendingQuestions: ReturnType<typeof useSync>['recoverPe
     add: () => undefined,
     remove: () => undefined,
     confirm: () => undefined,
+    admit: () => undefined,
   },
 });
 

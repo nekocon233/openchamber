@@ -8,6 +8,10 @@ import {
 } from '../notifications/auth-runtime.js';
 import type { NextFunction, Request, Response } from '../shared/http-contracts.js';
 import { isString } from '../shared/object-guards.js';
+import type { BearerRequest, RemoteClient } from '../client-auth/contracts.js';
+import { HUB_CLIENT_KIND } from '../client-auth/hub-clients.js';
+import { rateLimitKey } from '../security/client-address.js';
+import { rememberRequestAccount, type RequestAccount } from '../client-auth/client-connections.js';
 
 type TunnelScopeRequest = Pick<Request, 'headers'> & Partial<Pick<Request, 'socket' | 'connection' | 'hostname'>>;
 
@@ -19,6 +23,7 @@ interface BootstrapRecord {
   expiresAt: number | null;
   usedAt: number | null;
   revokedAt: number | null;
+  account: RequestAccount | null;
 }
 
 export interface TunnelSession {
@@ -32,6 +37,8 @@ export interface TunnelSession {
   revokedAt: number | null;
   revokedReason: string | null;
   expiredAt: number | null;
+  isAuthorized: (() => boolean) | null;
+  account: RequestAccount | null;
 }
 
 interface ConnectRateLimitRecord {
@@ -40,7 +47,7 @@ interface ConnectRateLimitRecord {
   lockedUntil: number | null;
 }
 
-export interface TunnelSessionSummary extends Omit<TunnelSession, 'revokedReason' | 'expiredAt'> {
+export interface TunnelSessionSummary extends Omit<TunnelSession, 'revokedReason' | 'expiredAt' | 'isAuthorized' | 'account'> {
   status: 'active' | 'inactive';
   inactiveReason: string | null;
 }
@@ -54,6 +61,7 @@ const isText = (value: unknown): value is string => typeof value === 'string';
 
 const BOOTSTRAP_TOKEN_COOKIE_SAFE_BYTES = 32;
 const TUNNEL_SESSION_COOKIE_NAME = 'oc_tunnel_session';
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
 const CONNECT_RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
 const CONNECT_RATE_LIMIT_LOCK_MS = 10 * 60 * 1000;
@@ -259,23 +267,22 @@ const isForwardedForRemoteClient = (req: TunnelScopeRequest) => {
   return value.split(',').some((entry) => entry.trim() && !isLoopbackIp(entry));
 };
 
-const getClientIp = (req: Request) => {
-  const ip = req.ip || req.socket?.remoteAddress;
-  if (ip) {
-    if (ip.startsWith('::ffff:')) {
-      return ip.substring(7);
-    }
-    return ip;
-  }
-  return null;
+const getRateLimitKey = (req: Request) => rateLimitKey(req, 'connect-rate-limit:no-ip');
+
+export type HubBearerCheck = (token: string, req: BearerRequest) => Promise<string | null>;
+
+export const hubBearerCheck = (authenticate: (token: string, req: BearerRequest) => Promise<{ client?: RemoteClient } | null>): HubBearerCheck => async (token, req) => {
+  const client = (await authenticate(token, req))?.client;
+  return client?.clientKind === HUB_CLIENT_KIND ? client.id : null;
 };
 
-const getRateLimitKey = (req: Request) => {
-  const ip = getClientIp(req);
-  if (ip) {
-    return ip;
-  }
-  return 'connect-rate-limit:no-ip';
+export type SubscribeClientRevoked = (listener: (clientId: string) => void) => () => void;
+
+const HUB_BEARER = /^Bearer\s+(oc_client_\S+)$/i;
+
+const clientBearerOf = (req: BearerRequest) => {
+  const header = req.headers?.authorization;
+  return isText(header) ? HUB_BEARER.exec(header.trim())?.[1] ?? null : null;
 };
 
 const rateLimitMaxForKey = (key: string) => {
@@ -285,14 +292,17 @@ const rateLimitMaxForKey = (key: string) => {
   return CONNECT_RATE_LIMIT_MAX_ATTEMPTS;
 };
 
-export const createTunnelAuth = () => {
+export const createTunnelAuth = ({ authenticateHubBearer, subscribeClientRevoked }: { authenticateHubBearer?: HubBearerCheck; subscribeClientRevoked?: SubscribeClientRevoked } = {}) => {
   let activeTunnelId: string | null = null;
   let activeTunnelHost: string | null = null;
+  let activeTunnelOrigin: string | null = null;
   let activeTunnelMode: string | null = null;
   let activeTunnelPublicUrl: string | null = null;
   let bootstrapRecord: BootstrapRecord | null = null;
+  let accountAuthorizer: (account: RequestAccount) => boolean = () => false;
 
   const tunnelSessions = new Map<string, TunnelSession>();
+  const activeSessionBindings = new Set<() => void>();
   const connectRateLimiter = new Map<string, ConnectRateLimitRecord>();
 
   const clearTunnelSessionCookie = (req: Request, res: Response) => {
@@ -326,7 +336,10 @@ export const createTunnelAuth = () => {
       return 'tunnel';
     }
 
-    if (isLocalHost(reqHost, req) && !(activeTunnelId && isForwardedForRemoteClient(req))) {
+    const forwardedHost = req.headers['x-forwarded-host'];
+    const rawPublicForward = req.hostname === undefined && isText(forwardedHost)
+      && !isLocalHost(normalizeHost(forwardedHost.split(',')[0]), req);
+    if (isLocalHost(reqHost, req) && !(activeTunnelId && isForwardedForRemoteClient(req)) && !rawPublicForward) {
       return 'local';
     }
 
@@ -341,7 +354,7 @@ export const createTunnelAuth = () => {
     if (hasRelayMarker || req?.openchamberExternalAuthenticated === true) {
       return false;
     }
-    return isLoopbackIp(getSocketRemoteIp(req)) && classifyRequestScope(req) === 'local';
+    return isLoopbackIp(getSocketRemoteIp(req)) && !isForwardedForRemoteClient(req) && classifyRequestScope(req) === 'local';
   };
 
   const revokeBootstrapToken = () => {
@@ -357,6 +370,11 @@ export const createTunnelAuth = () => {
     return 1;
   };
 
+  const releaseActiveBindings = () => {
+    for (const invalidate of activeSessionBindings) invalidate();
+    activeSessionBindings.clear();
+  };
+
   const invalidateTunnelSessions = (tunnelId: string, reason = 'tunnel-stopped') => {
     const revokedAt = nowTs();
     let count = 0;
@@ -369,6 +387,7 @@ export const createTunnelAuth = () => {
         count += 1;
       }
     }
+    if (tunnelId === activeTunnelId) releaseActiveBindings();
     return count;
   };
 
@@ -385,13 +404,17 @@ export const createTunnelAuth = () => {
     publicUrl: string;
     mode?: string | null;
   }) => {
+    if (activeTunnelId !== tunnelId) releaseActiveBindings();
     activeTunnelId = tunnelId;
     activeTunnelMode = mode;
     activeTunnelPublicUrl = publicUrl || null;
     try {
-      activeTunnelHost = normalizeHost(new URL(publicUrl).host);
+      const url = new URL(publicUrl);
+      activeTunnelHost = normalizeHost(url.host);
+      activeTunnelOrigin = url.origin;
     } catch {
       activeTunnelHost = null;
+      activeTunnelOrigin = null;
     }
   };
 
@@ -401,6 +424,7 @@ export const createTunnelAuth = () => {
     }
     activeTunnelId = null;
     activeTunnelHost = null;
+    activeTunnelOrigin = null;
     activeTunnelMode = null;
     activeTunnelPublicUrl = null;
     bootstrapRecord = null;
@@ -416,7 +440,7 @@ export const createTunnelAuth = () => {
     return true;
   };
 
-  const issueBootstrapToken = ({ ttlMs }: { ttlMs: number | null }) => {
+  const issueBootstrapToken = ({ ttlMs, account = null }: { ttlMs: number | null; account?: RequestAccount | null }) => {
     if (!activeTunnelId) {
       throw new Error('Tunnel is not active');
     }
@@ -435,6 +459,7 @@ export const createTunnelAuth = () => {
       expiresAt,
       usedAt: null,
       revokedAt: null,
+      account,
     };
 
     return {
@@ -512,7 +537,7 @@ export const createTunnelAuth = () => {
     connectRateLimiter.delete(key);
   };
 
-  const getTunnelSessionFromRequest = (req: Request) => {
+  const getTunnelSessionFromRequest = (req: Pick<Request, 'headers'>) => {
     const cookies = parseCookies(req.headers.cookie);
     const token = cookies[TUNNEL_SESSION_COOKIE_NAME];
     if (!token) {
@@ -536,13 +561,64 @@ export const createTunnelAuth = () => {
     if (session.tunnelId !== activeTunnelId) {
       return null;
     }
+    if (session.isAuthorized && !session.isAuthorized()) {
+      return null;
+    }
     session.lastSeenAt = nowTs();
+    if (session.account) rememberRequestAccount(req, session.account);
     return session;
   };
 
-  const requireTunnelSession = (req: Request, res: Response, next: NextFunction) => {
+  const bindTunnelSession = (req: Pick<Request, 'headers'>, invalidate: () => void) => {
     const session = getTunnelSessionFromRequest(req);
-    if (session) {
+    if (!session) return null;
+    let timer: ReturnType<typeof setTimeout>;
+    const scheduleExpiry = () => {
+      const remaining = session.expiresAt - nowTs();
+      if (remaining <= 0) { invalidate(); return; }
+      timer = setTimeout(scheduleExpiry, Math.min(remaining, MAX_TIMER_DELAY_MS));
+      timer.unref();
+    };
+    activeSessionBindings.add(invalidate);
+    scheduleExpiry();
+    return () => {
+      clearTimeout(timer);
+      activeSessionBindings.delete(invalidate);
+    };
+  };
+
+  const hubClientOf = async (req: BearerRequest) => {
+    const token = clientBearerOf(req);
+    if (!token || !authenticateHubBearer) return null;
+    try {
+      return await authenticateHubBearer(token, req);
+    } catch {
+      return null;
+    }
+  };
+
+  const hasHubBearer = async (req: BearerRequest) => (await hubClientOf(req)) !== null;
+
+  const hubClientBindings = new Map<string, Set<() => void>>();
+  let unsubscribeRevoked: (() => void) | null = null;
+
+  const bindHubClient = (clientId: string, invalidate: () => void) => {
+    unsubscribeRevoked ??= subscribeClientRevoked?.((revokedId) => {
+      const bound = hubClientBindings.get(revokedId);
+      hubClientBindings.delete(revokedId);
+      for (const close of bound ?? []) close();
+    }) ?? null;
+    const bound = hubClientBindings.get(clientId) ?? new Set<() => void>();
+    bound.add(invalidate);
+    hubClientBindings.set(clientId, bound);
+    return () => {
+      bound.delete(invalidate);
+      if (bound.size === 0 && hubClientBindings.get(clientId) === bound) hubClientBindings.delete(clientId);
+    };
+  };
+
+  const requireTunnelSession = async (req: Request, res: Response, next: NextFunction) => {
+    if (getTunnelSessionFromRequest(req) || await hasHubBearer(req)) {
       return next();
     }
 
@@ -599,16 +675,28 @@ export const createTunnelAuth = () => {
       return { ok: false, reason: 'invalid-token' };
     }
 
+    const { account } = bootstrapRecord;
+    if (account && !accountAuthorizer(account)) {
+      recordConnectFailedAttempt(req);
+      return { ok: false, reason: 'expired' };
+    }
+
     bootstrapRecord.usedAt = nowTs();
     clearConnectRateLimit(req);
 
+    return {
+      ok: true,
+      sessionExpiresAt: startTunnelSession(req, res, activeTunnelId, sessionTtlMs, account ? () => accountAuthorizer(account) : null, account),
+    };
+  };
+
+  const startTunnelSession = (req: Request, res: Response, tunnelId: string, sessionTtlMs: number, isAuthorized: (() => boolean) | null, account: RequestAccount | null) => {
     const sessionId = crypto.randomBytes(32).toString('base64url');
     const createdAt = nowTs();
     const expiresAt = createdAt + sessionTtlMs;
-
     tunnelSessions.set(sessionId, {
       sessionId,
-      tunnelId: activeTunnelId,
+      tunnelId,
       mode: activeTunnelMode,
       publicUrl: activeTunnelPublicUrl,
       createdAt,
@@ -617,14 +705,23 @@ export const createTunnelAuth = () => {
       revokedAt: null,
       revokedReason: null,
       expiredAt: null,
+      isAuthorized,
+      account,
     });
-
     setTunnelSessionCookie(req, res, sessionId, sessionTtlMs);
+    return expiresAt;
+  };
 
-    return {
-      ok: true,
-      sessionExpiresAt: expiresAt,
-    };
+  const issueAuthorizedSession = ({ req, res, sessionTtlMs, isAuthorized, account }: {
+    req: Request;
+    res: Response;
+    sessionTtlMs: number;
+    isAuthorized: () => boolean;
+    account: RequestAccount;
+  }) => {
+    if (!activeTunnelId) return false;
+    startTunnelSession(req, res, activeTunnelId, sessionTtlMs, isAuthorized, account);
+    return true;
   };
 
   const listTunnelSessions = () => {
@@ -670,7 +767,8 @@ export const createTunnelAuth = () => {
       if (recordAuth?.identity !== auth.identity) continue;
       return !record.revokedAt
         && record.expiresAt > now
-        && record.tunnelId === activeTunnelId;
+        && record.tunnelId === activeTunnelId
+        && (!record.isAuthorized || record.isAuthorized());
     }
     return false;
   };
@@ -682,15 +780,22 @@ export const createTunnelAuth = () => {
     clearActiveTunnel,
     revokeTunnelArtifacts,
     issueBootstrapToken,
+    setAccountAuthorizer: (authorize: (account: RequestAccount) => boolean) => { accountAuthorizer = authorize; },
     getBootstrapStatus,
     requireTunnelSession,
     getTunnelSessionFromRequest,
+    hasHubBearer,
+    hubClientOf,
+    bindHubClient,
+    bindTunnelSession,
     exchangeBootstrapToken,
+    issueAuthorizedSession,
     listTunnelSessions,
     validateNotificationAuth,
     clearTunnelSessionCookie,
     getActiveTunnelId: () => activeTunnelId,
     getActiveTunnelHost: () => activeTunnelHost,
+    getActiveTunnelOrigin: () => activeTunnelOrigin,
     getActiveTunnelMode: () => activeTunnelMode,
   };
 };

@@ -42,8 +42,8 @@ serve arrives as an extension id. Permission types are owned by
   model once its input price reaches it.
 - `consoleBudgets` is OpenCode Go only: the budgets of the same sign-in, shown
   on its usage page.
-- `accountLabel` names the sign-in the numbers came from when that is not the
-  sign-in OpenChamber chats as.
+- `accountLabel` names the sign-in that supplied the numbers. `accountSource`
+  describes an alternate source even if it cannot name its account.
 - A Magpie window can carry recorded trend points and known cycle bounds.
   `magpieTrend: null` means the history read failed. An absent trend means the
   server supplied no matching history.
@@ -55,7 +55,7 @@ serve arrives as an extension id. Permission types are owned by
 - `pinList` is the user's pin list the pin is filed in
   (`lib/sidebarSections.ts`), and is absent when the worktree sits in Pinned.
 - `aheadBase` is the base ref `ahead` was counted against when there is no
-  upstream.
+  upstream or its remote branch is gone.
 - `worktreeRoot` is the canonical root path, equal to `path` for secondary
   worktrees.
 

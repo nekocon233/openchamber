@@ -13,7 +13,6 @@ export type MagpieWindowValue =
   | { kind: 'remaining'; amount: number; used?: number; unit: string };
 
 export interface MagpieUsageWindow extends UsageWindow {
-  value?: MagpieWindowValue;
   magpieTrend?: MagpieTrend | null;
 }
 

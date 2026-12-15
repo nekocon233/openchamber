@@ -238,6 +238,38 @@ export const unifiedConversationsI18n = {
     "chat.unified.compactUnavailable": "הסוכן המקורי הפעיל אינו תומך בצמצום ידני. יש לעבור לסוכן אחר, לשלוח הודעה ולנסות שוב.",
     "chat.unified.historyUnavailable": "לא ניתן לקרוא את היסטוריית השיחה. יש לטעון מחדש ולנסות שוב.",
     "chat.unified.managedSource": "המפגש הזה שייך לשיחה מאוחדת. יש לפתוח אותה כדי להמשיך."
+  },
+  "it": {
+    "chat.unified.enterprise": "Le conversazioni native unificate non sono disponibili in modalità aziendale.",
+    "chat.unified.preparing": "Preparazione del passaggio di consegne",
+    "chat.unified.waiting": "In attesa del completamento del lavoro in corso",
+    "chat.unified.selectionFailed": "Impossibile salvare il modello successivo. Sceglilo di nuovo per riprovare.",
+    "chat.unified.modelUnavailable": "Il modello nativo selezionato non è disponibile. Riconnetti il relativo account e riprova.",
+    "chat.unified.summaryUnavailable": "Nessun modello selezionato può riassumere questa conversazione. Scegli un Small Model disponibile in Impostazioni e riprova.",
+    "chat.unified.summaryIncomplete": "Il riepilogo per il passaggio di consegne non è stato completato. Riprova o scegli un altro Small Model in Impostazioni.",
+    "chat.unified.contextTooLarge": "Il passaggio di consegne supera ancora il contesto del modello selezionato. Scegli un modello con un contesto più ampio.",
+    "chat.unified.unconfirmed": "L'ultimo invio non è stato confermato. Ricarica la conversazione prima di riprovare.",
+    "chat.unified.cleanupFailed": "Impossibile rimuovere parte della cronologia nativa. Riprova l'eliminazione per completare la pulizia.",
+    "chat.unified.deleteUnavailable": "Questa conversazione contiene cronologia nativa che non può essere eliminata. Archiviala invece.",
+    "chat.unified.compactUnavailable": "L'agente nativo attivo non supporta la compattazione manuale. Passa a un altro agente, invia un messaggio e riprova.",
+    "chat.unified.historyUnavailable": "Impossibile leggere la cronologia della conversazione. Ricarica e riprova.",
+    "chat.unified.managedSource": "Questa sessione appartiene a una conversazione unificata. Apri quella conversazione per continuare."
+  },
+  "gl": {
+    "chat.unified.enterprise": "As conversas nativas unificadas non están dispoñibles no modo empresarial.",
+    "chat.unified.preparing": "Preparando o traspaso da conversa",
+    "chat.unified.waiting": "Agardando a que remate o traballo actual",
+    "chat.unified.selectionFailed": "Non se puido gardar o seguinte modelo. Escólleo de novo para tentalo outra vez.",
+    "chat.unified.modelUnavailable": "O modelo nativo seleccionado non está dispoñible. Volve conectar a súa conta e téntao de novo.",
+    "chat.unified.summaryUnavailable": "Ningún modelo seleccionado pode resumir esta conversa. Escolle un Small Model dispoñible en Axustes e téntao de novo.",
+    "chat.unified.summaryIncomplete": "Non se completou o resumo do traspaso. Téntao de novo ou escolle outro Small Model en Axustes.",
+    "chat.unified.contextTooLarge": "O traspaso aínda supera o contexto do modelo seleccionado. Escolle un modelo cun contexto maior.",
+    "chat.unified.unconfirmed": "O último envío non está confirmado. Recarga a conversa antes de tentalo de novo.",
+    "chat.unified.cleanupFailed": "Non se puido eliminar parte do historial nativo. Repite a eliminación para completar a limpeza.",
+    "chat.unified.deleteUnavailable": "Esta conversa contén historial nativo que non se pode eliminar. Arquívaa no seu lugar.",
+    "chat.unified.compactUnavailable": "O axente nativo activo non admite a compactación manual. Cambia a outro axente, envía unha mensaxe e téntao de novo.",
+    "chat.unified.historyUnavailable": "Non se puido ler o historial da conversa. Recarga e téntao de novo.",
+    "chat.unified.managedSource": "Esta sesión pertence a unha conversa unificada. Abre esa conversa para continuar."
   }
 } as const;
 

@@ -1,9 +1,9 @@
-import { abortCurrentOperation, patchSessionMetadata } from '@/sync/session-actions';
+import { abortCurrentOperation, patchSessionMetadata, type MetadataWriteCondition } from '@/sync/session-actions';
 import type { Metadata } from '@/lib/opencode/model';
 import { distillGoalObjective } from '@/lib/smallModel';
 import { formatMessage, useI18nStore } from '@/lib/i18n';
 import { toast } from '@/components/ui';
-import { deleteGoalObjectiveFile, writeGoalObjectiveFile } from '@/lib/goalObjectiveFiles';
+import { deleteGoalObjectiveFile, writeEditedGoalObjectiveFile, writeGoalObjectiveFile } from '@/lib/goalObjectiveFiles';
 import { wrapSystemReminder } from '@/lib/systemReminder';
 import {
   SESSION_GOAL_OBJECTIVE_CHAR_LIMIT,
@@ -17,11 +17,14 @@ const isRecord = (value: unknown): value is Metadata =>
 const createGoalId = (): string =>
   `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
+const goalChanged = () => new Error('Goal changed before the edit was saved');
+
 const writeGoal = (
   sessionId: string,
   directory: string | undefined,
   update: (currentGoal: Metadata | null) => Metadata | null,
   expectedRuntimeKey?: string,
+  condition?: MetadataWriteCondition,
 ) =>
   patchSessionMetadata(sessionId, directory, (metadata) => {
     const namespace = isRecord(metadata.openchamber) ? metadata.openchamber : {};
@@ -34,7 +37,7 @@ const writeGoal = (
       delete nextNamespace.goal;
     }
     return { ...metadata, openchamber: nextNamespace };
-  }, expectedRuntimeKey ? { runtimeKey: expectedRuntimeKey } : undefined);
+  }, expectedRuntimeKey ? { runtimeKey: expectedRuntimeKey } : undefined, condition);
 
 export interface SetSessionGoalInput {
   objective: string;
@@ -52,6 +55,7 @@ export const sessionGoalIntro = (tokenBudget: number | null): string => {
     + '- When a step is finished, start the next one in the same run.\n'
     + '- Decide open questions yourself with the most sensible default, note the choice, and go on.\n'
     + '- When something fails, find the cause and try another route.\n'
+    + '- When one part needs the user, finish every other part first.\n'
     + '- Check each part by running it, and fix what the check finds.\n'
     + '- Autonomy covers the objective\'s own work. Leave out irreversible or outward-facing actions it does not ask for.\n'
     + '\nYour final message is read by an independent check, and it ends the run. Send it only when the whole objective is done and verified, or when only the user can unblock you. Stopping with work you could still do yourself is an early stop.\n'
@@ -96,10 +100,13 @@ export async function setSessionGoal(
   const tokenBudget = typeof input.tokenBudget === 'number' && Number.isFinite(input.tokenBudget) && input.tokenBudget > 0
     ? Math.floor(input.tokenBudget)
     : null;
-  const objectiveFile = await writeGoalObjectiveFile(sessionId, objective);
+  const editWrite = existing ? await writeEditedGoalObjectiveFile(sessionId, objective, existing.id) : null;
+  if (editWrite === 'refused') throw goalChanged();
+  const objectiveFile = editWrite ? editWrite !== 'failed' : await writeGoalObjectiveFile(sessionId, objective);
   const now = Date.now();
   await writeGoal(sessionId, directory, (currentGoal): Metadata => {
-    if (existing && currentGoal && currentGoal.id === existing.id && existing.status !== 'complete') {
+    if (existing) {
+      if (currentGoal?.id !== existing.id || currentGoal.status === 'complete') throw goalChanged();
       return {
         ...currentGoal,
         objective: objectiveFile ? '' : objective,
@@ -126,7 +133,7 @@ export async function setSessionGoal(
       createdAt: now,
       updatedAt: now,
     };
-  }, expectedRuntimeKey);
+  }, expectedRuntimeKey, editWrite === 'checked' ? 'required' : undefined);
 }
 
 export async function setSessionGoalStatus(

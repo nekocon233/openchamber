@@ -26,7 +26,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import { formatRelativeShort, getSessionTimestamp } from './mobileSessionFields';
 import { MobileRunProviderLogos } from './MobileRunProviderLogos';
 import { MobileSessionGoalGlyph, MobileSessionPendingBadges } from './MobileSessionStateBadges';
-import { usePendingRequests } from './usePendingRequests';
+import { useSessionBlockingRequests } from '@/sync/sync-context';
 
 export type TimelineProject = MobileProjectIconProject & { label: string };
 
@@ -191,7 +191,11 @@ const MobileTimelineRow: React.FC<{
   // Timeline rows never expand, so their subsessions' requests show here.
   const { descendantIdsOf } = handlers;
   const familyIds = React.useMemo(() => [session.id, ...descendantIdsOf(session.id)], [descendantIdsOf, session.id]);
-  const pendingRequests = usePendingRequests(familyIds);
+  const blockingScopes = React.useMemo(
+    () => [{ directory: session.directory ?? '', sessionIDs: familyIds }],
+    [familyIds, session.directory],
+  );
+  const pendingRequests = useSessionBlockingRequests(blockingScopes);
 
   return (
     <MobileSwipeActionsRow

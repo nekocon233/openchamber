@@ -16,7 +16,7 @@ import { isPluginControlSpec, parsedKindForSpec } from './plugin-spec.js';
 import { isPluginDenialOverridden, pluginPolicyResource, pluginSwitchState } from './plugin-switches.js';
 import { PLUGIN_SECTION, toPluginEntity, fromPluginEntity, readPluginList } from './config-v2.js';
 import { toLoadablePluginSpec } from './loadable-plugin-spec.js';
-import { canonicalPluginPath, resolveLocalPluginPath } from './plugin-paths.js';
+import { canonicalPluginPath, isExistingPluginFileName, pluginDirEntryKind, resolveLocalPluginPath } from './plugin-paths.js';
 import { isString } from '../shared/object-guards.js';
 import type { JsonObject, JsonValue } from '../shared/json-values.js';
 import type { OpenCodeConfigLayer, OpenCodeConfigLayers } from './config-files.js';
@@ -123,6 +123,13 @@ function validateFileName(fileName: JsonValue | undefined) {
   return fileName;
 }
 
+function validateExistingFileName(fileName: JsonValue | undefined) {
+  if (!isExistingPluginFileName(fileName)) {
+    throw codedError('Plugin file name is invalid', 'INVALID_FILENAME');
+  }
+  return fileName;
+}
+
 function ensureProjectConfigPath(workingDirectory?: string | null) {
   if (!workingDirectory) {
     throw codedError('Project scope requires working directory', 'INVALID_SCOPE');
@@ -219,7 +226,7 @@ function fileTargetFromId(id: string, workingDirectory?: string | null) {
   }
   const { scope, value: fileName } = splitScopedValue(decoded.value);
   validateScope(scope);
-  validateFileName(fileName);
+  validateExistingFileName(fileName);
   return {
     fileName,
     scope,
@@ -322,25 +329,69 @@ function getPluginEntry(id: string, workingDirectory?: string | null, switchStor
   return listPluginEntries(workingDirectory, switchStore).find((entry) => entry.id === id) || null;
 }
 
+function globalPluginListFile(layers: OpenCodeConfigLayers) {
+  const overridePath = layers.paths.userOverridePath;
+  const intoOverride = overridePath !== null
+    && !getLayerError(layers, layers.paths.userPath)
+    && readPluginList(layers.userConfig).length === 0
+    && readPluginList(layers.userOverrideConfig).length > 0;
+  return intoOverride
+    ? { path: overridePath, config: layers.userOverrideConfig }
+    : { path: layers.paths.userPath, config: layers.userConfig };
+}
+
 function readGlobalPluginEntries(layers: OpenCodeConfigLayers = readConfigLayers(null)) {
   const sources = [{ config: layers.userConfig, filePath: layers.paths.userPath }];
   if (layers.paths.userOverridePath) sources.push({ config: layers.userOverrideConfig, filePath: layers.paths.userOverridePath });
   const targets = sources.flatMap((source) => readPluginList(source.config)
     .map((item) => resolveLocalPluginPath(item.entry.package, source.filePath))
     .filter((target) => target !== undefined));
-  return { path: layers.paths.userPath, targets };
+  return { path: globalPluginListFile(layers).path, targets };
 }
 
 function addGlobalPluginEntry(directory: string) {
   const spec = requireLoadablePluginSpec(validatePluginSpec(directory));
   const layers = readConfigLayers(null);
-  const targetPath = layers.paths.userPath;
+  const { path: targetPath, config: targetConfig } = globalPluginListFile(layers);
   const failed = getLayerError(layers, targetPath);
   if (failed) throw codedError(failed.message, 'CONFIG_INVALID');
   if (readGlobalPluginEntries(layers).targets.includes(canonicalPluginPath(spec))) return { path: targetPath, added: false };
-  pluginArrayForWrite(layers.userConfig).push(serializePluginEntry({ spec }));
-  writeConfig(layers.userConfig, targetPath);
+  pluginArrayForWrite(targetConfig).push(serializePluginEntry({ spec }));
+  writeConfig(targetConfig, targetPath);
   return { path: targetPath, added: true };
+}
+
+function removeGlobalPluginEntry(directory: string) {
+  const spec = validatePluginSpec(directory);
+  const canonicalTarget = canonicalPluginPath(spec);
+  const layers = readConfigLayers(null);
+  const sources = [{ config: layers.userConfig, filePath: layers.paths.userPath }];
+  if (layers.paths.userOverridePath) {
+    sources.push({ config: layers.userOverrideConfig, filePath: layers.paths.userOverridePath });
+  }
+  let removedFromPath: string | null = null;
+  for (const source of sources) {
+    const failed = getLayerError(layers, source.filePath);
+    if (failed) throw codedError(failed.message, 'CONFIG_INVALID');
+    const existing = readPluginList(source.config);
+    const hasMatch = existing.some((item) => resolveLocalPluginPath(item.entry.package, source.filePath) === canonicalTarget);
+    if (!hasMatch) continue;
+    const list = pluginArrayForWrite(source.config);
+    const kept = list.filter((raw) => {
+      const parsed = parsePluginRaw(raw);
+      return resolveLocalPluginPath(parsed.spec, source.filePath) !== canonicalTarget;
+    });
+    if (kept.length === list.length) continue;
+    if (kept.length === 0) {
+      delete source.config[PLUGIN_SECTION.v2];
+    } else {
+      source.config[PLUGIN_SECTION.v2] = kept;
+    }
+    writeConfig(source.config, source.filePath);
+    removedFromPath = source.filePath;
+  }
+  if (!removedFromPath) return { path: layers.paths.userPath, removed: false };
+  return { path: removedFromPath, removed: true };
 }
 
 function createPluginEntry(entry: PluginInput, workingDirectory?: string | null) {
@@ -371,12 +422,15 @@ function createPluginEntry(entry: PluginInput, workingDirectory?: string | null)
   writeConfig(config, targetPath);
 }
 
-function updatePluginEntry(id: string, updates: PluginInput | null | undefined, workingDirectory?: string | null) {
+function updatePluginEntry(id: string, updates: PluginInput | null | undefined, workingDirectory?: string | null, paired = false) {
   const target = getPluginTarget(id, workingDirectory);
   if (!target) {
     throw codedError('Plugin entry not found', 'NOT_FOUND');
   }
   const existing = parsePluginRaw(target.plugin[target.index]);
+  if (paired && existing.options !== undefined && (updates?.options !== undefined || (updates?.spec !== undefined && updates.spec !== existing.spec))) {
+    throw codedError('Edit this plugin on the machine that stores its options.', 'STORED_OPTIONS');
+  }
   let nextSpec = updates?.spec === undefined ? existing.spec : validatePluginSpec(updates.spec);
   if (nextSpec !== existing.spec) nextSpec = requireLoadablePluginSpec(nextSpec);
   const nextOptions = updates?.options === undefined ? existing.options : updates.options;
@@ -394,6 +448,46 @@ function deletePluginEntry(id: string, workingDirectory?: string | null) {
     delete target.source.config[PLUGIN_SECTION.v2];
   }
   writeConfig(target.source.config, target.source.filePath);
+}
+
+const syncPluginSources = (configDir: string) => ['opencode.json', 'opencode.jsonc'].flatMap((name) => {
+  const file = path.join(configDir, name);
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) return [];
+  if (!stat.isFile()) throw new Error('OpenCode configuration is not a regular file');
+  const config = readConfigFile(file);
+  const entries = readPluginList(config);
+  let count = 0;
+  for (const section of [PLUGIN_SECTION.v1, PLUGIN_SECTION.v2]) {
+    const value = config[section];
+    if (value === undefined) continue;
+    if (!Array.isArray(value)) throw new Error('Invalid global plugin list');
+    count += value.length;
+  }
+  if (entries.length !== count) throw new Error('Invalid global plugin entry');
+  return [{ file, config, entries }];
+});
+
+export function readSyncPluginEntries(configDir: string) {
+  return syncPluginSources(configDir).flatMap(({ entries }) => entries.map(({ entry }) => entry));
+}
+
+export function importSyncPluginEntry(configDir: string, spec: string, mutate: (current: ReturnType<typeof readSyncPluginEntries>[number] | undefined) => 'put' | 'delete' | undefined) {
+  const sources = syncPluginSources(configDir);
+  const matched = sources.flatMap((source) => source.entries.filter(({ entry }) => entry.package === spec).map(({ entry }) => ({ source, entry })));
+  const current = matched.find(({ entry }) => entry.options)?.entry ?? matched[0]?.entry;
+  const operation = mutate(current);
+  if (operation === 'delete' && current) {
+    for (const target of new Set(matched.map(({ source }) => source))) {
+      target.config[PLUGIN_SECTION.v2] = pluginArrayForWrite(target.config).filter((raw) => toPluginEntity(raw)?.package !== spec);
+      writeConfig(target.config, target.file);
+    }
+  }
+  if (operation === 'put' && !current) {
+    const target = sources.find((source) => source.entries.length > 0) ?? sources[0] ?? { file: path.join(configDir, 'opencode.json'), config: {} };
+    pluginArrayForWrite(target.config).push(serializePluginEntry({ spec: requireLoadablePluginSpec(spec) }));
+    writeConfig(target.config, target.file);
+  }
 }
 
 function recordPluginSwitch(switchStore: PluginSwitchStore, resource: string, enabled: boolean, workingDirectory?: string | null) {
@@ -433,7 +527,7 @@ function pluginPathTargetFromId(id: string, workingDirectory?: string | null) {
   const { scope, value: name } = splitScopedValue(decoded.value);
   validateScope(scope);
   if (isFile) {
-    validateFileName(name);
+    validateExistingFileName(name);
   } else if (!name || name.includes('..') || /[\\/]/.test(name)) {
     throw codedError('Plugin package name is invalid', 'INVALID_FILENAME');
   }
@@ -467,12 +561,13 @@ function listPluginDirFiles(workingDirectory?: string | null, switchStore?: Plug
       .filter((entry) => !entry.name.includes('..') && !entry.name.startsWith('.'))
       .flatMap((entry): PluginFile[] => {
         const absolutePath = path.join(dir, entry.name);
-        if (entry.isFile() && PLUGIN_FILE_NAME_PATTERN.test(entry.name)) {
+        const entryKind = pluginDirEntryKind(entry, absolutePath);
+        if (entryKind === 'file' && isExistingPluginFileName(entry.name)) {
           return editable
             ? [{ id: encodePluginId('file', `${scope}:${entry.name}`), fileName: entry.name, scope, kind: 'file', absolutePath, resolvedPath: canonicalPluginPath(absolutePath) }]
             : [{ id: encodePluginId('legacy', `${scope}:${entry.name}`), fileName: entry.name, scope, kind: 'package', absolutePath, resolvedPath: canonicalPluginPath(absolutePath) }];
         }
-        if (entry.isDirectory()) {
+        if (entryKind === 'directory') {
           return [{ id: encodePluginId(editable ? 'package' : 'legacyPackage', `${scope}:${entry.name}`), fileName: entry.name, scope, kind: 'package', absolutePath, resolvedPath: canonicalPluginPath(absolutePath) }];
         }
         return [];
@@ -498,7 +593,7 @@ function readPluginDirFile(id: string, workingDirectory?: string | null) {
 }
 
 function writePluginDirFile(file: PluginFileInput | null | undefined, workingDirectory?: string | null, opts: { overwrite?: boolean } = {}) {
-  const fileName = validateFileName(file?.fileName);
+  const fileName = opts.overwrite ? validateExistingFileName(file?.fileName) : validateFileName(file?.fileName);
   const scope = file?.scope || AGENT_SCOPE.USER;
   validateScope(scope);
   const dir = pluginDirForScope(scope, workingDirectory);
@@ -530,6 +625,7 @@ export {
   getPluginEntry,
   readGlobalPluginEntries,
   addGlobalPluginEntry,
+  removeGlobalPluginEntry,
   createPluginEntry,
   updatePluginEntry,
   deletePluginEntry,

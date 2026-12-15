@@ -209,6 +209,10 @@ describe('round-trip through part metadata', () => {
         for (const provider of ['github', 'gitlab', 'acme']) {
             const payload: ContextPartPayload = { kind: 'change-request', provider, number: 4, title: 'Fix', url: 'https://x/pull/4' };
             expect(readContextPart(asPart(payload, 'context'))).toEqual(payload);
+            const sourced = { ...payload, sourceLinks: ['https://portal.example.test/change/300'] };
+            const part = asPart(sourced, 'context');
+            expect(readContextPart(JSON.parse(JSON.stringify(part)))).toEqual(sourced);
+            expect(part.text).toBe('context');
             const check: ContextPartPayload = { kind: 'pr-check', provider, label: 'build', output: 'boom', text: '' };
             expect(readContextPart(asPart(check))).toEqual(check);
         }
@@ -332,5 +336,15 @@ describe('round-trip through part metadata', () => {
         expect(hasContextParts([quote])).toBe(true);
         expect(hasContextParts([{ type: 'text' }])).toBe(false);
         expect(hasContextParts([])).toBe(false);
+    });
+});
+
+describe('lead-return context', () => {
+    test('carries the note for the lead as its text and reads back from the message it rode on', () => {
+        const payload: ContextPartPayload = { kind: 'lead-return', awayMinutes: 120, turns: 3, atLeast: false, questions: 0 };
+        const part = createContextPart(payload);
+        expect(part.text.startsWith('The user is back after about 2 hours. Since their last message this session ran 3 turns on its own.')).toBe(true);
+        expect(readContextPart({ type: 'text', metadata: JSON.parse(JSON.stringify(part.metadata)) })).toEqual(payload);
+        expect(draftFromContextPayload(payload)).toBeNull();
     });
 });

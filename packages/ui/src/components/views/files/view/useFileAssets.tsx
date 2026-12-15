@@ -1,17 +1,18 @@
 import React from 'react';
-import { readAssetBlob } from '@/lib/runtime-asset';
+import { readAssetBlob, runtimeAssetsNeedFetch } from '@/lib/runtime-asset';
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import { isRelayModeActive } from '@/lib/relay/runtime-tunnel';
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { getImageMimeType } from '@/lib/toolHelpers';
 import { MAX_DATA_PREVIEW_BYTES, MAX_OFFICE_PREVIEW_BYTES } from '@/lib/fileOpenLimits';
-import { isRelayModeActive } from '@/lib/relay/runtime-tunnel';
 import { useHtmlPreviewUrl } from '../useHtmlPreviewUrl';
 import { useRawAssetUrl } from '../useRawAssetUrl';
 import { useHtmlPreviewAnnotation } from '../useHtmlPreviewAnnotation';
 import { Icon } from '@/components/icon/Icon';
 import { isDesktopLocalOriginActive, openDesktopPath } from '@/lib/desktop';
+import { startFileDownload } from '@/lib/fileDownloadManager';
 import { sessionEvents } from '@/lib/sessionEvents';
 import { isPathWithinRoot, getDisplayPath } from './fileViewPaths';
 import { type useFileSaving, type useFileDraft } from './useFileSaving';
@@ -22,6 +23,7 @@ import { type useFileTabs } from './useFileTabs';
 import { type useFileViewModes } from './useFilePreviewModes';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useI18n } from '@/lib/i18n';
+import { useTableDelimiter } from './useTableDelimiter';
 
 export function useFileAssets({ draft, fileDocument, fileKinds, fileSaving, scope, tabs, viewModes, files, isMobile, runtime, t }: {
   draft: Pick<ReturnType<typeof useFileDraft>, 'draftContent'>;
@@ -43,6 +45,7 @@ export function useFileAssets({ draft, fileDocument, fileKinds, fileSaving, scop
   const { root, runtimeKey } = scope;
   const { resolveFileReadOptions, selectedFile, selectedFilePathRef, selectedFileReadOptions } = tabs;
   const { htmlViewMode } = viewModes;
+  const tableDelimiter = useTableDelimiter(isTable && selectedFile ? selectedFile.path : null, fileContent, fileContentRevision);
 
   const usesRawAssetUrl = isSelectedPdf || isSelectedMedia || isSelectedFont;
   const rawAssetRequest = React.useMemo(
@@ -58,17 +61,21 @@ export function useFileAssets({ draft, fileDocument, fileKinds, fileSaving, scop
     [runtimeKey, selectedFile?.path, usesRawAssetUrl, root, fileContentRevision, selectedFileReadOptions.allowOutsideWorkspace],
   );
 
-  const htmlPreviewUnreachable = isRelayModeActive();
+  const relayActive = isRelayModeActive();
+  const inlineHtmlPreview = runtimeAssetsNeedFetch();
   const htmlPreviewRequest = React.useMemo(
-    () => (selectedFile?.path && isHtml && htmlViewMode === 'preview' && !runtime.isVSCode && !htmlPreviewUnreachable
+    () => (selectedFile?.path && isHtml && htmlViewMode === 'preview' && !runtime.isVSCode
       ? {
+        runtime: runtimeKey,
+        relayActive,
         path: selectedFile.path,
         directory: root || '',
         revision: String(fileContentRevision),
         outsideWorkspace: selectedFileReadOptions.allowOutsideWorkspace,
+        inlineDocument: inlineHtmlPreview,
       }
       : null),
-    [selectedFile?.path, isHtml, htmlViewMode, runtime.isVSCode, htmlPreviewUnreachable, root, fileContentRevision, selectedFileReadOptions.allowOutsideWorkspace],
+    [runtimeKey, relayActive, selectedFile?.path, isHtml, htmlViewMode, runtime.isVSCode, inlineHtmlPreview, root, fileContentRevision, selectedFileReadOptions.allowOutsideWorkspace],
   );
 
   const assetAuthErrorFallback = t('filesView.error.readFileFailed');
@@ -77,7 +84,8 @@ export function useFileAssets({ draft, fileDocument, fileKinds, fileSaving, scop
   const htmlPreviewAnnotation = useHtmlPreviewAnnotation({
     frameRef: htmlPreviewFrameRef,
     directory: root,
-    pageKey: htmlPreview.status === 'ready' ? htmlPreview.url : '',
+    pageKey: htmlPreview.status === 'ready' ? htmlPreview.pageKey : '',
+    filePath: selectedFile?.path ?? '',
   });
   const canAnnotateHtmlPreview = !isMobile && htmlPreview.status === 'ready';
   const annotateWhenLoadedRef = React.useRef<string | null>(null);
@@ -86,10 +94,6 @@ export function useFileAssets({ draft, fileDocument, fileKinds, fileSaving, scop
       annotateWhenLoadedRef.current = null;
     }
   }, [htmlViewMode, selectedFile?.path]);
-  React.useEffect(() => {
-    if (htmlPreview.status === 'error') setFileError(htmlPreview.message);
-    else if (htmlPreview.status === 'ready') setFileError(null);
-  }, [htmlPreview, setFileError]);
   const rawAsset = useRawAssetUrl(rawAssetRequest, setFileError, assetAuthErrorFallback);
   const isPdfAssetAuthLoading = rawAsset.loading;
 
@@ -111,10 +115,7 @@ export function useFileAssets({ draft, fileDocument, fileKinds, fileSaving, scop
           onClick={() => {
             const fn = files.downloadFile;
             if (!fn || !selectedFile) return;
-            void fn(selectedFile.path, selectedFileReadOptions).catch((error) => {
-              console.error('Download failed:', error);
-              toast.error(t('sidebarFilesTree.toast.operationFailed'));
-            });
+            void startFileDownload(fn, selectedFile.path, selectedFileReadOptions, t);
           }}
         >
           <Icon name="download" className="me-2 size-4" />
@@ -170,7 +171,7 @@ export function useFileAssets({ draft, fileDocument, fileKinds, fileSaving, scop
       return;
     }
     const delimited = isTable ? await import('../previews/delimitedText') : null;
-    const table = delimited ? delimited.parseDelimitedText(draftContent, delimited.delimiterForPath(selectedFile.path), Number.MAX_SAFE_INTEGER) : null;
+    const table = delimited ? delimited.parseDelimitedText(draftContent, tableDelimiter, Number.MAX_SAFE_INTEGER) : null;
     const bytes = table ? await rowsToXlsx(selectedFile.name, [table.header, ...table.rows]) : await markdownToDocx(draftContent);
     const stem = selectedFile.path.replace(/\.[^./\\]+$/, '');
     let target = `${stem}.${format}`;
@@ -228,8 +229,8 @@ export function useFileAssets({ draft, fileDocument, fileKinds, fileSaving, scop
   ) : null;
   const binaryFileActions = <>{downloadButton}{openInDefaultAppButton}</>;
   return {
-  htmlPreviewUnreachable, assetAuthErrorFallback, htmlPreview, htmlPreviewFrameRef, htmlPreviewAnnotation,
+  assetAuthErrorFallback, htmlPreview, htmlPreviewFrameRef, htmlPreviewAnnotation,
   canAnnotateHtmlPreview, annotateWhenLoadedRef, rawAsset, isPdfAssetAuthLoading, imageSrc, pdfSrc, downloadButton,
-  loadCanvasBytes, maxDataBytes, loadOfficeBytes, loadDataBytes, exportDocument, saveOfficeBytes, binaryFileActions,
+  loadCanvasBytes, maxDataBytes, loadOfficeBytes, loadDataBytes, exportDocument, saveOfficeBytes, binaryFileActions, tableDelimiter,
   };
 }

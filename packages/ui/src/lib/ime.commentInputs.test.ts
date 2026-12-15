@@ -39,10 +39,12 @@ const COMMENT_INPUTS: Array<{ name: string; file: string; handler: string; guard
     guard: /isIMECompositionEvent\(event\)\) return false;/,
   },
   {
-    name: 'issues and PRs board reply',
-    file: 'components/sourceBoard/SourceBoardReply.tsx',
-    handler: 'const onKeyDown',
-    guard: /isIMECompositionEvent\(event\)\) return;/,
+    // Host text fields the reference previews and the board show: a description
+    // or comment edit, a thread reply, and the board's comment box.
+    name: 'reference markdown editor',
+    file: 'components/references/ReferenceMarkdownEditor.tsx',
+    handler: 'const handleKeyDown',
+    guard: /isIMECompositionEvent\(event\)\) return false;/,
   },
   {
     // The comment attached to a marked quote in a message.
@@ -86,7 +88,7 @@ describe('comment inputs ignore IME composition keystrokes', () => {
 
 describe('comment surfaces type into the guarded comment field', () => {
   for (const file of [
-    'components/chat/message/TextSelectionMenu.tsx',
+    'components/chat/message/SelectionCommentInput.tsx',
     'components/chat/composer/ui/ComposerContextRows.tsx',
   ]) {
     test(file, () => {

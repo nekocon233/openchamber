@@ -366,6 +366,10 @@ describe("native session management actions", () => {
   test("unlink the parent before deleting a btw fork, whose link the server keeps", async () => {
     storedSessions.set(OTHER, nativeSession(OTHER, { metadata: { openchamber: { kind: "btw", originalSessionID: SESSION } } }))
     storedSessions.set(SESSION, nativeSession(SESSION, { metadata: { openchamber: { btwSessionID: OTHER } } }))
+    // A held record already says whether a link needs cleanup, so the client
+    // holds no record of the fork here: only the server knows its link.
+    store().setState({ session: [nativeSession(SESSION)] })
+    useGlobalSessionsStore.getState().applySnapshot([nativeSession(SESSION)], [])
 
     expect(await deleteSession(OTHER)).toBe(true)
 

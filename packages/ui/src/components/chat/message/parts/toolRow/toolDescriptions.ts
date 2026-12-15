@@ -2,12 +2,14 @@ import { getToolMetadata } from '@/lib/toolHelpers';
 import { z } from 'zod';
 import type { ToolInput, ToolPart as ToolPartType, ToolState as ToolStateUnion } from '@/lib/opencode/model';
 import { useI18n } from '@/lib/i18n';
-import { isTodoWriteTool, isOpenChamberTool, openChamberCallSummary, toolDescription, type ToolDescription } from '@/lib/opencode/tools';
+import { isShellTool, isTodoWriteTool, isOpenChamberTool, normalizeToolName, openChamberCallSummary, toolDescription, type ToolDescription } from '@/lib/opencode/tools';
+import { CANCEL_TOOL, cancelToolIds } from '@/lib/opencode/cancelTool';
 import { toolContentShellEnvelope } from '@/lib/opencode/toolContentShells';
 import { opencodeCallSucceeded, opencodeToolVerb } from '../opencodeToolResult';
 import { openChamberVerbKey, parseOpenChamberEnvelope, secretRowView } from '../openChamberToolEnvelope';
 import type { ToolStateWithMetadata } from './types';
 import { getRelativePath } from './toolPaths';
+import { formatShellCommandPreview } from './shellCommandPreview';
 
 export const getToolDescriptionPath = (part: ToolPartType, state: ToolStateUnion, currentDirectory: string): string | null => {
     const stateWithData = state as ToolStateWithMetadata;
@@ -107,6 +109,16 @@ export const toolDisplayName = (toolName: string, t: DescriptionTranslate): stri
 
 export const getToolDescription = (part: ToolPartType, state: ToolStateUnion, currentDirectory: string, t: DescriptionTranslate, namespace?: string): string => {
     const stateWithData = state as ToolStateWithMetadata;
+    if (isShellTool(part.tool)) {
+        const command = stateWithData.input?.command;
+        if (typeof command === 'string' && command.trim().length > 0) {
+            const workdir = typeof stateWithData.input?.workdir === 'string' ? stateWithData.input.workdir : undefined;
+            return formatShellCommandPreview(command, currentDirectory, workdir);
+        }
+    }
+    if (normalizeToolName(part.tool) === CANCEL_TOOL) {
+        return cancelToolIds(stateWithData.input).join(', ');
+    }
     return describeTool(toolDescription(part.tool, stateWithData.input, stateWithData.metadata), currentDirectory, t, namespace);
 };
 
@@ -122,9 +134,10 @@ export const describeOpenChamberRow = (
     const run = secretRowView(envelope);
     if (summary && run) {
         const verb = translate(run.key, run.code === undefined ? undefined : { code: String(run.code) });
+        if (run.notSaved) return `${verb} · ${translate('chat.toolPart.openchamber.secretRun.notSaved', { names: run.notSaved.join(', ') })}`;
         return summary.detail ? `${verb} · ${summary.detail.slice(0, 120)}` : verb;
     }
-    const key = openChamberVerbKey(envelope?.action);
+    const key = openChamberVerbKey(envelope, input);
     if (!summary || !key || envelope?.ok !== true) return null;
     const verb = translate(key);
     return summary.detail ? `${verb} \u00b7 ${summary.detail.slice(0, 120)}` : verb;

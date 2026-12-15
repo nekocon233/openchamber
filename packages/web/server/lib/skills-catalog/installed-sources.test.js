@@ -7,6 +7,7 @@ import {
   appendInstalledSources, isInstalledFromSource, readInstalledSources,
   readInstalledSourcesForProject, removeInstalledSources,
 } from './installed-sources.js';
+import { markSkillInstallation, removeSkillDirectories, restoreInterruptedSkillDelete } from './installed-skill-files.js';
 
 let dataDir;
 let previousDataDir;
@@ -93,6 +94,29 @@ describe('installed skill provenance registry', () => {
     expect(byName.has('skill-creator')).toBe(false);
     expect(byName.get('kept')).toHaveLength(1);
     expect(fs.readdirSync(dataDir).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+  });
+
+  it('restores a staged directory when removing its provenance fails', () => {
+    const directory = path.join(dataDir, 'skill-creator');
+    fs.mkdirSync(directory);
+    fs.writeFileSync(path.join(directory, 'SKILL.md'), 'original');
+    const registry = path.join(dataDir, 'skills-installed-sources.json');
+    fs.writeFileSync(registry, '{broken');
+    expect(() => removeSkillDirectories([directory], () => removeInstalledSources('skill-creator', registry))).toThrow();
+    expect(fs.readFileSync(path.join(directory, 'SKILL.md'), 'utf8')).toBe('original');
+    expect(fs.readFileSync(registry, 'utf8')).toBe('{broken');
+  });
+
+  it('restores an interrupted delete while its installation record is still live', () => {
+    const folder = path.join(dataDir, 'skill-creator');
+    fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(folder, 'SKILL.md'), 'original');
+    const { installationId } = markSkillInstallation(folder);
+    const staged = `.skill-deleted-8fecbcc3-32cb-48da-8a4c-a59f4dadbc17-${Buffer.from('skill-creator').toString('base64url')}`;
+    fs.renameSync(folder, path.join(dataDir, staged));
+    expect(restoreInterruptedSkillDelete(dataDir, staged, new Set())).toBe(false);
+    expect(restoreInterruptedSkillDelete(dataDir, staged, new Set([installationId]))).toBe(true);
+    expect(fs.readFileSync(path.join(folder, 'SKILL.md'), 'utf8')).toBe('original');
   });
 
   it('narrows the badge to recorded sources and falls back to the name without records', () => {

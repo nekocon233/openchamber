@@ -1,10 +1,11 @@
 import type { useComposerDraftText } from './useComposerDraftText';
+import { isChatActionUnavailable } from '@/components/connection/connectionRecovery';
+import { stopCurrentOperation } from '@/sync/prompt-take-back';
 import type { useComposerColumn } from './useComposerColumn';
 import React from 'react';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useSelectionStore } from '@/sync/selection-store';
 import { useDraftAttachedFiles, useInputStore } from '@/sync/input-store';
-import * as sessionActions from '@/sync/session-actions';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { createChatDraftIdentity, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { btwHoldsDock, useBtwPanelState } from '../../btw/useBtwPanelState';
@@ -18,12 +19,14 @@ import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useComposerTextEffect } from '../../composer/state/composerText';
 import { useOpenCodeTrustPaused } from '@/components/projects/useOpenCodeTrustPause';
 import { useFolderMissing } from '@/components/session/sidebar/projects/useProjectFolderMissing';
-import { isSpaceDirectory } from '@/lib/spaces/space-route';
+import { locationOf } from '@/lib/locations/location';
+import { probeFolder } from '@/lib/locations/folderPresence';
+import type { SpaceTarget } from '@/lib/spaces/space-model-offer';
 import { useMessageSelecting } from '@/stores/useMessageSelectionStore';
 import { useScopedBlockingForms, useScopedBlockingPermissions } from '@/sync/sync-context';
 import { resolveWorkDraftComposerKey, NEW_CHAT_DRAFT_DIRECTORY } from './composerDraftIdentity';
 
-const probeSessionLocation = (directory: string) => opencodeClient.getLocationAvailability(directory);
+const probeSessionLocation = (directory: string) => (locationOf(directory).kind === 'node' ? probeFolder(directory) : opencodeClient.getLocationAvailability(directory));
 
 type Dependencies = {
     column: Pick<ReturnType<typeof useComposerColumn>, 'chatColumnSession' | 'columnPinned'>;
@@ -123,8 +126,14 @@ export function useComposerSessionScope({
 
     const newSessionDraftOpen = !columnPinned && Boolean(newSessionDraft?.open);
 
+    const spaceTarget = React.useMemo<SpaceTarget | null>(() => {
+        if (currentSessionId) return { requestId: null, directory: currentSessionDirectoryForSync ?? currentDirectory ?? null };
+        if (!newSessionDraftOpen) return null;
+        return { requestId: newSessionDraft?.pendingWorktreeRequestId ?? null, directory: newSessionDraft?.directoryOverride ?? null };
+    }, [currentDirectory, currentSessionDirectoryForSync, currentSessionId, newSessionDraft?.directoryOverride, newSessionDraft?.pendingWorktreeRequestId, newSessionDraftOpen]);
+
     const sessionFolder = useFolderMissing(
-        !newSessionDraftOpen && !isSpaceDirectory(currentSessionDirectoryForSync) ? currentSessionDirectoryForSync ?? undefined : undefined,
+        !newSessionDraftOpen && locationOf(currentSessionDirectoryForSync).kind !== 'space' ? currentSessionDirectoryForSync ?? undefined : undefined,
         probeSessionLocation,
     );
 
@@ -196,7 +205,7 @@ export function useComposerSessionScope({
     const pendingComposerReferenceCount = usePendingComposerReferences((s) => s.pending.length);
 
     useComposerTextEffect(composerText, (message) => {
-        if (!newSessionDraftOpen || newSessionDraft.target !== 'chat' || message.trim().length === 0) return;
+        if (isChatActionUnavailable() || !newSessionDraftOpen || newSessionDraft.target !== 'chat' || message.trim().length === 0) return;
         void prepareChatDraftDirectory();
     }, [newSessionDraft.target, newSessionDraftOpen, prepareChatDraftDirectory]);
 
@@ -211,7 +220,7 @@ export function useComposerSessionScope({
     const acknowledgeSessionAbort = useSessionUIStore((s) => s.acknowledgeSessionAbort);
 
     const abortCurrentOperation = React.useCallback(
-        (sessionIdOverride?: string) => sessionActions.abortCurrentOperation(sessionIdOverride ?? currentSessionId ?? ''),
+        (sessionIdOverride?: string) => stopCurrentOperation(sessionIdOverride ?? currentSessionId ?? ''),
         [currentSessionId],
     );
 
@@ -226,6 +235,7 @@ export function useComposerSessionScope({
     const closeReviewDialog = React.useCallback(() => setReviewDialogOpen(false), []);
 
     return {
+        spaceTarget,
         currentSessionId, currentDirectory, isBtwActive, btwComposerSessionId, sessionAgentPick,
         btwAgentSelection, btwModelSelection, activeRuntimeKey, chatDraftIdentity, inputMode, attachedFiles,
         closeReviewDialog, newSessionDraftOpen, newSessionDraft, currentSessionDirectoryForSync,

@@ -186,7 +186,7 @@ test('renders each part once across timeline slices and keeps the footer on the 
   }));
   const turn = projectTurnRecords([message, assistant]).turns[0];
   const rows = buildTimelineRows([{ kind: 'turn', key: turn.turnId, turn, isLastTurn: true }], {
-    collapsedActivity: false, expandedTurns: new Map(), showReasoningTraces: true,
+    expandedTurns: new Map(), showReasoningTraces: true,
   }, []).filter((row) => row.kind === 'turn-message');
   expect(rows.length).toBe(2);
 

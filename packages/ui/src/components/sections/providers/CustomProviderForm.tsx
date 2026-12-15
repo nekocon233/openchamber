@@ -1,4 +1,5 @@
 import React from 'react';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import {
   SettingsSection,
   SettingsStackedField,
@@ -35,24 +36,31 @@ import {
   modelRowFromDiscovery,
   storedClientCertificateOf,
   validateCustomProvider,
+  withPickedProtocol,
   type ClientCertificateFields,
   type DiscoveredModel,
   type CustomProviderFormState,
   type CustomProviderPersistPlan,
-  type CustomProviderTranslator,
   type FieldErrors,
   type HeaderFieldErrors,
   type ModelFieldErrors,
 } from './custom-provider-form';
+import { CanonicalProviderPicker } from './CanonicalProviderPicker';
+import { providerCreationAttempt } from './provider-creation-attempt';
 import { CustomProviderModelDiscovery } from './CustomProviderModelDiscovery';
+import type { ConnectableProvider } from './connectableProviders';
 import { CustomProviderModelRow, type ModelCapabilityList, type ModelTextField } from './CustomProviderModelRow';
 
 const hasClientCertificate = (form: CustomProviderFormState | undefined): boolean => (
   Boolean(form?.tls && (form.tls.cert.trim() || form.tls.key.trim() || form.tls.passphrase.trim()))
 );
 
+export type CatalogProviders = ConnectableProvider[] | 'loading' | 'failed';
+
 type CustomProviderFormProps = {
+  directory?: string | null;
   existingProviderIDs: ReadonlySet<string>;
+  catalogProviders: CatalogProviders;
   disabledProviders?: readonly string[];
   busy?: boolean;
   mode?: 'create' | 'edit';
@@ -62,10 +70,13 @@ type CustomProviderFormProps = {
   onSubmit: (plan: CustomProviderPersistPlan) => void | Promise<void>;
   onCancel?: () => void;
   onDisconnect?: () => void | Promise<void>;
+  onOpenSavedProvider?: (id: string) => void;
 };
 
 export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
+  directory,
   existingProviderIDs,
+  catalogProviders,
   disabledProviders = [],
   busy = false,
   mode = 'create',
@@ -75,13 +86,16 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
   onSubmit,
   onCancel,
   onDisconnect,
+  onOpenSavedProvider,
 }) => {
   const { t } = useI18n();
   const isEdit = mode === 'edit';
+  const remote = Boolean(nodeIdOfLocation(directory));
   const [form, setForm] = React.useState<CustomProviderFormState>(
     () => initialValues ?? createEmptyCustomProviderForm(),
   );
   const [err, setErr] = React.useState<FieldErrors>({});
+  const unsupportedReference = remote && [form.apiKey, ...form.headers.flatMap(({ key, value }) => [key, value])].some((field) => /\{(?:env|file):/i.test(field));
   const [modelErrors, setModelErrors] = React.useState<ModelFieldErrors[]>([]);
   const [headerErrors, setHeaderErrors] = React.useState<HeaderFieldErrors[]>([]);
   const [discovering, setDiscovering] = React.useState(false);
@@ -93,8 +107,10 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
   const [certificateOpen, setCertificateOpen] = React.useState(() => hasClientCertificate(initialValues));
   const seededEditProviderIdRef = React.useRef<string | null>(null);
   const logoProviderId = form.providerID.trim() || 'custom';
-  const { hasLogo: providerHasLogo } = useProviderLogo(logoProviderId);
-  const storedLogo = useUIStore((state) => state.customProviderLogos[logoProviderId]);
+  const savedId = form.providerID.trim();
+  const canOpenSaved = remote && directory && existingProviderIDs.has(savedId) && providerCreationAttempt(directory, savedId).pending();
+  const logo = useProviderLogo(remote ? '' : logoProviderId);
+  const storedLogo = useUIStore((state) => !remote && state.customProviderLogos[logoProviderId]);
   const pickedLogoFile = form.logo instanceof File ? form.logo : null;
   const [pickedLogoUrl, setPickedLogoUrl] = React.useState<string | null>(null);
   React.useEffect(() => {
@@ -123,6 +139,20 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
     setCertificateOpen(hasClientCertificate(initialValues));
     setDiscoveredModels(null);
   }, [initialValues, isEdit]);
+
+  const inheritedCanonical = form.inheritedCanonical;
+  const editedProviderID = form.providerID.trim();
+  const canonicalOptions = React.useMemo(() => {
+    const listed = Array.isArray(catalogProviders) ? catalogProviders.filter((provider) => provider.id !== editedProviderID) : [];
+    const saved = form.canonical;
+    return saved && !listed.some((provider) => provider.id === saved) ? [{ id: saved, name: saved }, ...listed] : listed;
+  }, [catalogProviders, editedProviderID, form.canonical]);
+  const canonicalNote = inheritedCanonical
+    ? t('settings.providers.page.custom.field.canonical.inherited', {
+      provider: (Array.isArray(catalogProviders) && catalogProviders.find((provider) => provider.id === inheritedCanonical.provider)?.name) || inheritedCanonical.provider,
+      path: inheritedCanonical.path,
+    })
+    : catalogProviders === 'failed' ? t('settings.providers.page.custom.field.canonical.unavailable') : undefined;
 
   const setField = (key: keyof Pick<CustomProviderFormState, 'providerID' | 'name' | 'baseURL' | 'apiKey'>, value: string) => {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -167,7 +197,8 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
       const headers = Object.fromEntries(form.headers
         .map((header) => [header.key.trim(), header.value.trim()] as const)
         .filter(([key, value]) => key && value));
-      const response = await runtimeFetch('/api/provider/discover-models', {
+      const response = await runtimeFetch(nodeIdOfLocation(directory) ? '/api/provider/discover-models/machine' : '/api/provider/discover-models', {
+        query: directory ? { directory } : { machineOnly: '1' },
         method: 'POST',
         headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -219,23 +250,24 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
         if (rowIndex !== index) return model;
         const values = model[target];
         const next = values.includes(capability) ? values.filter((value) => value !== capability) : [...values, capability];
-        return { ...model, [target]: next, capabilitiesKnown: true, metadataSource: 'manual' };
+        const field = target === 'inputCapabilities' ? 'input' : 'output';
+        return { ...model, [target]: next, capabilitiesKnown: { ...model.capabilitiesKnown, [field]: true }, metadataSource: 'manual' };
       }),
     }));
   };
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (busy) {
+    if (busy || unsupportedReference) {
       return;
     }
 
     const output = validateCustomProvider({
       form,
-      t: ((key, vars) => t(key as Parameters<typeof t>[0], vars)) as CustomProviderTranslator,
+      t,
       existingProviderIDs,
       disabledProviders,
-      editingProviderID: isEdit ? form.providerID : undefined,
+      editingProviderID: isEdit || (remote && directory && providerCreationAttempt(directory, form.providerID.trim()).pending()) ? form.providerID.trim() : undefined,
       allowExistingAuth: isEdit && allowExistingAuth,
     });
     setErr(output.err);
@@ -262,6 +294,11 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
         contentClassName={SETTINGS_FIELDS_STACK_CLASS}
       >
         <p className={SETTINGS_HELPER_CLASS}>{t('settings.providers.page.custom.description')}</p>
+        {canOpenSaved && onOpenSavedProvider && (
+          <Button type="button" size="xs" variant="outline" onClick={() => onOpenSavedProvider(savedId)}>
+            {t('settings.sourceControl.actions.openProvider', { provider: savedId })}
+          </Button>
+        )}
 
         {authFailureHint ? (
           <p className="typography-meta text-[var(--status-warning)]" role="status">
@@ -296,11 +333,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
               if (!(protocol in CUSTOM_PROVIDER_PROTOCOLS)) {
                 return;
               }
-              setForm((prev) => ({
-                ...prev,
-                protocol,
-                models: prev.models.map((row) => (row.savedVariants ? { ...row, savedVariants: {} } : row)),
-              }));
+              setForm((prev) => withPickedProtocol(prev, protocol));
             }}
             disabled={busy}
           >
@@ -351,7 +384,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
               aria-pressed={form.icon === null}
               onClick={() => setForm((previous) => ({ ...previous, icon: null }))}
             >
-              {providerHasLogo
+              {!remote && logo.hasLogo
                 ? <ProviderLogo providerId={logoProviderId} className="size-4" ignoreCustomIcon />
                 : <Icon name="checkbox-blank-circle" className="size-4 text-muted-foreground" />}
             </Button>
@@ -408,7 +441,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
         <SettingsStackedField
           label={t('settings.providers.page.custom.field.apiKey.label')}
           info={
-            isEdit && allowExistingAuth
+            remote ? t('settings.providers.page.custom.remoteCredentials') : isEdit && allowExistingAuth
               ? t('settings.providers.page.custom.field.apiKey.editInfo')
               : t('settings.providers.page.custom.field.apiKey.info')
           }
@@ -418,7 +451,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
             value={form.apiKey}
             onChange={(event) => setField('apiKey', event.target.value)}
             placeholder={
-              isEdit && allowExistingAuth
+              remote ? 'sk-…' : isEdit && allowExistingAuth
                 ? t('settings.providers.page.custom.field.apiKey.editPlaceholder')
                 : t('settings.providers.page.custom.field.apiKey.placeholder')
             }
@@ -427,6 +460,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
             aria-label={t('settings.providers.page.custom.field.apiKey.label')}
           />
           {err.apiKey ? <p className="mt-1 typography-meta text-[var(--status-error)]">{err.apiKey}</p> : null}
+          {unsupportedReference && <p role="alert" className={SETTINGS_HELPER_CLASS}>{t('settings.providers.page.custom.remoteCredentials')}</p>}
         </SettingsStackedField>
       </SettingsSection>
 
@@ -434,6 +468,24 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
         title={t('settings.providers.page.custom.models.title')}
         contentClassName={SETTINGS_FIELDS_STACK_CLASS}
       >
+        {!remote && <SettingsStackedField
+          label={t('settings.providers.page.custom.field.canonical.label')}
+          info={t('settings.providers.page.custom.field.canonical.info')}
+          description={canonicalNote}
+          descriptionPlacement="after"
+        >
+          <CanonicalProviderPicker
+            value={form.canonical ?? ''}
+            providers={canonicalOptions}
+            loading={catalogProviders === 'loading'}
+            disabled={busy}
+            onSelect={(value) => setForm((prev) => ({
+              ...prev,
+              canonical: value || (prev.canonical === null ? null : ''),
+            }))}
+          />
+        </SettingsStackedField>}
+
         <div className={`${SETTINGS_CONTROL_CLUSTER_CLASS} space-y-2`}>
           <div className="flex items-center gap-1.5">
             <Button
@@ -442,7 +494,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
               size="xs"
               className="!font-normal"
               onClick={() => void discoverModels()}
-              disabled={busy || discovering || !form.baseURL.trim()}
+              disabled={busy || discovering || unsupportedReference || !form.baseURL.trim()}
             >
               <Icon name="search" className="size-3.5" />
               {discovering
@@ -474,7 +526,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
               onToggleCapability={(target, capability) => toggleCapability(index, target, capability)}
               onToolsChange={(tools) => setForm((previous) => ({
                 ...previous,
-                models: previous.models.map((entry, rowIndex) => rowIndex === index ? { ...entry, tools, capabilitiesKnown: true, metadataSource: 'manual' } : entry),
+                models: previous.models.map((entry, rowIndex) => rowIndex === index ? { ...entry, tools, capabilitiesKnown: { ...entry.capabilitiesKnown, tools: true }, metadataSource: 'manual' } : entry),
               }))}
               onImageGenerationChange={(imageGeneration) => setForm((previous) => ({
                 ...previous,
@@ -581,7 +633,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
         </Button>
       </SettingsSection>
 
-      <Collapsible open={certificateOpen} onOpenChange={setCertificateOpen}>
+      {!remote && <Collapsible open={certificateOpen} onOpenChange={setCertificateOpen}>
         <CollapsibleTrigger className="-mx-2 mt-8 w-auto justify-start gap-1.5">
           <span className={SETTINGS_SECTION_TITLE_CLASS}>{t('settings.providers.page.custom.tls.title')}</span>
           <Icon name={certificateOpen ? 'arrow-up-s' : 'arrow-down-s'} className="h-4 w-4 text-muted-foreground" />
@@ -630,7 +682,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
             />
           </SettingsStackedField>
         </CollapsibleContent>
-      </Collapsible>
+      </Collapsible>}
 
       <div className="flex flex-wrap items-center gap-2 py-4">
         {onCancel ? (
@@ -650,7 +702,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
             {t('settings.providers.page.actions.disconnect')}
           </Button>
         ) : null}
-        <Button type="submit" size="xs" className="!font-normal" disabled={busy}>
+        <Button type="submit" size="xs" className="!font-normal" disabled={busy || unsupportedReference}>
           {busy
             ? t('settings.providers.page.actions.saving')
             : isEdit

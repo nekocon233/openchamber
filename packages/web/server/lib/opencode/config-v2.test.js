@@ -13,6 +13,7 @@ import {
   writeWarmingDuration,
   compactionUpdateSchema,
   writeCompactionSettings,
+  writeExperimentalFlag,
   skillSwitchRequestSchema,
   writeSkillDisabled,
   fromAgentEntity,
@@ -376,6 +377,17 @@ describe('provider entity', () => {
       disabled: true,
     });
   });
+
+  it('loads MIME-typed modalities as their categories', () => {
+    expect(toProviderEntity({
+      models: {
+        m: { modalities: { input: ['text', 'image/jpeg', 'image/png'], output: ['text'] } },
+      },
+    }).models.m.capabilities).toEqual({ tools: true, input: ['text', 'image'], output: ['text'] });
+    expect(toProviderEntity({
+      models: { m: { capabilities: { input: ['embedding'], output: [] } } },
+    }).models.m.capabilities).toEqual({ input: ['embedding'], output: [] });
+  });
 });
 
 describe('plugin entity', () => {
@@ -598,6 +610,18 @@ describe('session warming', () => {
     const tuned = { warming: { interval: '3 minutes', duration: '45 minutes' } };
     expect(writeWarmingDuration(tuned, 30)).toBe(true);
     expect(tuned.warming).toEqual({ interval: '3 minutes' });
+  });
+});
+
+describe('experimental flags', () => {
+  it('sets experimental.mcp_skills and mcp_apps on and off, keeping the other experimental keys', () => {
+    const config = { experimental: { todo: true } };
+    expect(writeExperimentalFlag(config, 'mcp_skills', true)).toBe(true);
+    expect(config).toEqual({ experimental: { todo: true, mcp_skills: true } });
+    expect(writeExperimentalFlag(config, 'mcp_skills', true)).toBe(false);
+    expect(writeExperimentalFlag(config, 'mcp_apps', true)).toBe(true);
+    expect(writeExperimentalFlag(config, 'mcp_skills', false)).toBe(true);
+    expect(config).toEqual({ experimental: { todo: true, mcp_skills: false, mcp_apps: true } });
   });
 });
 

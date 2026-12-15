@@ -1,19 +1,16 @@
 import React from 'react';
-import type { LegendListRef } from '@legendapp/list/react';
+import type { TimelineListHandle } from '@/hooks/useChatTimelineScroll';
 
-import { uiPageMessageId } from '../lib/turns/liveActivity';
 import { isReasoningRevealTarget } from '../search/reasoningReveal';
 import {
     captureMessageViewportAnchor,
     type MessageViewportAnchor,
     type ViewportAnchorAlignment,
 } from '../lib/scroll/messageViewportAnchor';
-import type { useTurnRecords } from '../hooks/useTurnRecords';
 import type { MessageListHandle } from './types';
+import type { UnreadReplyRow } from '../lib/turns/unreadReply';
 import type { useTimelineRowIndexes } from './useTimelineRowIndexes';
 import { useNavigationSettle } from './useNavigationSettle';
-
-type TurnProjection = ReturnType<typeof useTurnRecords>['projection'];
 
 export const useMessageListHandle = (
     ref: React.ForwardedRef<MessageListHandle>,
@@ -21,43 +18,38 @@ export const useMessageListHandle = (
         sessionKey,
         listRef,
         rows,
-        projection,
-        defaultActivityExpanded,
         indexes,
         expandTurnActivity,
+        unreadReply,
     }: {
         sessionKey: string;
-        listRef: React.MutableRefObject<LegendListRef | null>;
+        listRef: React.RefObject<TimelineListHandle | null>;
         rows: readonly unknown[];
-        projection: TurnProjection;
-        defaultActivityExpanded: boolean;
         indexes: ReturnType<typeof useTimelineRowIndexes>;
         expandTurnActivity: (turnId: string) => boolean;
+        unreadReply: UnreadReplyRow | null;
     },
 ) => {
-    const { messageIndexMap, turnIndexMap, rowIndexByKey, collapsibleTurnByMessageId, turnByAssistantMessageId } = indexes;
+    const { messageIndexMap, turnIndexMap, rowIndexByKey, foldKeysByMessageId, turnByAssistantMessageId } = indexes;
 
     const resolveScrollContainer = React.useCallback((): HTMLElement | null => {
         return listRef.current?.getScrollableNode() ?? null;
     }, [listRef]);
 
-    const uiPageProjectionRef = React.useRef({ projection, defaultActivityExpanded });
-    React.useLayoutEffect(() => {
-        uiPageProjectionRef.current = { projection, defaultActivityExpanded };
-    }, [projection, defaultActivityExpanded]);
-
-    const anchorRowIndex = React.useCallback((anchor: MessageViewportAnchor): number | undefined => (
-        (anchor.slice ? rowIndexByKey.get(`step:${anchor.messageId}:${anchor.slice}`) : undefined)
-            ?? messageIndexMap.get(anchor.messageId)
-    ), [messageIndexMap, rowIndexByKey]);
+    const anchorRowIndex = React.useCallback((anchor: MessageViewportAnchor): number | undefined => {
+        return (anchor.rowKey === undefined ? undefined : rowIndexByKey.get(anchor.rowKey))
+            ?? (anchor.slice ? rowIndexByKey.get(`step:${anchor.messageId}:${anchor.slice}`) : undefined)
+            ?? messageIndexMap.get(anchor.messageId);
+    }, [messageIndexMap, rowIndexByKey]);
 
     const revealFoldedMessage = React.useCallback((messageId: string): boolean => {
-        const turnId = isReasoningRevealTarget(messageId)
-            ? turnByAssistantMessageId.get(messageId)
-            : collapsibleTurnByMessageId.get(messageId);
-        if (!turnId) return false;
-        return expandTurnActivity(turnId);
-    }, [collapsibleTurnByMessageId, expandTurnActivity, turnByAssistantMessageId]);
+        const keys = [...(foldKeysByMessageId.get(messageId) ?? [])];
+        const turnId = isReasoningRevealTarget(messageId) ? turnByAssistantMessageId.get(messageId) : undefined;
+        if (turnId && !keys.includes(turnId)) keys.push(turnId);
+        let revealed = false;
+        for (const key of keys) revealed = expandTurnActivity(key) || revealed;
+        return revealed;
+    }, [foldKeysByMessageId, expandTurnActivity, turnByAssistantMessageId]);
 
     const findMessageElement = React.useCallback((messageId: string): HTMLElement | null => {
         const container = resolveScrollContainer();
@@ -65,17 +57,20 @@ export const useMessageListHandle = (
             return null;
         }
         if (isReasoningRevealTarget(messageId)) {
-            const reasoning = container.querySelector<HTMLElement>(`[data-reasoning-message-id="${messageId}"]`);
+            const reasoning = container.querySelector<HTMLElement>(`[data-reasoning-message-id="${messageId}"]:has(> [aria-expanded])`);
             if (reasoning) return reasoning;
         }
-        return container.querySelector(`[data-message-id="${messageId}"]:not([data-message-slice])`);
+        return container.querySelector(`[data-message-id="${messageId}"]:not([data-message-slice])`)
+            ?? container.querySelector(`[data-folded-message-id="${messageId}"]`);
     }, [resolveScrollContainer]);
 
-    const findAnchorElement = React.useCallback((anchor: MessageViewportAnchor): HTMLElement | null => (
-        anchor.slice && rowIndexByKey.has(`step:${anchor.messageId}:${anchor.slice}`)
+    const findAnchorElement = React.useCallback((anchor: MessageViewportAnchor): HTMLElement | null => {
+        const row = anchor.rowKey === undefined ? null : resolveScrollContainer()?.querySelector<HTMLElement>(`[data-list-row="${CSS.escape(anchor.rowKey)}"]`);
+        if (row) return row;
+        return anchor.slice && rowIndexByKey.has(`step:${anchor.messageId}:${anchor.slice}`)
             ? resolveScrollContainer()?.querySelector<HTMLElement>(`[data-message-id="${anchor.messageId}"][data-message-slice="${anchor.slice}"]`) ?? null
-            : findMessageElement(anchor.messageId)
-    ), [findMessageElement, resolveScrollContainer, rowIndexByKey]);
+            : findMessageElement(anchor.messageId);
+    }, [findMessageElement, resolveScrollContainer, rowIndexByKey]);
 
     const scrollHistoryIndexIntoView = React.useCallback((index: number) => {
         if (index < 0 || index >= rows.length) {
@@ -117,7 +112,7 @@ export const useMessageListHandle = (
         if (index === undefined || !container) {
             return 'missing';
         }
-        if (revealFoldedMessage(anchor.messageId)) {
+        if (anchor.rowKey === undefined && revealFoldedMessage(anchor.messageId)) {
             scrollHistoryIndexIntoView(index);
             return 'moved';
         }
@@ -143,19 +138,6 @@ export const useMessageListHandle = (
         }
 
         const handle: MessageListHandle = {
-            resolveUiPageMessageId: (messageId, partId) => {
-                const { projection: current, defaultActivityExpanded: expanded } = uiPageProjectionRef.current;
-                const turnId = current.indexes.messageToTurnId.get(messageId);
-                const turn = turnId ? current.indexes.turnById.get(turnId) : undefined;
-                return uiPageMessageId(turn, expanded, messageId, partId);
-            },
-            scrollToUiPageRow: (messageId) => {
-                const turnId = uiPageProjectionRef.current.projection.indexes.messageToTurnId.get(messageId);
-                const index = turnId ? rowIndexByKey.get(`pages:${turnId}`) : undefined;
-                if (index === undefined) return false;
-                cancelNavigationRef.current?.();
-                return scrollHistoryIndexIntoView(index);
-            },
             scrollToTurnId: (turnId: string, options?: { behavior?: ScrollBehavior }) => {
                 cancelNavigationRef.current?.();
                 const behavior = options?.behavior ?? 'auto';
@@ -168,6 +150,7 @@ export const useMessageListHandle = (
                 if (!container) {
                     return false;
                 }
+                revealFoldedMessage(turnId);
                 const findTurnElement = () => container.querySelector<HTMLElement>(`[data-turn-id="${turnId}"]`);
                 const turnElement = findTurnElement();
                 if (turnElement) {
@@ -215,6 +198,11 @@ export const useMessageListHandle = (
 
             alignViewportAnchor,
 
+            unreadReplyStart: () => {
+                const index = unreadReply ? rowIndexByKey.get(unreadReply.rowKey) : undefined;
+                return unreadReply && index !== undefined ? { anchor: unreadReply, index } : null;
+            },
+
             hasMessageRow: (messageId) => messageIndexMap.has(messageId),
 
             scrollToBottom: () => {
@@ -241,5 +229,5 @@ export const useMessageListHandle = (
         return () => {
             if (objectRef.current === handle) objectRef.current = null;
         };
-    }, [alignViewportAnchor, cancelNavigationRef, findAnchorElement, findMessageElement, listRef, messageIndexMap, resolveScrollContainer, revealFoldedMessage, rowIndexByKey, scrollHistoryIndexIntoView, scrollMessageElementIntoView, settleNavigationTarget, turnIndexMap, ref]);
+    }, [alignViewportAnchor, cancelNavigationRef, findAnchorElement, findMessageElement, listRef, messageIndexMap, resolveScrollContainer, revealFoldedMessage, rowIndexByKey, scrollHistoryIndexIntoView, scrollMessageElementIntoView, settleNavigationTarget, turnIndexMap, unreadReply, ref]);
 };

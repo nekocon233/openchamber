@@ -10,8 +10,9 @@ export const SortableSidebarSection: React.FC<{
   rowKey: string;
   disabled: boolean;
   dropOnly?: boolean;
+  label?: string;
   children: React.ReactNode;
-}> = ({ sectionId, rowKey, disabled, dropOnly = false, children }) => {
+}> = ({ sectionId, rowKey, disabled, dropOnly = false, label, children }) => {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, node, transform, transition, isDragging } = useSortable({
     id: sectionDragId(sectionId),
     disabled: dropOnly ? { draggable: true, droppable: disabled } : disabled,
@@ -28,6 +29,7 @@ export const SortableSidebarSection: React.FC<{
     className={cn('focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50', !disabled && !dropOnly && 'cursor-grab active:cursor-grabbing', isDragging && 'opacity-0')}
     aria-hidden={dropOnly || undefined}
     {...(dropOnly ? undefined : attributes)}
+    aria-label={dropOnly ? undefined : label}
     {...(dropOnly ? undefined : listeners)}
   >
     {children}

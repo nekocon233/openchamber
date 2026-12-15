@@ -70,7 +70,7 @@ test('edit and patch headers render v2 file diff counts as results arrive', asyn
   });
 
   try {
-    useUIStore.setState({ conciseTranscript: false });
+    useUIStore.setState({ chatTranscriptStyle: 'openchamber' });
     useGuestsStore.setState({ status: 'ready', guests: [], runtimeKey: 'test' });
     const render = async (tool: string, metadata: Metadata, input = {}) => {
       const part: ToolPartData = {

@@ -1,7 +1,11 @@
+import { z } from 'zod';
+import { digestMutationInput } from '../source-control/mutation-executor.js';
 import { ForceMergePreflightError, forceMergePullRequest } from './force-merge.js';
 import { changeRequestNetworkTarget } from '../source-control/repository-network.js';
 import { reviewCommentPosition } from '../source-control/review-position.js';
 import { enableMergeWhenReady, hasRequestedAutoMerge, mergeWithWaitingState, readWaitingMerge } from './merge-when-ready.js';
+import { baseReconciled, normalizeChangeRequestWrite, performChangeRequestWrite, reconcileUpdateBranch } from './mutations-change-request.js';
+import { CONVERSATION_COMMENT_KINDS, DISCUSSION_CLOSE_REASONS, DISCUSSION_KINDS, ISSUE_KINDS, operationOf, recordKind, REVIEW_DRAFT_OPERATIONS, REVIEW_EVENTS } from './record-kinds.js';
 import {
   invalidProviderPayload,
   isPlainObject,
@@ -15,39 +19,33 @@ import { readPendingReview } from './review-draft.js';
 import {
   type PendingReviewAction,
   type PendingReviewMutation,
+  parsePendingReviewAction,
   performPendingReviewMutation,
   preparePendingReviewMutation,
 } from './pending-reviews.js';
+import { ROUTE_OPERATIONS as BASE_ROUTE_OPERATIONS } from './mutation-routes.js';
+import { normalizeReviewDismiss, performReviewDismiss, reconcileReviewDismiss, resolveReviewDismissTarget } from './review-dismiss.js';
+import { normalizeAssignees, normalizeStateOperation, performAssignees, performIssueState, reconcileAssignees, reconcileIssueState } from './mutations-items.js';
+import { changeFromSet, issueLabelNames, labelChangeOf, labelsMatch, normalizeLabels, writeIssueLabels } from './mutations-labels.js';
+import { readReviewThread, replyToReviewThread, setReviewThreadResolved } from './review-thread-actions.js';
 import { isSourceControlInteger } from '../source-control/input-guards.js';
 import type { SourceControlJson, SourceControlJsonObject } from '@openchamber/sdk';
 import type { AccountIdentity, ProviderDescriptor, ProviderMutationContext, ProviderSession } from '../source-control/provider-contract.js';
 import type { MutationCompletion, MutationRecord, MutationResult } from '../source-control/mutation-storage.js';
 import type { GitHubResourceOptions } from './resources.js';
-import type { GitHubEnvelope, Octokit, RestEndpointMethodTypes } from './contracts.js';
+import { fieldAt, gqlPath, requireField } from './contracts.js';
+import type { GitHubEnvelope, ItemState, MutationPull, Octokit, RestEndpointMethodTypes } from './contracts.js';
 import type { PullInput } from './mappers.js';
 import type { MutationTarget, MergeMethod, Credential, AutoMergeRequest } from './mutation-input.js';
 import {
   isArray,
-  DISCUSSION_CLOSE_REASONS,
-  REVIEW_EVENTS,
   mutationError,
+  commentText,
   optionalText,
-  normalizeOperation,
 } from './mutation-input.js';
 
 type Project = Pick<MutationTarget['project'], 'owner' | 'name'>;
-type ItemState = 'open' | 'closed';
 type Rest = RestEndpointMethodTypes;
-interface MutationPull {
-  number: number;
-  state: ItemState;
-  merged?: unknown;
-  merged_at?: unknown;
-  draft?: unknown;
-  node_id?: unknown;
-  head: { ref: string; sha: string; repo?: { owner: { login: string }; name: string } | null };
-  base: { ref: string; repo: { owner: { login: string }; name: string; default_branch?: unknown } };
-}
 type ReviewPosition = ReturnType<typeof reviewCommentPosition>;
 type Discussion = { id: string; closed: boolean; labels: { id: string; name: string }[]; title: string | undefined; body: string | undefined };
 interface GitHubMutationOptions {
@@ -62,9 +60,11 @@ export interface GitHubMutationInput {
   action?: PendingReviewAction;
   title?: string | undefined; body?: string | undefined; draft?: boolean | undefined; remote?: string | undefined;
   headRemote?: string | undefined; head?: string | undefined; base?: string | undefined; method?: MergeMethod; cancel?: boolean; cancelAutoMerge?: AutoMergeRequest; force?: true;
-  labels?: string[]; reviewers?: string[]; replyTo?: string | undefined; state?: ItemState; reason?: SourceControlJson | undefined;
+  labels?: string[]; addLabels?: string[]; removeLabels?: string[]; reviewers?: string[]; assignees?: string[]; replyTo?: string | undefined; state?: ItemState; reason?: SourceControlJson | undefined;
   commentId?: number | string; answer?: boolean; threadId?: string; resolved?: boolean; verdict?: SourceControlJson | undefined;
-  path?: string; side?: ReviewPosition['side']; line?: number; startLine?: number;
+  path?: string; side?: ReviewPosition['side']; line?: number; startLine?: number; expectedHeadSha?: string;
+  reviewId?: string | number;
+  message?: string;
 }
 export interface GitHubMutationTarget {
   pendingReviewMutation?: PendingReviewMutation;
@@ -100,15 +100,12 @@ const statusOf = (cause: unknown) => {
   const error = failureFields(cause);
   return failureFields(error?.response)?.status ?? error?.status;
 };
-const hasGraphQLField = <Key extends string>(value: unknown, _key: Key): value is { [Name in Key]?: unknown } =>
-  value != null;
-const fieldAt = <Key extends string>(value: GitHubEnvelope['data'], key: Key) =>
-  hasGraphQLField(value, key) ? value[key] : undefined;
-const gqlPath = (value: GitHubEnvelope['data'], ...keys: string[]) => keys.reduce<GitHubEnvelope['data']>(fieldAt, value);
-const requireField = <Value>(value: Value, name: string): NonNullable<Value> => {
-  if (value == null) throw new TypeError(`GitHub mutation field ${name} is missing`);
-  return value;
-};
+const cancelAutoMergeSchema = z.strictObject({ enabledAt: z.iso.datetime(), mergeMethod: z.enum(['MERGE', 'SQUASH', 'REBASE']) });
+const isMergeMethod = (value: unknown): value is MergeMethod => value === 'merge' || value === 'squash' || value === 'rebase';
+const isJsonBoolean = (value: SourceControlJson | undefined): value is boolean =>
+  Object.prototype.toString.call(value) === '[object Boolean]';
+const isNameList = (value: unknown): value is string[] => isArray(value)
+  && !value.some((entry) => !isProviderString(entry) || !entry.trim() || entry.length > 256);
 const restId = (value: GitHubMutationInput['commentId']) => {
   if (!isSourceControlInteger(value)) throw new TypeError('GitHub REST comment ID is missing');
   return value;
@@ -120,58 +117,10 @@ const graphqlId = (value: GitHubMutationInput['commentId']) => {
 const isDiscussionLabelList = (values: unknown): values is Discussion['labels'] => isArray(values)
   && !values.some((label) => !isProviderString(fieldAt(label, 'id')) || !isProviderString(fieldAt(label, 'name')));
 
-const ISSUE_KINDS = new Set([
-  'issue-comment', 'issue-comment-update', 'issue-comment-delete', 'issue-state', 'issue-labels', 'issue-update',
-  'change-request-comment-update', 'change-request-comment-delete',
-]);
-const DISCUSSION_KINDS = new Set([
-  'discussion-comment', 'discussion-comment-update', 'discussion-comment-delete',
-  'discussion-state', 'discussion-answer', 'discussion-labels', 'discussion-update',
-]);
-const CONVERSATION_COMMENT_KINDS = new Set([
-  'change-request-comment-update', 'change-request-comment-delete', 'issue-comment-update', 'issue-comment-delete',
-]);
-const ownKind = (operation: string) => ISSUE_KINDS.has(operation) || DISCUSSION_KINDS.has(operation);
-const recordKind = (operation: string) => (ownKind(operation) ? operation : `change-request-${operation}`);
-const operationOf = (kind: string) => (ownKind(kind) ? kind : kind.replace(/^change-request-/, ''));
-
 const ROUTE_OPERATIONS = Object.freeze({
-  '/pr/create': 'create',
-  '/pr/update': 'update',
-  '/pr/merge': 'merge',
-  '/pr/ready': 'ready',
-  '/pr/draft': 'draft',
-  '/pr/comment': 'comment',
-  '/pr/review': 'review',
+  ...BASE_ROUTE_OPERATIONS,
   '/pr/review/pending': 'pending-review',
-  '/pr/review/comment': 'review-comment',
-  '/pr/review/comment/update': 'review-comment-update',
-  '/pr/review/comment/delete': 'review-comment-delete',
-  '/pr/review/discard': 'review-discard',
-  '/pr/thread/reply': 'thread-reply',
-  '/pr/thread/resolve': 'thread-resolve',
-  '/pr/comment/update': 'change-request-comment-update',
-  '/pr/comment/delete': 'change-request-comment-delete',
-  '/issues/comment': 'issue-comment',
-  '/issues/update': 'issue-update',
-  '/issues/comment/update': 'issue-comment-update',
-  '/issues/comment/delete': 'issue-comment-delete',
-  '/pr/state': 'state',
-  '/issues/state': 'issue-state',
-  '/pr/labels': 'labels',
-  '/issues/labels': 'issue-labels',
-  '/pr/reviewers': 'reviewers',
-  '/discussions/comment': 'discussion-comment',
-  '/discussions/comment/update': 'discussion-comment-update',
-  '/discussions/comment/delete': 'discussion-comment-delete',
-  '/discussions/state': 'discussion-state',
-  '/discussions/answer': 'discussion-answer',
-  '/discussions/labels': 'discussion-labels',
-  '/discussions/update': 'discussion-update',
 });
-
-const REVIEW_DRAFT_OPERATIONS = new Set(['review-comment', 'review-comment-update', 'review-comment-delete', 'review-discard']);
-
 const definiteFailure = (code: string): MutationCompletion => ({ state: 'failed', result: { failureStatus: 409, failureCode: code } });
 const unknownOutcome = (): MutationCompletion => ({ state: 'outcome-unknown' });
 
@@ -209,6 +158,183 @@ const rejected = async <Result>(operation: () => Promise<Result>) => {
   }
 };
 
+const nodeId = (value: SourceControlJson | undefined, name: string) => {
+  if (!isProviderString(value) || !/^[A-Za-z0-9_=-]{1,200}$/.test(value)) throw mutationError(`${name} is invalid`);
+  return value;
+};
+const restCommentId = (value: SourceControlJson | undefined) => {
+  const id = isProviderString(value) || Number.isSafeInteger(value) ? String(value).trim() : '';
+  if (!/^[1-9]\d{0,15}$/.test(id) || !Number.isSafeInteger(Number(id))) throw mutationError('commentId is invalid');
+  return Number(id);
+};
+const reviewThreadId = (value: SourceControlJson | undefined) => nodeId(value, 'threadId');
+const nameList = (value: SourceControlJson | undefined, name: string, limit: number): string[] => {
+  if (!isArray(value) || value.length > limit || !isNameList(value)) {
+    throw mutationError(`${name} are invalid`);
+  }
+  return [...new Set(value)].sort();
+};
+const requiredText = (value: SourceControlJson | undefined, name: string) => {
+  if (!isProviderString(value) || !value.trim()) throw mutationError(`${name} is required`);
+  return value.trim();
+};
+
+function normalizeOperation(operation: string, body: SourceControlJsonObject, context: ProviderMutationContext, actor: AccountIdentity, credential: Credential, limits: ProviderDescriptor['limits']): NormalizedGitHubMutation {
+  const digestOf = <Fields extends { target: MutationTarget }>(fields: Fields) => digestMutationInput({ kind: operation, actor, credential, ...fields });
+  if (operation === 'create') {
+    const title = requiredText(body.title, 'title');
+    const text = optionalText(body.body, 'body');
+    if (body.draft !== undefined && !isJsonBoolean(body.draft)) {
+      throw mutationError('draft is invalid');
+    }
+    const draft = body.draft;
+    const remote = optionalText(body.remote, 'remote', true);
+    const headRemote = optionalText(body.headRemote, 'headRemote', true) ?? context.primaryRemote;
+    const head = requiredText(context.target.head, 'target head');
+    const base = requiredText(context.target.base, 'target base');
+    if (context.target.number !== undefined || context.target.headSha !== undefined) throw mutationError('Create target is invalid');
+    return {
+      input: { title, body: text, draft, remote, headRemote, head, base },
+      digest: (target) => {
+        const fields: { target: MutationTarget } & Pick<GitHubMutationInput, 'title' | 'headRemote' | 'body' | 'draft' | 'remote'> = { target, title, headRemote };
+        if (text !== undefined) fields.body = text;
+        if (draft !== undefined) fields.draft = draft;
+        if (remote) fields.remote = remote;
+        return digestOf(fields);
+      },
+    };
+  }
+
+  if (!isSourceControlInteger(context.target.number) || context.target.number < 1) throw mutationError('target number is required');
+  if (operation === 'update' || operation === 'issue-update' || operation === 'discussion-update') {
+    const title = requiredText(body.title, 'title');
+    const text = optionalText(body.body, 'body');
+    return {
+      input: { title, body: text },
+      digest: (target) => digestOf(text === undefined ? { target, title } : { target, title, body: text }),
+    };
+  }
+  if (operation === 'merge') {
+    const method = requiredText(body.method, 'method');
+    if (!isMergeMethod(method)) throw mutationError('merge method is invalid');
+    if (body.cancel !== undefined && body.cancel !== true && body.cancel !== false) {
+      const cancel = cancelAutoMergeSchema.safeParse(body.cancel);
+      if (!cancel.success || method !== 'squash' || body.force === true) throw mutationError('cancel is invalid');
+      requiredText(context.target.headSha, 'target headSha');
+      requiredText(context.target.base, 'target base');
+      return { input: { method, cancelAutoMerge: cancel.data }, digest: (target) => digestOf({ target, method, cancelAutoMerge: cancel.data }) };
+    }
+    if (body.force === true) {
+      if (body.cancel === true) throw mutationError('Cannot force and cancel the same merge');
+      requiredText(context.target.headSha, 'target headSha');
+      return { input: { method, force: true }, digest: (target) => digestOf({ target, method, force: true }) };
+    }
+    return body.cancel === true
+      ? { input: { method, cancel: true }, digest: (target) => digestOf({ target, method, cancel: true }) }
+      : { input: { method }, digest: (target) => digestOf({ target, method }) };
+  }
+  if (operation === 'ready' || operation === 'draft') return { input: {}, digest: (target) => digestOf({ target }) };
+  const changeWrite = normalizeChangeRequestWrite(operation, body, context, digestOf, mutationError, requiredText, isProviderString);
+  if (changeWrite) return changeWrite;
+  if (operation === 'labels' || operation === 'issue-labels' || operation === 'discussion-labels') {
+    return normalizeLabels(body, limits.labelsMax, digestOf, nameList, mutationError);
+  }
+  if (operation === 'discussion-comment') {
+    const replyTo = body.replyTo === undefined ? undefined : nodeId(body.replyTo, 'replyTo');
+    const text = commentText(body.body, true, limits.commentMaxLength);
+    return {
+      input: { replyTo, body: text },
+      digest: (target) => digestOf(replyTo === undefined ? { target, body: text } : { target, replyTo, body: text }),
+    };
+  }
+  if (operation === 'discussion-state') {
+    if (body.state === 'open') {
+      if (body.reason !== undefined) throw mutationError('reason is invalid');
+      return { input: { state: 'open' }, digest: (target) => digestOf({ target, state: 'open' }) };
+    }
+    if (body.state !== 'closed' || !Object.hasOwn(DISCUSSION_CLOSE_REASONS, String(body.reason))) throw mutationError('state is invalid');
+    const { reason } = body;
+    return { input: { state: 'closed', reason }, digest: (target) => digestOf({ target, state: 'closed', reason }) };
+  }
+  if (operation === 'discussion-answer') {
+    const commentId = nodeId(body.commentId, 'commentId');
+    if (body.answer !== true && body.answer !== false) throw mutationError('answer is invalid');
+    const { answer } = body;
+    return { input: { commentId, answer }, digest: (target) => digestOf({ target, commentId, answer }) };
+  }
+  if (operation === 'change-request-comment-update' || operation === 'issue-comment-update') {
+    const commentId = restCommentId(body.commentId);
+    const text = commentText(body.body, true, limits.commentMaxLength);
+    return { input: { commentId, body: text }, digest: (target) => digestOf({ target, commentId, body: text }) };
+  }
+  if (operation === 'change-request-comment-delete' || operation === 'issue-comment-delete') {
+    const commentId = restCommentId(body.commentId);
+    return { input: { commentId }, digest: (target) => digestOf({ target, commentId }) };
+  }
+  if (operation === 'discussion-comment-update') {
+    const commentId = nodeId(body.commentId, 'commentId');
+    const text = commentText(body.body, true, limits.commentMaxLength);
+    return { input: { commentId, body: text }, digest: (target) => digestOf({ target, commentId, body: text }) };
+  }
+  if (operation === 'discussion-comment-delete') {
+    const commentId = nodeId(body.commentId, 'commentId');
+    return { input: { commentId }, digest: (target) => digestOf({ target, commentId }) };
+  }
+  if (operation === 'reviewers') {
+    const reviewers = nameList(body.reviewers, 'reviewers', limits.reviewersMax);
+    return { input: { reviewers }, digest: (target) => digestOf({ target, reviewers }) };
+  }
+  if (operation === 'issue-assignees') return normalizeAssignees(body, limits, digestOf, nameList);
+  if (operation === 'state' || operation === 'issue-state') return normalizeStateOperation(operation, body, digestOf, mutationError);
+  if (operation === 'comment' || operation === 'issue-comment') {
+    const text = commentText(body.body, true, limits.commentMaxLength);
+    return { input: { body: text }, digest: (target) => digestOf({ target, body: text }) };
+  }
+  if (operation === 'thread-reply') {
+    const threadId = reviewThreadId(body.threadId);
+    const text = commentText(body.body, true, limits.commentMaxLength);
+    return { input: { threadId, body: text }, digest: (target) => digestOf({ target, threadId, body: text }) };
+  }
+  if (operation === 'thread-resolve') {
+    const threadId = reviewThreadId(body.threadId);
+    if (body.resolved !== true && body.resolved !== false) throw mutationError('resolved is invalid');
+    const { resolved } = body;
+    return { input: { threadId, resolved }, digest: (target) => digestOf({ target, threadId, resolved }) };
+  }
+  if (operation === 'review') {
+    const { verdict } = body;
+    if (!Object.hasOwn(REVIEW_EVENTS, String(verdict))) throw mutationError('review verdict is invalid');
+    requiredText(context.target.headSha, 'target headSha');
+    const text = commentText(body.body, false, limits.commentMaxLength);
+    return {
+      input: { verdict, body: text },
+      digest: (target) => digestOf(text === undefined ? { target, verdict } : { target, verdict, body: text }),
+    };
+  }
+  if (operation === 'pending-review') {
+    requiredText(context.target.headSha, 'target headSha');
+    const action = parsePendingReviewAction(body.action);
+    return { input: { action }, digest: (target) => digestOf({ target, action }) };
+  }
+  if (operation === 'review-comment') {
+    requiredText(context.target.headSha, 'target headSha');
+    const position = reviewCommentPosition(body, (message) => { throw mutationError(message); });
+    const text = commentText(body.body, true, limits.commentMaxLength);
+    return { input: { ...position, body: text }, digest: (target) => digestOf({ target, ...position, body: text }) };
+  }
+  if (operation === 'review-comment-update') {
+    const commentId = nodeId(body.commentId, 'commentId');
+    const text = commentText(body.body, true, limits.commentMaxLength);
+    return { input: { commentId, body: text }, digest: (target) => digestOf({ target, commentId, body: text }) };
+  }
+  if (operation === 'review-comment-delete') {
+    const commentId = nodeId(body.commentId, 'commentId');
+    return { input: { commentId }, digest: (target) => digestOf({ target, commentId }) };
+  }
+  if (operation === 'review-discard') return { input: {}, digest: (target) => digestOf({ target }) };
+  if (operation === 'review-dismiss') return normalizeReviewDismiss(body, digestOf, limits, mutationError);
+  throw mutationError('Mutation kind is invalid');
+}
 export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, resolveNetwork, invalidatePulls, onSucceeded }: GitHubMutationOptions) {
   const requireMutationPullRequest = (value: GitHubEnvelope['data'], message: string, octokit: ReturnType<GitHubMutationOptions['octokitOf']>): MutationPull => {
     const hasPullFields = (raw: unknown): raw is PullInput => isPlainObject(raw);
@@ -404,47 +530,6 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
     }
   };
 
-  const REVIEW_THREAD_QUERY = `query($id: ID!) {
-  node(id: $id) {
-    __typename
-    ... on PullRequestReviewThread { isResolved pullRequest { number repository { name owner { login } } } }
-  }
-}`;
-  const readReviewThread = async (octokit: Octokit, threadId: string, project: Project, number: number) => {
-    let data: unknown;
-    try {
-      data = await octokit.graphql(REVIEW_THREAD_QUERY, { id: threadId });
-    } catch (error) {
-      const fields = failureFields(error);
-      if (!isArray(fields?.errors)) throw error;
-      data = fields?.data;
-    }
-    const node = fieldAt(data, 'node');
-    const pull = fieldAt(node, 'pullRequest');
-    const repository = fieldAt(pull, 'repository');
-    const login = gqlPath(repository, 'owner', 'login');
-    const name = fieldAt(repository, 'name');
-    if (fieldAt(node, '__typename') !== 'PullRequestReviewThread' || fieldAt(requireField(pull, 'pullRequest'), 'number') !== number
-      || !isProviderString(login) || !isProviderString(name)
-      || login.toLowerCase() !== project.owner.toLowerCase()
-      || name.toLowerCase() !== project.name.toLowerCase()) {
-      throw mutationError('Review thread is not on this pull request', 'SOURCE_CONTROL_MUTATION_TARGET_INVALID', 409);
-    }
-    return { isResolved: fieldAt(node, 'isResolved') };
-  };
-  const replyToReviewThread = async (octokit: Octokit, threadId: string, body: string) => {
-    let data: unknown;
-    try {
-      data = await octokit.graphql(
-        'mutation($threadId: ID!, $body: String!) { addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $threadId, body: $body }) { comment { id } } }',
-        { threadId, body },
-      );
-    } catch (error) {
-      throw graphqlRejection(error);
-    }
-    if (!isProviderString(gqlPath(data, 'addPullRequestReviewThreadReply', 'comment', 'id'))) throw invalidProviderPayload('GitHub returned an invalid reply');
-    return {};
-  };
   const PENDING_COMMENT_QUERY = `query($id: ID!) {
   node(id: $id) {
     __typename
@@ -530,17 +615,6 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
       { id: pendingReviewId, event, body: body ?? null },
     );
     return gqlPath(data, 'submitPullRequestReview', 'pullRequestReview', 'state');
-  };
-  const setReviewThreadResolved = async (octokit: Octokit, threadId: string, resolved: boolean) => {
-    const field = resolved ? 'resolveReviewThread' : 'unresolveReviewThread';
-    let data: unknown;
-    try {
-      data = await octokit.graphql(`mutation($threadId: ID!) { ${field}(input: { threadId: $threadId }) { thread { isResolved } } }`, { threadId });
-    } catch (error) {
-      throw graphqlRejection(error);
-    }
-    if (gqlPath(data, field, 'thread', 'isResolved') !== resolved) throw invalidProviderPayload('GitHub returned an invalid thread state');
-    return {};
   };
   const DISCUSSION_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -674,25 +748,25 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
     if (!isProviderString(gqlPath(data, field, 'discussion', 'id'))) throw invalidProviderPayload('GitHub returned an invalid answer');
     return {};
   };
-  const setDiscussionLabels = async (octokit: Octokit, project: Project, discussion: Discussion, labels: string[]) => {
-    let ids: string[] = [];
-    if (labels.length > 0) {
+  const setDiscussionLabels = async (octokit: Octokit, project: Project, discussion: Discussion, input: GitHubMutationInput) => {
+    const change = input.labels === undefined ? labelChangeOf(input) : changeFromSet(discussion.labels.map((label) => label.name), input.labels);
+    const adding = change.add.filter((name) => !discussion.labels.some((label) => label.name === name));
+    const remove = discussion.labels.filter((label) => change.remove.includes(label.name)).map((label) => label.id);
+    let add: string[] = [];
+    if (adding.length > 0) {
       const variables: LabelVariables = { owner: project.owner, name: project.name };
-      const selections = labels.map((label, index) => {
+      const selections = adding.map((label, index) => {
         variables[`l${index}`] = label;
         return `l${index}: label(name: $l${index}) { id name }`;
       });
-      const declarations = labels.map((_label, index) => `$l${index}: String!`).join(', ');
+      const declarations = adding.map((_label, index) => `$l${index}: String!`).join(', ');
       const data = await graphqlWrite(octokit, `query($owner: String!, $name: String!, ${declarations}) { repository(owner: $owner, name: $name) { ${selections.join(' ')} } }`, variables);
-      ids = labels.map((label, index) => {
+      add = adding.map((label, index) => {
         const id = gqlPath(data, 'repository', `l${index}`, 'id');
         if (!isProviderString(id)) throw mutationError(`Label ${label} does not exist in this repository`, 'SOURCE_CONTROL_MUTATION_REJECTED', 422);
         return id;
       });
     }
-    const current = discussion.labels.map((label) => label.id);
-    const add = ids.filter((id) => !current.includes(id));
-    const remove = current.filter((id) => !ids.includes(id));
     if (add.length) {
       await graphqlWrite(octokit, 'mutation($id: ID!, $labelIds: [ID!]!) { addLabelsToLabelable(input: { labelableId: $id, labelIds: $labelIds }) { clientMutationId } }', { id: discussion.id, labelIds: add });
     }
@@ -706,11 +780,7 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
     }
     return {};
   };
-  const setLabels = async (octokit: Octokit, project: Project, number: number, labels: string[]) => {
-    const response = await rejected(() => octokit.rest.issues.setLabels({ owner: project.owner, repo: project.name, issue_number: number, labels }));
-    requireProviderArray(fieldAt(response, 'data'), 'GitHub returned an invalid label list');
-    return {};
-  };
+
   const requestedReviewers = async (octokit: Octokit, project: Project, number: number) => {
     const response = await octokit.rest.pulls.listRequestedReviewers({ owner: project.owner, repo: project.name, pull_number: number });
     const users = response?.data?.users;
@@ -757,6 +827,7 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
   const reconcileExisting = async (octokit: ReturnType<GitHubMutationOptions['octokitOf']>, operation: string, target: MutationTarget, input: GitHubMutationInput): Promise<MutationCompletion> => {
     if (['comment', 'review', 'pending-review', 'issue-comment', 'thread-reply', 'discussion-comment'].includes(operation)) return unknownOutcome();
     if (REVIEW_DRAFT_OPERATIONS.has(operation)) return unknownOutcome();
+    if (operation === 'update-branch' || operation === 'rebase') return reconcileUpdateBranch(octokit, target, { requireMutationPullRequest, unknownOutcome });
     const project = target.project;
     if (operation === 'discussion-update') {
       const discussion = await readDiscussion(octokit, project, target.number);
@@ -802,26 +873,22 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
     }
     if (operation === 'discussion-labels') {
       const names = (await readDiscussion(octokit, project, target.number)).labels.map((label) => label.name);
-      return sameNames(names, requireField(input.labels, 'labels')) ? { state: 'succeeded', result: {} } : unknownOutcome();
+      return labelsMatch(names, input, sameNames) ? { state: 'succeeded', result: {} } : unknownOutcome();
     }
     if (operation === 'thread-resolve') {
-      const thread = await readReviewThread(octokit, requireField(input.threadId, 'threadId'), project, requireField(target.number, 'number'));
+      const thread = await readReviewThread(octokit, requireField(input.threadId, 'threadId'), project, requireField(target.number, 'number'), mutationError);
       return thread.isResolved === input.resolved ? { state: 'succeeded', result: {} } : unknownOutcome();
     }
+    if (operation === 'review-dismiss') return reconcileReviewDismiss(octokit, project, requireField(target.number, 'number'), Number(requireField(input.reviewId, 'reviewId')));
     if (operation === 'labels' || operation === 'issue-labels') {
-      const current = await octokit.rest.issues.listLabelsOnIssue({ owner: project.owner, repo: project.name, issue_number: requireField(target.number, 'number'), per_page: 100 });
-      const names = requireProviderArray(current?.data, 'GitHub returned an invalid label list').map((label) => fieldAt(label, 'name'));
-      return names.every(isProviderString) && sameNames(names, requireField(input.labels, 'labels')) ? { state: 'succeeded', result: {} } : unknownOutcome();
+      const names = await issueLabelNames(octokit, project, requireField(target.number, 'number'));
+      return names && labelsMatch(names, input, sameNames) ? { state: 'succeeded', result: {} } : unknownOutcome();
     }
     if (operation === 'reviewers') {
       return sameNames(await requestedReviewers(octokit, project, requireField(target.number, 'number')), requireField(input.reviewers, 'reviewers')) ? { state: 'succeeded', result: {} } : unknownOutcome();
     }
-    if (operation === 'issue-state') {
-      const current = await octokit.rest.issues.get({ owner: project.owner, repo: project.name, issue_number: target.number });
-      const state = current?.data?.state;
-      if (state !== 'open' && state !== 'closed') return unknownOutcome();
-      return state === input.state ? { state: 'succeeded', result: { state } } : definiteFailure('SOURCE_CONTROL_MUTATION_NOT_APPLIED');
-    }
+    if (operation === 'issue-assignees') return reconcileAssignees(octokit, target, input, { invalidProviderPayload, sameNames, unknownOutcome });
+    if (operation === 'issue-state') return reconcileIssueState(octokit, target, input, { unknownOutcome, definiteFailure });
     const current = await octokit.rest.pulls.get({ owner: project.owner, repo: project.name, pull_number: requireField(target.number, 'number') });
     const pr = requireMutationPullRequest(current?.data, 'GitHub returned an invalid pull request', octokit);
     if (operation === 'merge') {
@@ -842,6 +909,8 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
     } else if (operation === 'draft') {
       if (pr.draft === true) return { state: 'succeeded', result: { draft: true } };
       if (pr.draft === false && pr.state === 'open') return definiteFailure('SOURCE_CONTROL_MUTATION_NOT_APPLIED');
+    } else if (operation === 'base') {
+      return baseReconciled(pr, input) ?? unknownOutcome();
     }
     return unknownOutcome();
   };
@@ -926,8 +995,9 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
     }
     const target = { ...baseTarget(context, expectedProject), number: pr.number, head: pr.head.ref, base: pr.base.ref, headSha: pr.head.sha };
     if (operation === 'thread-reply' || operation === 'thread-resolve') {
-      await readReviewThread(octokit, requireField(input.threadId, 'threadId'), expectedProject, target.number);
+      await readReviewThread(octokit, requireField(input.threadId, 'threadId'), expectedProject, target.number, mutationError);
     }
+    if (operation === 'review-dismiss') return resolveReviewDismissTarget(octokit, expectedProject, target, Number(requireField(input.reviewId, 'reviewId')), mutationError);
     if (operation === 'review-comment-update' || operation === 'review-comment-delete') {
       await requirePendingComment(octokit, graphqlId(input.commentId), expectedProject, target.number);
     }
@@ -955,6 +1025,7 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
       if (!already && !nodeId) throw invalidProviderPayload('GitHub returned an invalid pull request node id');
       return { providerTarget: { already, nodeId: nodeId ?? null }, target };
     }
+    if (operation === 'rebase') return { providerTarget: { pullRequestId: requireField(optionalText(pr.node_id, 'pull request node id', true), 'pull request node id') }, target };
     return { providerTarget: {}, target };
   };
 
@@ -963,7 +1034,6 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
     const number = () => requireField(target.number, 'number');
     const title = () => requireField(input.title, 'title');
     const body = () => requireField(input.body, 'body');
-    const labels = () => requireField(input.labels, 'labels');
     const discussion = () => requireField(providerTarget.discussion, 'discussion');
     const threadId = () => requireField(input.threadId, 'threadId');
     const state = () => requireField(input.state, 'state');
@@ -1011,15 +1081,24 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
           merge: () => mergePullRequest(octokit, project, target, requireField(input.method, 'method'), input.cancelAutoMerge),
           rethrowGraphql: (error) => { throw graphqlRejection(error); },
         });
+      case 'base':
+      case 'update-branch':
+      case 'rebase':
+        return performChangeRequestWrite(operation, octokit, project, target, input, {
+          requireMutationPullRequest, sameProject, pullTargetProject, targetMatches, invalidProviderPayload, rejected, isProviderString,
+          graphqlWrite: (targetOctokit, query, variables) => graphqlWrite(targetOctokit, query, variables).then(() => undefined),
+        }, providerTarget);
       case 'labels':
       case 'issue-labels':
-        return setLabels(octokit, project, number(), labels());
+        return writeIssueLabels(octokit, project, number(), input, rejected);
       case 'reviewers':
         return setReviewers(octokit, project, number(), requireField(input.reviewers, 'reviewers'));
       case 'state':
         return setState(() => octokit.rest.pulls.update({ owner: project.owner, repo: project.name, pull_number: number(), state: state() }), state());
+      case 'issue-assignees':
+        return performAssignees(octokit, project, target, input, { rejected, sameNames, invalidProviderPayload });
       case 'issue-state':
-        return setState(() => octokit.rest.issues.update({ owner: project.owner, repo: project.name, issue_number: number(), state: state() }), state());
+        return performIssueState(octokit, project, target, input, { setState, invalidProviderPayload });
       case 'issue-update': {
         const updateInput: Rest['issues']['update']['parameters'] = { owner: project.owner, repo: project.name, issue_number: number(), title: title() };
         if (input.body !== undefined) updateInput.body = input.body;
@@ -1064,9 +1143,9 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
         await graphqlWrite(octokit, 'mutation($id: ID!) { deleteDiscussionComment(input: { id: $id }) { clientMutationId } }', { id: input.commentId });
         return {};
       case 'thread-reply':
-        return replyToReviewThread(octokit, threadId(), body());
+        return replyToReviewThread(octokit, threadId(), body(), graphqlRejection);
       case 'thread-resolve':
-        return setReviewThreadResolved(octokit, threadId(), requireField(input.resolved, 'resolved'));
+        return setReviewThreadResolved(octokit, threadId(), requireField(input.resolved, 'resolved'), graphqlRejection);
       case 'discussion-comment':
         return commentOnDiscussion(octokit, discussion().id, input.body, input.replyTo);
       case 'discussion-state':
@@ -1074,7 +1153,7 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
       case 'discussion-answer':
         return setDiscussionAnswer(octokit, graphqlId(input.commentId), requireField(input.answer, 'answer'));
       case 'discussion-labels':
-        return setDiscussionLabels(octokit, project, discussion(), labels());
+        return setDiscussionLabels(octokit, project, discussion(), input);
       case 'review-comment':
         return addReviewComment(octokit, providerTarget, target.headSha, input);
       case 'review-comment-update':
@@ -1087,6 +1166,7 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
         if (!providerTarget.pendingReviewMutation) throw mutationError('Pending review preflight is missing');
         try { return await performPendingReviewMutation(octokit, providerTarget.pendingReviewMutation); }
         catch (error) { throw graphqlRejection(error); }
+      case 'review-dismiss': return performReviewDismiss(octokit, project, number(), Number(requireField(input.reviewId, 'reviewId')), requireField(input.message, 'message'));
       case 'review': {
         const isReviewEvent = (value: unknown): value is typeof REVIEW_EVENTS[keyof typeof REVIEW_EVENTS] =>
           value === REVIEW_EVENTS.approve || value === REVIEW_EVENTS['request-changes'] || value === REVIEW_EVENTS.comment;

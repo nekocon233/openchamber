@@ -181,12 +181,13 @@ return (
                                 updateValue(field.key, { selected: next });
                                 return;
                             }
-                            updateValue(field.key, { selected: elicitation && !field.required && selected ? [] : [option.value], custom: false });
+                            updateValue(field.key, selected ? { selected: [] } : { selected: [option.value], custom: false });
                         };
                         return (
                             <button
                                 key={option.value}
                                 type="button"
+                                aria-pressed={selected}
                                 onClick={toggle}
                                 disabled={isResponding}
                                 className={cn(
@@ -199,7 +200,7 @@ return (
                                     {multiple ? (
                                         <Checkbox checked={selected} onChange={toggle} disabled={isResponding} />
                                     ) : (
-                                        <Radio checked={selected} onChange={toggle} disabled={isResponding} />
+                                        <Radio checked={selected} onChange={toggle} disabled={isResponding} deselectable />
                                     )}
                                     <span
                                         className={cn(

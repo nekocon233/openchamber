@@ -1,7 +1,7 @@
 import type fs from 'node:fs/promises';
 import type nodePath from 'node:path';
 import type nodeCrypto from 'node:crypto';
-import type { spawn as nodeSpawn } from 'node:child_process';
+import { spawnGit, type StartGit } from '../git-process/index.js';
 import type { Application } from '../shared/http-contracts.js';
 import type { SessionProject } from '../projects/contracts.js';
 import type { createFsSearchRuntime as createSearchRuntime, FilesystemFile } from '../fs/search.js';
@@ -43,7 +43,7 @@ export interface ProjectIconDependencies {
   persistSettings?: ((changes: ProjectIconSavedSettings) => Promise<ProjectIconSavedSettings>) | undefined;
   persistResolvedSettings?: ((resolve: (current: ProjectIconSettings) => ProjectIconSavedSettings) => Promise<ProjectIconSavedSettings>) | undefined;
   createFsSearchRuntime: typeof createSearchRuntime;
-  spawn: typeof nodeSpawn;
+  spawn?: StartGit;
   resolveGitBinaryForSpawn: () => string;
   sidebarStateRuntime?: ProjectIconSidebarStateRuntime | null | undefined;
 }
@@ -105,7 +105,7 @@ export const registerProjectIconRoutes = (app: Application, dependencies: Projec
     persistSettings,
     persistResolvedSettings,
     createFsSearchRuntime,
-    spawn,
+    spawn = spawnGit,
     resolveGitBinaryForSpawn,
     sidebarStateRuntime,
   } = dependencies;

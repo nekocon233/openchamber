@@ -20,13 +20,12 @@ export interface FileEditorHandle {
 export type FileOpenRequest = { path: string; open: () => void; isCurrent: () => boolean };
 
 export interface FilesViewProps {
+  mode?: 'full' | 'editor-only';
   editorRef?: React.Ref<FileEditorHandle>;
   visible?: boolean;
-  mode?: 'full' | 'editor-only';
   onCloseFile?: (path: string) => void;
 }
 
 export type TextViewMode = 'view' | 'edit';
 export type PreviewViewMode = 'preview' | 'edit';
-
-export type FilesViewOptions = Required<Pick<FilesViewProps, 'mode' | 'visible'>> & Pick<FilesViewProps, 'onCloseFile' | 'editorRef'>;
+export type FilesViewOptions = Required<Pick<FilesViewProps, 'visible'>> & Pick<FilesViewProps, 'mode' | 'onCloseFile' | 'editorRef'>;

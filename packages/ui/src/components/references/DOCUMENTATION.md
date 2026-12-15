@@ -12,7 +12,7 @@ every source, GitHub, Linear and each extension, as its own row.
 
 - A close, reopen or merge through the app ends the item's label hold immediately, so the changed state can remove it from the list. A label hold restores a dropped item only in a label-filtered list; a drop from an unfiltered list is authoritative.
 - Repository cache keys include the binding revision and resolved read context. An in-flight answer for an earlier binding fills only its earlier key.
-- A forced value read waits for any read already running before asking again, so an answer from before a write cannot replace its follow-up.
+- A forced value read starts a new request at once instead of waiting for one already running; the older request's answer is dropped because it is no longer the key's running request, so it cannot replace the follow-up. The same holds after `forget` or `clear`, and a settled key keeps no record of its requests.
 - A batch read supplies an outcome for every requested key. An omitted key becomes an error, so it cannot remain pending indefinitely.
 - The label panel reads once per opening even when the binding changes its reader's identity. Treating each new reader as another opening can loop reads.
 - Comment edits preserve leading whitespace because Markdown uses it for indented code blocks.
@@ -21,6 +21,7 @@ every source, GitHub, Linear and each extension, as its own row.
 - List-backed change-request size is available only with changed-file diffs, and pipeline totals only with CI jobs. A detail read without those inputs leaves the totals unknown.
 - A followed tracker state can retain its existing id when its name changes. A transition to another state does not supply that state's id here.
 - Unsaved comment drafts include the writing account's provider, instance and account id in their scope, with an empty account marker while unknown. Switching that scope closes the current editor. Comment and item draft stores each retain at most 20 drafts, dropping the oldest.
+- A tracker reply draft includes the runtime, tracker, item identifier and writing account, so it follows that account across mount and disconnect and never appears for another account. A refused or disconnected post keeps it; a posted comment drops it. The reply draft store retains at most 20 drafts.
 - Closing or unmounting the image viewer restores application shortcuts, including when its preview disappears while the viewer is open.
 - A replacement scroll element owns a separate saved offset. Crossing the phone layout threshold or retrying a boundary must not restore an earlier element's offset into it.
 - Repository PR previews with a reply form and an action footer let the same
@@ -36,9 +37,25 @@ Each opening starts with the remembered tab and an empty search. Remounting esta
 
 Host text is Markdown source, where mentions name host users and file paths remain text. Prompt token resolution changes that meaning, and pasted-image uploads have no destination in a source-control text write.
 
+### Why host text editors take the body's type and one shared line count
+
+The editor writes what the description and comments render as: `typography-markdown`, the same 14 px the rendered body uses, instead of the 16 px browser default the composer host would otherwise inherit. The description and a comment edit are one component with one 12-line scroll cap (`REFERENCE_EDITOR_MAX_LINES`), because per-call-site caps (a body at 8, a comment at 4) had left them too short to read the text being written. The cap is not a prop: a call site that sets its own can silently shrink the window again. A thread reply uses the same editor, so a reply is written at the type and the shortcuts it is read at, and Escape closes the reply wherever the caret is; the text stays in the reply's own state and comes back when the reply opens again. That Escape is marked handled, so a surface that dismisses itself on Escape checks `defaultPrevented` first (`MobileFullscreenSurface`) and the phone board page does not close with the reply. The editor offers the emoji list on `:` like every other text area; an open list takes Escape first, so the reply stays. It is borderless where it opens inside a thread or a comment, like the editing it replaces; the board's always-visible comment box passes `field` and keeps a text field's edge and fill, because nothing else marks it as a place to type.
+
 ### Why PR statuses subscribe through the store and not an effect
 
 React checks the store version again after subscribing. This catches an answer that arrives between rendering a cached list and subscribing, which an effect subscription can miss and leave its row and preview loading.
+
+### Why a failed batch read waits out a pause before it is asked again
+
+A list that asked on every change of the store would see the change its own failed answer writes, and with only a ready value counting as fresh it asked a failing GitHub read again about 20 times a second. `usePullStatusGroups` asks only when its groups change, when a status turns idle and on a revalidation, so its own failure asks nothing. A new page or an idle status still reaches a failed read, so the cache pauses it: the error record holds when it failed, how many times in a row and in which revalidation, `ensureMany` skips it until its pause is over, and a timer marks the record when it is. The timer's mark ends the pause on its own, since a timer can fire a moment before `Date.now` says the pause is over. A revalidation after the failure ends the pause too, because a refresh or a return is when a person expects a failed status to be asked again, and a pause of up to 5 min there would keep showing the failure.
+
+### Why the reviews row holds one entry per person and not one per record
+
+The host answers the same people three ways: the requested roster, `reviewerStates` and the review records. Two rows made one person appear twice with different words, and a dismissed review could read as dismissed in one row and as awaiting review in the other. The entry joins the three by login and keeps the person's records for its actions. A dismissed record sets the shown state because some hosts report its reviewer as pending, which is also why the row reads dismissal from the record and not from `reviewerStates`.
+
+### Why review actions take the caller's write context and a host permission, not the refresh handler
+
+The menu first appeared wherever the preview had a refresh handler and a signed-in account, which includes linked and read-only previews, and on accounts the host then refused (GitHub Triage, a Gitea non-admin, a closed pull request). The caller now hands over the write context it already grants thread replies (`ReferenceThreadActions.reviews`), and the host answers `canDismissReviews` per change request, so the board offers only a write the host will accept.
 
 ## Files
 
@@ -46,13 +63,26 @@ React checks the store version again after subscribing. This catches an answer t
 | --- | --- |
 | `useReferenceBrowser.ts` | The state both the picker and the board read: repository tab and filter, the provider's descriptor and term, search, highlight, the previewed item and its details, arrow and Ctrl+N/P keys. |
 | `ReferenceBrowser.tsx` | The parts both lay out: tabs (repository source only, the change-request tab named by the provider's term), search filling the row with the one filter menu (32 px, like the tabs) whose panel also holds, for issues and change requests, the labels checklist, the list with its loading, failure, empty and not-connected states. |
+| `referenceFilterPanel.tsx` | The filter panel the board, the picker dialog and the pull request pickers share: a trigger (the summary in full, or a bare icon), radio groups, a label section, an optional Clear filters row, and the phone sheet. Each caller supplies its own groups and summary. |
 | `useRepositoryLabelReader.ts` | Reading the filter's label choices, while its panel is open: the project the folder's repository is bound as, or the path its primary remote names for one nobody bound. |
 | `labelWrites.ts` | Label sets the app wrote, held over the lists for two minutes so a lagging search index cannot bring the old set back. |
 | `ReferencePickerDialog.tsx` | The picker around them: checked items, the diff switch, Enter/Shift+Enter, confirm. Desktop shows the list and a preview side by side; mobile opens the preview in place of the list. |
 | `usePreviewReturnScroll.ts` | The phone's in-place preview: keeps the list's scroll position while an item takes its place in the sheet's one scroll area, and starts each preview at its top. |
-| `ReferencePickerRow.tsx`, `ReferencePreview.tsx` | What a row and the preview show. State colours are the theme's PR tokens through the sidebar's rule (`lib/source-control/prVisualState.ts`). |
-| `referenceSources.ts` | Which cache a list or a Linear preview comes from, and its key. |
+| `ReferencePickerRow.tsx`, `ReferencePreview.tsx`, `ReferenceMetaEditors.tsx` | What a row and the preview show; `ReferenceMetaEditors.tsx` holds the meta row, the assignee row and the load-error line. State colours are the theme's PR tokens through the sidebar's rule (`lib/source-control/prVisualState.ts`). |
+| `ReferencePreviewFrame.tsx` | Pinned desktop / flowing mobile preview frame with workspace scroll retention, image zoom and the approval button slot context (`previewApprovalSlot.ts`). |
+| `useReferenceImagePreview.tsx` | Opening the preview's pictures in the chat's image viewer. |
+| `referenceSources.ts` | Which read context and which read a list or preview comes from (by the provider's features), which cache, and its key. |
+| `listBackedReferences.ts` | Pages, lookups and previews of a provider without a reference search, from the neutral list reads. |
+| `acrossRepositories.ts` | Which folders a list across repositories asks, and which it leaves out and why. |
+| `projectUploads.ts` | Attachments written as project paths, rewritten for display. |
 | `referenceCache.ts` | Stale-while-revalidate lists and values. |
+| `liveReferences.ts` | The followed live state laid over listed items and PR statuses. |
+| `PullStackRows.tsx` | A PR's stack map in the preview. |
+| `ReferenceReviews.tsx` | A change request's reviews under its decision: one entry per person with the state they gave and the actions their review record allows (dismiss another account's review with a reason, restore a dismissed one where the host can, withdraw the viewer's own approval where the host dismisses only its own), and the reviewer picker at the end of the same row. |
+| `reviewerEntries.ts` | Joining the requested roster, the host's reviewer states and the review records into one entry per person, ordered by state. |
+| `ReviewerChip.tsx` | A reviewer's avatar, login and state marker, shared by the Reviews row and the reviewer picker. |
+| `reviewDismissal.ts` | Which reviews the viewer may dismiss, by the host's dismissal mode, and which are the viewer's own approval to withdraw. |
+| `ReferenceRevisionPicker.tsx` | Revision selector for multi-revision review hosts. |
 | `resolveComposerReferences.ts`, `useAttachReferences.ts` | Turning confirmed items into composer chips with their full context. |
 | `referencePickerItems.ts` | Item union, keys, state looks, filters. |
 
@@ -83,6 +113,7 @@ module's documentation), never from its id:
   (`changeRequestListStatuses`); without it they come only from the followed
   live state (*Live state of listed items*).
 - `features.projectUploads`: attachments are rewritten (`projectUploads.ts`).
+- `features.absoluteProjectUploads`: those attachments sit at absolute URLs on the instance's hosts rather than at project paths (GitHub).
 - Wording and marks: the change-request tab, search placeholder, picker title,
   board title and not-connected text are chosen by the descriptor's term
   (`pullRequest` or `mergeRequest`) with its label as `{provider}`; the dialog's
@@ -143,7 +174,7 @@ the list-backed reads have none and refuse the kind.
   is left out of a locked discussion this account may not comment on. The
   state pill closes an open discussion as resolved, outdated or duplicate, or
   reopens a closed one, offered only while the detail does not say this
-  account may not (`canChangeDiscussionState`); labels edit as one set.
+  account may not (`canChangeReferenceState`); labels edit as one set.
 - A conversation comment is edited and deleted from a "..." beside the
   send-to-agent button that shows on hover, and a thread's replies carry the
   same menu: Edit turns the comment's body into the composer's Markdown editor
@@ -256,9 +287,10 @@ Reference pickers use listbox options for their selection model.
   contract produces a translated restart notice instead of displaying its
   unscoped results. Existing network readers accept responses without the echo.
 
-- A list is cached per key `[runtime, account or Linear workspace, project, kind, filter, search text]`. Switching tabs or filters, or reopening the picker, shows the cached list at once; one older than 60 s refreshes in the background and is replaced when the answer lands. `revalidateReferences` makes every mounted list, preview and PR status check its age again.
+- A list is cached per key `[runtime, account or tracker and its account, project, kind, filter, search text]`. Switching tabs or filters, or reopening the picker, shows the cached list at once; one older than 60 s stays on screen while it refreshes in the background. `revalidateReferences` makes every mounted list, preview and PR status check its age again.
+- A background refresh reads page one again. A list still on its first page is replaced by the answer. A list with more pages loaded keeps them: the fresh page one comes first, then every shown item it does not hold, in the order they were shown, each with the read stamp of the page it came from, and the next page is asked from where the last loaded page ended. Every page is merged by item key (the reference's URL, with the folder in a list across repositories; a tracker item's id), so an item that moved onto page one, or that a later page repeats after new items pushed the rest down, is shown once. A forced read (Retry, the board's refresh button, the read after a change made through the app) starts the list over from page one.
 - A failed first load is an `error` state with Retry. A failed refresh keeps the shown items and shows the error above them. Failure never becomes an empty list.
-- Every first-page request bumps the key's generation; an answer or a later page from an older generation is dropped.
+- A read that starts the list over bumps the key's generation; an answer or a later page from an older generation is dropped. A background refresh that keeps the loaded pages leaves the generation alone, so a page already on its way still lands.
 - The paging sentinel resumes after each successful page, including a page with
   no visible items after membership filtering. A failed page stops automatic
   paging until Retry, preserving the items already read.
@@ -270,15 +302,19 @@ Reference pickers use listbox options for their selection model.
   An in-flight read is retired and the next active read waits for it before
   fetching again. Other accounts, repositories and filters retain their data.
 - Keys someone is subscribed to are never evicted; the 40-entry bound is a soft target.
-- After a label write through the app, the written set holds over every list showing the item for two minutes (`labelWrites.ts`): a host whose lists come from a search index (GitHub) can answer the old set for a while after the write succeeded, and a re-read must not bring it back. The written set also decides whether the item belongs to a label-filtered list: it leaves one it no longer matches, and comes back at its place in the list it was edited in when that list's answer dropped it while it still matches. A write replaces the whole set, so a succeeded receipt is the set the host holds; colours come from the item's labels and the repository's list the picker read.
+- After a label write through the app, the written set holds over every list showing the item for two minutes (`labelWrites.ts`): a host whose lists come from a search index (GitHub) can answer the old set for a while after the write succeeded, and a re-read must not bring it back. The written set also decides whether the item belongs to a label-filtered list: it leaves one it no longer matches, and comes back at its place in the list it was edited in when that list's answer dropped it while it still matches. The held set is the labels the list showed with the user's ticks and unticks applied; a label someone else added on the host meanwhile stays there and shows once the hold ends; colours come from the item's labels and the repository's list the picker read.
 - The end of the list asks for the next page each time a page lands while it is still in view, not only when a row is added: a host that narrows on its own side after reading (Gitea's labelled pull list, the review-requested search) can answer a page that keeps no row. The empty text waits until there is no next page. A failed page waits for Retry.
 - Searched pages come from `sourceControl.references`, `GET /api/source-control/<provider>/references` (server: `packages/web/server/lib/github/DOCUMENTATION.md` for GitHub); the preview's detail from `referenceDetail` and PR colours from `changeRequestListStatuses` go through the same provider prefix, read with the project's read context (`useRepositoryReadContext`): the account its binding names, or the current account of the host for a repository nobody bound. List and preview cache keys carry that account. Tracker lists use `trackers.list(provider, …)` with the filter's state, whose items (`me` or `created`) and priority, combined; picking in the filter menu keeps it open. The state menu is the descriptor's `stateFilters` in its order (Linear adds In Review and Duplicate), and people and priority appear only where the descriptor's `capabilities.filters` offers them; a filter the tracker does not offer reads as its default. The last filter is remembered per tracker for the app run.
 - On a phone the filter is one bottom sheet (`MobileOverlayPanel`) with the same parts as sections, the label search among them; opening it leaves the keyboard closed until the search is tapped, and picking keeps it open.
-- Labels narrow the list from the one filter menu (`ReferenceBrowser.tsx`), in a section under People: a search field over the host's labels, each with a check, and a Clear row once any are chosen. Each check or uncheck applies at once — `selectRepositoryFilter({ labels })` with the whole selection, kept per repository and kind — and the panel stays open for the next one. The trigger names the chosen labels in its summary (`Open · bug`, then `Open · bug +2`), and its tooltip lists them all; nothing beside the trigger is a second control. A chosen label the host no longer lists still shows checked and can be unpicked there. Labels are read with `sourceControl.referenceLabels` for the repository's project when the panel opens and never on mount; a read still loading shows a spinner, a failed one shows the failure and leaves the selection as it was, and the empty answer says there are no labels. Issues and change requests offer the section; a discussion and a tracker do not, and neither does a list across repositories, which has no single project to read labels from and is never narrowed by a set remembered from one repository (the across request and its cache key leave `labels` out). The search field keeps its own typing and arrows (the list is `Command`, and the field stops the menu's keys from eating them) while Escape still closes the panel.
-- The state, people and labels filter is remembered per resolved repository and tab in `openchamber.repositoryFilters.v1`, keyed by the repository's provider, instance and `owner/repo` as `repositoryFilterKey` resolves them: two clones of one remote share an entry, and a fork clone and its upstream keep separate ones whenever their resolved coordinates differ. It is restored before the list's first read, which waits for it (`filterPending` in `useReferenceBrowser.ts`), not when the panel opens. VS Code shows neither the board nor the composer's linked-reference chips, so the filter is unreachable there. Labels are capped at 20. There is no entry for the list across repositories, and a saved state or people the tab no longer offers reads as that field's default rather than being sent.
+- Labels narrow the list from the one filter menu (`ReferenceBrowser.tsx`, drawn by `referenceFilterPanel.tsx`), in a section under People: a search field over the host's labels, each with a check, and a Clear row once any are chosen. Each check or uncheck applies at once — `selectRepositoryFilter({ labels })` with the whole selection, kept per repository and kind — and the panel stays open for the next one. The trigger names the chosen labels in its summary (`Open · bug`, then `Open · bug +2`), and its tooltip lists them all; nothing beside the trigger is a second control. A chosen label the host no longer lists still shows checked and can be unpicked there. Labels are read with `sourceControl.referenceLabels` for the repository's project when the panel opens and never on mount; a read still loading shows a spinner, a failed one shows the failure and leaves the selection as it was, and the empty answer says there are no labels. Issues and change requests offer the section; a discussion and a tracker do not, and neither does a list across repositories, which has no single project to read labels from and is never narrowed by a set remembered from one repository (the across request and its cache key leave `labels` out). The search field keeps its own typing and arrows (the list is `Command`, and the field stops the menu's keys from eating them) while Escape still closes the panel.
+- The state, people and labels filter is remembered per resolved repository and tab in `openchamber.repositoryFilters.v1`, keyed by the repository's provider, instance and `owner/repo` as `repositoryFilterKey` resolves them: two clones of one remote share an entry, and a fork clone and its upstream keep separate ones whenever their resolved coordinates differ. It is restored before the list's first read, which waits for it (`filterPending` in `useReferenceBrowser.ts`), not when the panel opens. VS Code shows neither the board nor the composer's linked-reference chips, so the filter is unreachable there. Labels are capped at 20, the most the list routes read: once 20 are chosen the panel disables the unchosen ones and says so, so a 21st is never dropped without a word. There is no entry for the list across repositories, and a saved state or people the tab no longer offers reads as that field's default rather than being sent.
 - Where the host parses qualifiers out of the search text itself (`descriptor.features.advancedSearch`, GitHub only), the field names them in its placeholder and the controls those qualifiers decide read as taken over: typing `is:closed` or `state:` names the status group after the qualifier (`Status · is:closed`), ticks none of its choices since the control no longer decides, and disables them, typing `assignee:`/`author:`/`mentions:`/`review-requested:`/`reviewed-by:` does the same for people. The host applies the typed qualifier and ignores the control, so the control must not pretend to decide. Labels are not marked: a typed `label:` and the checklist both narrow the same list, and the list builder drops a typed qualifier it would otherwise repeat.
 
-- An open PR turns orange on failed checks or a conflict, as in the sidebar; checks still running keep the open colour. A page does not carry that (mergeability alone made a 30-PR page about three times slower), so once the list shows, `useRepositoryPullStatuses` asks `references/status` (where the provider has `features.listStatuses`) for the open PRs it lists, ten per request and all at once (a whole page in one query takes GitHub about ten seconds, at the edge of the request timeout), and the rows and the preview recolour when it lands. The preview's Checks line shows the same status as the row; until it arrives, the previewed PR's own detail carries its checks (GitHub's head-commit `statusCheckRollup`, summarized like the batch; GitLab's pipeline). On the board the totals open `SourceBoardChecksDialog`, which reads the PR's runs, steps and failed annotations through `useChangeRequestContextStore` (the PR panel's cache) when it opens, and again while runs are still going. `components/views/git/CheckRunList.tsx` draws the runs for both. Statuses are cached per PR and head commit. Until a status arrives, or when it fails, a PR reads as open.
+- An open PR turns orange on failed checks or a conflict, as in the sidebar; checks still running keep the open colour. A page does not carry that (mergeability alone made a 30-PR page about three times slower), so once the list shows, `useRepositoryPullStatuses` asks `references/status` (where the provider has `features.listStatuses`) for the open PRs it lists, ten per request and all at once (a whole page in one query takes GitHub about ten seconds, at the edge of the request timeout), and the rows and the preview recolour when it lands. The preview's Checks line shows the same status as the row; until it arrives, the previewed PR's own detail carries its checks (GitHub's head-commit `statusCheckRollup`, summarized like the batch; GitLab's pipeline). On the board the totals open `SourceBoardChecksDialog`, which reads the PR's runs, steps and failed annotations through `useChangeRequestContextStore` (the PR panel's cache) when it opens, and again while runs are still going. `components/views/git/CheckRunList.tsx` draws the runs for both. Statuses are cached per PR and head commit. Until a status arrives, or when it fails, a PR reads as open. A failed status is asked again at once on the next refresh or return, which revalidates the list, and only its failed batch is asked. Until then a new page or a status turning idle leaves it alone for a pause, 5 s after the first failure and doubling up to 5 min while it keeps failing. An answer clears the pause, and the board's refresh forgets it and asks at once.
+
+### Why a background refresh merges page one and does not read every loaded page again
+
+Replacing the list with page one took away the pages the user had loaded, and with them the item open in the preview, every minute and on every return to the window. Reading all loaded pages again would cost one host request per page on each return (GitHub's search answers 30 rows a page), so only page one is read and the rest stay as loaded. The price is that an item that left the list's filter stays until the list starts over (a forced read, another filter or search); for a followed item the live state laid over the row still shows what happened to it. Dropping items missing from the fresh page one would lose the ones new items pushed onto page two, which the old cursor never asks for again.
 
 ### Why a written label set holds for a while and not until a read agrees
 
@@ -332,16 +368,74 @@ Tracker then show one state for the same PR.
 ## Preview and attach
 
 - Desktop previews pin the item header above its divider and the action footer below the scroll region. The metadata grid, description and comments scroll together for repository and tracker items, a divider below the grid as on mobile. Mobile keeps the whole preview in one flow. Where the phone shows the preview in place of the list, in one scroll area, it starts at its top, and the list's offset is kept while it is away and restored before the return paints (`usePreviewReturnScroll`).
-- The preview shows the list item at once and asks for the rest of the item the highlight rests on (250 ms after it stops moving): GitHub comments, and a PR's size, review and newest commits, from `references/detail` with the same read context (a GitLab merge request's pipeline, commits and verdicts come with its detail, read with `includeTimeline`); a tracker item's description and comments from `trackers.get(provider, id)`. Both land in value caches: going back to an item shows what was already read at once, without waiting out the 250 ms, and attaching a previewed tracker item reuses the answer.
-- An issue's, discussion's or change request's title and description edit in place: a pencil beside the preview's refresh button turns the title into a one-line field and the description into the composer's Markdown editor (`ReferenceMarkdownEditor`: Markdown source, no chat tokens, no pasted images), seeded from the item and, where the detail carries it, the whole description. The host's own edit sends the trimmed title with the body (`issueUpdate`, `changeRequestUpdate`, `discussionUpdate`), then the item is read again. The pencil is offered only where the surface passes `onSaveText` (the board, a Tracker tab and the branch's PR tab do; the picker does not), never for a linked item, only where the provider's features allow that kind (`issueEdit`, `changeRequestEdit`, `discussions`), never where the detail says this account may not update it, and never on a list body cut at 20 000 characters when the detail brings no whole one. The title row carries its own **Save** and **Cancel** beside the field; Enter in the one-line title saves (a description keeps Enter for a new line), Cmd/Ctrl+Enter saves from either field, Escape cancels, and a save already in flight does not start again. Save and Cancel sit on the title row, and on a coarse pointer they sit under the description too, since the title row scrolls away. Unsaved text is kept per item and runtime in `referenceTextDrafts.ts` and restored when the editor opens again; Save and Escape drop it, and the keyboard returns to the pencil. The board shows the next row in the same mounted preview, so the open editor and a save in flight belong to the item they started on: another item shows its own text, saves through its own `onSaveText`, and is neither held nor closed by an earlier item's save finishing.
-- A PR's thread is its activity (`referenceTimeline.ts`): comments, review verdicts and commits by time, commits in a row grouped, so a review reads next to the commits it answered. Comments made at the same moment as a commit come first. Each commit names its author: the host account with its avatar on GitHub, the name git recorded on GitLab.
-- Descriptions and comments render with `allowRawHtml`, the Files preview's allowlist: GitHub's `<img>` screenshots, tables and `<details>` show, scripts, styles and author classes are dropped. An image with both `width` and `height` scales by its ratio. The Linear panel and the Git view's PR section render GitHub and Linear text the same way.
-- Clips draw as players: a Linear upload written as an image named `*.mp4` (or `.m4v`, `.mov`, `.webm`), a GitHub `user-attachments/assets` URL alone on its line, and a raw `<video>`. One the browser cannot load, such as a private repository's, becomes a link to it; one signed with the URL token first retries with a fresh token where it stopped (`chat/markdown/markdownVideo.ts`).
-- GitLab writes an attachment as a project path, `/uploads/<secret>/<name>`, readable only by signed-in members. `gitlabUploads.ts` rewrites those paths in the displayed description and notes, outside code: a picture or clip to `GET /api/source-control/gitlab/uploads/:secret/:filename` with the preview's read context and the URL token, kept fresh while a GitLab item is shown; a link to any other file to the file on GitLab. The text attached for the agent keeps GitLab's path. That is why `ReferencePreview` takes the item's `directory`.
-- Attaching reads the full context the agent receives through the provider-neutral source-control reads (`issueGet` + `issueComments`, `changeRequestContext`) with the same read context: issue with all comments, PR context with the diff only when "Also send the diff" is checked for that PR, Linear issue with comments. Chips and context parts use the provider-neutral kinds `repository-issue` and `change-request` (with its provider). Each item resolves on its own; the ones that fail stay checked in the picker with the reason, the rest attach.
-- Linear sub-issues: a sub-issue's row names its parent above the title, a parent's row shows how many sub-issues are finished (`2/5`, or `20+` when the list counted only the first 20). The preview has a Parent row and, once the detail lands, a Sub-issues section. Clicking either previews that issue through `openItem`, kept like a pinned item while the list does not hold it; the picker and the board both pass `onOpenLinearIssue`. A parent or sub-issue comes without labels, so the preview takes labels and parent from its detail when it has one. The agent gets the parent and sub-issues with the issue's JSON.
+- The preview shows the list item at once and asks for the rest of the item the highlight rests on (250 ms after it stops moving): GitHub comments, and a PR's size, review and newest commits, from `references/detail` with the same read context (a GitLab merge request's pipeline, commits and verdicts come with its detail, read with `includeTimeline`); a tracker item's description and comments from `trackers.get(provider, id)`. Both land in value caches: going back to an item shows what was already read at once, without waiting out the 250 ms, and attaching a previewed tracker item reuses the answer. A change request's `pull.reviewerStates` names each reviewer and the state they gave where the host answers, and stays absent when it says nothing. The Reviews row holds one entry per person, joined from the requested roster, those states and the review records: the state marker and login, then the menu their record allows, and the reviewer picker last. A person only asked to review reads as awaiting review. A host that answers neither states nor records keeps the plain requested reviewers, without a marker, and the row says None only when the host confirmed an empty list (`reviews` or `reviewerStates` answered `[]`), never because a read failed. The menu needs the caller's write grant and the host's permission: the thread actions a caller passes carry `reviews`, the write context and refresh it already uses for replies (`useThreadActions`: the board, a Tracker tab and the branch's PR tab pass them, the picker does not, and a linked item gets none), the item is not linked, and the detail says `pull.canDismissReviews: true` for this account. A refresh handler alone never enables it.
+- An issue's, discussion's or change request's title and description edit in place: a pencil beside the preview's refresh button turns the title into a one-line field and the description into the composer's Markdown editor (`ReferenceMarkdownEditor`: Markdown source, no chat tokens, no pasted images), seeded from the item and, where the detail carries it, the whole description. The host's own edit sends the trimmed title with the body (`issueUpdate`, `changeRequestUpdate`, `discussionUpdate`), then the item is read again. The pencil is offered only where the surface passes `onSaveText` (the board, a Tracker tab and the branch's PR tab do; the picker does not), never for a linked item, only where the provider's features allow that kind (`issueEdit`, `changeRequestEdit`, `discussions`), only once the item's detail read has landed or failed, never where that read answers `viewerCanUpdate: false` (a host that never reports it, Gitea, Forgejo or Gerrit, keeps the pencil), and never on a list body cut at 20 000 characters when the detail brings no whole one. The title row carries its own **Save** and **Cancel** beside the field; Enter in the one-line title saves (a description keeps Enter for a new line), Cmd/Ctrl+Enter saves from either field, Escape cancels, and a save already in flight does not start again. Save and Cancel sit on the title row, and on a coarse pointer they sit under the description too, since the title row scrolls away. Unsaved text is kept per item and runtime in `referenceTextDrafts.ts` and restored when the editor opens again; Save and Escape drop it, and the keyboard returns to the pencil. The board shows the next row in the same mounted preview, so the open editor and a save in flight belong to the item they started on: another item shows its own text, saves through its own `onSaveText`, and is neither held nor closed by an earlier item's save finishing.
+- A PR's thread is its activity (`referenceTimeline.ts`): comments, review verdicts and commits by time, commits in a row grouped, so a review reads next to the commits it answered. Comments made at the same moment as a commit come first in both directions. Each commit names its author: the host account with its avatar on GitHub, the name git recorded on GitLab.
+- The preview's action row ends with a display menu (`more-2`, `previewDisplayMenu.tsx`) whose two switches are profile display preferences (`stores/useReferencePreviewDisplayStore.ts`): **Newest first** mirrors the activity (see the decision below) and **Collapse description**, off by default, keeps a description to about nine reading lines, fewer when the window is short, behind a soft bottom fade with Expand/Collapse (`CollapsedBody.tsx`). The body clips with `oc-row-clip`, never `overflow-hidden`, which the touch rules turn into a scroller: on a phone a swipe over the clipped text scrolls the preview, and the hidden text is reached only through Expand. The fade masks paint, not pointer events, so links in the visible part stay clickable; while the body is clipped, the controls the cap cuts off stay out of the tab order until Expand, and a late picture or async body that grows the description brings the control back. A refresh that changes the rendered Markdown without resizing it (plain text below the cut becoming a link) is measured again too. Expand keeps the same element tree, so the body is not remounted. What remains inside the visible part of the body stays reachable by keyboard. A body shorter than that height keeps its natural size and gets no control, and an empty body keeps the "No description" line. The menu is present on every surface that mounts the preview, including one whose detail has not arrived.
+- An issue's or change request's detail also names the items that mention it (`references`, a `SourceControlReferenceLink` each: kind, number, url, optional `repo`, `title` and `author`, `createdAt`, `willCloseTarget`), and they join that timeline as rows of their own, ordered by `createdAt` among the comments and commits. A row shows the mentioning account's avatar and login, its relative time, then "mentioned this in" and a chip for the item: `#N` when its `repo` is the previewed item's own `owner/repo`, `owner/repo#N` otherwise, and `#N` when the host names none (GitLab's system notes), whose `title` is absent too and so has no tooltip. Clicking the chip opens it through `useOpenChatLink`, so the Tracker shows it when it can, while a modifier-click stays with the browser. Read only. A discussion has no such rows: GitHub exposes no timeline for one. Only the Source Board asks for them (`useReferenceBrowser({ crossReferences: true })`, which reaches the hosts as `includeReferences`); the chat link picker, the Tracker and the Git view's PR preview make none of these reads and show no rows, even when a provider sends `references` unasked (the detail read drops them), and the detail cache keys the two kinds of read apart. The reads are optional: a failed or malformed cross-reference read costs its rows, never the item's comments or detail.
+- Descriptions and comments render with `allowRawHtml`, sharing the Files preview's Streamdown processing and restricted rehype policy in `chat/markdown/streamdownPlugins.ts`. GitHub screenshots, tables and disclosures show; scripts, author styles and application classes are excluded. Media components preserve safe image dimensions and aspect ratios. Tracker items and the Git view's PR section use this same renderer.
+- Inside a preview, `#12`, `owner/repo#12` (`!12` where change requests have their own prefix), `@someone` and commit ids link the way the item's host links them (`referenceLinks.ts` provides the item's repository to every body; `chat/markdown/remarkRepositoryReferences.ts` builds the links from the descriptor's URL patterns). Code, existing links, words and paths stay text, and a run of hex counts as a commit only with a digit and a letter in it. A provider without `urls.commit` or `urls.user` gets no links for those. The links open like any link in item text: an issue or change request in the Tracker, a commit in the Diff view when the folder the item was read through has it (`useOpenChatLink`), else on the host. Only the desktop app looks for the commit first: knowing whether the repository has it takes a git read, and a browser opens a new tab only right inside the click, so on the web a missing commit would open nowhere. The SHAs of a PR's commit rows open the same way.
+- Emoji shortcodes (`:tada:`) in item text read as emoji, the way the host shows them; hosts send the shortcode as written. The names are GitHub's (`gemoji`), loaded from `lib/emoji/shortcodes.ts` only once a body holds something shaped like a shortcode, so a preview without one never loads the table. Code keeps its shortcodes, and an unknown name stays text. Chat does not convert them: agents write the emoji themselves.
+- Descriptions and comments opt into `singleTilde` strikethrough, preserving GFM's `~text~` rendering on GitHub. Chat requires `~~text~~` so prose ranges remain literal.
+- A link past the project's fork network is read through the same read context with `linked` set (`useRepositoryReferenceList({ linked })`), where the link's provider and instance are the context's. Its items carry `linked: true`, which every later read of them follows (detail, statuses, uploads, the attach reads) and which keeps everything that acts on the item away: the Tracker and the board pass no write context, and the diff offers no review or open-in-editor. A project on another host still sends the link to the browser. The first lookup stays the project's own, so an item of the network keeps its actions.
+- Where issues and change requests share one number, `#12` links the issue page, which the host forwards to a change request. The Tracker reads such a link as an issue first and, when no issue has that number, as a change request (`TrackerItemView`).
+- A review comment's ```` ```suggestion ```` fence (GitLab's `suggestion:-0+2` too) draws as a suggested change: a diff of the lines the comment sits on against the suggestion. Those lines come with the comment as `excerpt` where the host sends them (GitHub, from the thread's diff hunk); without them the suggestion shows as added lines. Copying the block copies the suggested code.
+- Clicking a picture in the description or a comment opens the chat's image viewer (`useReferenceImagePreview.tsx`) with every loaded picture of the item, in page order, so the arrows step through them; a picture inside a link keeps opening its link. Escape closes the viewer alone, never the picker dialog under it. The viewer's chunk loads on the first click, and nothing runs while it is closed.
+- `chat/markdown/MarkdownMedia.tsx` owns video nodes: a Linear upload written as a video-named image, a GitHub `user-attachments/assets` URL alone on its line, or a safe raw `<video>`. Linked pictures retain their link behavior. Controls and load/error recovery belong to the video component; the Markdown body has no container-wide video fallback listener. Original source metadata stays separate from authenticated playback URLs.
+- A provider with `features.projectUploads` rewrites attachments in the displayed description and notes, outside code, to `GET /api/source-control/<provider>/uploads/:secret/:filename` with the preview's read context and the URL token, kept fresh while such an item is shown. GitLab writes an attachment as a project path, `/uploads/<secret>/<name>`, readable only by signed-in members; a picture or clip goes to the route and a link to any other file to the file on the host. GitHub writes pictures as absolute URLs and publishes no relative project uploads, so the GitLab path rules are off for it; a `user-attachments/assets` URL, or a `blob?...&raw=true`, `raw` or `raw.githubusercontent.com` URL of the preview's own repository that is a raster image (an SVG keeps its URL, and a repository clip keeps it so the browser still gets byte ranges, which the Contents read does not serve), is rewritten to the same route with the source URL in the secret, and the server reads it with the bound account's token: a private repository's picture then renders without the browser holding a github.com session. A file of another repository and a signed `private-user-images.githubusercontent.com` address are left as written. Only Markdown images and the `src` of raw `<img>`, `<video>` and `<source>` are rewritten; on the relay a raw `<video>` or `<source>`, and a Markdown image the renderer plays as a video (a video filename in its URL or alt text), keeps its URL. On the relay a URL the browser loads itself never enters the tunnel, so a picture keeps the bare route and the media owner reads it through `runtimeFetch`, and a clip points at the file on the host, showing a link when it cannot play there: clips can be too large to read whole. A GitHub clip keeps its original URL, because the uploads route has no GitHub file path to point at. The text attached for the agent keeps the host's path. That is why `ReferencePreview` takes the item's `directory`.
+- Attaching reads the full context the agent receives through the provider-neutral source-control reads (`issueGet` + `issueComments`, `changeRequestContext`) with the same read context: issue with all comments, PR context with the diff only when "Also send the diff" is checked for that PR, tracker item with comments. Chips and context parts use the provider-neutral kinds `repository-issue`, `change-request` (with its provider) and `tracker-item` (with its tracker). A tracker item's agent text is `lib/trackers/itemContext.ts`: `<Tracker name> issue context (JSON)` then `{ item, comments }` in the neutral tracker shape, the same for every tracker. Each item resolves on its own; the ones that fail stay checked in the picker with the reason, the rest attach.
+- Children (Linear sub-issues), where the tracker's `children` capability says so: a child's row names its parent above the title, a parent's row shows how many children are finished (`2/5`, or `20+` when the list counted only the first 20). The preview has a Parent row and, once the detail lands, a Sub-issues section. Clicking either previews that item through `openItem`, kept like a pinned item while the list does not hold it; the picker and the board both pass `onOpenTrackerItem`. A parent or child comes without labels, so the preview takes labels and parent from its detail when it has one. Labels and priority likewise show only where the `labels` and `priority` capabilities say so. A provider's own `fields` (`TrackerItemMeta.tsx`) show only with the `fields` capability, under Priority, from the newer of the list and detail reads alone: both reads carry the same fields for a revision, so a row the newer read lacks is gone rather than kept from the older one. The label column is `fit-content(40%)`, and provider labels and values wrap anywhere in their own direction (`dir="auto"`), so a long unbroken label cannot push the value out of a narrow preview. The agent gets the parent and children with the item's JSON.
 - The composer keeps attached items as a list (`chat/composer/composerReferences.ts`). The same item attached again replaces its chip in place.
 - An attached item carries no guessed intent: the agent gets a one-line label of what it is and its content, with no hidden instruction or canned "review this" prompt, and the user writes what they want. Every flow that starts from an item (an issue, PR, tracker item, discussion, extension item, failed check or PR comment) opens a draft with the item as a composer chip and sends nothing on its own; a session started with a canned prompt would also run on a model nobody chose. New Worktree creates the worktree and hands the item to the new draft's composer; editing the branch name keeps the item, and only the chip's unlink button drops it (`NewWorktreeDialog.tsx`). The board's start actions do the same (`SourceBoardActions.tsx`). A button whose label states the intent (generating a commit message or a PR, resolving conflicts, plan flows) keeps its prompt. A new flow that sends a canned prompt with an attachment is turned into a plain composer attachment.
+
+### Why the display switches are global preferences
+
+Both switches say how the reader reads every item, so they are profile preferences that persist across items, sessions and surfaces. A per-item or per-session choice would reset on every row click and split one preference across the board, the Tracker and the picker. Their live copy remembers the host it was read from and reads both switches off on any other host, because a settings read skips keys it does not carry: a fresh host would otherwise show the previous host's choices. A toggle saves to the current host directly, as the session cost settings do.
+
+### Why newest first mirrors the grouped timeline
+
+Newest first changes only what is shown. `buildReferenceTimeline` returns the ascending timeline, and `ReferenceCommentsSection` mirrors it for display with `newestFirstTimeline`; Attach all reads the ascending, filtered timeline, each thread's root followed by its replies, whichever order is shown. `buildReferenceTimeline` groups commits in ascending order before it returns, so `newestFirstTimeline` mirrors that finished list instead of sorting descending again. It reverses the runs of entries that share a moment while keeping each run's ascending order, so a comment and a commit made at the same moment stay comment-first in both directions; each commit group's own commits still mirror. Sorting the singles down would flip that tie and could split commits that were adjacent ascending into separate groups, changing what the "N commits" line counts. An entry with no date counts as time zero: ascending it comes first in the order it arrived, and under newest first it moves with the other undated entries to the end. Tracker comments have no groups to mirror. With the switch off they keep the provider's array order, as before the switch existed; with it on the tracker sorts them by their own `createdAt`, newest first, with an undated comment after the dated ones.
+
+## Changes on review hosts
+
+Where the provider keeps revisions (`features.revisions`) and a change has
+more than one, the Changes row starts with a revision picker, on the latest by
+default; picking another reads that revision's files and diff with
+`revision` (`useRepositoryReferenceDetail`, cached under its own key), while
+the latest detail keeps naming the revisions, the votes and the submit
+requirements. The Changes and Walkthrough links beside the counts
+(`SourceBoardPullLinks`) take the picked revision into their source
+(`{ kind: 'pr', …, revision }`), so the comparison, its file reads and the
+walkthrough show the same revision as the counts; the comparison picker and the
+walkthrough label name it by its short SHA. A change's private and topic flags show under its title, and
+work in progress too unless the state pill already says Draft. Where heads are revisions rather than branches
+(`features.branchHeads: false`) the branch row shows only the target branch.
+
+On the board a votes host's reply votes on the labels the change names
+(`SourceBoardVotes`) and only on the latest revision, the one the latest
+detail names rather than the listed head; submit waits for the change's
+requirements and names the unmet ones beside the disabled button
+(`sourceBoard/mergeChoice.ts`). It also holds while the change's status says
+it is not mergeable, and says so; when the latest detail could not be read it
+says the requirements could not be read rather than staying silently disabled.
+Submitting a change also submits every open change below it in its relation
+chain (`status.stack`/`pull.stack`, the layers before it whose state is open),
+so when there are any the line beside Submit says how many, and the
+confirmation's title and message do too (`landsWithIt` in `mergeChoice.ts`).
+
+## Stacked pull requests
+
+A PR that is a layer of a stack (GitHub's own, or on GitLab a chain of merge
+requests by branch) shows a Stack section in its preview, under the details
+and above the description, read with its detail (`pull.stack`). It is a
+section of its own, like a tracker item's children, because a list of
+layers does not fit the one-line label and value rows. Its heading names the
+layer's place (`3 of 3`, counted from the bottom); then the layers top first, each one line with its state, number and
+title, the previewed one marked in its live colour, and the branch the stack
+lands on last. Another layer opens where the surface opens items: on the board
+in the board's own preview (read on its own, like a link), in the Tracker as a
+tab of its own. A GitHub stack with more than one open layer links to its page
+for Rebase stack, which GitHub's API does not offer, from the heading's end.
 
 ## Project list restoration
 
@@ -432,6 +526,10 @@ preview's footer holds actions instead of what the agent gets.
   loading state instead of the no-remote one; a failed
   search shows an error with Retry and is never read as "no repositories"; a
   runtime without discovery (`'unsupported'`) stays at the root.
+  The composer's picker and pasted links take this resolution with no stored
+  choice (`useReferenceScope`, *Linked issues and PRs in the text* in
+  `chat/composer/DOCUMENTATION.md`), without scanning under a root that is a
+  repository.
 - **All repositories** is the picker's first entry and the default for such a
   folder, offered only where `sourceControl.referencesAcross` exists and the
   root is no repository (`allAvailable`): an established root lists itself, and
@@ -524,12 +622,15 @@ preview's footer holds actions instead of what the agent gets.
   retaining the original URL with Retry and an explicit external-browser button.
   A failed chat link never opens a browser automatically. A request outside chat
   keeps the automatic behavior: an unknown repository link opens externally and
-  an unreadable Linear identifier is searched for. The phone shows link feedback
-  in its preview page too. Cmd or Ctrl-click and VS Code use the external link.
+  an unreadable tracker identifier is searched for. The phone shows link feedback
+  in its preview page too. Cmd or Ctrl-click, VS Code, a session outside any
+  project, a tracker while disconnected and links the board does not list open in
+  the browser. Sidebar chips hand over their project's root path, so a
+  worktree session or group outside the root resolves before the live
+  worktree map has loaded (`SessionGroupSection`, `SessionNodeItem`).
   GitHub PRs use the desktop PR pane described above; mobile keeps the board.
   A chat whose project or integration cannot open its tracker view shows a notice with
   a manual external action. A badge's `+N` does nothing; its tooltip lists the others.
-
 - General settings offers two destinations for chat tracker links, backed by
   the existing profile boolean `openTrackerLinksOnBoard`: true is OpenChamber,
   false is the external browser. External tracker links bypass the ordinary
@@ -540,20 +641,78 @@ preview's footer holds actions instead of what the agent gets.
   equivalence without React or store imports, so Markdown can classify a link
   without loading the board. User Markdown selects tracker-only routing;
   its ordinary HTTP links keep their browser behavior.
+- A click on a pull request notification (desktop, web push, a page's own
+  notification, the phone) opens the same way through `requestTrackerItemOpen`
+  (`lib/trackerItemRequests.ts`), answered by `useTrackerItemRequestAnswers`
+  (`hooks/`) through `TrackerItemRequests` (`sourceBoard/trackerItemRequest.tsx`),
+  mounted in `WindowLayout` for main windows and, below the mobile actions
+  provider, in `MobileAppScope`; VS Code mounts nothing. The same component
+  takes the desktop shell's clicks (`useDesktopTrackerItemClicks`). It does
+  not read `openTrackerLinksOnBoard`. It waits until the provider list and the
+  projects are known, so a click that starts the app does not send an open
+  project's item to the browser. A recognised item whose project is not open
+  here opens in the browser: through the service worker's window for a tab that
+  was already open, and on the web, in a tab the worker opened for the click
+  (`itemTab=1`), by replacing that tab's history entry with the item's address,
+  since the browser blocks a new window there; an installed web app keeps its
+  window. The phone app's WebView refuses a window no tap opened, so there the
+  page navigates to the item once the app is active and Capacitor hands the
+  address to the system browser. It waits for that at most 5 seconds: a tap the
+  user walked away from must not open the browser hours later. With a new chat on screen the request waits
+  until that chat has its own folder (`prepareChatDraftDirectory`), since its
+  side panel moves there and a tab opened before would stay in the Chats
+  root's panel, out of sight. An address that is no issue, pull request or tracker item, or whose
+  host is neither the provider's own nor a connected account's instance, is
+  dropped, since a route or a phone link can be crafted: the providers' path
+  patterns alone match a pull request path on any host.
 - A PR's review threads read as the comment that opened them with the
   replies under it (`ReferenceCommentItem.thread`); a reply is not an entry of
   its own. A resolved thread folds to one line ("Resolved · N replies") and
-  opens on click; resolving folds it, reopening unfolds it. On the board
+  opens on click; resolving folds it, reopening unfolds it. A thread the
+  provider marks outdated keeps its place and shows an `Outdated` marker. When
+  the detail says its thread read failed (`threadsUnavailable`), Activity
+  shows what did arrive (conversation, commits) with a note that threads are
+  unavailable, drops any Resolved/Unresolved filter picked before and hides
+  the filter, and never reads the gap as "No comments yet". An outdated
+  inline thread comes without a line; the diff's whole-file card leaves it
+  out, since it was written on a line, and Activity keeps it. On the board
   (`threadActions`, `sourceBoard/threadActions.ts`) a thread can be answered
-  and resolved or reopened, as far as the host says this account may. GitLab
-  merge requests can also start a thread from the reply box; GitHub threads
-  start only from a line in a review, so GitHub has no such button.
-- The board's issue or PR preview has a refresh button beside the host link
-  (`onRefresh`). It asks the server to forget that host's short-lived answers
-  (`sourceControl.refreshProviderReads`, `POST <provider>/read-cache/refresh`)
-  and then reads the item's detail and the list again, so a change made on the
-  host's own site shows without waiting out the cache. VS Code has no board and
-  answers the call as unsupported.
+  and resolved or reopened, as far as the host says this account may: the provider's
+  `reviewThreads` flags gate each action, and a list-backed thread's own
+  `canReply`/`canResolve` hides it only when false. Left out (GitLab's
+  permission read failed or ran past its first 100 discussions) the action
+  shows and the host's refusal explains a write it does not allow. A
+  provider with `features.startThread` (GitLab) also starts a thread on a
+  change request from the reply box; GitHub threads start only from a line in a
+  review, so GitHub has no such button.
+- The issue or PR preview, on the board and in a Tracker tab, the checked-out
+  branch's own tab included, has a refresh button beside the host link
+  (`onRefresh`). It reads the shown item alone
+  again: the server forgets its short-lived answers about that item
+  (`sourceControl.refreshProviderReads(context, { item })`,
+  `POST <provider>/read-cache/refresh?scope=item`) and reads that item's
+  followed state now; the app forgets that PR's listed checks; then the
+  item's detail is read again. Other items, lists and followed state are left
+  alone, so a change made on the host's own site shows without waiting out
+  the cache and without a read of everything else. The branch's tab also asks
+  the branch's PR status again, since it reads state, head and checks there.
+  A tracker item's preview has the same button: the server forgets what it
+  read about that identifier (`trackers.refreshItemReads`,
+  `scope=item&identifier=`), then the detail is read again. The preview's
+  header and the board's state pill show the detail once it is ready, since
+  the listed row is the older read.
+- A tracker body or comment written with collapsible sections (`+++ Title`,
+  the body, a closing `+++`) shows each as a closed `<details>` with that
+  title (`trackerCollapsibles.ts`). Lines in code blocks and a section that
+  never closes stay as written.
+- Every item preview, repository and tracker alike, has a copy-link button
+  just before the host link (`useCopyReferenceLink`); a toast confirms the
+  copy. The session panel's linked rows use the same hook.
+- The board's list has a refresh button of its own after the filter. It reads
+  what is listed again (`{ lists: true }`, `scope=lists`; a tracker's
+  `trackers.refreshListReads(provider)`), with the checks of the listed PRs, so an item
+  just opened on the host appears. VS Code has no board and answers the call
+  as unsupported.
 - The project PR list refresh button uses the same provider-cache invalidation
   before its forced list read. It stays busy through both operations and keeps
   the displayed list on failure. Mine combines PRs authored by the viewer with
@@ -586,11 +745,30 @@ preview's footer holds actions instead of what the agent gets.
 - Labels and reviewers (`SourceBoardMetaEditors`, `SourceBoardChoicePicker`):
   the preview's Labels row (shown empty too) and an open PR's Reviewers row
   get a pencil that opens a searchable checklist, read when it opens. The new
-  set is sent once, when the popup closes, so several clicks are one change;
-  a GitHub PR's author is not offered as its reviewer.
-- Reply (`SourceBoardReply`, GitHub and GitLab items): below the activity a
+  set is sent once, when the popup closes, so several clicks are one change.
+  A label write also names what was ticked and unticked, and GitHub changes
+  only those, so labels someone else added meanwhile stay;
+  a PR's author is not offered as its reviewer unless the provider has
+  `features.authorCanReview` (GitLab).
+- Assignees (`SourceBoardAssignees`, the same picker, a bottom sheet on the
+  phone; the pencil stays busy until the detail is read back): an issue's row names its
+  current assignees and offers the pencil once the descriptor publishes
+  `features.issueAssignees`, the project answered who can be assigned, and the
+  item's detail has answered without saying `writeAccess: false`; before that
+  read the row shows a spinner instead of the pencil, and a host that never
+  reports `writeAccess` keeps it once the read lands. That read uses `role: 'assignee'`,
+  so an owner-only repository still offers its owner; reviewers keep the
+  default role. A detail whose issue read failed carries no `assignees`: the
+  set is unknown, so the row is left out and cannot be written. An empty candidate list still opens the picker with its empty
+  message, a failed candidate read keeps the pencil and shows the failure
+  there, and a host that does not support the read
+  (`SOURCE_CONTROL_CAPABILITY_UNSUPPORTED`) leaves the row read-only.
+- Reply (`SourceBoardReply`, every repository item): below the activity a
   comment box; on an open PR also Approve and Request changes,
-  for the head commit the preview shows. The box is keyed by the item, so a
+  for the head commit the preview shows. A discussion's box waits for the
+  detail read and only an explicit `discussion.canComment: false` hides it; a
+  host that never answers `canComment` keeps the box once the read lands. The
+  box is keyed by the item, so a
   draft never moves to another one, and keeps its text until the host has it.
   After a write, and after a refused review (usually a push since the
   preview was read), the item's detail is read again (`ensure(..., { force })`
@@ -621,7 +799,35 @@ preview's footer holds actions instead of what the agent gets.
   reads), and a split Create button whose arrow picks a draft, remembered. The
   host makes the PR from what the remote has, so an unpublished or ahead branch
   is pushed first through the Git view's own publish path (`useBranchPush`) and
-  the button says so. The PR comes from the branch status; on GitHub
-  `#N` is also looked up for its labels and comment count, which the status
-  does not carry.
+  the button says so. The PR comes from the branch status; on a provider with
+  `features.referenceSearch` `#N` is also looked up for its labels and comment
+  count, which the status does not carry.
 
+## Two label sections in one filter panel
+
+`referenceFilterPanel.tsx` draws the label section by where its choices come
+from. A `provider` section (the board and the picker dialog) reads the
+repository's labels when the panel opens and shows them at once, in a list
+capped at 12 rem. A `labels` section (the pull request pickers, see
+`components/views/DOCUMENTATION.md`) takes the labels of the rows already
+loaded and reads nothing. It starts as one collapsed row with the chosen labels
+as chips, because those pickers are small, and opens a list capped at seven
+rows (14 rem, 19.25 rem on touch).
+
+## A remembered saved filter waits for the list
+
+The filter menu narrows a tracker board by a saved filter the provider declares.
+The choice is remembered per runtime, tracker and signed-in account in
+`trackerFilterMemory`, apart from the read that lists the filters; Status, People
+and Priority stay remembered per tracker only, shared across runtimes and
+accounts. `useTrackerSavedFilters` therefore reports whether that
+read has settled: while it is loading or has failed, `normalizedTrackerFilter`
+keeps the remembered id instead of reading the empty list as "no such filter".
+The first `items.list` already carries the id, so a remembered choice never
+starts with an unfiltered read after an account or runtime switch, and only a
+settled list drops an id the provider no longer offers. Until the name is read,
+the trigger and the menu group fall back to the group label, so an applied
+scope is never drawn as no filter at all. Refresh clears the cached lists, and
+a read started before it answers only its own caller: the value cache writes an
+answer only while that read is still the key's current one, so a stale empty
+list cannot drop the remembered id.

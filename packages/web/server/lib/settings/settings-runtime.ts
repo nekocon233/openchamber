@@ -1,15 +1,29 @@
+import { isDeepStrictEqual } from 'node:util';
 import { createProjectIdFromPath, projectConfigFileStemOf } from '../projects/project-id.js';
-import { isMessageSearchEnabled } from './settings-helpers.js';
+import { createSettingsFileState, SettingsWriteConflict, type SettingsFileChange } from './settings-file-state.js';
+import { changeOfSave, createProfileSync } from './settings-profile-sync.js';
+import { DEFAULT_NOTIFICATION_SWITCHES, EMPTY_NOTIFICATION_TEMPLATES } from './notification-defaults.js';
+import { createSessionProjectRegistrar } from './settings-session-project.js';
+import { createExclusiveSettingsSave } from './settings-exclusive-save.js';
+import { backupHiddenLegacyProfile } from './settings-legacy-profile-backup.js';
+import { createSettingsFileReplace } from './settings-file-replace.js';
+import { publishSettingsFile } from './settings-publication.js';
+import { withSettingsRecoveryLock } from './settings-lock.js';
+import { createRuntimeSettingsApplier, type SettingsChangeHandlers } from './settings-reconciliation.js';
 import type { SettingsDocument, createSettingsHelpers } from './settings-helpers.js';
 import type { SettingsProject, createSettingsNormalizationRuntime } from './settings-normalization-runtime.js';
 import type { createManagedTunnelConfigRuntime } from '../tunnels/managed-config.js';
-import type { PreferenceFields, SettingsSurface } from './settings-files.js';
+import type { PreferenceReadResult, SettingsSurface } from './settings-files.js';
+import { directoryReachability } from '../directory-reachability/index.js';
+import { createProjectValidation } from './project-validation.js';
+import { createMigratedSettingsReader } from './settings-migrated-reader.js';
 import { isBoolean, isString } from '../shared/object-guards.js';
 import type fsModule from 'node:fs/promises';
 import type pathModule from 'node:path';
 import type cryptoModule from 'node:crypto';
 import {
   buildPreferencesFields,
+  isAbandonedSettingsTempFile,
   flattenPreferences,
   instancePartOf,
   legacySettingsDocumentOf,
@@ -17,17 +31,11 @@ import {
   isDeviceSettingsKey,
   isProfileSettingsKey,
   normalizeSettingsSurface,
-  parsePreferencesDocument,
   preferencesFilePathFor,
   seedPreferencesFrom,
   serializePreferencesDocument,
 } from './settings-files.js';
-import {
-  hasFields,
-  emptyNotificationTemplates,
-  isLegacySeededNotificationTemplates,
-  normalizeNotificationTemplates,
-} from './notification-preferences.js';
+import { parseJsonFileText } from '../shared/json-values.js';
 
 type Normalization = ReturnType<typeof createSettingsNormalizationRuntime>;
 type Helpers = ReturnType<typeof createSettingsHelpers>;
@@ -36,8 +44,9 @@ export type SettingsRuntimeDependencies = Pick<Normalization,
   'sanitizeProjects' | 'normalizeSettingsPaths' | 'normalizeStringArray'
   | 'normalizeManagedRemoteTunnelHostname' | 'normalizeManagedRemoteTunnelPresets'
   | 'normalizeManagedRemoteTunnelPresetTokens'> & Pick<Helpers,
-  'sanitizeSettingsUpdate' | 'mergePersistedSettings' | 'formatSettingsResponse'> & {
-  fsPromises: Pick<typeof fsModule, 'readFile' | 'writeFile' | 'mkdir' | 'readdir' | 'access' | 'rename' | 'rm' | 'stat' | 'realpath' | 'copyFile' | 'chmod'>;
+  'sanitizeSettingsUpdate' | 'mergePersistedSettings' | 'formatSettingsResponse'> & SettingsChangeHandlers & {
+  refreshCanonicalPaths?: (...documents: SettingsDocument[]) => Promise<void>;
+  fsPromises: Pick<typeof fsModule, 'readFile' | 'writeFile' | 'open' | 'mkdir' | 'readdir' | 'access' | 'rename' | 'rm' | 'stat' | 'realpath' | 'copyFile' | 'chmod'>;
   path: Pick<typeof pathModule, 'join' | 'dirname' | 'relative' | 'isAbsolute' | 'resolve' | 'basename'>;
   crypto: Pick<typeof cryptoModule, 'createHash'>;
   SETTINGS_FILE_PATH: string;
@@ -45,46 +54,62 @@ export type SettingsRuntimeDependencies = Pick<Normalization,
   syncManagedRemoteTunnelConfigWithPresets: TunnelConfig['syncManagedRemoteTunnelConfigWithPresets'];
   upsertManagedRemoteTunnelToken: TunnelConfig['upsertManagedRemoteTunnelToken'];
   chatRoots?: string[];
-  onManagedPluginSettingsChanged?: (settings: SettingsDocument) => void;
-  onMessageSearchEnabledChanged?: (enabled: boolean) => void;
-  onMessageSearchReasoningChanged?: (enabled: boolean) => void;
-  onPermissionDefaultModeChanged?: (mode: SettingsDocument[string]) => void;
-  onLastDirectoryChanged?: (directory: SettingsDocument[string]) => void;
 };
 
-export interface SettingsReadOptions {
-  surface?: SettingsSurface | null;
-}
+export interface SettingsReadOptions { surface?: SettingsSurface | null; client?: string | null }
 
 export interface SettingsWriteOptions extends SettingsReadOptions {
+  profileUnreadable?: boolean;
   changedKeys?: Iterable<string> | null;
 }
 
+type NotificationTemplate = { title: string; message: string };
+type NotificationTemplates = Record<string, NotificationTemplate>;
 type OrphanProject = { orphanId: string; filePath: string; content: SettingsDocument };
-type PreferenceReadResult = { status: 'missing' } | { status: 'failed' } | { status: 'ok'; fields: PreferenceFields };
+const hasFields = (value: unknown): value is SettingsDocument => Boolean(value && typeof value === 'object');
 const hasErrorCode = (value: unknown): value is { code?: unknown } => Boolean(value && typeof value === 'object');
 const hasOptionalCode = (value: unknown): value is { code?: unknown } => value != null;
+const hasTemplateFields = (value: unknown): value is { title?: unknown; message?: unknown } => value != null;
 const hasActionFields = (value: unknown): value is { command?: unknown; name?: unknown } => value != null;
 const hasProjectFields = (value: unknown): value is { id?: unknown; path?: unknown } => value != null;
 const hasPresetFields = (value: unknown): value is { id?: unknown; name?: unknown; hostname?: unknown } => value != null;
 const isList = (value: unknown): value is unknown[] => Array.isArray(value);
 
-const MANAGED_PLUGIN_SETTINGS_KEYS = new Set([
-  'agentControlToolEnabled',
-  'agentScheduleToolEnabled',
-  'agentWebToolEnabled',
-  'agentMemoryToolEnabled',
-  'agentKnowledgeToolEnabled',
-  'agentNotifyToolEnabled',
-  'agentRenderToolEnabled',
-  'agentImageToolEnabled',
-  'agentSecretToolEnabled',
-  'agentUsageToolEnabled',
-  'agentTerminalToolEnabled',
-  'agentWorkflowToolEnabled',
-  'fallbackModel',
-  'accountSwitchProviders',
-]);
+const emptyNotificationTemplates = () => Object.fromEntries(
+  Object.entries(EMPTY_NOTIFICATION_TEMPLATES).map(([event, template]) => [event, { ...template }]),
+);
+
+const LEGACY_SEEDED_NOTIFICATION_TEMPLATES = {
+  completion: { title: '{agent_name} is ready', message: '{model_name} completed the task' },
+  error: { title: 'Tool error', message: '{last_message}' },
+  question: { title: 'Input needed', message: '{last_message}' },
+  subtask: { title: '{agent_name} is ready', message: '{model_name} completed the task' },
+};
+
+const isLegacySeededNotificationTemplates = (templates: NotificationTemplates) => (
+  Object.entries(LEGACY_SEEDED_NOTIFICATION_TEMPLATES).every(([event, legacy]) => {
+    const candidate = templates?.[event];
+    return candidate?.title === legacy.title && candidate?.message === legacy.message;
+  })
+);
+
+const normalizeNotificationTemplates = (templates: SettingsDocument[string]) => {
+  const input = hasFields(templates) ? templates : {};
+  let changed = false;
+  const next: NotificationTemplates = {};
+
+  for (const [event, base] of Object.entries(EMPTY_NOTIFICATION_TEMPLATES)) {
+    const currentEntry = input[event];
+    const currentTitle = hasTemplateFields(currentEntry) && isString(currentEntry.title) ? currentEntry.title : base.title;
+    const currentMessage = hasTemplateFields(currentEntry) && isString(currentEntry.message) ? currentEntry.message : base.message;
+    if (!currentEntry || !hasTemplateFields(currentEntry) || !isString(currentEntry.title) || !isString(currentEntry.message)) {
+      changed = true;
+    }
+    next[event] = { title: currentTitle, message: currentMessage };
+  }
+
+  return { templates: next, changed };
+};
 
 export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
   const {
@@ -104,19 +129,21 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
     normalizeManagedRemoteTunnelPresetTokens,
     syncManagedRemoteTunnelConfigWithPresets,
     upsertManagedRemoteTunnelToken,
+    refreshCanonicalPaths = async () => {},
     chatRoots = [],
     onManagedPluginSettingsChanged = async () => {},
     onMessageSearchEnabledChanged = () => {},
-    onMessageSearchReasoningChanged = () => {},
     onPermissionDefaultModeChanged = () => {},
     onLastDirectoryChanged = () => {},
+    onOutboundProxyChanged = () => {},
   } = deps;
-
-  let persistSettingsLock: Promise<unknown> = Promise.resolve();
 
   const PREFERENCES_FILE_PATH = preferencesFilePathFor(SETTINGS_FILE_PATH, path);
   let preferencesUnavailable = false;
-  let preferencesFailureLogged = false;
+  const settingsFileState = createSettingsFileState({
+    fsPromises, path, settingsFilePath: SETTINGS_FILE_PATH, preferencesFilePath: PREFERENCES_FILE_PATH,
+    sanitizeSettingsUpdate,
+  });
 
   let orphanRecoveryDone = false;
 
@@ -129,8 +156,7 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
 
   const readJsonFile = async (filePath: string) => {
     try {
-      const raw = await fsPromises.readFile(filePath, 'utf8');
-      const parsed: unknown = JSON.parse(raw);
+      const parsed: unknown = parseJsonFileText(await fsPromises.readFile(filePath, 'utf8'));
       return hasFields(parsed) ? parsed : null;
     } catch (error) {
       if (hasErrorCode(error) && error.code === 'ENOENT') {
@@ -536,72 +562,37 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
     }
   };
 
-  const readInstanceSettingsFromDisk = async () => {
-    try {
-      const raw = await fsPromises.readFile(SETTINGS_FILE_PATH, 'utf8');
-      const parsed: unknown = JSON.parse(raw);
-      if (hasFields(parsed)) {
-        return parsed;
-      }
-      return {};
-    } catch (error) {
-      if (hasErrorCode(error) && error.code === 'ENOENT') {
-        return {};
-      }
-      console.warn('Failed to read settings file:', error);
-      return {};
-    }
-  };
+  const readInstanceSettingsFromDisk = async () => (await settingsFileState.read('settings')).document ?? {};
 
   const readPreferenceFields = async (): Promise<PreferenceReadResult> => {
-    let raw;
-    try {
-      raw = await fsPromises.readFile(PREFERENCES_FILE_PATH, 'utf8');
-    } catch (error) {
-      if (hasErrorCode(error) && error.code === 'ENOENT') {
-        return { status: 'missing' };
-      }
-      if (!preferencesFailureLogged) {
-        preferencesFailureLogged = true;
-        console.warn('Failed to read preferences file:', error);
-      }
-      return { status: 'failed' };
-    }
-    const parsed = parsePreferencesDocument(raw);
-    if (!parsed.ok) {
-      if (!preferencesFailureLogged) {
-        preferencesFailureLogged = true;
-        console.warn(`Preferences file is unreadable (${parsed.reason}); profile writes are paused until it is fixed or removed.`);
-      }
-      return { status: 'failed' };
-    }
-    preferencesFailureLogged = false;
-    return { status: 'ok', fields: parsed.fields };
+    const result = await settingsFileState.readForWrite('preferences');
+    if (result.status === 'missing') return { status: 'missing' };
+    if (result.status === 'failed') return { status: 'failed', fields: result.document };
+    return { status: 'ok', fields: result.document, revision: result.revision, missing: result.missing };
   };
 
-  const writePreferencesToDisk = async (fields: PreferenceFields) => {
-    await writeJsonFileAtomic(PREFERENCES_FILE_PATH, serializePreferencesDocument(fields));
-  };
-
-  const readSettingsFromDisk = async ({ surface = null }: SettingsReadOptions = {}) => {
+  const readSettingsWithStatus = async ({ surface = null }: SettingsReadOptions = {}, seeding = false): Promise<{ settings: SettingsDocument; profileUnreadable: boolean }> => {
     const instance = await readInstanceSettingsFromDisk();
     const preferences = await readPreferenceFields();
     if (preferences.status === 'failed') {
       preferencesUnavailable = true;
-      return instance;
+      return { profileUnreadable: true, settings: { ...(preferences.fields ? instancePartOf(instance) : instance), ...flattenPreferences(preferences.fields ?? {}, normalizeSettingsSurface(surface)) } };
     }
     preferencesUnavailable = false;
     if (preferences.status === 'missing') {
-      const seeded = seedPreferencesFrom(instance, Date.now());
       try {
-        await writePreferencesToDisk(seeded);
+        if (settingsFileState.isUnreadable('settings')) return { profileUnreadable: false, settings: instance };
+        if (!seeding) return await withSettingsRecoveryLock(SETTINGS_FILE_PATH, () => readSettingsWithStatus({ surface }, true));
+        const seeded = seedPreferencesFrom(instance, Date.now());
+        await writeJsonFileAtomic(PREFERENCES_FILE_PATH, serializePreferencesDocument(seeded), { expectedRevision: preferences.revision ?? 0 });
       } catch (error) {
         console.warn('Failed to seed preferences file:', error);
       }
-      return instance;
+      return { profileUnreadable: false, settings: instance };
     }
-    return { ...instance, ...flattenPreferences(preferences.fields, normalizeSettingsSurface(surface)) };
+    return { profileUnreadable: false, settings: { ...instancePartOf(instance), ...flattenPreferences(preferences.fields, normalizeSettingsSurface(surface)) } };
   };
+  const readSettingsFromDisk = async (options: SettingsReadOptions = {}) => (await readSettingsWithStatus(options)).settings;
 
   const readSettingsFromDiskStrict = async () => {
     let raw;
@@ -613,55 +604,20 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
       }
       throw error;
     }
-    const parsed: unknown = JSON.parse(raw);
-    if (!hasFields(parsed)) {
+    const parsed: unknown = parseJsonFileText(raw);
+    if (!hasFields(parsed) || Array.isArray(parsed)) {
       throw new Error('Settings file is malformed (non-object payload)');
     }
     return parsed;
   };
 
-  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-  const isTransientWindowsReplaceError = (error: unknown): error is { code: 'EPERM' | 'EACCES' | 'EBUSY' } => {
-    if (process.platform !== 'win32' || !hasErrorCode(error)) {
-      return false;
-    }
-    return error.code === 'EPERM' || error.code === 'EACCES' || error.code === 'EBUSY';
-  };
-
-  const replaceFile = async (tmp: string, target: string) => {
-    const maxAttempts = process.platform === 'win32' ? 6 : 1;
-    let lastError: unknown;
-
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      try {
-        await fsPromises.rename(tmp, target);
-        return;
-      } catch (error) {
-        lastError = error;
-        if (!isTransientWindowsReplaceError(error) || attempt === maxAttempts) {
-          break;
-        }
-        await sleep(25 * attempt);
-      }
-    }
-
-    if (!isTransientWindowsReplaceError(lastError)) {
-      throw lastError;
-    }
-
-    try {
-      await fsPromises.copyFile(tmp, target);
-    } finally {
-      await fsPromises.rm(tmp, { force: true }).catch(() => {});
-    }
-  };
+  const { replaceFile, flushToDisk } = createSettingsFileReplace(fsPromises);
 
   const cleanupOrphanedSettingsTempFiles = async (directory: string) => {
     try {
       const entries = await fsPromises.readdir(directory, { withFileTypes: true });
       const cleanupTasks = entries
-        .filter((entry) => entry.isFile() && (entry.name.startsWith('settings.json.tmp-') || entry.name.startsWith('preferences.json.tmp-')))
+        .filter((entry) => entry.isFile() && isAbandonedSettingsTempFile(entry.name, Date.now()))
         .map((entry) => fsPromises.rm(path.join(directory, entry.name), { force: true }).catch(() => {}));
       await Promise.all(cleanupTasks);
     } catch {
@@ -669,32 +625,51 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
     }
   };
 
-  const writeJsonFileAtomic = async (filePath: string, text: string) => {
-    const directory = path.dirname(filePath);
-    const created = await fsPromises.mkdir(directory, { recursive: true, mode: 0o700 });
-    if (created && process.platform !== 'win32') await fsPromises.chmod(directory, 0o700);
-    const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const writeJsonFileAtomic = async (filePath: string, text: string, { acknowledge = true, expectedRevision = null }: {
+    acknowledge?: boolean;
+    expectedRevision?: number | null;
+  } = {}) => {
+    const source = filePath === SETTINGS_FILE_PATH ? 'settings' : filePath === PREFERENCES_FILE_PATH ? 'preferences' : null;
+    if (source && (await settingsFileState.readForWrite(source)).status === 'failed') {
+      throw new SettingsWriteConflict(`Cannot replace unreadable ${path.basename(filePath)}`);
+    }
+    if (source && acknowledge && settingsFileState.hasUnreportedChanges(source)) {
+      throw new SettingsWriteConflict(`Cannot replace an external ${path.basename(filePath)} update before reconciliation`);
+    }
+    const publicationRevision = source ? expectedRevision ?? settingsFileState.getRevision(source) : null;
+    if (source && settingsFileState.getRevision(source) !== publicationRevision) {
+      throw new SettingsWriteConflict(`${path.basename(filePath)} changed before publication`);
+    }
+    if (source === 'settings') await backupHiddenLegacyProfile({ fsPromises, path, settingsFilePath: SETTINGS_FILE_PATH, settingsFileState, replaceFile, flushToDisk }, text);
     try {
-      await fsPromises.writeFile(tmp, text, { encoding: 'utf8', mode: 0o600 });
-      if (process.platform !== 'win32') await fsPromises.chmod(tmp, 0o600);
-      await replaceFile(tmp, filePath);
-      if (process.platform !== 'win32') await fsPromises.chmod(filePath, 0o600);
+      await publishSettingsFile(filePath, text, {
+        fsPromises,
+        replaceFile,
+        beforeReplace: source ? async () => {
+          const latest = await settingsFileState.readForWrite(source);
+          if (latest.status === 'failed' || settingsFileState.getRevision(source) !== publicationRevision) {
+            throw new SettingsWriteConflict(`${path.basename(filePath)} changed during publication`);
+          }
+        } : undefined,
+        afterReplace: acknowledge ? () => settingsFileState.acknowledge(filePath, text, { expectedRevision: publicationRevision }) : undefined,
+      });
     } catch (error) {
-      await fsPromises.rm(tmp, { force: true }).catch(() => {});
       console.warn(`Failed to write ${path.basename(filePath)}:`, error);
       throw error;
     }
   };
 
-  const writeSettingsToDisk = async (settings: SettingsDocument, { surface = null, changedKeys = null }: SettingsWriteOptions = {}) => {
-    const current: PreferenceReadResult = preferencesUnavailable ? { status: 'failed' } : await readPreferenceFields();
+  const writeSettingsToDisk = async (settings: SettingsDocument, { surface = null, changedKeys = null, profileUnreadable = preferencesUnavailable }: SettingsWriteOptions = {}) => {
+    const instanceSnapshot = await settingsFileState.readForWrite('settings');
+    const current: PreferenceReadResult = profileUnreadable ? { status: 'failed' } : await readPreferenceFields();
+    if (settingsFileState.hasUnreportedChanges('settings') || (current.status === 'ok' && settingsFileState.hasUnreportedChanges('preferences'))) {
+      throw new SettingsWriteConflict('Cannot replace external settings updates before reconciliation');
+    }
     if (current.status === 'failed') {
-      preferencesUnavailable = true;
-      const onDisk = await readInstanceSettingsFromDisk();
-      await writeJsonFileAtomic(SETTINGS_FILE_PATH, JSON.stringify({
-        ...instancePartOf(settings),
-        ...profilePartOf(onDisk),
-      }, null, 2));
+      if (!profileUnreadable) throw new SettingsWriteConflict('Cannot replace unreadable preferences.json');
+      const committed = (await settingsFileState.read('preferences')).document;
+      const profile = committed ? flattenPreferences(committed) : profilePartOf(await readInstanceSettingsFromDisk());
+      await writeJsonFileAtomic(SETTINGS_FILE_PATH, JSON.stringify({ ...instancePartOf(settings), ...profile }, null, 2));
       return;
     }
     const previousFields = current.status === 'ok' ? current.fields : {};
@@ -702,38 +677,14 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
       surface: normalizeSettingsSurface(surface),
       changedKeys,
     });
-    await writeJsonFileAtomic(SETTINGS_FILE_PATH, JSON.stringify(legacySettingsDocumentOf(settings, nextFields), null, 2));
-    await writePreferencesToDisk(nextFields);
+    await writeJsonFileAtomic(SETTINGS_FILE_PATH, JSON.stringify(legacySettingsDocumentOf(settings, nextFields), null, 2), { expectedRevision: instanceSnapshot.revision ?? 0 });
+    if (current.status === 'ok' && !current.missing && isDeepStrictEqual(nextFields, previousFields)) return;
+    await writeJsonFileAtomic(PREFERENCES_FILE_PATH, serializePreferencesDocument(nextFields), { expectedRevision: current.revision ?? 0 });
+    const published = await settingsFileState.read('settings');
+    if (published.status !== 'ok' || settingsFileState.hasUnreportedChanges('settings')) throw new SettingsWriteConflict('settings.json changed during publication');
   };
 
-  const validateProjectEntries = async (projects: unknown[]) => {
-    if (!isList(projects)) {
-      return [];
-    }
-
-    const validations = projects.map(async (project) => {
-      if (!project || !hasProjectFields(project) || !isString(project.path) || project.path.length === 0) {
-        console.warn('[validateProjectEntries] Dropping project entry with missing or empty path');
-        return null;
-      }
-      try {
-        const stats = await fsPromises.stat(project.path);
-        if (!stats.isDirectory()) {
-          console.warn(`[validateProjectEntries] Dropping project — path is not a directory: ${project.path}`);
-          return null;
-        }
-        return project;
-      } catch (error) {
-        if (hasErrorCode(error) && error.code === 'ENOENT') {
-          console.warn(`[validateProjectEntries] Dropping project — directory no longer exists: ${project.path}`);
-          return null;
-        }
-        return project;
-      }
-    });
-
-    return (await Promise.all(validations)).filter((p) => p !== null);
-  };
+  const validateProjectEntries = createProjectValidation(fsPromises);
 
   const isWithinRoot = (candidate: string, root: string) => {
     const relative = path.relative(root, candidate);
@@ -765,7 +716,7 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
       const legacy = isString(settings.lastDirectory) ? settings.lastDirectory.trim() : '';
       const candidate = legacy ? resolveDirectoryCandidate(legacy) : null;
 
-      if (candidate) {
+      if (candidate && !await directoryReachability.isUnreachable(candidate)) {
         try {
           const stats = await fsPromises.stat(candidate);
           if (stats.isDirectory() && !(await isChatDirectory(candidate))) {
@@ -901,30 +852,17 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
     let changed = false;
     const next = { ...settings };
 
-    if (!isBoolean(settings.notifyOnSubtasks)) {
-      next.notifyOnSubtasks = true;
-      changed = true;
-    }
-    if (!isBoolean(settings.notifyOnCompletion)) {
-      next.notifyOnCompletion = true;
-      changed = true;
-    }
-    if (settings.notifyOnPullRequests !== true && settings.notifyOnPullRequests !== false) {
-      next.notifyOnPullRequests = true;
-      changed = true;
-    }
-    if (!isBoolean(settings.notifyOnError)) {
-      next.notifyOnError = true;
-      changed = true;
-    }
-    if (!isBoolean(settings.notifyOnQuestion)) {
-      next.notifyOnQuestion = true;
+    for (const [key, enabled] of Object.entries(DEFAULT_NOTIFICATION_SWITCHES)) {
+      if (isBoolean(settings[key])) continue;
+      next[key] = enabled;
       changed = true;
     }
 
     const { templates, changed: templatesChanged } = normalizeNotificationTemplates(settings.notificationTemplates);
     const wasSeeded = isLegacySeededNotificationTemplates(templates);
-    const nextTemplates = wasSeeded ? emptyNotificationTemplates() : templates;
+    const nextTemplates = wasSeeded
+      ? { ...emptyNotificationTemplates(), workDone: templates.workDone, waitingOnYou: templates.waitingOnYou }
+      : templates;
     if (
       templatesChanged
       || wasSeeded
@@ -1017,16 +955,7 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
     return { settings: { ...settings, agentScheduleToolEnabled: false }, changed: true };
   };
 
-  let hasCleanedOrphanedTempFiles = false;
-
-  const cleanupSettingsTempFilesOnce = async () => {
-    if (!hasCleanedOrphanedTempFiles) {
-      hasCleanedOrphanedTempFiles = true;
-      await cleanupOrphanedSettingsTempFiles(path.dirname(SETTINGS_FILE_PATH));
-    }
-  };
-
-  const migrateSettingsFromDiskSnapshot = async (current: SettingsDocument) => {
+  const migrateSettingsSnapshot = async (current: SettingsDocument) => {
     const migration1 = await migrateSettingsFromLegacyLastDirectory(current);
     const migration2 = await migrateSettingsFromLegacyThemePreferences(migration1.settings);
     const migration3 = await migrateSettingsFromLegacyCollapsedProjects(migration2.settings);
@@ -1036,160 +965,169 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
     const migration7 = await migrateSettingsToDeterministicProjectIds(migration6.settings);
     const migration8 = migrateSettingsRemoveApprovedDirectories(migration7.settings);
     const migration9 = migrateSettingsScheduleToolFromControl(migration8.settings);
-    if (migration1.changed || migration2.changed || migration3.changed || migration4.changed || migration5.changed || migration6.changed || migration7.changed || migration8.changed || migration9.changed) {
-      await writeSettingsToDisk(migration9.settings);
-    }
-    return migration9.settings;
+    const migrated = migration1.changed || migration2.changed || migration3.changed || migration4.changed || migration5.changed || migration6.changed || migration7.changed || migration8.changed || migration9.changed;
+    const sourceUnreadable = settingsFileState.isUnreadable('settings') || settingsFileState.isUnreadable('preferences');
+    const externalPending = settingsFileState.hasUnreportedChanges('settings') || settingsFileState.hasUnreportedChanges('preferences');
+    return { settings: migration9.settings, writable: migrated && !sourceUnreadable && !externalPending };
   };
 
-  const readSettingsFromDiskMigrated = async ({ surface = null }: SettingsReadOptions = {}) => {
-    await cleanupSettingsTempFilesOnce();
-    const settings = await migrateSettingsFromDiskSnapshot(await readSettingsFromDisk());
-    return normalizeSettingsSurface(surface) ? readSettingsFromDisk({ surface }) : settings;
+  const readMigratedSettings = async ({ surface = null }: SettingsReadOptions = {}) => {
+    await refreshCanonicalPaths(await readSettingsFromDisk({ surface }));
+    const current = await readSettingsFromDisk({ surface });
+    return migrateSettingsSnapshot(current);
   };
 
+  const applyRuntimeSettings = createRuntimeSettingsApplier({
+    onManagedPluginSettingsChanged, onMessageSearchEnabledChanged,
+    onPermissionDefaultModeChanged, onLastDirectoryChanged, onOutboundProxyChanged, onProjectsChanged: deps.onProjectsChanged ?? (() => {}),
+  });
+
+  const exclusive = createExclusiveSettingsSave({ settingsFileState, sanitizeSettingsUpdate, writeJsonFileAtomic, applyRuntimeSettings, settingsFilePath: SETTINGS_FILE_PATH, preferencesFilePath: PREFERENCES_FILE_PATH });
+
+  const { readSettingsFromDiskMigrated, enqueue, updateSettingsFromDisk } = createMigratedSettingsReader({
+    cleanupTempFiles: () => cleanupOrphanedSettingsTempFiles(path.dirname(SETTINGS_FILE_PATH)),
+    readSettings: readSettingsFromDisk, readMigratedSettings, writeSettings: writeSettingsToDisk, exclusive,
+  });
+
+  let hasCleanedOrphanedTempFilesStrict = false;
   const readSettingsFromDiskMigratedStrict = async ({ surface = null }: SettingsReadOptions = {}) => {
-    await cleanupSettingsTempFilesOnce();
-    const settings = await migrateSettingsFromDiskSnapshot(await readSettingsFromDiskStrict());
-    return normalizeSettingsSurface(surface) ? readSettingsFromDisk({ surface }) : settings;
+    if (!hasCleanedOrphanedTempFilesStrict) {
+      hasCleanedOrphanedTempFilesStrict = true;
+      await cleanupOrphanedSettingsTempFiles(path.dirname(SETTINGS_FILE_PATH));
+    }
+    const current = await readSettingsFromDiskStrict();
+    await refreshCanonicalPaths(current);
+    const migrated = await migrateSettingsSnapshot(current);
+    if (migrated.writable) {
+      await exclusive.withLock(() => writeSettingsToDisk(migrated.settings));
+    }
+    return normalizeSettingsSurface(surface) ? readSettingsFromDisk({ surface }) : migrated.settings;
+  };
+  const applyChanges = async (resolveChanges: (current: SettingsDocument) => SettingsDocument, surface: SettingsSurface | null) => {
+    const { settings: current, profileUnreadable } = await readSettingsWithStatus({ surface });
+    const changes = resolveChanges(current);
+    console.log('[persistSettings] Updating fields:', Object.keys(changes || {}).join(', ') || '(none)');
+    const sanitized = sanitizeSettingsUpdate(changes);
+    const refusedKeys: string[] = [];
+    for (const key of Object.keys(sanitized)) {
+      if (isDeviceSettingsKey(key)) {
+        Reflect.deleteProperty(sanitized, key);
+      } else if (profileUnreadable && isProfileSettingsKey(key)) {
+        refusedKeys.push(key);
+        Reflect.deleteProperty(sanitized, key);
+      }
+    }
+    let next = mergePersistedSettings(current, sanitized);
+
+    const normalizedState = normalizeSettingsPaths(next);
+    if (normalizedState.changed) {
+      next = normalizedState.settings;
+    }
+
+    const deterministicProjectIdMigration = await migrateSettingsToDeterministicProjectIds(next);
+    if (deterministicProjectIdMigration.changed) {
+      next = deterministicProjectIdMigration.settings;
+    }
+
+    const approvedDirectoriesMigration = migrateSettingsRemoveApprovedDirectories(next);
+    if (approvedDirectoriesMigration.changed) {
+      next = approvedDirectoriesMigration.settings;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(sanitized, 'projects') && isList(next.projects)) {
+      const validated = await validateProjectEntries(next.projects);
+      next = { ...next, projects: validated };
+    }
+
+    if (isList(next.projects) && next.projects.length > 0) {
+      const activeId = isString(next.activeProjectId) ? next.activeProjectId : '';
+      const active = next.projects.find((project) => {
+        if (!hasProjectFields(project)) throw new TypeError(`Cannot read properties of ${project === null ? 'null' : 'undefined'} (reading 'id')`);
+        return project.id === activeId;
+      }) || null;
+      if (!active) {
+        const firstProject = next.projects[0];
+        if (!hasProjectFields(firstProject)) throw new TypeError(`Cannot read properties of ${firstProject === null ? 'null' : 'undefined'} (reading 'id')`);
+        console.log(`[persistSettings] Active project ID ${activeId} not found, switching to ${firstProject.id}`);
+        next = { ...next, activeProjectId: firstProject.id };
+      }
+    } else if (next.activeProjectId) {
+      console.log(`[persistSettings] No projects found, clearing activeProjectId ${next.activeProjectId}`);
+      next = { ...next, activeProjectId: undefined };
+    }
+
+    if (Object.prototype.hasOwnProperty.call(sanitized, 'managedRemoteTunnelPresets')) {
+      await syncManagedRemoteTunnelConfigWithPresets(next.managedRemoteTunnelPresets);
+    }
+
+    if (Object.prototype.hasOwnProperty.call(sanitized, 'managedRemoteTunnelPresetTokens') && sanitized.managedRemoteTunnelPresetTokens) {
+      const presets = next.managedRemoteTunnelPresets || [];
+      if (!isList(presets)) throw new TypeError('(next.managedRemoteTunnelPresets || []).map is not a function');
+      const presetsById = new Map(presets.map((entry) => {
+        if (!hasPresetFields(entry)) throw new TypeError(`Cannot read properties of ${entry === null ? 'null' : 'undefined'} (reading 'id')`);
+        return [entry.id, entry] as const;
+      }));
+      const updates = Object.entries(sanitized.managedRemoteTunnelPresetTokens)
+        .map(([presetId, token]) => {
+          const preset = presetsById.get(presetId);
+          if (!preset || !isString(token) || token.trim().length === 0) {
+            return null;
+          }
+          return {
+            id: preset.id,
+            name: preset.name,
+            hostname: preset.hostname,
+            token: token.trim(),
+          };
+        })
+        .filter((update) => update !== null);
+
+      for (const update of updates) {
+        await upsertManagedRemoteTunnelToken(update);
+      }
+    }
+
+    const changedKeys = Object.keys(sanitized);
+    await writeSettingsToDisk(next, { surface, changedKeys, profileUnreadable });
+    return { current, next, changedKeys, refusedKeys };
   };
 
-  const persistResolvedSettings = async (resolveChanges: (current: SettingsDocument) => SettingsDocument, { surface = null }: SettingsReadOptions = {}) => {
-    const result = persistSettingsLock.then(async () => {
-      const current = await readSettingsFromDisk({ surface });
-      const changes = resolveChanges(current);
-      console.log('[persistSettings] Updating fields:', Object.keys(changes || {}).join(', ') || '(none)');
-      const sanitized = sanitizeSettingsUpdate(changes);
-      for (const key of Object.keys(sanitized)) {
-        if (isDeviceSettingsKey(key)) {
-          Reflect.deleteProperty(sanitized, key);
-        } else if (preferencesUnavailable && isProfileSettingsKey(key)) {
-          console.warn(`[persistSettings] Dropping ${key}: preferences file is unreadable`);
-          Reflect.deleteProperty(sanitized, key);
-        }
-      }
-      let next = mergePersistedSettings(current, sanitized);
-
-      const normalizedState = normalizeSettingsPaths(next);
-      if (normalizedState.changed) {
-        next = normalizedState.settings;
-      }
-
-      const deterministicProjectIdMigration = await migrateSettingsToDeterministicProjectIds(next);
-      if (deterministicProjectIdMigration.changed) {
-        next = deterministicProjectIdMigration.settings;
-      }
-
-      const approvedDirectoriesMigration = migrateSettingsRemoveApprovedDirectories(next);
-      if (approvedDirectoriesMigration.changed) {
-        next = approvedDirectoriesMigration.settings;
-      }
-
-      if (Object.prototype.hasOwnProperty.call(sanitized, 'projects') && isList(next.projects)) {
-        const validated = await validateProjectEntries(next.projects);
-        next = { ...next, projects: validated };
-      }
-
-      if (isList(next.projects) && next.projects.length > 0) {
-        const activeId = isString(next.activeProjectId) ? next.activeProjectId : '';
-        const active = next.projects.find((project) => {
-          if (!hasProjectFields(project)) throw new TypeError(`Cannot read properties of ${project === null ? 'null' : 'undefined'} (reading 'id')`);
-          return project.id === activeId;
-        }) || null;
-        if (!active) {
-          const firstProject = next.projects[0];
-          if (!hasProjectFields(firstProject)) throw new TypeError(`Cannot read properties of ${firstProject === null ? 'null' : 'undefined'} (reading 'id')`);
-          console.log(`[persistSettings] Active project ID ${activeId} not found, switching to ${firstProject.id}`);
-          next = { ...next, activeProjectId: firstProject.id };
-        }
-      } else if (next.activeProjectId) {
-        console.log(`[persistSettings] No projects found, clearing activeProjectId ${next.activeProjectId}`);
-        next = { ...next, activeProjectId: undefined };
-      }
-
-      if (Object.prototype.hasOwnProperty.call(sanitized, 'managedRemoteTunnelPresets')) {
-        await syncManagedRemoteTunnelConfigWithPresets(next.managedRemoteTunnelPresets);
-      }
-
-      if (Object.prototype.hasOwnProperty.call(sanitized, 'managedRemoteTunnelPresetTokens') && sanitized.managedRemoteTunnelPresetTokens) {
-        const presets = next.managedRemoteTunnelPresets || [];
-        if (!isList(presets)) throw new TypeError('(next.managedRemoteTunnelPresets || []).map is not a function');
-        const presetsById = new Map(presets.map((entry) => {
-          if (!hasPresetFields(entry)) throw new TypeError(`Cannot read properties of ${entry === null ? 'null' : 'undefined'} (reading 'id')`);
-          return [entry.id, entry] as const;
-        }));
-        const updates = Object.entries(sanitized.managedRemoteTunnelPresetTokens)
-          .map(([presetId, token]) => {
-            const preset = presetsById.get(presetId);
-            if (!preset || !isString(token) || token.trim().length === 0) {
-              return null;
-            }
-            return {
-              id: preset.id,
-              name: preset.name,
-              hostname: preset.hostname,
-              token: token.trim(),
-            };
-          })
-          .filter((update) => update !== null);
-
-        for (const update of updates) {
-          await upsertManagedRemoteTunnelToken(update);
-        }
-      }
-
-      const changedKeys = Object.keys(sanitized);
-      await writeSettingsToDisk(next, { surface, changedKeys });
-      if (changedKeys.some((key) => MANAGED_PLUGIN_SETTINGS_KEYS.has(key))) {
-        await Promise.resolve(onManagedPluginSettingsChanged(next)).catch((error) => {
-          console.warn('Failed to refresh the managed OpenCode config:', error?.message ?? error);
-        });
-      }
-      if (changedKeys.includes('messageSearchEnabled')) {
-        onMessageSearchEnabledChanged(isMessageSearchEnabled(next));
-      }
-      if (changedKeys.includes('messageSearchReasoningEnabled')) {
-        onMessageSearchReasoningChanged(next.messageSearchReasoningEnabled === true);
-      }
-      if (changedKeys.includes('permissionDefaultMode') && next.permissionDefaultMode !== current.permissionDefaultMode) {
-        onPermissionDefaultModeChanged(next.permissionDefaultMode);
-      }
-      if (changedKeys.includes('lastDirectory') && next.lastDirectory !== current.lastDirectory) {
-        onLastDirectoryChanged(next.lastDirectory);
-      }
+  const profileSync = createProfileSync({ enqueue, exclusive, settingsFileState, readPreferenceFields, writeJsonFileAtomic, applyRuntimeSettings, settingsFilePath: SETTINGS_FILE_PATH, preferencesFilePath: PREFERENCES_FILE_PATH });
+  const persistResolvedSettings = async (resolveChanges: (current: SettingsDocument) => SettingsDocument, { surface = null, client = null }: SettingsReadOptions = {}, pathsIn: SettingsDocument = {}) => {
+    return enqueue(async () => {
+      await refreshCanonicalPaths(await readSettingsFromDisk({ surface }), pathsIn);
+      const { current, next, changedKeys, refusedKeys, retried } = await exclusive.exclusiveSave(async (attempt) => ({ ...await applyChanges(resolveChanges, surface), retried: attempt > 1 }));
+      await applyRuntimeSettings(retried ? {} : current, next, changedKeys);
+      profileSync.notify(changeOfSave(changedKeys, client));
+      if (refusedKeys.length > 0) throw new Error(`Cannot replace unreadable preferences.json; not saved: ${refusedKeys.join(', ')}`);
       return formatSettingsResponse(next);
     });
-    persistSettingsLock = result.catch(() => {});
-    return result;
   };
 
-  const persistSettings = (changes: SettingsDocument, options?: SettingsReadOptions) => persistResolvedSettings(() => changes, options);
+  const persistSettings = (changes: SettingsDocument, options?: SettingsReadOptions) => persistResolvedSettings(() => changes, options, changes);
+  const reconcileExternal = exclusive.createReconcile(enqueue);
+  const notifyExternal = (changes: SettingsFileChange[]) => { for (const change of changes) profileSync.notify({ ...change, origin: 'external' }); return changes; };
+  exclusive.subscribeTakenIn(notifyExternal);
 
-  const registerSessionProject = (resolveProject: (projects: SettingsProject[]) => SettingsProject | Promise<SettingsProject>) => {
-    const result = persistSettingsLock.then(async () => {
-      const current = await readSettingsFromDiskStrict();
-      if (Array.isArray(current) || (current.projects !== undefined && !Array.isArray(current.projects))) {
-        throw new Error('Project registry is malformed');
-      }
-      const projects = sanitizeProjects(current.projects) || [];
-      const project = await resolveProject(projects);
-      if (!projects.some((entry) => entry.id === project.id)) {
-        await writeJsonFileAtomic(SETTINGS_FILE_PATH, JSON.stringify({ ...current, projects: [...(current.projects || []), project] }, null, 2));
-      }
-      return project;
-    });
-    persistSettingsLock = result.catch(() => {});
-    return result;
-  };
+  const registerSessionProject = createSessionProjectRegistrar({
+    save: (operation) => enqueue(async () => {
+      await refreshCanonicalPaths(await readSettingsFromDisk());
+      return exclusive.exclusiveSave(operation);
+    }),
+    settingsFileState, readSettingsStrict: readSettingsFromDiskStrict, sanitizeProjects,
+    writeSettings: (text, expectedRevision) => writeJsonFileAtomic(SETTINGS_FILE_PATH, text, { expectedRevision }),
+  });
 
   return {
-    readSettingsFromDisk,
-    readSettingsFromDiskStrict,
-    readSettingsFromDiskMigrated,
-    readSettingsFromDiskMigratedStrict,
-    writeSettingsToDisk,
-    persistSettings,
-    persistResolvedSettings,
+    readSettingsFromDisk, readSettingsFromDiskStrict, readSettingsFromDiskMigrated, readSettingsFromDiskMigratedStrict,
+    writeSettingsToDisk: (settings: SettingsDocument, options?: SettingsWriteOptions) => exclusive.withLock(() => writeSettingsToDisk(settings, options)),
+    persistSettings, persistResolvedSettings, updateSettingsFromDisk,
+    readAuthoritativeSettings: settingsFileState.readAuthoritativeSettings, readAuthoritativeSkillCatalogs: settingsFileState.readAuthoritativeSkillCatalogs,
     registerSessionProject,
+    watchSettingsFiles: settingsFileState.watch,
+    reconcileExternalSettings: async (change: SettingsFileChange) => notifyExternal(await reconcileExternal(change)),
+    subscribeTakenInSettings: exclusive.subscribeTakenIn, subscribeSettingsChanges: profileSync.subscribe,
+    readProfile: profileSync.readProfile, importProfile: profileSync.importProfile,
+    takeSetAsideSettingsFiles: settingsFileState.takeSetAsideFiles,
   };
 };

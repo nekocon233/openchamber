@@ -44,6 +44,7 @@ export function installNativeElectron({ directory, app: appOverrides = {}, fetch
     isMaximized() { return false; }
     isFullScreen() { return false; }
     getBounds() { return { x: 0, y: 0, width: 1280, height: 800 }; }
+    getNormalBounds() { return { x: 0, y: 0, width: 1280, height: 800 }; }
     show() {}
     focus() {}
     setTitle() {}
@@ -77,6 +78,7 @@ export function installNativeElectron({ directory, app: appOverrides = {}, fetch
     },
     session: { defaultSession: nativeSession, fromPartition: () => nativeSession },
     shell: {}, webContents: {},
+    systemPreferences: { getUserDefault: () => '', setUserDefault() {} },
   };
   const log = {
     initialize() {},

@@ -23,13 +23,10 @@
     /* Shared glass surfaces. Semantic surface tokens provide each tint. */
     --oc-glass-blur: 22px;
     --oc-glass-opacity: 52%;
-    /* Menus and popovers open over text: the fill and blur keep what is
-       behind them a soft wash, never words that can still be read. The blur
-       leaves a faint sharp trace of text in Chromium (measured: 3 levels of
-       contrast under a 92% fill, enough to read letters), so the fill is
-       97%, where the trace drops to a single level. */
-    --oc-glass-popover-opacity: 97%;
-    --oc-glass-popover-blur: 40px;
+    /* Menus and popovers are glass like the panels: what is behind them
+       shows through, softened. The maintainer set this by eye; a fill high
+       enough to hide text behind them reads as an opaque box and was reverted. */
+    --oc-glass-popover-opacity: 50%;
     --oc-glass-tooltip-opacity: 62%;
     --oc-glass-saturation: 1.24;
     /* Tone steps of flat tiles (.oc-tile and its inset and hover). Dark themes
@@ -124,7 +121,7 @@
     --border: oklch(0.85 0.02 70); /* Warm border */
     --input: oklch(0.88 0.02 75); /* Input background */
     --ring: oklch(0.65 0.2 55); /* Focus ring color */
-    --radius: 0.5625rem;
+    --radius: calc(0.5625rem * var(--oc-corners, 1));
     --chart-1: oklch(0.58 0.15 230); /* Blue */
     --chart-2: oklch(0.58 0.15 145); /* Oasis green */
     --chart-3: oklch(0.65 0.2 55); /* Orange */
@@ -172,8 +169,7 @@
       0 4px 8px 0 rgb(0 0 0 / 0.25);
     --oc-glass-blur: 26px;
     --oc-glass-opacity: 50%;
-    --oc-glass-popover-opacity: 97%;
-    --oc-glass-popover-blur: 40px;
+    --oc-glass-popover-opacity: 52%;
     --oc-glass-tooltip-opacity: 64%;
     --oc-glass-saturation: 1.16;
     /* Default Dark Theme - using OKLCH color space */
@@ -270,7 +266,7 @@
     padding-block: 0.375rem;
     overflow-wrap: anywhere;
     font-weight: 500;
-    border-radius: 0.25rem;
+    border-radius: calc(0.25rem * var(--oc-corners, 1));
   }
 
   .markdown-content details > summary::-webkit-details-marker {
@@ -451,7 +447,6 @@
 .oc-glass-popover {
   --oc-glass-color: var(--surface-elevated);
   --oc-glass-opacity: var(--oc-glass-popover-opacity);
-  --oc-glass-blur: var(--oc-glass-popover-blur);
 }
 
 .oc-glass-tooltip {
@@ -472,11 +467,24 @@
   background-color: var(--surface-elevated);
 }
 
+/* In dark themes the elevated fill stood out against the chat as a bright
+   block under everything the user reads. These surfaces sit 40% of the way
+   from the chat's background to it; their ring, lit top line and shadow
+   still lift them. Menus and cards keep the full elevated fill. */
+.dark .oc-surface-floating {
+  --oc-chrome-fill: color-mix(in oklab, var(--surface-elevated) 40%, var(--surface-background));
+  background-color: var(--oc-chrome-fill);
+}
+
+.dark .oc-composer-surface {
+  --oc-composer-background: var(--oc-chrome-fill);
+}
+
 /* The composer in light themes: light themes paint --surface-elevated darker
    than the page, which made the app's main raised surface read greyer than
    the canvas, as if recessed or disabled. Like every raised control in a
    light theme it takes the canvas colour and lifts on its ring and shadow.
-   Dark themes keep the elevated fill, lighter than the page. */
+   Dark themes take the chrome fill above, between the page and elevated. */
 .oc-composer-surface {
   --oc-composer-foreground: var(--surface-elevated-foreground);
   --oc-composer-background: var(--surface-elevated);
@@ -633,6 +641,18 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
 
 .oc-panel-edge[data-edge-hidden]::after {
   opacity: 0;
+}
+
+/* Chrome icons that are always on screen (the context rail, the header's end
+   cluster) rest a step below muted, so a long row of them does not pull the
+   eye. A hovered icon still turns full foreground. Only the resting icon
+   colour steps back: the active surface, badges, run marks and readings keep
+   their own colour, so a state still stands out in a quiet row. Layered as
+   components, so a call site's hover, selected or status colour wins. */
+@layer components {
+.oc-quiet-icon {
+  color: color-mix(in oklab, var(--muted-foreground) 60%, var(--background));
+}
 }
 
 /* Lit controls: the active tab pill (oc-raised) and every text field
@@ -869,13 +889,13 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
 /* Window corners for modal windows. A squircle needs a larger radius than a
    circular arc to look the same size; it reads as a continuous curve. */
 .oc-window-corners {
-  border-radius: 0.75rem;
+  border-radius: calc(0.75rem * var(--oc-corners, 1));
 }
 
 @supports (corner-shape: squircle) {
   .oc-window-corners {
     corner-shape: squircle;
-    border-radius: 1.25rem;
+    border-radius: calc(1.25rem * var(--oc-corners, 1));
   }
 }
 
@@ -976,16 +996,22 @@ html[data-glass-redraw-guard] body::before {
 }
 }
 
+/* Radii stay variables in the utilities (not inlined) and scale with
+   --oc-corners, which a theme's `corners` sets (lib/theme/themeLook.ts). */
+@theme {
+  --radius-none: 0;
+  --radius-sm: calc(0.25rem * var(--oc-corners, 1)); /* 4px */
+  --radius-md: calc(0.4375rem * var(--oc-corners, 1)); /* 7px */
+  --radius-lg: calc(0.5625rem * var(--oc-corners, 1)); /* 9px */
+  --radius-xl: calc(0.75rem * var(--oc-corners, 1));
+  --radius-2xl: calc(1rem * var(--oc-corners, 1));
+  --radius-3xl: calc(1.5rem * var(--oc-corners, 1)); /* 12px */
+  --radius-full: 9999px;
+}
+
 @theme inline {
   /* `font-normal` means regular text, so it follows the text weight setting. */
   --font-weight-normal: var(--ui-regular-font-weight, 400);
-
-  --radius-none: 0;
-  --radius-sm: 0.25rem; /* 4px */
-  --radius-md: 0.4375rem; /* 7px */
-  --radius-lg: 0.5625rem; /* 9px */
-  --radius-xl: 0.75rem; /* 12px */
-  --radius-full: 9999px;
 
   /* Semantic spacing aliases (4/8px grid) */
   --space-1: var(--spacing-1); /* 4px */

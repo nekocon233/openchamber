@@ -12,18 +12,18 @@ import { useSnippetsStore } from '@/stores/useSnippetsStore';
 import { getChatDraftIdentityKey } from '@/lib/chatDraftPersistence';
 import { toast } from '@/components/ui';
 import { isVSCodeRuntime } from '@/lib/desktop';
-import { useReadReferenceLink } from '@/components/references/useAttachReferences';
+import { useReadReferenceLink, useReferenceScope } from '@/components/references/useAttachReferences';
 import { trackerItemLabel } from '@/components/sourceBoard/openTrackerItem';
 import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 import { useTrackerUrlMatcher } from '@/lib/trackers/matchTrackerUrl';
 import { type ComposerReference } from '../../composer/composerReferences';
-import { findReferenceLinks, findWebLinks, referenceLinkChip, referenceLinksInText, referenceTextLink } from '../../composer/referenceLinks';
-import { loadSessionLinkReference, sessionReferenceKey, sessionReferencesInText, type SessionReference } from '../../composer/sessionReferences';
+import { findReferenceLinks, findWebLinks, referenceLinkChip, referenceLinksInText, referenceTextLinks, withoutReferenceSourceLinks } from '../../composer/referenceLinks';
+import { loadSessionLinkReference, sessionReferenceKey, sessionReferencesInText, sessionTargetsToRead, type SessionReference } from '../../composer/sessionReferences';
 import { PastedSessionIds, sessionLinkOverPastedId, type PastedSessionIdRange } from '../../composer/pastedSessionIds';
 import { findSessionLinks, sessionLinkKey, type SessionLinkTarget } from '@/lib/sessionLinks';
 import { sessionMentionChip } from '@/lib/messages/sessionMentionChip';
 import { appOwnOrigins } from '@/lib/router/appOrigins';
-import { useDraftLinkedReferences } from '../../composer/linkedReferenceDrafts';
+import { readLinkedReferences, useDraftLinkedReferences, useLinkedReferenceDrafts } from '../../composer/linkedReferenceDrafts';
 import { useGuestCommands } from '@/hooks/useGuestSurfaces';
 import { reservedComposerCommandNames } from '../../composer/submit/guestCommands';
 import { selectAvailableSkillsForDirectory, useSkillsStore } from '@/stores/useSkillsStore';
@@ -191,15 +191,17 @@ export function useComposerLanguage({
 
     const readSessionMentionsBeforeSend = React.useCallback(async (text: string): Promise<boolean> => {
         if (isVSCodeRuntime()) return true;
-        const pending = findSessionLinks(text, sessionLinkOrigins)
-            .map((range) => range.target)
-            .filter((target) => !sessionMentionsRef.current.has(sessionLinkKey(target)));
+        const { links: pending, bareIds } = sessionTargetsToRead(text, sessionLinkOrigins, sessionMentionsRef.current);
         const linkReads = findWebLinks(text).flatMap(({ link }) => referenceLinkReadsRef.current.get(link) ?? []);
-        if (pending.length === 0 && linkReads.length === 0) return true;
+        if (pending.length === 0 && bareIds.length === 0 && linkReads.length === 0) return true;
         if (sessionMentionReadRef.current) return false;
         sessionMentionReadRef.current = true;
         try {
-            await Promise.all([pending.length > 0 ? resolveSessionLinks(pending, true) : null, ...linkReads]);
+            await Promise.all([
+                pending.length > 0 ? resolveSessionLinks(pending, true) : null,
+                bareIds.length > 0 ? resolveSessionLinks(bareIds, false) : null,
+                ...linkReads,
+            ]);
         } finally {
             sessionMentionReadRef.current = false;
         }
@@ -229,13 +231,15 @@ export function useComposerLanguage({
         return [key, { label: chip.label, title: chip.title, iconHref: `#oc-${chip.icon}` }] as const;
     })), [sessionMentions]);
 
-    const referencePickerDirectory = currentSessionDirectoryForSync ?? currentDirectory ?? null;
+    const referenceScope = useReferenceScope(currentSessionDirectoryForSync ?? currentDirectory ?? null);
+
+    const referencePickerDirectory = referenceScope.directory;
 
     const repositoryUrls = useRepositoryUrlMatcher();
 
     const trackerUrls = useTrackerUrlMatcher();
 
-    const readReferenceLink = useReadReferenceLink(referencePickerDirectory);
+    const readReferenceLink = useReadReferenceLink(referenceScope.folders);
 
     const [referenceLinks, setReferenceLinks] = React.useState<ReadonlyMap<string, ComposerReference>>(() => new Map());
 
@@ -245,10 +249,13 @@ export function useComposerLanguage({
         referenceLinksRef.current = referenceLinks;
     }, [referenceLinks]);
 
-    const rememberReferenceLinks = React.useCallback((entries: ReadonlyArray<readonly [string, ComposerReference]>) => {
+    const rememberReferenceLinks = React.useCallback((entries: ReadonlyArray<readonly [string, ComposerReference | null]>) => {
         if (entries.length === 0) return;
         const next = new Map(referenceLinksRef.current);
-        for (const [link, reference] of entries) next.set(link, reference);
+        for (const [link, reference] of entries) {
+            if (reference) next.set(link, reference);
+            else next.delete(link);
+        }
         referenceLinksRef.current = next;
         setReferenceLinks(next);
     }, []);
@@ -256,14 +263,23 @@ export function useComposerLanguage({
     const readPastedReferenceLinks = useStableHandler(async (text: string) => {
         const pending = findReferenceLinks(text, repositoryUrls, trackerUrls);
         if (pending.length === 0) return;
+        const draft = chatDraftIdentity;
+        const draftKey = chatDraftIdentityKeyRef.current;
         const reads = referenceLinkReadsRef.current;
-        const read = Promise.allSettled(pending.map(({ target }) => readReferenceLink(target)));
+        const read = Promise.allSettled(pending.map(({ link, target }) => readReferenceLink(target, link)));
         for (const { link } of pending) reads.set(link, read);
         const results = await read;
         for (const { link } of pending) if (reads.get(link) === read) reads.delete(link);
-        rememberReferenceLinks(results.flatMap((result, index) => (
+        const answered = results.flatMap((result, index) => (
             result.status === 'fulfilled' ? [[pending[index].link, result.value] as const] : []
-        )));
+        ));
+        rememberReferenceLinks(answered);
+        if (draftKey === chatDraftIdentityKeyRef.current) {
+            const linked = readLinkedReferences(draft);
+            const text = composerRef.current?.getValue() ?? composerText.get();
+            const reconciled = withoutReferenceSourceLinks(linked, new Set(answered.map(([link]) => link)), text);
+            if (reconciled !== linked) useLinkedReferenceDrafts.getState().set(reconciled, draft);
+        }
         const failed = results.flatMap((result, index) => (result.status === 'rejected' ? [{ index, reason: result.reason }] : []));
         if (failed.length > 0) {
             toast.error(t('references.picker.error.attachFailed', {
@@ -283,7 +299,7 @@ export function useComposerLanguage({
 
     const referenceLinkChips = React.useMemo(() => new Map([
         ...[...referenceLinks].map(([link, reference]) => [link, referenceLinkChip(reference, repositoryUrls)] as const),
-        ...linkedReferences.map((reference) => [referenceTextLink(reference), referenceLinkChip(reference, repositoryUrls)] as const),
+        ...linkedReferences.flatMap((reference) => referenceTextLinks(reference).map((link) => [link, referenceLinkChip(reference, repositoryUrls)] as const)),
     ]), [linkedReferences, referenceLinks, repositoryUrls]);
 
     const [confirmedMentionsRevision, setConfirmedMentionsRevision] = React.useState(0);
@@ -321,7 +337,7 @@ export function useComposerLanguage({
     return {
         knownAgentNamesRef, setConfirmedMentionsRevision, guestCommands, readSessionMentionsBeforeSend,
         linkedReferences, availableSkills, referenceLinksIn, sessionMentionsIn, rememberSessionMentions,
-        referencePickerDirectory, chatDraftIdentityKeyRef, pastedSessionIds, linkPastedSessionId,
+        referencePickerDirectory, referenceScope, chatDraftIdentityKeyRef, pastedSessionIds, linkPastedSessionId,
         setOpenSharedPageKey, sessionLinkOrigins, resolveSessionLinks, readPastedReferenceLinks,
         openSharedPageKey, chipOpenRef, chatDraftIdentityKey, attachmentFilenames, languageContext,
     };

@@ -6,7 +6,6 @@ import { resolveSessionSendSelection } from '@/lib/defaultSendSelection';
 import { generateBranchName } from '@/lib/git/branchNameGenerator';
 import { useI18n } from '@/lib/i18n';
 import { loadMagicPrompts } from '@/lib/magicPrompts';
-import type { ProjectRef } from '@/lib/projectContextApi';
 import { getRuntimeEndpointGeneration, getRuntimeKey } from '@/lib/runtime-switch';
 import { createWorktreeSessionForNewBranch } from '@/lib/worktreeSessionCreator';
 import { useConfigStore } from '@/stores/useConfigStore';
@@ -24,11 +23,11 @@ type PendingSendTarget = {
 };
 
 export const useProjectTodoSend = (options: {
-  projectRef: ProjectRef | null;
+  directory?: string;
   canCreateWorktree: boolean;
   onActionComplete?: () => void;
 }) => {
-  const { projectRef, canCreateWorktree, onActionComplete } = options;
+  const { directory, canCreateWorktree, onActionComplete } = options;
   const { t } = useI18n();
 
   const [pendingSendTarget, setPendingSendTarget] = React.useState<PendingSendTarget | null>(null);
@@ -47,7 +46,7 @@ export const useProjectTodoSend = (options: {
   // or rides into it; see `sendToCurrentSession`. Its directory is known for a
   // live session; the project's own directory keeps the status readable when it
   // is not, instead of asking for a directoryless store.
-  const activityDirectory = currentSessionDirectory ?? projectRef?.path ?? undefined;
+  const activityDirectory = currentSessionDirectory ?? directory ?? undefined;
   const { phase: currentSessionPhase } = useSessionActivity(currentSessionId, activityDirectory);
 
   const routeToChat = React.useCallback(() => {
@@ -142,17 +141,17 @@ export const useProjectTodoSend = (options: {
 
   const sendToNewSession = React.useCallback(
     (todoId: string, todoText: string) => {
-      if (!projectRef || sendingTodoId) {
+      if (!directory || sendingTodoId) {
         return;
       }
       setPendingSendTarget({ kind: 'session', todoId, todoText });
     },
-    [projectRef, sendingTodoId]
+    [directory, sendingTodoId]
   );
 
   const sendToNewWorktreeSession = React.useCallback(
     (todoId: string, todoText: string) => {
-      if (!projectRef || sendingTodoId) {
+      if (!directory || sendingTodoId) {
         return;
       }
       if (!canCreateWorktree) {
@@ -161,12 +160,12 @@ export const useProjectTodoSend = (options: {
       }
       setPendingSendTarget({ kind: 'worktree', todoId, todoText });
     },
-    [canCreateWorktree, projectRef, sendingTodoId, t]
+    [canCreateWorktree, directory, sendingTodoId, t]
   );
 
   const confirmSend = React.useCallback(
     async (dialogExecution: TodoSendExecution) => {
-      if (!projectRef || !pendingSendTarget) {
+      if (!directory || !pendingSendTarget) {
         return;
       }
 
@@ -174,7 +173,7 @@ export const useProjectTodoSend = (options: {
       setSendingTodoId(pendingSendTarget.todoId);
 
       try {
-        const prompts = await loadMagicPrompts(projectRef.path);
+        const prompts = await loadMagicPrompts(directory);
         const visiblePrompt = prompts.render('plan.todo.visible', {
           todo_text: pendingSendTarget.todoText,
         });
@@ -186,7 +185,7 @@ export const useProjectTodoSend = (options: {
         routeToChat();
 
         let sessionId: string | null = null;
-        let directoryHint: string | null = projectRef.path;
+        let directoryHint: string | null = directory;
         let execution = dialogExecution;
 
         if (pendingSendTarget.kind === 'worktree') {
@@ -194,7 +193,7 @@ export const useProjectTodoSend = (options: {
             toast.error(t('rightSidebar.contextNotesTodo.toast.worktreeRequiresGitRepo'));
             return;
           }
-          const created = await createWorktreeSessionForNewBranch(projectRef.path, generateBranchName());
+          const created = await createWorktreeSessionForNewBranch(directory, generateBranchName());
           if (!created?.id) {
             return;
           }
@@ -202,7 +201,7 @@ export const useProjectTodoSend = (options: {
           directoryHint = created.directory;
           execution = await resolveExecutionForDirectory(created.directory, dialogExecution);
         } else {
-          const session = await createSession(undefined, projectRef.path, undefined, {
+          const session = await createSession(undefined, directory, undefined, {
             model: { providerID: execution.providerID, id: execution.modelID, variant: execution.variant || undefined },
             agent: execution.agent.trim() || undefined,
           });
@@ -211,7 +210,7 @@ export const useProjectTodoSend = (options: {
             return;
           }
           sessionId = session.id;
-          directoryHint = session.directory ?? projectRef.path;
+          directoryHint = session.directory ?? directory;
           initializeNewOpenChamberSession(session.id, useConfigStore.getState().agents ?? []);
         }
 
@@ -260,7 +259,7 @@ export const useProjectTodoSend = (options: {
         setSendingTodoId(null);
       }
     },
-    [canCreateWorktree, createSession, initializeNewOpenChamberSession, onActionComplete, pendingSendTarget, projectRef, routeToChat, sendMessage, setCurrentSession, t]
+    [canCreateWorktree, createSession, initializeNewOpenChamberSession, onActionComplete, pendingSendTarget, directory, routeToChat, sendMessage, setCurrentSession, t]
   );
 
   const closeDialog = React.useCallback(() => {

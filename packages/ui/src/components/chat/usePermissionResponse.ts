@@ -1,7 +1,7 @@
+import { isChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import React from 'react';
 import type { PermissionReply, PermissionRequest } from '@/types/permission';
-import { useChatColumnActions, useChatSessionSelection } from './chatColumnSession';
-import { useSessions } from '@/sync/sync-context';
+import { useChatColumnActions } from './chatColumnSession';
 import * as sessionActions from '@/sync/session-actions';
 import { canSavePermission } from './permissionSummary';
 import { eventMatchesShortcut, getEffectiveShortcutCombo, type ShortcutActionId } from '@/lib/shortcuts';
@@ -28,16 +28,6 @@ export const permissionShortcutReply = (
   return canSave && pressed('permission_allow_always') ? 'always' : null;
 };
 
-export const usePermissionFromSubagent = (permission: PermissionRequest): boolean => {
-  const { sessionId: currentSessionId, directory: currentSessionDirectory } = useChatSessionSelection();
-  const sessions = useSessions(currentSessionDirectory ?? undefined);
-  return React.useMemo(() => {
-    if (!currentSessionId || permission.sessionID === currentSessionId) return false;
-    const sourceSession = sessions.find((session) => session.id === permission.sessionID);
-    return Boolean(sourceSession?.parentID && sourceSession.parentID === currentSessionId);
-  }, [permission.sessionID, currentSessionId, sessions]);
-};
-
 export const usePermissionResponse = (
   permission: PermissionRequest,
   onResponse?: (response: PermissionReply) => void,
@@ -49,6 +39,7 @@ export const usePermissionResponse = (
   const canSave = canSavePermission(permission.save);
 
   const respond = React.useCallback(async (response: PermissionReply) => {
+    if (isChatActionUnavailable()) return;
     setIsResponding(true);
     try {
       await respondToPermission(permission.sessionID, permission.id, response);
@@ -75,6 +66,7 @@ export const usePermissionResponse = (
         if (entry.column === target) owner = entry;
       }
       if (owner !== card) return;
+      if (isChatActionUnavailable()) return;
       const response = permissionShortcutReply(event, canSave, useUIStore.getState().shortcutOverrides);
       if (!response) return;
       event.preventDefault();

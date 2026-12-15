@@ -10,6 +10,7 @@ import {
     htmlRenderTheme,
     readHtmlRenderFrameMessage,
     type HtmlRenderTheme,
+    withPageNote,
 } from './htmlRender';
 
 const theme: HtmlRenderTheme = {
@@ -164,6 +165,14 @@ describe('readHtmlRenderFrameMessage', () => {
             .toEqual({ kind: 'selection', text: '', rect: none });
     });
 
+    test('reads editor dismissal only on an empty selection', () => {
+        const data = { type: 'openchamber:html-render:selection', text: '', rect: { top: 0, left: 0, width: 0, height: 0 }, dismiss: true };
+        expect(readHtmlRenderFrameMessage({ data })).toEqual({ kind: 'selection', text: '', rect: data.rect, dismiss: true });
+        expect(readHtmlRenderFrameMessage({ data: { ...data, text: 'prose' } }))
+            .toEqual({ kind: 'selection', text: 'prose', rect: data.rect });
+        expect(readHtmlRenderFrameMessage({ data: { ...data, dismiss: 'true' } })).toBeNull();
+    });
+
     test('rejects a malformed or oversized selection', () => {
         const type = 'openchamber:html-render:selection';
         const rect = { top: 0, left: 0, width: 10, height: 10 };
@@ -272,5 +281,32 @@ describe('htmlRenderTheme', () => {
         const { variables } = htmlRenderTheme(getDefaultTheme(false), { rem: 19.2, text: 16.8, sans: 'sans-serif', mono: 'monospace' });
         expect(variables['--oc-text']).toBe('16.8px');
         expect(buildHtmlRenderDocument('<p>a</p>', { appearance: 'light', variables })).toContain('font-size:var(--oc-text,14px)');
+    });
+});
+
+describe('withPageNote', () => {
+    test('a note under the page goes into the summary and into the data the page sent', () => {
+        expect(withPageNote({ summary: 'Layout B', data: { layout: 'b' } }, '  bigger type ', 'Note'))
+            .toEqual({ summary: 'Layout B\nNote: bigger type', data: { layout: 'b', note: 'bigger type' } });
+        expect(withPageNote({ summary: 'Yes', data: null }, 'tomorrow', 'Note')).toEqual({ summary: 'Yes\nNote: tomorrow', data: { note: 'tomorrow' } });
+    });
+
+    test('data the note cannot join without changing its meaning stays as the page sent it', () => {
+        expect(withPageNote({ summary: 'A', data: ['a'] }, 'x', 'Note').data).toEqual(['a']);
+        expect(withPageNote({ summary: 'A', data: { note: 'mine' } }, 'x', 'Note').data).toEqual({ note: 'mine' });
+        expect(withPageNote({ summary: 'A', data: 'a' }, 'x', 'Note')).toEqual({ summary: 'A\nNote: x', data: 'a' });
+    });
+
+    test('a long summary gives way to the note, and data near the server limit stays as sent', () => {
+        const long = withPageNote({ summary: 'x'.repeat(500), data: ['a'] }, 'keep me', 'Note');
+        expect(long.summary).toHaveLength(500);
+        expect(long.summary.endsWith('\nNote: keep me')).toBe(true);
+        const heavy = { blob: 'y'.repeat(15_980) };
+        expect(withPageNote({ summary: 'A', data: heavy }, 'keep me', 'Note').data).toBe(heavy);
+    });
+
+    test('an empty note changes nothing', () => {
+        const submission = { summary: 'A', data: { pick: 'a' } };
+        expect(withPageNote(submission, '   ', 'Note')).toBe(submission);
     });
 });

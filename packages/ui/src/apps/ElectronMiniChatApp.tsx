@@ -1,4 +1,5 @@
 import React from 'react';
+import { ThemeStateAttributes } from '@/lib/theme/ThemeStateAttributes';
 import { z } from 'zod';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { RuntimeAPIProvider } from '@/contexts/RuntimeAPIProvider';
@@ -11,6 +12,7 @@ import { SnippetQuickCreateDialog } from '@/components/snippets/SnippetQuickCrea
 import { GlobalQuestionDialogs } from '@/components/layout/GlobalQuestionDialogs';
 import { OpenCodeTrustDialog } from '@/components/projects/OpenCodeTrustDialog';
 import { usePushVisibilityBeacon } from '@/hooks/usePushVisibilityBeacon';
+import { usePartLoadFailedNotice } from '@/hooks/usePartLoadFailedNotice';
 import { useWindowTitle } from '@/hooks/useWindowTitle';
 import { useWebNotificationStream } from '@/hooks/useWebNotificationStream';
 import { useRoutingSync } from '@/hooks/useRoutingSync';
@@ -257,10 +259,12 @@ const MiniChatPresencePublisher: React.FC = () => {
     const interval = window.setInterval(() => postPresence(true), 5_000);
     const handleBeforeUnload = () => postPresence(false);
     window.addEventListener('beforeunload', handleBeforeUnload);
+    window.addEventListener('openchamber:flush-persisted-state', handleBeforeUnload);
 
     return () => {
       window.clearInterval(interval);
       window.removeEventListener('beforeunload', handleBeforeUnload);
+      window.removeEventListener('openchamber:flush-persisted-state', handleBeforeUnload);
       postPresence(false);
       channel.close();
     };
@@ -321,6 +325,7 @@ export function ElectronMiniChatApp({ apis }: ElectronMiniChatAppProps) {
   useRoutingSync();
   useRootScrollLock();
   useRecentSessions();
+  usePartLoadFailedNotice();
 
   return (
     <ErrorBoundary>
@@ -329,6 +334,7 @@ export function ElectronMiniChatApp({ apis }: ElectronMiniChatAppProps) {
           <TooltipProvider delayDuration={300} skipDelayDuration={150}>
             <div className="h-full text-foreground bg-background">
               <ElectronMiniChatContent config={config} />
+              <ThemeStateAttributes />
               <AppLinkConfirmDialog />
               <SnippetQuickCreateDialog />
               <GlobalQuestionDialogs />

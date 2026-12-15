@@ -27,6 +27,7 @@ const errorSchema = z.object({
     'extract-failed',
     'too-large',
     'enterprise-mode',
+    'invalid-folders',
   ]),
   required: z.string().trim().min(1).max(64).optional(),
   id: z.string().trim().min(1).max(128).optional(),
@@ -50,6 +51,7 @@ export type InstallGuestErrorCode =
   | 'extract-failed'
   | 'too-large'
   | 'enterprise-mode'
+  | 'invalid-folders'
   | 'unreadable'
   | 'failed';
 
@@ -61,7 +63,7 @@ type UninstallGuestResult =
   | { ok: true }
   | { ok: false; code: InstallGuestErrorCode };
 
-type InstallGuestRequest = ({ path: string } | { url: string }) & { replace?: boolean; gitIdentityId?: string };
+type InstallGuestRequest = ({ path: string } | { url: string }) & { replace?: boolean; gitIdentityId?: string; folders?: string[] };
 
 type ParseInstallInputResult =
   | { ok: true; request: InstallGuestRequest }
@@ -75,7 +77,11 @@ export const parseInstallInput = (raw: string): ParseInstallInputResult => {
   if (value.slice(0, 8).toLowerCase() === 'https://') {
     return { ok: true, request: { url: value } };
   }
-  if (value.slice(0, 6).toLowerCase() === 'ssh://' || /^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z0-9.-]+:[^\s]+$/.test(value)) {
+  if (
+    value.slice(0, 6).toLowerCase() === 'ssh://'
+    || /^[A-Za-z0-9_][A-Za-z0-9_.-]*@[A-Za-z0-9][A-Za-z0-9._-]*:[^\s]+$/.test(value)
+    || /^[A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z0-9.-]+:(?!\/\/)[^\s]+$/.test(value)
+  ) {
     return { ok: true, request: { url: value } };
   }
   const windowsPath = /^[a-zA-Z]:[\\/]/.test(value);
@@ -117,6 +123,7 @@ const readInstallError = async (
 type InstallGuestOptions = {
   replace?: boolean;
   gitIdentityId?: string;
+  folders?: readonly string[] | undefined;
 };
 
 const readInstallResponse = async (response: Response, path: GuestRequestFailure['path']): Promise<InstallGuestResult> => {
@@ -146,6 +153,7 @@ export const installGuest = async (
   const body: InstallGuestRequest = { ...parsed.request };
   if (options.replace) body.replace = true;
   if ('url' in body && options.gitIdentityId) body.gitIdentityId = options.gitIdentityId;
+  if (options.folders) body.folders = [...options.folders];
   try {
     const response = await runtimeFetch('/api/guests', {
       method: 'POST',
@@ -168,6 +176,7 @@ export const uploadGuestZip = async (
       query: {
         replace: options.replace ? 'true' : undefined,
         name: file.name || undefined,
+        folders: options.folders ? JSON.stringify(options.folders) : undefined,
       },
       headers: { 'Content-Type': 'application/octet-stream', Accept: 'application/json' },
       body: file,
@@ -213,15 +222,33 @@ export const setGuestEnabled = async (id: string, enabled: boolean): Promise<boo
   }
 };
 
-export const approveGuestCapabilities = async (id: string, granted: readonly GuestCapability[]): Promise<boolean> => {
+export const setGuestFolders = async (id: string, folders: readonly string[]): Promise<boolean> => {
   try {
-    const response = await runtimeFetch(`/api/guests/${id}/capabilities`, {
+    const response = await runtimeFetch(`/api/guests/${id}/folders`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ granted }),
+      body: JSON.stringify({ folders }),
     });
     return response.ok;
   } catch {
     return false;
+  }
+};
+
+export const approveGuestCapabilities = async (guest: Pick<InstalledGuest, 'id' | 'urlSchemes'>, granted: readonly GuestCapability[]): Promise<'ok' | 'stale' | 'failed'> => {
+  try {
+    const response = await runtimeFetch(`/api/guests/${guest.id}/capabilities`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ granted, ...(granted.includes('urlSchemes') ? { urlSchemes: guest.urlSchemes ?? [] } : {}) }),
+    });
+    if (response.ok) return 'ok';
+    if (response.status === 409) {
+      const body: unknown = await response.json().catch(() => null);
+      if (typeof body === 'object' && body !== null && 'error' in body && body.error === 'stale-approval') return 'stale';
+    }
+    return 'failed';
+  } catch {
+    return 'failed';
   }
 };

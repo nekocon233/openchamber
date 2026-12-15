@@ -1,6 +1,8 @@
 import { asNonEmptyString } from '../shared/guards.js';
 import { randomUUID } from 'node:crypto';
 import { controlErrorFields } from '../openchamber-control/error.js';
+import { hubServerIdOfRequest, wantsOwnState, markOwnOriginClient } from '../upstreams/own-origin.js';
+import { registerToolView } from '../nodes/tool-view.js';
 import type { ControlErrorFields } from '../openchamber-control/error.js';
 import type { Application, Request, Response } from '../shared/http-contracts.js';
 import type { createScheduledTasksRuntime } from './runtime.js';
@@ -32,6 +34,16 @@ interface ScheduledTaskFailure {
   task?: ControlErrorFields['task'];
   busy?: ControlErrorFields['busy'];
 }
+
+export const CONTROL_STREAM_HEARTBEAT_INTERVAL_MS = 25_000;
+export const CONTROL_STREAM_MIN_HEARTBEAT_INTERVAL_MS = 15_000;
+export const CONTROL_STREAM_MAX_HEARTBEAT_INTERVAL_MS = 30_000;
+
+export const resolveControlStreamHeartbeatIntervalMs = (requested: string | null): number => {
+  const value = requested === null ? Number.NaN : Number(requested);
+  if (!Number.isFinite(value)) return CONTROL_STREAM_HEARTBEAT_INTERVAL_MS;
+  return Math.min(Math.max(value, CONTROL_STREAM_MIN_HEARTBEAT_INTERVAL_MS), CONTROL_STREAM_MAX_HEARTBEAT_INTERVAL_MS);
+};
 
 const isStatusCode = (value: unknown): value is number => Number.isInteger(value);
 const isTaskBody = (value: unknown): value is TaskRequestBody => Boolean(value) && typeof value === 'object';
@@ -75,7 +87,7 @@ export const registerScheduledTaskRoutes = (app: Application, dependencies: Sche
     }
 
     try {
-      return res.json(await scheduledTaskService.upsert(projectID, taskInput));
+      return res.json(await scheduledTaskService.upsert(projectID, taskInput, { origin: 'user' }));
     } catch (error) {
       const fields = controlErrorFields(error);
       if (isStatusCode(fields?.statusCode)) return res.status(fields.statusCode).json({ error: fields.message });
@@ -126,7 +138,7 @@ export const registerScheduledTaskRoutes = (app: Application, dependencies: Sche
     }
 
     try {
-      return res.json({ tasks: await scheduledTaskService.remove(projectID, taskID) });
+      return res.json({ tasks: await scheduledTaskService.remove(projectID, taskID, { origin: 'user' }) });
     } catch (error) {
       const fields = controlErrorFields(error);
       if (isStatusCode(fields?.statusCode)) return res.status(fields.statusCode).json({ error: fields.message });
@@ -204,8 +216,17 @@ export const registerScheduledTaskRoutes = (app: Application, dependencies: Sche
     }
   });
 
-  app.get('/api/openchamber/events', (req, res) => {
+  app.get(['/api/openchamber/events', '/api/openchamber/sessions/:toolSession/tool-events'], async (req, res) => {
     const client: ScheduledTaskEventClient = res;
+    if (await wantsOwnState(req)) markOwnOriginClient(res);
+    if (req.params.toolSession !== undefined) {
+      const id = asNonEmptyString(req.params.toolSession);
+      const hub = hubServerIdOfRequest(req);
+      if (!hub || !id || !/^ses_[A-Za-z0-9]{8,64}$/.test(id)) {
+        return res.status(403).json({ error: 'A tool view needs a paired hub and a session.' });
+      }
+      req.once('close', registerToolView(client, id, hub));
+    }
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
@@ -242,7 +263,7 @@ export const registerScheduledTaskRoutes = (app: Application, dependencies: Sche
         clearInterval(heartbeat);
         clients.delete(res);
       }
-    }, 25_000);
+    }, resolveControlStreamHeartbeatIntervalMs(asNonEmptyString(req.query?.heartbeat)));
 
     req.on('close', () => {
       clearInterval(heartbeat);

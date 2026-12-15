@@ -1,7 +1,16 @@
 import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import type { ProviderResult, QuotaProviderId } from '@/types';
 import { fetchConfiguredQuotaProviders, fetchQuota } from '@/lib/quota/fetchQuota';
-import { useQuotaStore } from './useQuotaStore';
+import { quotaScopeKey, quotaScopeOf, useQuotaStore } from './useQuotaStore';
+
+const scope = () => quotaScopeOf(useQuotaStore.getState());
+const seedResults = (results: ProviderResult[]) => {
+  const key = quotaScopeKey(null);
+  useQuotaStore.setState((state) => ({
+    results,
+    scopes: { ...state.scopes, [key]: { ...quotaScopeOf(state), results } },
+  }));
+};
 
 const result = (providerId: QuotaProviderId = 'claude'): ProviderResult => ({
   providerId, providerName: providerId, ok: true, configured: true, fetchedAt: 123,
@@ -34,31 +43,38 @@ afterAll(() => network.mockRestore());
 
 describe('quota refresh failure is not empty success', () => {
   test('automatic batches never query Claude, including before any sample exists', async () => {
-    useQuotaStore.setState({ dropdownProvidersExplicit: true, dropdownProviderIds: ['claude'] });
+    useQuotaStore.getState().setDropdownProviderIds(['claude']);
     await useQuotaStore.getState().fetchQuotas(['claude']);
     await useQuotaStore.getState().refreshSelectedQuotas();
     expect(network.mock.calls.map(call => call[0].toString())).toEqual(['/api/quota/claude/cached']);
-    expect(useQuotaStore.getState().results).toEqual([]);
+    expect(scope().results).toEqual([]);
     await useQuotaStore.getState().fetchProviderQuota('claude');
-    const before = useQuotaStore.getState().results;
+    const before = scope().results;
     const queriesBefore = network.mock.calls.length;
     await useQuotaStore.getState().refreshSelectedQuotas();
     expect(network.mock.calls).toHaveLength(queriesBefore);
-    expect(useQuotaStore.getState().results).toBe(before);
+    expect(scope().results).toBe(before);
   });
 
   test('automatic credential invalidation clears Claude without querying or preserving an old account', async () => {
     await useQuotaStore.getState().fetchProviderQuota('claude');
     const codex = result('codex');
-    useQuotaStore.setState(state => ({ results: [...state.results, codex] }));
+    seedResults([...scope().results, codex]);
     const queriesBefore = network.mock.calls.length;
     await useQuotaStore.getState().fetchQuotas(['claude'], { invalidate: true });
     expect(network.mock.calls).toHaveLength(queriesBefore);
-    expect(useQuotaStore.getState().results).toEqual([codex]);
+    expect(scope().results).toEqual([codex]);
   });
 
   test('bulk loading skips Claude unless a refresh explicitly requests it', async () => {
-    handleRequest = async url => url.endsWith('/cached') ? Response.json(null) : json(result(url.endsWith('/claude') ? 'claude' : 'codex'));
+    handleRequest = async url => {
+      if (url.endsWith('/extensions')) return Response.json({ extensions: [] });
+      if (url.endsWith('/providers')) return Response.json({ providers: ['claude', 'codex'] });
+      if (url.endsWith('/cached')) return Response.json(null);
+      const providerMatch = /\/api\/quota\/([^/?]+)$/.exec(url);
+      const providerId = (providerMatch ? decodeURIComponent(providerMatch[1]) : 'codex') as QuotaProviderId;
+      return json(result(providerId));
+    };
     await useQuotaStore.getState().fetchAllQuotas();
     expect(network.mock.calls.some(call => call[0].toString().endsWith('/claude'))).toBe(false);
     await useQuotaStore.getState().fetchAllQuotas({ manual: true });
@@ -67,10 +83,10 @@ describe('quota refresh failure is not empty success', () => {
 
   test('keeps the exact previous snapshot, configuration and timestamp on network failure', async () => {
     await useQuotaStore.getState().fetchQuotas(['claude'], { manual: true });
-    const before = useQuotaStore.getState();
+    const before = scope();
     handleRequest = async () => { throw new Error('network down'); };
     expect(await useQuotaStore.getState().fetchQuotas(['claude'], { manual: true })).toBe(false);
-    const after = useQuotaStore.getState();
+    const after = scope();
     expect(after.results).toBe(before.results);
     expect(after.results[0].configured).toBe(true);
     expect(after.results[0].usage?.windows.session.usedPercent).toBe(42);
@@ -82,26 +98,27 @@ describe('quota refresh failure is not empty success', () => {
   test('a first-load failure leaves provider configuration unknown', async () => {
     handleRequest = async () => { throw new Error('offline'); };
     await useQuotaStore.getState().fetchProviderQuota('claude');
-    expect(useQuotaStore.getState().results).toEqual([]);
-    expect(useQuotaStore.getState().refreshErrors.claude).toBe('offline');
-    expect(useQuotaStore.getState().lastUpdated).toBeNull();
+    expect(scope().results).toEqual([]);
+    expect(scope().refreshErrors.claude).toBe('offline');
+    expect(scope().lastUpdated).toBeNull();
   });
 
   test('another provider succeeding does not clear a failed provider or its error', async () => {
     await useQuotaStore.getState().fetchProviderQuota('claude');
     handleRequest = async url => {
+      if (url.endsWith('/providers')) return Response.json({ providers: ['claude', 'codex'] });
       if (url.endsWith('/claude')) throw new Error('claude unreachable');
       await pause();
       return json(result('codex'));
     };
     expect(await useQuotaStore.getState().fetchQuotas(['claude', 'codex'], { manual: true })).toBe(true);
-    expect(useQuotaStore.getState().results).toHaveLength(2);
-    expect(useQuotaStore.getState().refreshErrors).toEqual({ claude: 'claude unreachable' });
-    expect(useQuotaStore.getState().error).toBe('claude unreachable');
+    expect(scope().results).toHaveLength(2);
+    expect(scope().refreshErrors).toEqual({ claude: 'claude unreachable' });
+    expect(scope().error).toBe('claude unreachable');
     handleRequest = async () => json(result());
     await useQuotaStore.getState().fetchProviderQuota('claude');
-    expect(useQuotaStore.getState().refreshErrors).toEqual({});
-    expect(useQuotaStore.getState().error).toBeNull();
+    expect(scope().refreshErrors).toEqual({});
+    expect(scope().error).toBeNull();
   });
 
   test('concurrent refreshes share one provider request', async () => {
@@ -111,10 +128,10 @@ describe('quota refresh failure is not empty success', () => {
     const second = useQuotaStore.getState().fetchProviderQuota('claude');
     await pause();
     expect(network.mock.calls).toHaveLength(1);
-    expect(useQuotaStore.getState().isLoading).toBe(true);
+    expect(scope().isLoading).toBe(true);
     reply.complete(json(result()));
     expect(await Promise.all([first, second])).toEqual([true, true]);
-    expect(useQuotaStore.getState().isLoading).toBe(false);
+    expect(scope().isLoading).toBe(false);
   });
 
   test('a runtime reset aborts old work without clearing the new request or its loading state', async () => {
@@ -129,23 +146,23 @@ describe('quota refresh failure is not empty success', () => {
     const current = useQuotaStore.getState().fetchProviderQuota('claude');
     expect(await old).toBe(false);
     expect(oldSignal?.aborted).toBe(true);
-    expect(useQuotaStore.getState().isLoading).toBe(true);
+    expect(scope().isLoading).toBe(true);
     oldReply.complete(json(result()));
     await pause();
-    expect(useQuotaStore.getState().results).toEqual([]);
+    expect(scope().results).toEqual([]);
     newReply.complete(json({ ...result(), fetchedAt: 456 }));
     expect(await current).toBe(true);
-    expect(useQuotaStore.getState().results[0].fetchedAt).toBe(456);
-    expect(useQuotaStore.getState().refreshErrors).toEqual({});
+    expect(scope().results[0].fetchedAt).toBe(456);
+    expect(scope().refreshErrors).toEqual({});
   });
 
   test('malformed success payloads preserve previous data', async () => {
     await useQuotaStore.getState().fetchProviderQuota('claude');
-    const previous = useQuotaStore.getState().results;
+    const previous = scope().results;
     for (const payload of [null, {}, result('codex')]) {
       handleRequest = async () => Response.json(payload);
       expect(await useQuotaStore.getState().fetchProviderQuota('claude')).toBe(false);
-      expect(useQuotaStore.getState().results).toBe(previous);
+      expect(scope().results).toBe(previous);
     }
   });
 
@@ -153,19 +170,19 @@ describe('quota refresh failure is not empty success', () => {
     await useQuotaStore.getState().fetchProviderQuota('claude');
     handleRequest = async () => json({ ...result(), configured: false, usage: null });
     expect(await useQuotaStore.getState().fetchProviderQuota('claude')).toBe(true);
-    expect(useQuotaStore.getState().results[0].configured).toBe(false);
-    expect(useQuotaStore.getState().results[0].usage).toBeNull();
+    expect(scope().results[0].configured).toBe(false);
+    expect(scope().results[0].usage).toBeNull();
   });
 
   test('a provider failure reported inside HTTP 200 also preserves the last usage sample', async () => {
     await useQuotaStore.getState().fetchProviderQuota('claude');
-    const before = useQuotaStore.getState();
+    const before = scope();
     handleRequest = async () => json({ ...result(), ok: false, usage: null, error: 'Provider API unavailable', fetchedAt: 456 });
     // The instance answered, even though its provider did not.
     expect(await useQuotaStore.getState().fetchProviderQuota('claude')).toBe(true);
-    expect(useQuotaStore.getState().results).toBe(before.results);
-    expect(useQuotaStore.getState().lastUpdated).toBe(before.lastUpdated);
-    expect(useQuotaStore.getState().refreshErrors.claude).toBe('Provider API unavailable');
+    expect(scope().results).toBe(before.results);
+    expect(scope().lastUpdated).toBe(before.lastUpdated);
+    expect(scope().refreshErrors.claude).toBe('Provider API unavailable');
   });
 
   test('accepts the runtime-owned retained sample and cooldown metadata on a failed refresh', async () => {
@@ -197,10 +214,15 @@ describe('quota refresh failure is not empty success', () => {
   });
 
   test('periodic refresh skips Claude while manual refresh includes it', async () => {
-    useQuotaStore.setState({ dropdownProvidersExplicit: true, dropdownProviderIds: ['claude', 'codex'], results: [
+    useQuotaStore.getState().setDropdownProviderIds(['claude', 'codex']);
+    seedResults([
       { ...result(), refresh: { state: 'cached', sampledAt: 123, nextAttemptAt: 300_123 } },
-    ] });
-    handleRequest = async url => json(result(url.endsWith('/codex') ? 'codex' : 'claude'));
+    ]);
+    handleRequest = async url => {
+      if (url.endsWith('/providers')) return Response.json({ providers: ['claude', 'codex'] });
+      if (url.endsWith('/cached')) return Response.json(null);
+      return json(result(url.endsWith('/codex') ? 'codex' : 'claude'));
+    };
     await useQuotaStore.getState().refreshSelectedQuotas();
     expect(network.mock.calls.map(call => call[0].toString()).some(url => url.endsWith('/claude'))).toBe(false);
     expect(network.mock.calls.map(call => call[0].toString()).some(url => url.endsWith('/codex'))).toBe(true);
@@ -212,7 +234,7 @@ describe('quota refresh failure is not empty success', () => {
 describe('quota request deadline', () => {
   test('a provider list that never answers reads as unknown, so quota loads go on', async () => {
     handleRequest = () => deferredResponse().promise;
-    expect(await fetchConfiguredQuotaProviders(15)).toBeNull();
+    expect(await fetchConfiguredQuotaProviders(null, 15)).toBeNull();
   });
 
   test('bounds a transport that never returns headers, even if it ignores abort', async () => {
@@ -290,10 +312,10 @@ describe('Claude saved usage hydration', () => {
 
   test('a failed local read preserves an existing complete sample', async () => {
     const saved = result();
-    useQuotaStore.setState({ results: [saved] });
+    seedResults([saved]);
     handleRequest = async () => { throw new Error('cache unavailable'); };
     expect(await useQuotaStore.getState().loadCachedClaudeQuota()).toBe(false);
-    expect(useQuotaStore.getState().results).toEqual([saved]);
-    expect(useQuotaStore.getState().refreshErrors.claude).toBe('cache unavailable');
+    expect(scope().results).toEqual([saved]);
+    expect(scope().refreshErrors.claude).toBe('cache unavailable');
   });
 });

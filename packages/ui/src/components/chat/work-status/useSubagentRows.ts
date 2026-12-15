@@ -4,37 +4,45 @@ import type { IconName } from '@/components/icon/icons';
 import type { I18nKey } from '@/lib/i18n';
 import type { Session } from '@/lib/opencode/model';
 import { getProviderModelDisplayName } from '@/lib/modelDisplay';
+import { shownEffortLabel } from '@/components/chat/mobileControlsUtils';
+import { modelVariantNames } from '@/lib/modelVariants';
+import { findCatalogModel } from '@/lib/opencode/model';
 import type { SubagentRun } from '@/lib/opencode/subagent-run';
 import { useSubagentReports } from './useSubagentReports';
 import { isNativeSessionId } from '@/lib/native-agents/ids';
 import { hasUnknownAntigravityActivity } from '@/lib/native-agents/capabilities';
+import { upstreamKeyOf } from '@/lib/locations/location';
 import { normalizePath } from '@/lib/pathNormalization';
 import { isWorkflowAgentSession } from '@/lib/sessionWorkflowMetadata';
-import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
 import { useSessionWorkflowRuns } from '@/lib/workflows/store';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { sessionReadDirectory } from '@/sync/session-read-directory';
 import { isSessionDirectoryAdmitted } from '@/sync/session-admission-rule';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
-import { useGlobalSessionStatusStore } from '@/sync/global-session-status';
-import { useAllSessionStatuses, useDirectorySync } from '@/sync/sync-context';
+import { useBackgroundWorkSessionIds, useGlobalSessionStatusStore } from '@/sync/global-session-status';
+import { useAllSessionStatuses, useChildStoreManager, useDirectorySync } from '@/sync/sync-context';
 import type { State } from '@/sync/types';
 import { reportFirstLine } from './subagentActivity';
-import { computeRollup, useSessionsWithListedChildren } from './useSubagentCostRollup';
+import { useSessionsWithListedChildren, useSubagentCostRollup } from './useSubagentCostRollup';
 
 export type SubagentRow = {
   child: Session;
   blocked: boolean;
   asked: boolean;
   busy: boolean;
+  waitingOnBackground: boolean;
   failed: boolean;
   done: boolean;
   finished: boolean;
   detached: boolean;
   unknown: boolean;
   identity: string;
+  agent: string | undefined;
+  modelName: string | undefined;
+  effort: string | null;
   cost: number;
   tokens: number;
   run: SubagentRun | null;
@@ -61,7 +69,22 @@ export const subagentRowLook = (row: SubagentRow): SubagentRowLook => {
   return { icon: 'time', color: undefined, labelKey: null };
 };
 
+type IdentityFallback = { agent?: string; providerID?: string; modelID?: string; variant?: string };
+
+const readLastAssistantIdentity = (messages: State['message'][string] | undefined): IdentityFallback | null => {
+  if (!messages || messages.length === 0) return null;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message?.role !== 'assistant') continue;
+    const providerID = message.providerID && message.modelID ? message.providerID : undefined;
+    const modelID = providerID ? message.modelID : undefined;
+    if (message.agent || modelID) return { agent: message.agent || undefined, providerID, modelID, variant: modelID ? message.variant || undefined : undefined };
+  }
+  return null;
+};
+
 export const useSubagentRows = (sessionId: string | null, directory: string | null): SubagentRow[] => {
+  const childStores = useChildStoreManager();
   const providers = useConfigStore((state) => state.providers);
   const projects = useProjectsStore((state) => state.projects);
   const worktrees = useSessionUIStore((state) => state.availableWorktreesByProject);
@@ -79,7 +102,7 @@ export const useSubagentRows = (sessionId: string | null, directory: string | nu
     [sessions, sessionId, workflowAgentIds],
   );
 
-  const { perChildCost } = React.useMemo(() => computeRollup(sessions, sessionId), [sessions, sessionId]);
+  const { perChildCost } = useSubagentCostRollup(sessionId);
 
   const permissions = useDirectorySync(React.useCallback((state: State) => state.permission, []));
   const forms = useDirectorySync(React.useCallback((state: State) => state.form, []));
@@ -110,10 +133,43 @@ export const useSubagentRows = (sessionId: string | null, directory: string | nu
     })
     .join('\n'), [children]));
 
+  const childIds = React.useMemo(() => children.map((child) => child.id), [children]);
+  const childrenWithBackgroundWork = useBackgroundWorkSessionIds(childIds);
   const reports = useSubagentReports(sessionId, directory, children.length > 0);
+  const needsMessageFallback = React.useMemo(
+    () => children.some((child) => !child.agent || !child.model),
+    [children],
+  );
+  const messageFallbackSignature = React.useSyncExternalStore(
+    React.useCallback(
+      (notify: () => void) => (needsMessageFallback ? childStores.subscribeAllSelected((state) => state.message, notify) : () => undefined),
+      [childStores, needsMessageFallback],
+    ),
+    React.useCallback(() => {
+      if (!needsMessageFallback) return '';
+      const lines: string[] = [];
+      for (const child of children) {
+        if (child.agent && child.model) continue;
+        const dir = normalizePath(sessionReadDirectory(child.id, child.directory) || directory);
+        const store = dir ? childStores.children.get(dir) : undefined;
+        const fallback = readLastAssistantIdentity(store?.getState().message[child.id]);
+        if (!fallback) continue;
+        lines.push(`${child.id}\t${fallback.agent ?? ''}\t${fallback.providerID ?? ''}\t${fallback.modelID ?? ''}\t${fallback.variant ?? ''}`);
+      }
+      return lines.join('\n');
+    }, [childStores, children, directory, needsMessageFallback]),
+    () => '',
+  );
 
   return React.useMemo(() => {
     if (children.length === 0) return [];
+    const fallbackById = new Map<string, IdentityFallback>();
+    if (messageFallbackSignature) {
+      for (const line of messageFallbackSignature.split('\n')) {
+        const [id, agent, providerID, modelID, variant] = line.split('\t');
+        if (id) fallbackById.set(id, { agent: agent || undefined, providerID: providerID || undefined, modelID: modelID || undefined, variant: variant || undefined });
+      }
+    }
     const observedById = new Map<string, string>();
     for (const line of observedChildren.split('\n')) {
       const [id, observed] = line.split('\t');
@@ -125,39 +181,49 @@ export const useSubagentRows = (sessionId: string | null, directory: string | nu
       if (id && kinds) requestsById.set(id, kinds);
     }
     const panelDirectory = normalizePath(directory);
-    const panelSpaceId = spaceIdOfDirectory(panelDirectory);
+    const panelUpstream = upstreamKeyOf(panelDirectory);
     const rows = children.map((child) => {
       const blocked = (permissions[child.id]?.length ?? 0) > 0 || Boolean(requestsById.get(child.id)?.includes('p'));
       const asked = (forms[child.id]?.length ?? 0) > 0 || Boolean(requestsById.get(child.id)?.includes('f'));
       const status = statuses[child.id]?.type;
       const observed = observedById.get(child.id);
       const unknown = hasUnknownAntigravityActivity(child);
-      const busy = !unknown && (status === 'busy' || status === 'retry' || (!status && observed === 'busy'));
+      const ownBusy = !unknown && (status === 'busy' || status === 'retry' || (!status && observed === 'busy'));
+      const waitingOnBackground = !unknown && !ownBusy && childrenWithBackgroundWork.has(child.id);
+      const busy = ownBusy || waitingOnBackground;
       const failed = !unknown && !busy && observed === 'failed';
       const childDirectory = normalizePath(child.directory);
       const native = isNativeSessionId(child.id);
       const snapshotCovers = (native ? nativeStatusReady : statusReady) === true && !statusInvalidated?.[child.id]
         && panelDirectory !== null && childDirectory !== null
-        && (native ? childDirectory === panelDirectory : spaceIdOfDirectory(childDirectory) === panelSpaceId);
+        && (native ? childDirectory === panelDirectory : upstreamKeyOf(childDirectory) === panelUpstream);
       const done = !unknown && !failed && !busy && (status === 'idle' || (!status && (snapshotCovers || observed === 'settled')));
       const finished = !blocked && !asked && (done || failed);
       const rank = blocked || asked ? 0 : busy ? 1 : finished ? 3 : 2;
-      const modelName = getProviderModelDisplayName(
-        providers.find((provider) => provider.id === child.model?.providerID),
-        child.model?.id,
-      );
+      const fallback = fallbackById.get(child.id);
+      const effectiveAgent = child.agent || fallback?.agent;
+      const effectiveProviderId = child.model?.providerID || fallback?.providerID;
+      const effectiveModelId = child.model?.id || fallback?.modelID;
+      const provider = providers.find((entry) => entry.id === effectiveProviderId);
+      const modelName = getProviderModelDisplayName(provider, effectiveModelId) || undefined;
+      const hasLevels = Boolean(effectiveModelId) && modelVariantNames(findCatalogModel(provider?.models, effectiveModelId ?? '')).length > 0;
+      const effort = modelName && hasLevels ? shownEffortLabel(child.model?.id ? child.model.variant : fallback?.variant) : null;
       const run = reports.get(child.id) ?? null;
       const row: SubagentRow = {
         child,
         blocked,
         asked,
         busy,
+        waitingOnBackground,
         failed,
         done,
         finished,
         unknown,
         detached: !isSessionDirectoryAdmitted(resolveGlobalSessionDirectory(child), projects, worktrees),
-        identity: [child.agent, modelName].filter(Boolean).join(' · '),
+        identity: [effectiveAgent, [modelName, effort].filter(Boolean).join(' / ')].filter(Boolean).join(' · '),
+        agent: effectiveAgent,
+        modelName,
+        effort,
         cost: perChildCost.get(child.id) ?? 0,
         tokens: sessionTokenTotal(child),
         run,
@@ -168,5 +234,5 @@ export const useSubagentRows = (sessionId: string | null, directory: string | nu
     rows.sort((left, right) => (left.rank - right.rank)
       || ((right.row.child.time?.created ?? 0) - (left.row.child.time?.created ?? 0)));
     return rows.map(({ row }) => row);
-  }, [children, directory, forms, indexedRequests, observedChildren, perChildCost, reports, permissions, projects, providers, nativeStatusReady, statusInvalidated, statusReady, statuses, worktrees]);
+  }, [children, childrenWithBackgroundWork, directory, forms, indexedRequests, messageFallbackSignature, nativeStatusReady, observedChildren, perChildCost, reports, permissions, projects, providers, statusInvalidated, statusReady, statuses, worktrees]);
 };

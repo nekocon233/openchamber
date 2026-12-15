@@ -16,7 +16,7 @@ import {
   requireGitHubWorkflowRun,
   requireGitHubWorkflowRuns,
 } from './mappers.js';
-import { summarizeCheckRuns } from './checks-summary.js';
+import { summarizeChecks } from './checks-summary.js';
 
 type RunEndpoint = RestEndpointMethodTypes['actions']['listWorkflowRunsForRepo'];
 type WorkflowRun = RunEndpoint['response']['data']['workflow_runs'][number];
@@ -218,7 +218,7 @@ async function listWorkflowRunJobs(octokit: Octokit, repo: Repo, runId: number, 
 }
 
 function summarizeWorkflowJobs(jobs: Job[]) {
-  return summarizeCheckRuns(jobs);
+  return summarizeChecks(jobs, []);
 }
 
 async function enrichListRunsWithJobSummaries(octokit: Octokit, repo: Repo, rawRuns: WorkflowRun[], { includeNewestCompleted = false } = {}) {

@@ -1,4 +1,5 @@
 import type { createOpenCodeClient } from '../openchamber-sessions/opencode-client.js';
+import type { PermissionRule } from '../opencode/permission-rules.js';
 
 type InstructionEntries = ReturnType<typeof createOpenCodeClient>['experimental']['session']['instructions']['entry'];
 
@@ -37,7 +38,10 @@ export interface MemoryIndexMeasurement {
 export interface SessionPins {
   notes: string[];
   plans: string[];
+  copies?: PinCopy[];
 }
+
+export interface PinCopy { kind: 'note' | 'plan'; id: string; body: string; title: string }
 
 export interface Checkout {
   directory: string;
@@ -46,26 +50,31 @@ export interface Checkout {
 }
 
 export interface KnowledgeInput {
-  notes: KnowledgeNote[];
-  plans: KnowledgePlan[];
+  notes?: KnowledgeNote[] | undefined;
+  plans?: KnowledgePlan[] | undefined;
   memory: MemoryIndex;
   linking?: boolean;
   naming?: boolean;
   rendering?: boolean;
   secrets?: boolean;
   workflows?: boolean;
+  projectActions?: boolean;
+  machines?: boolean;
   checkout?: Checkout | null;
   responseStyleInstruction?: string | null | undefined;
   extensions?: string | undefined;
+  lead?: { brief: string | null | undefined } | null | undefined;
 }
 
 export interface KnowledgeEntries {
-  'openchamber.pinned': string;
+  'openchamber.pinned'?: string;
   'openchamber.memory': string;
   'openchamber.guidance': string;
   'openchamber.checkout'?: string;
   'openchamber.response-style'?: string;
   'openchamber.extensions'?: string;
+  'openchamber.lead'?: string;
+  'openchamber.lead-brief'?: string;
 }
 
 export interface KnowledgeSummary {
@@ -80,6 +89,9 @@ export interface GuidanceOptions {
   rendering: boolean;
   secrets: boolean;
   workflows: boolean;
+  projectActions: boolean;
+  machines?: boolean;
+  lead?: boolean;
 }
 
 export interface SessionKnowledgeDependencies {
@@ -100,6 +112,8 @@ export interface SessionKnowledgeDependencies {
   };
   resolveProjectId: (directory: string) => Promise<string | null>;
   isAgentMemoryEnabled?: () => Promise<boolean>;
+  isToolHost?: (directory: string) => Promise<boolean | null>;
+  readAgentRules?: (sessionId: string, directory: string, nextAgent?: string) => Promise<PermissionRule[] | null>;
   isMemoryToolAvailable?: () => Promise<boolean>;
   isSessionLinkingAvailable?: (() => boolean | Promise<boolean>) | null;
   isWorkNamingAvailable?: (directory: string) => boolean | Promise<boolean>;
@@ -108,7 +122,10 @@ export interface SessionKnowledgeDependencies {
   isPageRenderingAvailable?: () => boolean | Promise<boolean>;
   isSecretRequestAvailable?: () => boolean | Promise<boolean>;
   isWorkflowAvailable?: () => boolean | Promise<boolean>;
+  hasProjectActions?: (directory: string) => boolean | Promise<boolean>;
+  isMachineWorkAvailable?: () => boolean | Promise<boolean>;
   readExtensionInstructions?: (directory: string) => Promise<string | null>;
+  readLeadBrief?: ((sessionId: string) => Promise<string | null>) | null;
   readSessionMetadata?: ((sessionId: string) => Promise<SessionMetadata | undefined>) | null;
   persistSessionMetadata?: ((sessionId: string, directory: string, patch: {
     openchamber: { project_context_pins: SessionPins };
@@ -127,6 +144,7 @@ export interface OpenChamberMetadata {
 }
 
 export interface StoredPins {
+  copies?: unknown;
   notes?: unknown;
   plans?: unknown;
 }

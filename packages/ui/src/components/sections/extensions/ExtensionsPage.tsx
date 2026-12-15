@@ -15,15 +15,11 @@ import {
   type SettingsCardTone,
 } from '@/components/sections/shared/SettingsCards';
 import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { ExtensionFoldersSection, ExtensionInstallFolders } from './ExtensionFoldersField';
+import { ExtensionProviderPermissions } from './ExtensionProviderPermissions';
+import { useInstallFolders } from './useInstallFolders';
 import { GuestApprovalDialog } from './GuestApprovalDialog';
 import { OpenCodePluginBanner } from './OpenCodePluginBanner';
 import { toast } from '@/components/ui';
@@ -33,8 +29,9 @@ import { SESSION_EVENT_LABEL_KEYS } from '@/lib/guests/session-event-labels';
 import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
 import { guestPackageIconSrc, resolveGuestIconName } from '@/lib/guests/icon';
 import { getGuestSourceUrl } from '@/lib/guests/source-url';
-import { approveGuestCapabilities, installGuest, setGuestEnabled, uninstallGuest, uploadGuestZip } from '@/lib/guests/install';
+import { installGuest, setGuestEnabled, uninstallGuest, uploadGuestZip } from '@/lib/guests/install';
 import { errorToastKey, updateErrorToastKey } from './extensionToasts';
+import { approveExtension } from './approveExtension';
 import { closeGuestTabsById } from '@/lib/guests/tabs';
 import { loadGuestCatalog } from '@/lib/guests/load-catalog';
 import { openCodePluginNotice } from '@/lib/guests/opencode-plugin';
@@ -64,7 +61,7 @@ const isZipFile = (file: File): boolean => file.name.toLowerCase().endsWith('.zi
 const WEBSITE_LOCALE_PATHS = {
   uk: 'uk', 'zh-CN': 'zh', 'zh-TW': 'zh', es: 'es', 'pt-BR': 'pt', ko: 'ko',
   pl: 'pl', fr: 'fr', ja: 'ja', de: 'de', tr: 'tr', nl: 'nl',
-  en: null, ar: null, he: null,
+  en: null, ar: null, he: null, it: null, gl: null,
 } as const satisfies Record<Locale, string | null>;
 
 const communityExtensionsUrl = (locale: Locale): string => {
@@ -364,6 +361,7 @@ const ExtensionDetail: React.FC<ExtensionHandlers & { guest: InstalledGuest; onB
         ) : null}
       </SettingsSection>
 
+      <ExtensionFoldersSection guest={guest} busy={busy} />
       {hasPermissions ? (
         <SettingsSection title={t('settings.extensions.detail.section.permissions')} contentClassName="space-y-3">
           {permissions ? (
@@ -397,16 +395,7 @@ const ExtensionDetail: React.FC<ExtensionHandlers & { guest: InstalledGuest; onB
           {guest.tracker ? (
             <p className="typography-meta text-foreground">{t('settings.extensions.service.providesTracker', { label: guest.tracker.label })}</p>
           ) : null}
-          {guest.quota ? (
-            <p className="typography-meta text-foreground">
-              {guest.quota.providers.length > 0
-                ? t('settings.extensions.service.providesQuota', { list: guest.quota.providers.join(', ') })
-                : t('settings.extensions.service.providesQuota.none')}
-            </p>
-          ) : null}
-          {guest.capabilities.requested.includes('opencode') ? (
-            <p className="typography-meta text-foreground">{t('settings.extensions.capability.opencode.detail')}</p>
-          ) : null}
+          <ExtensionProviderPermissions guest={guest} />
           {guest.service ? (
             <p className="typography-meta text-[var(--status-warning)]">{t('settings.extensions.service.warning')}</p>
           ) : null}
@@ -492,6 +481,7 @@ export const ExtensionsPage: React.FC = () => {
   }, [approval]);
   const [dropActive, setDropActive] = React.useState(false);
   const [addOpen, setAddOpen] = React.useState(false);
+  const installFolders = useInstallFolders();
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const dragDepth = React.useRef(0);
   const zipInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -626,6 +616,7 @@ export const ExtensionsPage: React.FC = () => {
         const existing = result.id
           ? guests.find((guest) => guest.id === result.id) ?? unreadable.find((guest) => guest.id === result.id)
           : undefined;
+        installFolders.offerStored(guests.find((guest) => guest.id === result.id)?.folders);
         setReinstall({
           source,
           name: existing?.name ?? result.id ?? (source.kind === 'file' ? source.file.name : source.input),
@@ -663,14 +654,16 @@ export const ExtensionsPage: React.FC = () => {
   };
 
   const runInstall = async (source: InstallSource, options: { replace?: boolean } = {}) => {
+    const folders = addOpen ? installFolders.forRequest() : undefined;
+    if (folders === null) return;
     const requestRuntimeKey = getRuntimeKey();
     if (source.kind === 'input') {
       setInstallValue(source.input);
     }
     setBusy(true);
     const result = source.kind === 'file'
-      ? await uploadGuestZip(source.file, options)
-      : await installGuest(source.input, { ...options, gitIdentityId: source.gitIdentityId });
+      ? await uploadGuestZip(source.file, { ...options, folders })
+      : await installGuest(source.input, { ...options, gitIdentityId: source.gitIdentityId, folders });
     setBusy(false);
     if (getRuntimeKey() !== requestRuntimeKey) return;
     await finishInstall(result, source, { allowConflictDialog: !options.replace });
@@ -688,6 +681,7 @@ export const ExtensionsPage: React.FC = () => {
       return;
     }
     setInstallValue(request.source);
+    installFolders.reset();
     setAddOpen(true);
   }, [busy, installRequest, status]);
 
@@ -798,15 +792,7 @@ export const ExtensionsPage: React.FC = () => {
 
   const approve = async (guest: InstalledGuest) => {
     setBusy(true);
-    const ok = await approveGuestCapabilities(guest.id, guest.capabilities.requested);
-    setBusy(false);
-    if (!ok) {
-      toast.error(t('settings.extensions.toast.approveFailed'));
-      return;
-    }
-    setApproval(null);
-    toast.success(t('settings.extensions.toast.approved', { name: guest.name }));
-    await loadGuestCatalog();
+    await approveExtension(guest, { t, setApproval, settle: () => setBusy(false) });
   };
 
   const decline = async (guest: InstalledGuest) => {
@@ -948,6 +934,7 @@ export const ExtensionsPage: React.FC = () => {
             )}
             {identityLoadFailed ? <p className="typography-meta text-destructive">{t('settings.extensions.identity.loadFailed')}</p> : null}
           </div>
+          <ExtensionInstallFolders {...installFolders.field} disabled={busy} />
           <DialogFooter>
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => setAddOpen(false)}>
               {t('settings.common.actions.cancel')}
@@ -974,6 +961,7 @@ export const ExtensionsPage: React.FC = () => {
         onOpenChange={(open) => {
           if (!open && !busy) {
             setReinstall(null);
+            installFolders.dropStored();
           }
         }}
       >
@@ -991,7 +979,7 @@ export const ExtensionsPage: React.FC = () => {
               size="sm"
               variant="ghost"
               disabled={busy}
-              onClick={() => setReinstall(null)}
+              onClick={() => { setReinstall(null); installFolders.dropStored(); }}
             >
               {t('settings.common.actions.cancel')}
             </Button>
@@ -1085,7 +1073,7 @@ export const ExtensionsPage: React.FC = () => {
             </span>
           ) : null}
 
-          {status === 'error' || catalogFailure ? (
+          {status !== 'loading' && (status === 'error' || catalogFailure) ? (
             <p className="mb-4 typography-meta whitespace-pre-line text-destructive">
               {t('settings.extensions.toast.loadFailed')}
               {catalogFailure ? `\n${describeGuestRequestFailure(catalogFailure, t)}` : ''}
@@ -1099,7 +1087,7 @@ export const ExtensionsPage: React.FC = () => {
                 <SettingsAddCard
                   label={t('settings.extensions.grid.addTitle')}
                   hint={t('settings.extensions.grid.addHint')}
-                  onClick={() => setAddOpen(true)}
+                  onClick={() => { installFolders.reset(); setAddOpen(true); }}
                   settingsItem="extensions.add"
                 />
               )}

@@ -12,9 +12,18 @@ import { ThemeSystemProvider } from '@/contexts/ThemeSystemContext';
 import type { RuntimeAPIs } from '@/lib/api/types';
 import { I18nProvider } from '@/lib/i18n';
 import { VSCodeApp } from './VSCodeApp';
+import { ServerUnavailableScreen } from '@/components/connection/ServerUnavailableScreen';
+import { startConnectionRecoveryWatch } from '@/components/connection/watchConnectionRecovery';
 import { initializeSharedPreferences } from './initializeSharedPreferences';
+import { installPenDragRelay } from '@/lib/penDragRelay';
+
+const recheckOnVSCodeConnectionChange = (recheck: () => void): (() => void) => {
+  window.addEventListener('openchamber:connection-status', recheck);
+  return () => window.removeEventListener('openchamber:connection-status', recheck);
+};
 
 export function renderVSCodeApp(apis: RuntimeAPIs) {
+  installPenDragRelay();
   initializeSharedPreferences({ logLabel: '[vscode-main]' });
 
   const rootElement = document.getElementById('root');
@@ -23,6 +32,7 @@ export function renderVSCodeApp(apis: RuntimeAPIs) {
   }
 
   preloadMarkdownRenderer();
+  startConnectionRecoveryWatch();
 
   createRoot(rootElement).render(
     <StrictMode>
@@ -30,10 +40,11 @@ export function renderVSCodeApp(apis: RuntimeAPIs) {
         <ThemeSystemProvider>
           <ThemeProvider>
             <SessionAuthGate>
-              <OpenCodeCompatibilityGate>
+              <OpenCodeCompatibilityGate subscribeForRecheck={recheckOnVSCodeConnectionChange}>
                 <VSCodeApp apis={apis} />
               </OpenCodeCompatibilityGate>
             </SessionAuthGate>
+            <ServerUnavailableScreen apis={apis} />
           </ThemeProvider>
         </ThemeSystemProvider>
       </I18nProvider>

@@ -1,8 +1,6 @@
 import { isNativeSessionId } from '@/lib/native-agents/ids';
 import { parseTaskMetadataBlock, type TaskToolSummaryEntry, normalizeTaskSummaryEntries, readTaskSessionIdFromRecord, readTaskSessionIdFromOutput } from "../taskToolModel";
-import { useRunningTaskChildSessionId, isAntigravityToolPart } from "./subagentChildSession";
-import { z } from "zod";
-import { recordedFileChanges, isFileChangeTool, isChecklistTool, checklistToolItems } from "@/lib/opencode/tools";
+import { isAntigravityToolPart } from "./subagentChildSession";
 import { getRelativePath } from "./toolPaths";
 import { isReplacementPreview, getDiffPatchEntries, getToolFallbackDiff } from "../toolDiffUtils";
 import { writeInputOf, addedFilePatch } from "../conciseDiffRows";
@@ -21,10 +19,9 @@ import { shellInsightIconName, shellInsightTitle } from './shellInsightModel';
 import { useStructuredToolRow } from './useStructuredToolRow';
 import { FileContextBadges } from './FileContextBadges';
 import React from 'react';
+import { z } from 'zod';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { cn } from '@/lib/utils';
-import { BlockBody } from '../BlockLine';
-import type { ToolPart as ToolPartType } from '@/lib/opencode/model';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useUIStore } from '@/stores/useUIStore';
 import { Button } from '@/components/ui/button';
@@ -37,24 +34,47 @@ import { HoverTooltip } from '@/components/ui/row-tooltip';
 import { useI18n } from '@/lib/i18n';
 import { useChatTranscriptDirectory } from '@/components/chat/chatColumnSession';
 import { dispatchRowExpand } from '@/components/chat/lib/scroll/timelineScrollIntent';
-import { isEditTool, isExecuteTool, isPatchTool, isShellTool, isSubagentTool, subagentAgent, isWriteTool, normalizeToolName, executeNamespace } from '@/lib/opencode/tools';
+import {
+    checklistToolItems,
+    executeNamespace,
+    isChecklistTool,
+    isEditTool,
+    isExecuteTool,
+    isFileChangeTool,
+    isPatchTool,
+    isShellTool,
+    isSubagentTool,
+    isWriteTool,
+    normalizeToolName,
+    recordedFileChanges,
+    subagentAgent,
+} from '@/lib/opencode/tools';
 import { ApplyPatchFileButtons } from '../ApplyPatchFileButtons';
-import { QuietAction } from '../ToolResultParts';
-import { useToolContentCompletion } from '../useToolContentCompletion';
+import { useToolContentCompletion } from '@/hooks/useToolContentCompletion';
 import { DiffCount } from '@/components/ui/diff-count';
 import type { ToolStateWithMetadata, ToolPartProps, ToolRowHeader } from './types';
 import { TOOL_ROW_TITLE_CLASS, TOOL_ROW_DESCRIPTION_CLASS, TOOL_ERROR_ICON_STYLE, TOOL_NORMAL_ICON_STYLE, TOOL_ERROR_TITLE_STYLE, TOOL_NORMAL_TITLE_STYLE } from './toolRowStyles';
 import { LiveDuration } from './LiveDuration';
-import { useDeferredExpandedContent } from './deferredExpandedContent';
+import { useDeferredExpandedContent } from '@/hooks/useDeferredExpandedContent';
 import { parseDiffStats, parseWriteLineCount, shellFileSummary } from './toolChangeSummary';
 import { getToolDescriptionPath, toolDisplayName, getToolDescription, describeOpenChamberRow, describeOpencodeRow, describeTaskChange } from './toolDescriptions';
+import { SHELL_TOKEN_CLASS, tokenizeShellCommand } from './shellCommandPreview';
 import { OpenSubtaskButton } from './OpenSubtaskButton';
 import { renderAnimatedPathWithIcon, renderShellFileLabel } from './toolPathRendering';
-import { ToolExpandedContent } from './ToolExpandedContent';
+import { ToolRowBody } from './ToolRowBody';
 import { useToolRowTiming } from './useToolRowTiming';
 import { useToolRowOpenActions } from './useToolRowOpenActions';
 
 const COLLAPSED_CHANGED_FILE_NAMES = 5;
+const optionalDescription = z.string().optional();
+
+const renderShellCommandTokens = (command: string): React.ReactNode => (
+    tokenizeShellCommand(command).map((token, index) => (
+        token.kind === 'plain'
+            ? token.text
+            : <span key={index} className={SHELL_TOKEN_CLASS[token.kind]}>{token.text}</span>
+    ))
+);
 
 export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader; subagentSessionId?: string }> = ({
     part,
@@ -74,35 +94,24 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         toggleRow(toolId);
     };
     const state = part.state;
-    const stateWithData = state as ToolStateWithMetadata;
+    const stateWithData: ToolStateWithMetadata = state;
     const metadata = stateWithData.metadata;
     const input = stateWithData.input;
     const showToolFileIcons = useUIStore((s) => s.showToolFileIcons);
-    const conciseTranscript = useUIStore((s) => s.conciseTranscript);
+    const isClaudeCodeStyle = useUIStore((s) => s.chatTranscriptStyle === 'claude-code');
     const currentDirectory = useEffectiveDirectory() ?? '';
 
     const normalizedPartTool = normalizeToolName(part.tool);
     const isTaskTool = isSubagentTool(normalizedPartTool);
     const presentation = useGuestToolPresentation(part.tool);
 
-    const status = state?.status as string | undefined;
+    const status: string = state.status;
     const isFinalized = status === 'completed' || status === 'error' || status === 'aborted' || status === 'failed' || status === 'timeout' || status === 'cancelled';
     const isError = status === 'error' || status === 'failed';
 
     const { isActive, effectiveTimeStart, effectiveTimeEnd } = useToolRowTiming(part.id, stateWithData.time, isFinalized);
 
-    const expandedContentRef = React.useRef<HTMLDivElement>(null);
     const [headerActionsSlot, setHeaderActionsSlot] = React.useState<HTMLSpanElement | null>(null);
-
-    React.useLayoutEffect(() => {
-        const element = expandedContentRef.current;
-        if (!element) {
-            return;
-        }
-
-        element.style.height = isExpanded ? 'auto' : '0px';
-        element.style.overflow = isExpanded ? 'visible' : 'hidden';
-    }, [isExpanded]);
 
     const shouldTreatAsFinalized = isFinalized;
 
@@ -155,14 +164,9 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         return readTaskSessionIdFromOutput(taskOutputString);
     }, [isTaskTool, metadata, parsedTaskMetadata.sessionId, partMetadata, taskOutputString]);
 
-    // A parent message loaded over REST mid-run lacks the progress-only join
-    // (see resolveRunningTaskChildSessionId); recover it from the child
-    // session records until the authoritative id arrives.
-    const inferredTaskSessionId = useRunningTaskChildSessionId(
-        isTaskTool && !authoritativeTaskSessionId && state.status === 'running' && !isAntigravityToolPart(part) ? part : undefined,
-        currentDirectory,
-    );
-    const taskSessionId = authoritativeTaskSessionId ?? inferredTaskSessionId ?? subagentSessionId;
+    // SubagentToolPartContent recovers a running Task's child from the child
+    // session records (useSubagentChildSessionId) and passes it in.
+    const taskSessionId = authoritativeTaskSessionId ?? subagentSessionId;
     const antigravityPart = isAntigravityToolPart(part);
     const nativeDetails = React.useMemo(() => antigravityPart
         ? z.object({
@@ -172,7 +176,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         : undefined, [metadata, antigravityPart]);
 
     // The file changes a command's CLI recorded; null for every other call.
-    const hideFileOperations = useUIStore((store) => store.conciseTranscript && store.transcriptFileChangesOnly && store.transcriptHideFileOperations);
+    const hideFileOperations = useUIStore((store) => store.chatTranscriptStyle === 'claude-code' && store.transcriptFileChangesOnly && store.transcriptHideFileOperations);
     const shellInput = isShellTool(normalizedPartTool) && !presentation && metadata?.openchamberToolSource !== 'mcp' ? input : null;
     const suppressShellFileView = React.useMemo(
         () => hideFileOperations && shellInput !== null && hasMutatingShellCommand(shellInput),
@@ -186,7 +190,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
     const shellFiles = React.useMemo(() => shellInput && !suppressShellFileView
         ? shellFileSummary(shellInput, fileMetadata, recordedChanges, currentDirectory, t)
         : null, [shellInput, suppressShellFileView, fileMetadata, recordedChanges, currentDirectory, t]);
-    const showCommandPreview = (conciseTranscript || isExpanded) && status === 'completed' && !recordedChanges && metadata?.nativeInputTruncated !== true;
+    const showCommandPreview = (isClaudeCodeStyle || isExpanded) && status === 'completed' && !recordedChanges && metadata?.nativeInputTruncated !== true;
     const previewFiles = React.useMemo(() => showCommandPreview && shellFiles?.tool ? shellPreviewFiles(shellFiles.files) : [],
         [shellFiles, showCommandPreview]);
     const recordedPaths = React.useMemo(
@@ -211,7 +215,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
     // The concise transcript shows under a file change what it did. A write
     // whose metadata carries no diff shows its content as added.
     const conciseDiffFiles = React.useMemo((): ConciseDiffFile[] => {
-        if (!conciseTranscript || status !== 'completed') return [];
+        if (!isClaudeCodeStyle || status !== 'completed') return [];
         if (!recordedChanges && !isFileChangeTool(normalizedPartTool)) return [];
         const entries = getDiffPatchEntries(metadata, getToolFallbackDiff(metadata), (path) => getRelativePath(path, currentDirectory))
             .filter((entry) => entry.renderMode === 'diff');
@@ -226,13 +230,13 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         return writtenInput && writtenInput.content.length > 0
             ? [{ id: 'write', title: writtenInput.filePath ?? '', patch: addedFilePatch(writtenInput.content) }]
             : [];
-    }, [conciseTranscript, currentDirectory, metadata, normalizedPartTool, recordedChanges, shellFiles, status, writtenInput]);
+    }, [isClaudeCodeStyle, currentDirectory, metadata, normalizedPartTool, recordedChanges, shellFiles, status, writtenInput]);
     const fileTool = shellFiles?.tool;
     const stateOutput = typeof stateWithData.output === 'string' ? stateWithData.output : undefined;
     const commandOutput = stateOutput ?? stateWithData.error;
     const isMultiFileApplyPatch = (isPatchTool(normalizedPartTool) || (fileTool === 'patch' && recordedChanges?.complete && !recordedChanges.shared && status === 'completed'))
         && Array.isArray(metadata?.files) && metadata.files.length > 1;
-    const normalizedPart = normalizedPartTool !== part.tool ? ({ ...part, tool: normalizedPartTool } as ToolPartType) : part;
+    const normalizedPart = normalizedPartTool !== part.tool ? { ...part, tool: normalizedPartTool } : part;
     const scriptNamespace = isExecuteTool(part.tool) ? executeNamespace(metadata) : undefined;
     const plainDescription = getToolDescription(normalizedPart, state, currentDirectory, t, scriptNamespace);
     const builtInDescription = describeOpenChamberRow(normalizedPart, input, stateOutput, t)
@@ -303,11 +307,11 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         if (guestSubtitle || structuredDescription) {
             return null;
         }
-        if (conciseTranscript && isTaskChange(normalizedPartTool)) {
+        if (isClaudeCodeStyle && isTaskChange(normalizedPartTool)) {
             return describeTaskChange(input, t);
         }
         if (isShellTool(normalizedPartTool)) {
-            if (!shellFiles || shellFiles.summary || !conciseTranscript) return null;
+            if (!shellFiles || shellFiles.summary || !isClaudeCodeStyle) return null;
         }
         if (isPatchTool(normalizedPartTool)) {
             return null;
@@ -318,12 +322,12 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         ) {
             return null;
         }
-        const inputDesc = input?.description;
-        if (typeof inputDesc === 'string' && inputDesc.trim().length > 0) {
+        const inputDesc = optionalDescription.safeParse(input?.description).data;
+        if (inputDesc?.trim()) {
             return inputDesc;
         }
         return null;
-    }, [descriptionPath, guestSubtitle, structuredDescription, normalizedPartTool, input, conciseTranscript, shellFiles, t]);
+    }, [descriptionPath, guestSubtitle, structuredDescription, normalizedPartTool, input, isClaudeCodeStyle, shellFiles, t]);
     const runtime = React.useContext(RuntimeAPIContext);
     const { openApplyPatchFile, handleMainClick, handleMainRowClick, handleMainKeyDown, quickOpenTarget, handleQuickOpen } = useToolRowOpenActions({
         part,
@@ -339,8 +343,8 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
     const iconStyle = !isTaskTool && isError ? TOOL_ERROR_ICON_STYLE : TOOL_NORMAL_ICON_STYLE;
     const titleStyle = !isTaskTool && isError ? TOOL_ERROR_TITLE_STYLE : TOOL_NORMAL_TITLE_STYLE;
     // The concise transcript folds a subagent's calls away like any tool's details.
-    const usesTaskSummary = isTaskTool && (conciseTranscript || isNativeSessionId(part.sessionID) || metadataTaskSummaryEntries.length > 0);
-    const shouldRenderTaskSummary = useDeferredExpandedContent(usesTaskSummary && (conciseTranscript
+    const usesTaskSummary = isTaskTool && (isClaudeCodeStyle || isNativeSessionId(part.sessionID) || metadataTaskSummaryEntries.length > 0);
+    const shouldRenderTaskSummary = useDeferredExpandedContent(usesTaskSummary && (isClaudeCodeStyle
         ? isExpanded
         : (metadataTaskSummaryEntries.length > 0 || isActive || shouldTreatAsFinalized || !!taskSessionId)));
     const shouldRenderExpandedContent = useDeferredExpandedContent(!usesTaskSummary && isExpanded);
@@ -362,19 +366,20 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
     }
 
     const quickOpenButton = quickOpenTarget ? (
-        <button
-            type="button"
-            onClick={handleQuickOpen}
-            className={cn(
-                'flex-shrink-0 inline-flex h-4 w-4 items-center justify-center rounded transition-opacity hover:bg-interactive-hover',
-                'opacity-60 hover:opacity-100 focus-visible:opacity-100',
-            )}
-            style={{ color: 'var(--tools-icon)' }}
-            title={t('chat.toolPart.openFile')}
-            aria-label={t('chat.toolPart.openFile')}
-        >
-            <Icon name="external-link" className="h-3 w-3" />
-        </button>
+        <HoverTooltip label={t('chat.toolPart.openFile')}>
+            <button
+                type="button"
+                onClick={handleQuickOpen}
+                className={cn(
+                    'oc-row-icon-button flex-shrink-0 inline-flex h-4 w-4 items-center justify-center rounded transition-opacity',
+                    'opacity-60 hover:opacity-100 focus-visible:opacity-100',
+                )}
+                style={{ color: 'var(--tools-icon)' }}
+                aria-label={t('chat.toolPart.openFile')}
+            >
+                <Icon name="external-link" className="h-3 w-3" />
+            </button>
+        </HoverTooltip>
     ) : null;
 
     const taskDetails = shouldRenderTaskSummary ? (
@@ -393,7 +398,6 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
 
     const expandedDetails = !usesTaskSummary ? (
             <div
-                ref={expandedContentRef}
                 aria-hidden={!isExpanded}
                 style={{
                     height: isExpanded ? 'auto' : '0px',
@@ -402,34 +406,21 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                 }}
             >
                 {shouldRenderExpandedContent ? (
-                    <BlockBody onToggle={() => onToggle(part.id)}>
-                        {contentCompletion.status === 'whole' ? (
-                            <ToolExpandedContent
-                                part={part}
-                                state={state}
-                                currentDirectory={currentDirectory}
-                                isExpanded={isExpanded}
-                                onShowPopup={onShowPopup}
-                                presentation={presentation}
-                                headerActionsSlot={headerActionsSlot}
-                                checklistItems={checklistItems}
-                                shellName={shellName}
-                                shellInsight={shellInsight}
-                                resolvedTaskSubject={resolvedTaskSubject}
-                            />
-                        ) : contentCompletion.status === 'loading' ? (
-                            contentCompletion.showProgress ? (
-                                <div className="typography-meta text-muted-foreground">
-                                    {t('chat.toolPart.content.loading')}
-                                </div>
-                            ) : null
-                        ) : (
-                            <div className="typography-meta flex items-center gap-2 text-muted-foreground">
-                                <span>{t('chat.toolPart.content.loadFailed')}</span>
-                                <QuietAction label={t('chat.toolPart.content.retry')} onClick={contentCompletion.retry} />
-                            </div>
-                        )}
-                    </BlockBody>
+                    <ToolRowBody
+                        part={part}
+                        state={state}
+                        currentDirectory={currentDirectory}
+                        isExpanded={isExpanded}
+                        onShowPopup={onShowPopup}
+                        presentation={presentation}
+                        headerActionsSlot={headerActionsSlot}
+                        checklistItems={checklistItems}
+                        shellName={shellName}
+                        shellInsight={shellInsight}
+                        resolvedTaskSubject={resolvedTaskSubject}
+                        completion={contentCompletion}
+                        onToggle={() => onToggle(part.id)}
+                    />
                 ) : null}
             </div>
     ) : null;
@@ -459,7 +450,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         </span>
     ) : null;
 
-    if (conciseTranscript) {
+    if (isClaudeCodeStyle) {
         const conciseStatus: ConciseToolStatus = isError
             ? 'failed'
             : !isFinalized ? 'running' : status === 'completed' ? 'completed' : 'stopped';
@@ -481,7 +472,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                     : isChecklistTool(part.tool) ? displayName
                         : getConciseToolName(normalizedPartTool, fileTool ?? part.tool));
         return (
-            <div>
+            <div ref={rowRef}>
                 <ConciseToolHeader
                     name={conciseToolName}
                     argument={argumentDisplay}
@@ -545,7 +536,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
             {}
             <div
                 className={cn(
-                    'group/tool flex gap-1.5 pe-2 ps-px py-1.5 rounded-xl',
+                    'group/tool flex gap-1.5 pe-2 ps-px py-1.5 sm:py-1 rounded-xl',
                     isMultiFileApplyPatch ? 'flex-wrap items-start cursor-pointer' : 'items-center cursor-pointer',
                 )}
                 onClick={isMultiFileApplyPatch ? () => onToggle(part.id) : handleMainRowClick}
@@ -637,12 +628,12 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                                     <OpenSubtaskButton sessionId={taskSessionId} agent={subagentAgent(input)} isMobile={isMobile} />
                                 ) : null}
                             </div>
-                            {showsDuration && typeof effectiveTimeStart === 'number' && !header?.durationUnknown ? (
+                            {showsDuration && effectiveTimeStart !== undefined && !header?.durationUnknown ? (
                                 <span className={cn('flex-shrink-0 tabular-nums text-muted-foreground', TOOL_ROW_DESCRIPTION_CLASS)}>
                                     <LiveDuration
                                         start={effectiveTimeStart}
-                                        end={typeof effectiveTimeEnd === 'number' ? effectiveTimeEnd : undefined}
-                                        active={Boolean(isActive && typeof effectiveTimeEnd !== 'number')}
+                                        end={effectiveTimeEnd}
+                                        active={isActive && effectiveTimeEnd === undefined}
                                     />
                                 </span>
                             ) : null}
@@ -679,7 +670,9 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                                         style={{ color: 'var(--tools-title)' }}
                                         title={description}
                                     >
-                                        {description}
+                                        {isShellTool(normalizedPartTool) && !guestSubtitle && !fileTool && !primaryShellInsight && !structuredDescription
+                                            ? renderShellCommandTokens(description)
+                                            : description}
                                     </Text>
                                 )
                             )}

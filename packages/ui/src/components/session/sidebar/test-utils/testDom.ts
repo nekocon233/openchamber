@@ -6,6 +6,8 @@ type DocumentStub = {
   nodeType: number;
   defaultView: typeof globalThis;
   activeElement: null;
+  // Selecting a session reads the PWA display mode, which checks the referrer.
+  referrer: string;
   addEventListener: () => void;
   removeEventListener: () => void;
   querySelectorAll: () => never[];
@@ -69,6 +71,7 @@ export const installHookTestDom = (storage?: Storage) => {
     nodeType: 9,
     defaultView: globalThis,
     activeElement: null,
+    referrer: '',
     addEventListener: () => undefined,
     removeEventListener: () => undefined,
     querySelectorAll: () => [],

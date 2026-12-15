@@ -1,8 +1,11 @@
 services:
   openchamber:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: ghcr.io/openchamber/openchamber:latest
+    # To build from this checkout instead of pulling the release image,
+    # uncomment build and run: docker compose up -d --build
+    # build:
+    #   context: .
+    #   dockerfile: Dockerfile
     container_name: openchamber
     ports:
       - "3000:3000"
@@ -33,7 +36,6 @@ services:
     # roots" inside Docker), honoring SSL_CERT_FILE/NODE_EXTRA_CA_CERTS; legacy CA bundles at
     # ~/.config/frp/ca.crt and ~/.frp/ca.crt inside the container are merged in when present.
     # Install private or enterprise CAs into the container trust store, not per tunnel.
-    # OH_MY_OPENCODE: true # enable oh-my-opencode
     # OPENCODE_HOST: http://172.17.0.1:4096 # Connect to external OpenCode server
     # OPENCODE_SKIP_START: true # skip start opencode
     # OPENCHAMBER_OPENCODE_HOSTNAME: 0.0.0.0 # Bind OpenCode to all interfaces

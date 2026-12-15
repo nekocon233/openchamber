@@ -1,12 +1,15 @@
+import { isServerOffline } from '@/lib/server-offline';
 import type { CreateTerminalOptions, TerminalError, TerminalHandlers, TerminalServerSession, TerminalSession, TerminalSessionPurpose, TerminalShellOption, TerminalStreamEvent } from './api/types';
 import type { TerminalChunkSize } from '@/stores/useTerminalStore';
 import { openRuntimeWebSocket } from './relay/runtime-socket';
 import type { RelayTunnelSocketMessageEvent, RelayTunnelWebSocket } from './relay/tunnel-client';
 import { runtimeFetch, type RuntimeFetchOptions } from './runtime-fetch';
 import { getRuntimeUrlResolver } from './runtime-url';
-import { clearRuntimeUrlAuthToken, refreshRuntimeUrlAuthToken } from './runtime-auth';
+import { clearRuntimeUrlAuthToken, hasSameOriginTunnelSession, refreshRuntimeUrlAuthToken } from './runtime-auth';
 import { isTerminalShell } from './terminalShell';
-import { spaceIdOfDirectory, spaceRootDirectory } from './spaces/space-route';
+import { getClientPlatform } from './platform';
+import { directoryKeyOn, locationOf, machinePathOf, upstreamKeyOf, upstreamRootDirectory, type UpstreamKey } from './locations/location';
+import { traitsOf } from './locations/traits';
 import { z } from 'zod';
 
 type ClientMessage =
@@ -63,7 +66,7 @@ type TerminalSessionInput = {
 } | null | undefined;
 const terminalSessionPurposeSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('terminal') }),
-  z.object({ type: z.literal('project-action'), actionId: z.string(), executionId: z.string() }),
+  z.object({ type: z.literal('project-action'), actionId: z.string(), executionId: z.string(), agentSessionId: z.string().optional() }),
 ]);
 const terminalSessionSchema = z.object({
   sessionId: z.string(),
@@ -514,12 +517,12 @@ export class TerminalTransport {
   private scheduleReconnect(): void {
     if (this.reconnectTimer || this.disposed || this.subscribers.size === 0) return;
     this.failures += 1;
-    const slow = (typeof document !== 'undefined' && document.visibilityState === 'hidden') || (typeof navigator !== 'undefined' && !navigator.onLine);
+    const slow = (typeof document !== 'undefined' && document.visibilityState === 'hidden') || isServerOffline();
     const delay = slow ? 60_000 : Math.min(500 * 2 ** Math.min(this.failures - 1, 10), 8_000);
     for (const set of this.subscribers.values()) for (const sub of set) sub.handlers.onEvent({ type: 'reconnecting', attempt: this.failures, maxAttempts: Number.POSITIVE_INFINITY });
     const wake = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      if (isServerOffline()) return;
       if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
       this.wakeCleanup?.(); this.wakeCleanup = null;
@@ -557,33 +560,61 @@ export class TerminalTransport {
   private closeSocket(): void { this.stopKeepalive(); const socket = this.socket; this.socket = null; if (socket && (socket.readyState === SOCKET_CONNECTING || socket.readyState === SOCKET_OPEN)) socket.close(); }
 }
 
-const HOST_TARGET = '';
-const transports = new Map<string, TerminalTransport>();
+const transports = new Map<UpstreamKey, TerminalTransport>();
 
-const terminalSocketPath = (spaceId: string | null): string => (
-  spaceId === null ? '/api/terminal/ws' : `/api/terminal/ws?directory=${encodeURIComponent(spaceRootDirectory(spaceId))}`
+const terminalSocketPath = (root: string | null): string => (
+  root === null ? '/api/terminal/ws' : `/api/terminal/ws?directory=${encodeURIComponent(root)}`
 );
 
-function hostTransportDependencies(spaceId: string | null): TerminalTransportDependencies {
+const onServerOf = <Options extends { cwd?: string }>(options: Options): Options => (
+  options.cwd === undefined ? options : { ...options, cwd: machinePathOf(options.cwd) }
+);
+
+function hostTransportDependencies(directory: string | null | undefined): TerminalTransportDependencies {
+  const path = terminalSocketPath(upstreamRootDirectory(upstreamKeyOf(directory)));
+  const ownServer = traitsOf(directory).ownServer;
+  let cookieSession: { url: string; statusUrl: string; resolver: ReturnType<typeof getRuntimeUrlResolver> } | null = null;
   return {
-    refreshAuth: refreshRuntimeUrlAuthToken,
-    openSocket: () => openRuntimeWebSocket(getRuntimeUrlResolver().websocket(terminalSocketPath(spaceId))),
+    refreshAuth: async () => {
+      cookieSession = null;
+      if (!ownServer && getClientPlatform() === 'web') {
+        const resolver = getRuntimeUrlResolver();
+        const url = resolver.sameOriginCookieWebSocket?.(path);
+        const statusUrl = resolver.auth('/auth/session');
+        if (url && await hasSameOriginTunnelSession(statusUrl)) {
+          cookieSession = { url, statusUrl, resolver };
+          return;
+        }
+      }
+      await refreshRuntimeUrlAuthToken();
+    },
+    openSocket: () => {
+      const resolver = getRuntimeUrlResolver();
+      if (cookieSession) {
+        if (
+          resolver !== cookieSession.resolver
+          || resolver.auth('/auth/session') !== cookieSession.statusUrl
+          || resolver.sameOriginCookieWebSocket?.(path) !== cookieSession.url
+        ) throw new Error('Terminal runtime changed');
+        return openRuntimeWebSocket(cookieSession.url);
+      }
+      return openRuntimeWebSocket(resolver.websocket(path));
+    },
     clearUrlAuthToken: clearRuntimeUrlAuthToken,
   };
 }
 
 function transportFor(directory?: string | null): TerminalTransport {
-  const spaceId = spaceIdOfDirectory(directory);
-  const target = spaceId ?? HOST_TARGET;
+  const target = upstreamKeyOf(directory);
   const existing = transports.get(target);
   if (existing) return existing;
-  const created = new TerminalTransport(hostTransportDependencies(spaceId));
+  const created = new TerminalTransport(hostTransportDependencies(directory));
   transports.set(target, created);
   return created;
 }
 
 export async function createTerminalSession(options: CreateTerminalOptions): Promise<TerminalSession> {
-  const response = await runtimeFetch('/api/terminal/create', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(options), directory: options.cwd });
+  const response = await runtimeFetch('/api/terminal/create', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(onServerOf(options)), directory: options.cwd });
   if (!response.ok) throw await responseError(response, 'Failed to create terminal session');
   const payload: unknown = await response.json().catch(() => null);
   const parsed = terminalSessionSchema.safeParse(payload).data;
@@ -600,7 +631,7 @@ export async function listTerminalSessions(cwd: string): Promise<TerminalServerS
   for (const entry of rawSessions) {
     const session = terminalServerSessionSchema.safeParse(entry).data;
     if (session) {
-      parsed.push(session);
+      parsed.push({ ...session, cwd: directoryKeyOn(locationOf(cwd), session.cwd) });
     }
   }
   return parsed;
@@ -638,9 +669,9 @@ export async function resizeTerminal(sessionId: string, cols: number, rows: numb
 }
 export async function updateTerminalAppearance(sessionId: string, appearance: Pick<CreateTerminalOptions, 'themeMode' | 'terminalBackground' | 'terminalForeground'>, directory?: string | null): Promise<void> { await command(`/api/terminal/${sessionId}/appearance`, 'POST', appearance, directory); }
 export async function closeTerminal(sessionId: string, directory?: string | null): Promise<void> { await command(`/api/terminal/${sessionId}`, 'DELETE', undefined, directory); transportFor(directory).forget(sessionId); }
-export async function restartTerminalSession(currentSessionId: string, options: CreateTerminalOptions): Promise<TerminalSession> { return (await command(`/api/terminal/${currentSessionId}/restart`, 'POST', options, options.cwd)).json() as Promise<TerminalSession>; }
+export async function restartTerminalSession(currentSessionId: string, options: CreateTerminalOptions): Promise<TerminalSession> { return (await command(`/api/terminal/${currentSessionId}/restart`, 'POST', onServerOf(options), options.cwd)).json() as Promise<TerminalSession>; }
 export async function forceKillTerminal(options: { sessionId?: string; cwd?: string }): Promise<void> {
-  const response = await command('/api/terminal/force-kill', 'POST', options, options.cwd);
+  const response = await command('/api/terminal/force-kill', 'POST', onServerOf(options), options.cwd);
   const result = await response.json().catch(() => null) as { killedSessionIds?: unknown } | null;
   const transport = transportFor(options.cwd);
   if (Array.isArray(result?.killedSessionIds)) {

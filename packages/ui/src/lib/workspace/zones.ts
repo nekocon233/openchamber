@@ -12,13 +12,16 @@ export const DESKTOP_PANEL_MODE = `plugin:${DESKTOP_GUEST_ID}` as const;
  */
 export type ContextZone = 'left' | 'right' | 'bottom';
 export type DefaultContextZone = 'left' | 'right';
+export type RailDock = 'right' | 'bottom';
+
+const RAIL_DOCK_KEY = '*';
 
 export const CONTEXT_ZONES: readonly ContextZone[] = ['left', 'right', 'bottom'];
 
 export const CONTEXT_ZONE_DEFAULT_WIDTH = 640;
 
-/** Explicit surface placements, per device. Missing modes follow the layout. */
-export type ContextZonePlacement = Partial<Record<ContextPanelMode, ContextZone>>;
+/** Explicit surface placements, per device. Missing modes follow the layout (or classic rail dock). */
+export type ContextZonePlacement = Partial<Record<ContextPanelMode, ContextZone>> & { [RAIL_DOCK_KEY]?: 'bottom' };
 
 export const getDefaultContextZone = (layout: WorkspaceLayout): DefaultContextZone => layout === 'editor' ? 'left' : 'right';
 
@@ -39,8 +42,20 @@ export type ZonedPanel<T extends ZonedTab = ZonedTab> = ContextZoneView & {
   zones: MovedZoneViews;
 };
 
-export const zoneOfMode = (placement: ContextZonePlacement, mode: ContextPanelMode, defaultZone: DefaultContextZone = 'right'): ContextZone =>
-  placement[mode] ?? defaultZone;
+export const railDockOf = (placement: ContextZonePlacement): RailDock => placement[RAIL_DOCK_KEY] ?? 'right';
+
+export const zoneOfMode = (
+  placement: ContextZonePlacement,
+  mode: ContextPanelMode,
+  defaultZone: DefaultContextZone = 'right',
+): ContextZone => placement[mode] ?? (defaultZone === 'left' ? 'left' : railDockOf(placement));
+
+export const withRailDock = (placement: ContextZonePlacement, dock: RailDock): ContextZonePlacement => {
+  const next: ContextZonePlacement = { ...placement };
+  if (dock === 'bottom') next[RAIL_DOCK_KEY] = 'bottom';
+  else delete next[RAIL_DOCK_KEY];
+  return next;
+};
 
 export const getZoneView = (panel: ZonedPanel, zone: ContextZone): ContextZoneView => (
   zone === 'right'
@@ -216,15 +231,18 @@ export const reconcileZonePlacement = <P extends ZonedPanel>(
 const explicitZoneSchema = z.enum(['left', 'right', 'bottom']);
 
 /**
- * Stored manual placements, including right. Unknown modes and malformed
- * values are dropped; a missing mode follows the current layout's default.
+ * Stored manual placements, including right, plus optional classic bottom rail
+ * dock ('*'). Unknown modes and malformed values are dropped; a missing mode
+ * follows the current layout's default.
  */
-export const zonePlacementSchema = z.record(z.string(), z.unknown()).catch({}).transform((record) => (
-  Object.fromEntries(Object.entries(record).flatMap(([mode, zone]) => {
+export const zonePlacementSchema = z.record(z.string(), z.unknown()).catch({}).transform((record) => {
+  const placement: ContextZonePlacement = record[RAIL_DOCK_KEY] === 'bottom' ? { [RAIL_DOCK_KEY]: 'bottom' } : {};
+  for (const [mode, zone] of Object.entries(record)) {
     const parsed = explicitZoneSchema.safeParse(zone);
-    return isContextPanelMode(mode) && parsed.success ? [[mode, parsed.data]] : [];
-  }))
-));
+    if (isContextPanelMode(mode) && parsed.success) placement[mode] = parsed.data;
+  }
+  return placement;
+});
 
 const zoneViewSchema = z.object({
   isOpen: z.boolean().catch(false),

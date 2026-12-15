@@ -5,10 +5,12 @@ import { OpenCode } from '@opencode/client';
 import { z } from 'zod';
 import { readMergedSettingsSync } from '../settings/settings-files.js';
 import { loadAssistContext } from '../session-assist/context.js';
+import { markdownToPlainText } from '../notifications/plainText.js';
 import { turnsToHistory, excerptHead, excerptHeadTail } from '../routing/history.js';
-import { buildTurnEndRequest, decideAssist, decideReviewReady, decideWrapUp } from './questions.js';
+import { buildTurnEndRequest, decideAssist, decideReviewReady, decideWaitingOnYou, decideWrapUp } from './questions.js';
 import { clearSuggestionPatch, offerReviewPatch, openPatch, openWork, readWork, suggestDonePatch } from './state.js';
 import { createWorkMembership } from './membership.js';
+import { readWorkSettings } from './settings.js';
 import { sessionParentId } from '../session-lineage.js';
 import type { createSessionLineage } from '../session-lineage.js';
 import type { SessionActivityProbe, RunningSessionJob } from '../opencode/session-activity.js';
@@ -37,7 +39,7 @@ export interface SessionWorkOptions {
 
   buildOpenCodeUrl: (route: string, query: string) => string;
   getOpenCodeAuthHeaders: () => Record<string, string>;
-  getSettings?: () => { enabled: boolean; reviewOffer: boolean };
+  getSettings?: () => { enabled: boolean; pinnedInWork: boolean; doneHint: boolean; reviewOffer: boolean };
   classifierEndpoint: () => Promise<ClassifierEndpoint | null>;
   jev: Pick<ReturnType<typeof createJevClient>, 'ask'>;
   readMetadata: (sessionId: string, directory: string) => Promise<SessionMetadata | null | undefined>;
@@ -76,6 +78,7 @@ interface HintRequest {
 }
 
 export interface WorkEvent {
+  type?: string;
   properties?: { directory?: string | undefined };
 }
 
@@ -83,6 +86,20 @@ export interface TurnEndInput {
   sessionId: string;
   directory: string;
   assist: AssistTargets;
+  notifications?: TurnNotificationTargets;
+  notificationReplyId?: string | undefined;
+  onVerdict?: (verdict: TurnNotificationVerdict) => void;
+}
+
+export interface TurnNotificationTargets {
+  workDone: boolean;
+  waitingOnYou: boolean;
+}
+
+export interface TurnNotificationVerdict {
+  kind: keyof TurnNotificationTargets;
+  messageId: string;
+  isCurrent: () => boolean;
 }
 
 const isSessionNotFound = (error: unknown): error is { _tag: 'SessionNotFoundError' } =>
@@ -99,7 +116,7 @@ const OPENCHAMBER_SETTINGS_FILE = path.join(
 const readSessionWorkSettings = () => {
   const settings = readMergedSettingsSync({ fs, path, settingsFilePath: OPENCHAMBER_SETTINGS_FILE });
   return {
-    enabled: settings.sessionWorkEnabled !== false,
+    ...readWorkSettings(settings),
     reviewOffer: settings.sessionReviewOfferEnabled === true,
   };
 };
@@ -140,6 +157,10 @@ const busySchema = z.object({
   type: z.literal('session.status'),
   properties: z.object({ sessionID: z.string().min(1), status: z.object({ type: z.literal('busy') }) }),
 });
+const retiredSchema = z.object({
+  type: z.enum(['session.archived', 'session.deleted']),
+  properties: z.object({ sessionID: z.string().min(1) }),
+});
 
 export function createSessionWorkRuntime({
   buildOpenCodeUrl,
@@ -159,7 +180,7 @@ export function createSessionWorkRuntime({
   openRetryDelaysMs = OPEN_RETRY_DELAYS_MS,
   doneHintDelayMs = DONE_HINT_DELAY_MS,
 }: SessionWorkOptions) {
-  const { canBeInWork } = createWorkMembership({ chatRoots });
+  const { canBeInWork, canClassify } = createWorkMembership({ chatRoots });
   let stopped = false;
   const seenMessages = new Set<string>();
   const pendingOpens = new Map<string, PendingOpen>();
@@ -194,15 +215,15 @@ export function createSessionWorkRuntime({
     { signal },
   );
 
-  const workSession = async (client: Client, sessionId: string, signal: AbortSignal) => {
+  const readSession = async (client: Client, sessionId: string, signal: AbortSignal) => {
     const session: Session = await client.session.get({ sessionID: sessionId }, { signal });
     if (session?.id === sessionId) lineage?.remember(sessionId, sessionParentId(session));
-    return session?.id === sessionId && canBeInWork(session) ? session : null;
+    return session?.id === sessionId ? session : null;
   };
 
-  const eligibleSession = async (client: Client, sessionId: string, signal: AbortSignal) => {
-    const session = await workSession(client, sessionId, signal);
-    return session && !(await isSessionArchived(sessionId)) ? session : null;
+  const workSession = async (client: Client, sessionId: string, signal: AbortSignal) => {
+    const session = await readSession(client, sessionId, signal);
+    return canBeInWork(session) ? session : null;
   };
 
   const readEligibleNativeSession = async (native: NativeWorkRuntime, sessionId: string, directory: string) => {
@@ -232,12 +253,13 @@ export function createSessionWorkRuntime({
   };
 
   const tryOpen = async ({ sessionId, directory, createdAt }: OpenRequest) => {
-    if (stopped || !getSettings().enabled) return 'settled';
+    const { enabled, pinnedInWork } = getSettings();
+    if (stopped || !enabled) return 'settled';
     if (nativeSessions?.isNativeSessionId(sessionId)) {
       const session = await readEligibleNativeSession(nativeSessions, sessionId, directory);
       if (!session || stopped || readWork(session.metadata)?.state === 'open') return 'settled';
-      if (await isWorktreePinned(session.directory ?? directory)) return 'settled';
-      const work = openWork(session.metadata, { requestAt: createdAt, now: now() });
+      if (!pinnedInWork && await isWorktreePinned(session.directory ?? directory)) return 'settled';
+      const work = openWork(session.metadata, { requestAt: createdAt, now: now(), pinnedInWork });
       if (work && !stopped) {
         const { state, openedAt, openedBy } = work;
         await nativeSessions.setSessionWork(sessionId, directory, { state, openedAt, openedBy });
@@ -247,10 +269,10 @@ export function createSessionWorkRuntime({
     if (readWork(await readMetadata(sessionId, directory))?.state === 'open') return 'settled';
     const session = await workSession(openCodeClient(directory), sessionId, AbortSignal.timeout(READ_TIMEOUT_MS));
     if (!session) return 'settled';
-    if (await isWorktreePinned(session.location?.directory ?? session.directory ?? directory)) return 'settled';
+    if (!pinnedInWork && await isWorktreePinned(session.location?.directory ?? session.directory ?? directory)) return 'settled';
     if (await isSessionArchived(sessionId)) return 'archived';
     if (stopped) return 'settled';
-    await updateMetadata(sessionId, (metadata) => openPatch(metadata, { requestAt: createdAt, now: now() }), { directory });
+    await updateMetadata(sessionId, (metadata) => openPatch(metadata, { requestAt: createdAt, now: now(), pinnedInWork }), { directory });
     return 'settled';
   };
 
@@ -327,6 +349,11 @@ export function createSessionWorkRuntime({
       retireSuggestion(busy.data.properties.sessionID);
       return;
     }
+    if (payload.type === 'session.archived' || payload.type === 'session.deleted') {
+      const retired = retiredSchema.safeParse(payload);
+      if (retired.success) advanceTurn(retired.data.properties.sessionID);
+      return;
+    }
     const unarchived = unarchivedSchema.safeParse(payload);
     if (unarchived.success) {
       onSessionRestored(unarchived.data.properties.sessionID);
@@ -369,7 +396,8 @@ export function createSessionWorkRuntime({
     cancelDoneHint(sessionId);
     const timer = setTimeout(() => {
       pendingDoneHints.delete(sessionId);
-      if (stopped) return;
+      const settings = getSettings();
+      if (stopped || !settings.enabled || !settings.doneHint) return;
       writeHint({ sessionId, directory, generation, patch: suggestDonePatch })
         .catch((error) => console.warn('[session-work] could not write a done hint:', error instanceof Error ? error.message : String(error)));
     }, doneHintDelayMs);
@@ -389,10 +417,11 @@ export function createSessionWorkRuntime({
     return Array.isArray(jobs) && children === false ? false : null;
   };
 
-  const evaluateTurnEnd = async ({ sessionId, directory, assist }: TurnEndInput) => {
+  const evaluateTurnEnd = async ({ sessionId, directory, assist, notifications, notificationReplyId, onVerdict }: TurnEndInput) => {
     if (stopped || lineage?.isChild(sessionId) === true) return null;
     const settings = getSettings();
-    if (!settings.enabled && !settings.reviewOffer && !assist.recap && !assist.suggestion) return null;
+    if (!(settings.enabled && settings.doneHint) && !settings.reviewOffer && !assist.recap && !assist.suggestion
+      && !notifications?.workDone && !notifications?.waitingOnYou) return null;
     if (!turnGenerations.has(sessionId)) advanceTurn(sessionId);
     const generation = turnGeneration(sessionId);
     let background = null;
@@ -404,9 +433,13 @@ export function createSessionWorkRuntime({
       const native = nativeSessions?.isNativeSessionId(sessionId) ? nativeSessions : null;
       const session = native
         ? await readEligibleNativeSession(native, sessionId, directory)
-        : await eligibleSession(client, sessionId, signal);
-      if (!session || session.revert?.messageID) return null;
-      const work = settings.enabled ? readWork(native ? session.metadata : await readMetadata(sessionId, directory)) : null;
+        : await readSession(client, sessionId, signal);
+      if (!session || session.revert?.messageID || !canClassify(session) || (!native && await isSessionArchived(sessionId))) return null;
+      const forWork = canBeInWork(session);
+      if (!forWork && !notifications?.workDone && !notifications?.waitingOnYou) return null;
+      const work = forWork && settings.enabled && settings.doneHint
+        ? readWork(native ? session.metadata : await readMetadata(sessionId, directory))
+        : null;
       const context = await loadAssistContext(native ? {
         native: true,
         readPage: ({ limit, cursor }) => native.loadMessages(sessionId, directory, { limit, before: cursor }),
@@ -414,27 +447,44 @@ export function createSessionWorkRuntime({
       } : { readPage: readPages(client, sessionId, signal), signal });
       if (!context) return null;
       const turn = context.turns.at(-1);
+      if (notificationReplyId && turn.assistant.id !== notificationReplyId) return null;
       const changedFiles = turn.changedFiles ? turn.changedFiles.size > 0 : null;
+      const hintWrapUp = settings.enabled && settings.doneHint && work?.state === 'open';
       const ask = {
-        wrapUp: settings.enabled && work?.state === 'open',
-        reviewReady: settings.reviewOffer && changedFiles !== false,
-        recap: assist.recap,
-        nextStep: assist.suggestion,
+        wrapUp: hintWrapUp || notifications?.workDone === true,
+        reviewReady: forWork && settings.reviewOffer && changedFiles !== false,
+        recap: forWork && assist.recap,
+        nextStep: forWork && assist.suggestion,
+        waitingOnYou: notifications?.waitingOnYou === true,
       };
-      background = !native && (ask.wrapUp || ask.nextStep) ? await waitsOnBackground(sessionId, turn.user.created ?? 0) : null;
+      background = !native && (ask.wrapUp || ask.nextStep || ask.waitingOnYou) ? await waitsOnBackground(sessionId, turn.user.created ?? 0) : null;
+      if (stopped || turnGeneration(sessionId) !== generation) return null;
+      const forAssist = hintWrapUp || ask.reviewReady || ask.recap || ask.nextStep;
+      const answer = forAssist ? turn.assistant.text : markdownToPlainText(turn.assistant.text, { fences: 'drop' });
+      if (!answer) return null;
       const request = buildTurnEndRequest({
-        history: turnsToHistory(context.turns.slice(0, -1)),
-        request: excerptHead(turn.user.text, REQUEST_CHARS),
-        answer: excerptHeadTail(turn.assistant.text, ANSWER_EDGE_CHARS, ANSWER_EDGE_CHARS),
+        history: forAssist ? turnsToHistory(context.turns.slice(0, -1)) : [],
+        request: forAssist ? excerptHead(turn.user.text, REQUEST_CHARS) : '',
+        answer: excerptHeadTail(answer, ANSWER_EDGE_CHARS, ANSWER_EDGE_CHARS),
         ask,
       });
       if (!request) return null;
       const { answers } = await jev.ask(request, endpoint);
       if (stopped) return null;
+      const done = ask.wrapUp && background !== true && decideWrapUp(answers);
+      if (background !== true && turnGeneration(sessionId) === generation) {
+        const kind = ask.waitingOnYou && decideWaitingOnYou(answers) ? 'waitingOnYou'
+          : notifications?.workDone && done ? 'workDone' : null;
+        if (kind) onVerdict?.({
+          kind,
+          messageId: turn.assistant.id,
+          isCurrent: () => !stopped && turnGeneration(sessionId) === generation,
+        });
+      }
       if (ask.reviewReady && decideReviewReady(answers)) {
         await writeHint({ sessionId, directory, generation, patch: offerReviewPatch });
       }
-      if (ask.wrapUp && background !== true && decideWrapUp(answers)) {
+      if (hintWrapUp && done) {
         if (native) await writeHint({ sessionId, directory, generation, patch: suggestDonePatch });
         else scheduleDoneHint({ sessionId, directory, generation });
       }

@@ -113,7 +113,7 @@ describe('mounted turn telemetry with live sync stores', () => {
     expect(dom.container.textContent).toContain('~5 tok/s');
     expect(dom.container.textContent).toContain('Elapsed6.0s');
     expect(dom.container.textContent).toContain('100 ↑ · 30 ↓');
-    const heading = dom.container.querySelector('button');
+    const heading = dom.container.querySelector('[data-work-status-heading]');
     if (!heading) throw new Error('Expected section heading');
     expect(heading.textContent).toBe('Turn stats~5 tok/s');
     expect(heading.querySelectorAll('svg').length).toBe(2);
@@ -142,16 +142,17 @@ describe('mounted turn telemetry with live sync stores', () => {
     });
     await render();
     const button = dom.container.querySelector('button');
+    const heading = () => dom.container.querySelector('[data-work-status-heading]');
     if (!button) throw new Error('Expected telemetry heading');
     expect(button.getAttribute('aria-expanded')).toBe('false');
-    expect(button.textContent).toBe('Turn stats');
+    expect(heading()?.textContent).toBe('Turn stats');
     await act(async () => store().setState({ message: { [sessionId]: [user, assistant] } }));
-    expect(button.textContent).toBe('Turn stats~5 tok/s');
+    expect(heading()?.textContent).toBe('Turn stats~5 tok/s');
     expect(dom.container.textContent).not.toContain('Avg speed');
     await act(async () => button.click());
     expect(dom.container.textContent).toContain('Avg speed~5 tok/s');
     await act(async () => button.click());
-    expect(button.textContent).toBe('Turn stats~5 tok/s');
+    expect(heading()?.textContent).toBe('Turn stats~5 tok/s');
     expect(messageRequests).toBe(0);
   });
 
@@ -165,12 +166,13 @@ describe('mounted turn telemetry with live sync stores', () => {
     });
     await render();
     const header = dom.container.querySelector('button');
-    expect(header?.textContent).toBe('Turn stats');
+    const heading = () => dom.container.querySelector('[data-work-status-heading]');
+    expect(heading()?.textContent).toBe('Turn stats');
     markDirectorySessionPartChanged(store(), sessionId, assistant.id);
     await act(async () => store().setState({ part: { [assistant.id]: [{ ...tool,
       state: { status: 'completed', input: {}, output: '', title: 'Read', metadata: {}, time: { start: 3000, end: 5000 } } }] } }));
     expect(header?.getAttribute('aria-expanded')).toBe('false');
-    expect(header?.textContent).toBe('Turn stats~8 tok/s');
+    expect(heading()?.textContent).toBe('Turn stats~8 tok/s');
   });
 
   test('busy and retry stay unsubscribed and collapsed text deltas skip record and token computation', async () => {
@@ -426,11 +428,11 @@ describe('mounted turn telemetry with live sync stores', () => {
     await act(async () => store().setState({ sessionStatusReady: true, part: { [assistant.id]: [
       { id: 'text', type: 'text', sessionID: sessionId, messageID: assistant.id, text: 'Final reply', time: { start: 3000, end: 5000 } },
     ] } }));
-    expect(dom.container.querySelector('button')?.textContent).toBe('Turn stats~5 tok/s');
+    expect(dom.container.querySelector('[data-work-status-heading]')?.textContent).toBe('Turn stats~5 tok/s');
     expect(dom.container.textContent).not.toContain('Response');
     expect(dom.container.textContent).toContain('Avg speed~5 tok/s');
     await act(async () => store().setState({ part: { [assistant.id]: [] } }));
-    expect(dom.container.querySelector('button')?.textContent).toBe('Turn stats~5 tok/s');
+    expect(dom.container.querySelector('[data-work-status-heading]')?.textContent).toBe('Turn stats~5 tok/s');
     expect(dom.container.textContent).not.toContain('Response');
     expect(dom.container.textContent).toContain('Avg speed~5 tok/s');
   });

@@ -15,6 +15,7 @@ import { useGlobalSessionStatusStore } from '@/sync/global-session-status';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
+import { applyBackgroundShellEvents, resetBackgroundShells } from '@/sync/background-shells';
 import type { State } from '@/sync/types';
 import type { AssistantMessage, FormRequest, PermissionRequest, Session } from '@/lib/opencode/model';
 
@@ -78,6 +79,7 @@ describe('subagent status rows', () => {
     useSessionDisplayStore.setState({ animatedActivityIndicators: false });
     useSessionActivityTimingStore.setState({ startedAt: new Map(), settledMs: new Map() });
     useGlobalSessionStatusStore.setState({ observedById: new Map(), statusById: new Map() });
+    resetBackgroundShells();
     useGlobalSessionsStore.getState().applySnapshot([], []);
     useProjectsStore.setState({ projects: [] });
     container = document.createElement('div');
@@ -182,7 +184,7 @@ describe('subagent status rows', () => {
     expect(rowButtons()).toEqual([]);
     await act(async () => useGlobalSessionsStore.getState().applySnapshot([parent, worker], []));
     expect(rowContent().textContent).toContain('Worker');
-    expect(rowContent().textContent).toContain('build · Opus');
+    expect(/build\s*·\s*Opus/.test(rowContent().textContent ?? '')).toBe(true);
     // A folder outside every project dims the row; the parent's folder does not.
     await act(async () => useProjectsStore.setState({ projects: [{ id: 'project', path: directory }] }));
     expect(rowContent().className).toContain('opacity-50');
@@ -198,7 +200,7 @@ describe('subagent status rows', () => {
     // The live record wins once a store holds it, and keeps the model the list knows.
     await publish({ session: [parent, { ...worker, title: 'Worker live', model: undefined }] });
     expect(rowContent().textContent).toContain('Worker live');
-    expect(rowContent().textContent).toContain('build · Opus');
+    expect(/build\s*·\s*Opus/.test(rowContent().textContent ?? '')).toBe(true);
   });
 
   test('renders a child seeded from the session cache without usage counters', async () => {
@@ -353,6 +355,31 @@ describe('subagent status rows', () => {
       part: { s1: [] },
     });
     expect(rowContent().textContent).toContain('Silent for');
+  });
+
+  test('treats an idle subagent waiting on a background command as working without a false silence alert', async () => {
+    const worker: Session = { ...child, id: 'worker', title: 'Worker', agent: 'explore' };
+    await publish({
+      session: [parent, worker],
+      sessionStatusReady: true,
+      session_status: { worker: { type: 'idle' } },
+      message: { worker: [{ id: 's1', sessionID: 'worker', role: 'assistant', time: { created: Date.now() - 200_000, completed: Date.now() - 200_000 }, agent: 'explore', providerID: 'p', modelID: 'm' }] },
+      part: { s1: [] },
+    });
+    expect(icon()).toBe('#oc-checkbox-circle');
+
+    await act(async () => applyBackgroundShellEvents(directory, [{
+      type: 'shell.started',
+      properties: { shell: { id: 'sh_worker', sessionID: 'worker', command: 'sleep 300', file: '/tmp/sh_worker.out', startedAt: 1 } },
+    }]));
+    expect(icon()).toBe('#oc-record-circle');
+    expect(rowContent().textContent).not.toContain('Silent for');
+
+    await act(async () => applyBackgroundShellEvents(directory, [{
+      type: 'shell.ended',
+      properties: { shellID: 'sh_worker', end: { kind: 'exited', status: 'exited', exit: 0 }, endedAt: 2 },
+    }]));
+    expect(icon()).toBe('#oc-checkbox-circle');
   });
 
   test('opens the Subagents panel from its heading', async () => {

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import type { Dir } from 'node:fs';
+import type { Dirent } from 'node:fs';
 import fs from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import os from 'node:os';
@@ -175,11 +175,11 @@ export const readClaudeTaskList = async ({ configDir, listId }: { configDir: str
   if (root === null) return missing;
   const parent = path.join(root, 'tasks');
   const directory = path.join(parent, listId);
-  let entries: Dir;
+  let entries: Dirent[];
   try {
     await assertDirectory(parent);
     await assertDirectory(directory);
-    entries = await fs.opendir(directory);
+    entries = await fs.readdir(directory, { withFileTypes: true });
   } catch (error) {
     if (errorCode.safeParse(error).data?.code === 'ENOENT') return missing;
     throw error;
@@ -188,7 +188,7 @@ export const readClaudeTaskList = async ({ configDir, listId }: { configDir: str
   let unreadable = 0;
   let bytes = 0;
   let count = 0;
-  for await (const entry of entries) {
+  for (const entry of entries) {
     if (++count > MAX_ITEMS * 2) {
       unreadable += 1;
       break;

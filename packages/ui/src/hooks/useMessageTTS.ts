@@ -61,6 +61,13 @@ export function useMessageTTS(readingKey?: string): UseMessageTTSReturn {
     const instanceKey = useId();
     const key = readingKey ?? instanceKey;
     const isPlaying = useIsReading(key);
+    const playUnderKey = usePlayMessageTTS();
+    const play = useCallback((text: string, options?: PlayMessageTTSOptions) => playUnderKey(key, text, options), [key, playUnderKey]);
+    const stop = useCallback(() => stopReadingUnderKey(key), [key]);
+    return { isPlaying, play, stop };
+}
+
+export function usePlayMessageTTS() {
     const ownTokenRef = useRef<symbol | null>(null);
 
     const voiceProvider = useConfigStore((state) => state.voiceProvider);
@@ -77,6 +84,7 @@ export function useMessageTTS(readingKey?: string): UseMessageTTSReturn {
     const openaiCompatibleUrl = useConfigStore((state) => state.openaiCompatibleUrl);
     const openaiCompatibleTtsModel = useConfigStore((state) => state.openaiCompatibleTtsModel);
     const openaiCompatibleTtsEndpointPath = useConfigStore((state) => state.openaiCompatibleTtsEndpointPath);
+    const openaiCompatibleKeyProvider = useConfigStore((state) => state.openaiCompatibleKeyProvider);
     const showMessageTTSButtons = useConfigStore((state) => state.showMessageTTSButtons);
     const autoReadAloudEnabled = useConfigStore((state) => state.autoReadAloudEnabled);
     const ttsInputMode = useConfigStore((state) => state.ttsInputMode);
@@ -102,8 +110,6 @@ export function useMessageTTS(readingKey?: string): UseMessageTTSReturn {
         browserVoiceService.cancelSpeech();
     }, [stopServerTTS, stopSayTTS, stopLocalTTS]);
 
-    const stop = useCallback(() => stopReadingUnderKey(key), [key]);
-
     useEffect(() => () => {
         const token = ownTokenRef.current;
         if (token && isCurrentReading(token)) {
@@ -111,11 +117,12 @@ export function useMessageTTS(readingKey?: string): UseMessageTTSReturn {
         }
     }, []);
 
-    const play = useCallback(async (text: string, options?: PlayMessageTTSOptions) => {
+    return useCallback(async (key: string, text: string, options?: PlayMessageTTSOptions, onStart?: (token: symbol) => void) => {
         if (!text.trim()) return;
 
         const { token, finish, beforePlayback } = startFocusedReading(key, stopPlayback, options?.canStart);
         ownTokenRef.current = token;
+        onStart?.(token);
 
         try {
             let sourceText = text;
@@ -143,6 +150,7 @@ export function useMessageTTS(readingKey?: string): UseMessageTTSReturn {
                 const baseURL = voiceProvider === 'openai-compatible' ? openaiCompatibleUrl : undefined;
                 const model = voiceProvider === 'openai-compatible' ? openaiCompatibleTtsModel : undefined;
                 const endpointPath = voiceProvider === 'openai-compatible' ? openaiCompatibleTtsEndpointPath : undefined;
+                const keyProvider = voiceProvider === 'openai-compatible' ? openaiCompatibleKeyProvider : undefined;
                 await speakServerTTS(textToSpeak, {
                     voice,
                     model,
@@ -153,6 +161,7 @@ export function useMessageTTS(readingKey?: string): UseMessageTTSReturn {
                     baseURL,
                     beforePlayback,
                     endpointPath,
+                    keyProvider,
                     onEnd: finish,
                     onError: finish,
                 });
@@ -215,6 +224,7 @@ export function useMessageTTS(readingKey?: string): UseMessageTTSReturn {
         openaiCompatibleUrl,
         openaiCompatibleTtsModel,
         openaiCompatibleTtsEndpointPath,
+        openaiCompatibleKeyProvider,
         isServerTTSAvailable,
         isSayTTSAvailable,
         ttsInputMode,
@@ -224,13 +234,6 @@ export function useMessageTTS(readingKey?: string): UseMessageTTSReturn {
         localTtsVoiceId,
         localTtsModelId,
         ttsFollowTextLanguage,
-        key,
         stopPlayback,
     ]);
-
-    return {
-        isPlaying,
-        play,
-        stop,
-    };
 }

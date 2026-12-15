@@ -17,7 +17,7 @@ interface DiffViewToolbarProps {
     children: React.ReactNode;
     hasFiles: boolean;
     isMobileLayout: boolean;
-    diffFileListMode: 'flat' | 'tree';
+    diffFileListMode?: 'flat' | 'tree';
     setDiffFileListMode?: (mode: 'flat' | 'tree') => void;
     diffWrapLines: boolean;
     setDiffWrapLines: (wrap: boolean) => void;
@@ -89,11 +89,11 @@ export function DiffViewToolbar({
                             <TooltipTrigger asChild>
                                 <span className="diff-toolbar__more flex-shrink-0">
                                     <DropdownMenuTrigger asChild>
-                                        <ToolbarButton label={t('diffView.actions.moreActions')} icon="more" />
+                                        <ToolbarButton label={t('diffView.actions.viewOptions')} icon="equalizer-2" />
                                     </DropdownMenuTrigger>
                                 </span>
                             </TooltipTrigger>
-                            <TooltipContent side="bottom" sideOffset={6}>{t('diffView.actions.moreActions')}</TooltipContent>
+                            <TooltipContent side="bottom" sideOffset={6}>{t('diffView.actions.viewOptions')}</TooltipContent>
                         </Tooltip>
                         <DropdownMenuContent align="end" className="min-w-56">
                             {toolbarMenuOptions.map((option) => {

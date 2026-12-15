@@ -14,6 +14,7 @@ export interface OpenCodeWatcherConnectContext {
 export interface OpenCodeWatcherPayloadContext {
   directory?: string | undefined;
   spaceId: string | null;
+  nodeId?: string | null | undefined;
 }
 
 export interface OpenCodeWatcherDependencies {
@@ -23,7 +24,7 @@ export interface OpenCodeWatcherDependencies {
   onPayload: (payload: TranslatedEvent, options: OpenCodeWatcherPayloadContext) => void;
   onConnect?: ((context: OpenCodeWatcherConnectContext) => void | Promise<void>) | null;
   onDisconnect?: (() => void) | null;
-  onWirePayload?: ((payload: JsonValue, options: { spaceId: string | null }) => void) | null;
+  onWirePayload?: ((payload: JsonValue, options: { spaceId: string | null; nodeId: string | null }) => void) | null;
   fetchImpl?: UpstreamFetch;
   upstreamStallTimeoutMs?: TimeoutMs;
   upstreamReconnectDelayMs?: TimeoutMs;
@@ -66,9 +67,12 @@ export const createOpenCodeWatcherRuntime = (deps: OpenCodeWatcherDependencies) 
     connectController = null;
   };
 
-  const emitTranslated = (payload: JsonValue, directory?: string, spaceId: string | null = null) => {
-    onWirePayload?.(payload, { spaceId });
-    for (const translated of translateWireEvent(payload)) onPayload(translated, { directory, spaceId });
+  const emitTranslated = (payload: JsonValue, directory?: string, spaceId: string | null = null, nodeId: string | null = null) => {
+    onWirePayload?.(payload, { spaceId, nodeId });
+    const context: OpenCodeWatcherPayloadContext = nodeId !== null
+      ? { directory, spaceId, nodeId }
+      : { directory, spaceId };
+    for (const translated of translateWireEvent(payload)) onPayload(translated, context);
   };
 
   const notifyConnected = () => {
@@ -111,22 +115,26 @@ export const createOpenCodeWatcherRuntime = (deps: OpenCodeWatcherDependencies) 
 
     if (globalEventHub) {
       const subscriptionOptions = eventSources !== undefined
-        ? { sources: eventSources, spaces: true }
-        : { spaces: true };
+        ? { sources: eventSources, remotes: true, spaces: true }
+        : { remotes: true, spaces: true };
       unsubscribeEvent = globalEventHub.subscribeEvent((event) => {
         const payload = unwrapGlobalEventPayload(event.payload);
         if (!payload) {
           return;
         }
         const spaceId = event.spaceId ?? null;
-        onWirePayload?.(payload, { spaceId });
+        const nodeId = event.nodeId ?? null;
+        onWirePayload?.(payload, { spaceId, nodeId });
         const translated = event.translated?.() ?? (
           event.source === GLOBAL_EVENT_SOURCE_NATIVE
             ? (isNativeTranslatedEvent(payload) ? [payload] : [])
             : translateWireEvent(payload)
         );
+        const context: OpenCodeWatcherPayloadContext = nodeId !== null
+          ? { directory: normalizeEventDirectory(event.directory), spaceId, nodeId }
+          : { directory: normalizeEventDirectory(event.directory), spaceId };
         for (const item of translated) {
-          onPayload(item, { directory: normalizeEventDirectory(event.directory), spaceId });
+          onPayload(item, context);
         }
       }, subscriptionOptions);
       unsubscribeStatus = globalEventHub.subscribeStatus((status) => {

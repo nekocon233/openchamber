@@ -11,6 +11,7 @@ import { formatRetryCountdown, toRetryTargetTimestamp } from '@/lib/retryCountdo
 import { findSessionModelKey, limitsForAnsweringModel } from '@/lib/routing/contextWindowLimits';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { findLatestContextFill, resolveContextReadingLimits } from '@/stores/utils/tokenUtils';
+import { sessionReadDirectory } from '@/sync/session-read-directory';
 import { useDirectorySync, useSessionMessagesSelector } from '@/sync/sync-context';
 import type { State } from '@/sync/types';
 import { DEFAULT_CONTEXT_LIMIT } from './contextUsage';
@@ -58,7 +59,10 @@ const useSubagentContextPercent = (child: Session, directory: string | null): nu
       const reply = messages[fill.index];
       if (reply?.role !== 'assistant') return null;
       const replyModelKey = reply.providerID && reply.modelID ? `${reply.providerID}/${reply.modelID}` : sessionKey;
-      const catalogWindow = limitsForAnsweringModel(replyModelKey, providers).context;
+      const catalogWindow = limitsForAnsweringModel(replyModelKey, providers).context
+        || (reply.providerID !== NATIVE_PROVIDER_CLAUDE && replyModelKey !== sessionKey
+          ? limitsForAnsweringModel(sessionKey, providers).context
+          : 0);
       const estimate = reply.providerID === NATIVE_PROVIDER_CLAUDE ? 0 : DEFAULT_CONTEXT_LIMIT;
       const { limit } = resolveContextReadingLimits(reply, catalogWindow, estimate);
       return limit > 0 ? (fill.totalTokens / limit) * 100 : null;
@@ -123,10 +127,10 @@ const useActivityText = (activity: SubagentActivity | null): ActivityText => {
   }
 };
 
-export const SubagentActivityText: React.FC<{ childId: string; directory: string | null; identity: string; alertsOnly?: boolean }> = ({ childId, directory, identity, alertsOnly }) => {
+export const SubagentActivityText: React.FC<{ childId: string; directory: string | null; identity: string; quiet?: React.ReactNode; alertsOnly?: boolean }> = ({ childId, directory, identity, quiet = identity, alertsOnly }) => {
   const activity = useSubagentActivity(childId, directory, alertsOnly ?? false);
   const line = useActivityText(activity);
-  if (!line || (alertsOnly && line.tone !== 'warning')) return <>{identity}</>;
+  if (!line || (alertsOnly && line.tone !== 'warning')) return <>{quiet}</>;
   return (
     <>
       <span style={line.tone === 'warning' ? { color: 'var(--status-warning)' } : undefined}>{line.text}</span>
@@ -137,7 +141,7 @@ export const SubagentActivityText: React.FC<{ childId: string; directory: string
 
 export const SubagentContextValue: React.FC<{ child: Session; directory: string | null }> = ({ child, directory }) => {
   const { t } = useI18n();
-  const percent = useSubagentContextPercent(child, child.directory || directory);
+  const percent = useSubagentContextPercent(child, sessionReadDirectory(child.id, child.directory) || directory);
   if (percent === null) return null;
   const rounded = Math.round(percent);
   const tone = subagentContextTone(percent);

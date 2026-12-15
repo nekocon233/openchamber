@@ -2,12 +2,13 @@ import { toast } from '@/components/ui';
 import type { I18nKey, I18nParams } from '@/lib/i18n';
 import { isChatDirectoryPath } from '@/lib/chatDirectories';
 import { openParallelComposer } from '@/lib/multirun/openParallelComposer';
-import { copyTextToClipboard } from '@/lib/clipboard';
+import { copySessionId, copySessionLink } from '@/lib/sessionClipboard';
 import { showOpenCodeStatus } from '@/lib/openCodeStatus';
 import { restartOpenCodeWithFeedback } from '@/lib/restartOpenCode';
 import { sessionEvents } from '@/lib/sessionEvents';
 import { isSessionPinned } from '@/lib/sessionPins';
 import { isSessionInWork } from '@/lib/sessionWorkMetadata';
+import { getSessionGoal } from '@/lib/sessionGoalMetadata';
 import { setSessionWorkState } from '@/sync/session-actions';
 import { settleRunningOperatorChildren } from '@/sync/operator-children-done';
 import { toggleSessionPin } from '@/sync/session-pins';
@@ -15,6 +16,12 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
+import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
+import { useSessionGoalArmStore } from '@/stores/useSessionGoalArmStore';
+import { selectSmallModelAvailability, useSmallModelStore } from '@/stores/useSmallModelStore';
+import { selectSafetyNetAvailable, useRoutingStore } from '@/stores/useRoutingStore';
+import { selectGoalCheckAvailable } from '@/hooks/useSessionGoal';
+import { machineProjectInView } from '@/lib/worktrees/machineProjectInView';
 import { useUIStore } from '@/stores/useUIStore';
 
 type Translate = (key: I18nKey, params?: I18nParams) => string;
@@ -26,7 +33,7 @@ export const addProject: PaletteCommand = () => {
 };
 
 export const openNewWorktreeDialog: PaletteCommand = () => {
-  useUIStore.getState().setNewWorktreeDialogOpen(true);
+  useUIStore.getState().setNewWorktreeDialogOpen(true, machineProjectInView());
 };
 
 export const showContextUsage: PaletteCommand = () => {
@@ -52,6 +59,11 @@ export const openArchive: PaletteCommand = () => {
   const ui = useUIStore.getState();
   ui.setSessionSwitcherOpen(false);
   ui.setArchivePageOpen(true);
+};
+
+export const toggleReasoningTraces: PaletteCommand = () => {
+  const ui = useUIStore.getState();
+  ui.setShowReasoningTraces(!ui.showReasoningTraces);
 };
 
 const openProjectNotesTab = (tab: 'notes' | 'todos'): boolean => {
@@ -81,18 +93,44 @@ export const pinCurrentSession = (t: Translate): PaletteCommand => () => {
   void toggleSessionPin({ directory, sessionId }).catch(() => toast.error(t(failedKey)));
 };
 
+export const toggleSessionGoal: PaletteCommand = () => {
+  const ui = useUIStore.getState();
+  if (!ui.sessionGoalEnabled) return false;
+  const arm = useSessionGoalArmStore.getState();
+  if (arm.armed) {
+    arm.setArmed(false);
+    return;
+  }
+  const sessionId = useSessionUIStore.getState().currentSessionId;
+  const liveGoal = sessionId
+    ? getSessionGoal(useGlobalSessionsStore.getState().entityById.get(sessionId))
+    : null;
+  if (liveGoal && liveGoal.status !== 'complete') return false;
+  const directory = useSessionUIStore.getState().currentSessionDirectory
+    ?? useDirectoryStore.getState().currentDirectory;
+  void useSmallModelStore.getState().ensureFresh(directory);
+  const canCheck = selectGoalCheckAvailable(
+    selectSafetyNetAvailable(useRoutingStore.getState()),
+    ui.sessionGoalChecker,
+    selectSmallModelAvailability(useSmallModelStore.getState(), directory),
+  );
+  if (!canCheck) {
+    ui.openSettingsAt('sessions', 'sessions.small-model');
+    return false;
+  }
+  arm.setArmed(true);
+};
+
 export const copyCurrentSessionId = (t: Translate): PaletteCommand => () => {
   const sessionId = useSessionUIStore.getState().currentSessionId;
   if (!sessionId) return false;
-  void copyTextToClipboard(sessionId)
-    .then((result) => {
-      if (result.ok) {
-        toast.success(t('sessions.sidebar.session.copyId.success'));
-        return;
-      }
-      toast.error(t('sessions.sidebar.session.copyId.error'));
-    })
-    .catch(() => toast.error(t('sessions.sidebar.session.copyId.error')));
+  void copySessionId(sessionId, t);
+};
+
+export const copyCurrentSessionLink = (t: Translate): PaletteCommand => () => {
+  const sessionId = useSessionUIStore.getState().currentSessionId;
+  if (!sessionId) return false;
+  void copySessionLink(sessionId, t);
 };
 
 export const toggleWorkCurrentSession = (t: Translate): PaletteCommand => () => {
@@ -103,8 +141,10 @@ export const toggleWorkCurrentSession = (t: Translate): PaletteCommand => () => 
   if (!session || session.parentID) return false;
   const directory = resolveGlobalSessionDirectory(session) ?? useDirectoryStore.getState().currentDirectory;
   if (!directory || isChatDirectoryPath(directory)) return false;
-  if (isSessionPinned(useSessionPinnedStore.getState().ids, directory, sessionId)) return false;
-  if (useSessionUIStore.getState().worktreeMetadata.get(sessionId)?.pinnedAt !== undefined) return false;
+  if (!useSessionDisplayStore.getState().pinnedInWork) {
+    if (isSessionPinned(useSessionPinnedStore.getState().ids, directory, sessionId)) return false;
+    if (useSessionUIStore.getState().worktreeMetadata.get(sessionId)?.pinnedAt !== undefined) return false;
+  }
   const next = isSessionInWork(session) ? 'done' : 'open';
   void Promise.resolve(next === 'done' ? settleRunningOperatorChildren([sessionId]) : true)
     .then((go) => (go ? setSessionWorkState(sessionId, directory, next) : null))

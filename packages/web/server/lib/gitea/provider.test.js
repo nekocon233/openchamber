@@ -5,6 +5,7 @@ import express from 'express';
 import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSourceControlAuthStore } from '../source-control/auth-storage.js';
+import { createMutationExecutor } from '../source-control/mutation-executor.js';
 import { createProviderDescriptors } from '../source-control/provider-descriptors.js';
 import { createSourceControlProviders } from '../source-control/provider-registry.js';
 import { registerProviderRoutes } from '../source-control/provider-routes.js';
@@ -26,19 +27,43 @@ async function tempDirectory() {
 // No gt on PATH unless a test stands one in.
 const missingGt = async () => { throw Object.assign(new Error('spawn gt ENOENT'), { code: 'ENOENT' }); };
 
-async function setup(routes = forkNetworkRoutes(), { execFile = missingGt, readFile } = {}) {
+async function setup(routes = forkNetworkRoutes(), { execFile = missingGt, readFile, resolveRepos = resolveForkRemote } = {}) {
   const gitea = fakeGitea(routes);
   const authStore = createSourceControlAuthStore({ filePath: path.join(await tempDirectory(), 'source-control-auth.json') });
   const providers = createSourceControlProviders({
     authStore,
     descriptors: createProviderDescriptors([giteaDescriptor]),
-    hostServices: { gitea: { fetch: gitea.fetch, resolveRepos: resolveForkRemote, execFile, readFile } },
+    hostServices: { gitea: { fetch: gitea.fetch, resolveRepos, execFile, readFile } },
   });
   const events = { connected: vi.fn(), invalidated: vi.fn(), removed: vi.fn() };
   providers.events.subscribe(events);
   const impl = await providers.implementation('gitea');
   return { ...gitea, providers, impl, events, store: authStore.section('gitea') };
 }
+
+function makeMutationStore() {
+  const records = new Map();
+  return {
+    records,
+    withExecutionLock: async (_key, operation) => operation(),
+    read: vi.fn(async (key) => records.get(key) ?? null),
+    claim: async (record) => {
+      const existing = records.get(record.key);
+      if (existing) return existing.inputDigest === record.inputDigest ? { status: 'existing', record: existing } : { status: 'conflict', record: existing };
+      const running = { ...record, state: 'running' };
+      records.set(record.key, running);
+      return { status: 'claimed', record: running };
+    },
+    complete: async (key, _digest, completion) => {
+      const completed = { ...records.get(key), ...completion };
+      records.set(key, completed);
+      return completed;
+    },
+  };
+}
+
+// Alice's clone of the upstream; the pull request under test lives there.
+const upstreamOnly = async () => ({ repos: [{ owner: 'alice', name: 'app', repoPath: 'alice/app', url: `${ORIGIN}/alice/app`, remoteName: 'origin' }] });
 
 describe('Gitea provider authentication', () => {
   it.each([null, 1])('throws a TypeError when a resource rejects with %s', async (failure) => {
@@ -248,6 +273,17 @@ describe('Gitea mutation input', () => {
     expect(fixtures.errors.reviewRequestChangesWithoutBody.status).toBe(422);
     expect(calls).toHaveLength(0);
   });
+
+  it('dismisses only a numeric review id, which is all Gitea names a review by', async () => {
+    const { impl, calls } = await setup();
+    const prepare = (input) => impl.mutations.prepare({
+      route: '/pr/review/dismiss', input, context: { target: { number: 1, headSha: HEAD } }, actor: 'actor', credential: 'credential',
+    });
+
+    expect(prepare({ reviewId: '9', message: 'Off topic' }).input).toMatchObject({ reviewId: '9', dismissed: true });
+    expect(() => prepare({ reviewId: 'PRR_one', message: 'Off topic' })).toThrow(expect.objectContaining({ code: 'INVALID_SOURCE_CONTROL_MUTATION_CONTEXT', status: 400 }));
+    expect(calls).toHaveLength(0);
+  });
 });
 
 describe('Gitea through the gt login', () => {
@@ -438,18 +474,161 @@ describe('Gitea behind the route shell', () => {
     expect(events.invalidated).toHaveBeenCalledWith({ provider: 'gitea', instance: ORIGIN, accountId });
   });
 
-  it('answers 501 for review threads, uploads and the reference picker', async () => {
+  const mutationApp = async (routes = forkNetworkRoutes()) => {
+    const context = await setup(routes, { resolveRepos: upstreamOnly });
+    const store = makeMutationStore();
+    const app = express();
+    app.use(express.json());
+    registerProviderRoutes(app, {
+      providers: context.providers,
+      validateReadContext: async (read) => ({ ...read, primaryRemote: 'origin' }),
+      validateMutationContext: async (body) => ({
+        directory: body.directory, repositoryId: body.repositoryId, provider: 'gitea', instance: ORIGIN,
+        accountId: body.accountId, bindingRevision: body.bindingRevision, primaryRemote: body.primaryRemote,
+        idempotencyKey: body.idempotencyKey, target: body.target,
+      }),
+      mutationExecutor: createMutationExecutor({ store }),
+    });
+    await context.impl.auth.connectToken({ instance: ORIGIN, token: 'pat-1' });
+    const accountId = await context.impl.auth.readCurrentAccountId({ instance: ORIGIN });
+    const send = (route, idempotencyKey, fields) => request(app).post(`/api/source-control/gitea${route}`).send({
+      provider: 'gitea', instance: ORIGIN, directory: '/repo', repositoryId: 'repo-1', accountId,
+      bindingRevision: 2, primaryRemote: 'origin', idempotencyKey,
+      target: { project: { owner: 'alice', name: 'app' }, number: 1 },
+      ...fields,
+    });
+    return { ...context, store, send };
+  };
+
+  it('records a head that moved before an update as a definite failure and sends nothing to the host', async () => {
+    const context = await mutationApp();
+
+    const response = await context.send('/pr/update-branch', 'gitea-stale-head', { expectedHeadSha: 'b'.repeat(40) });
+
+    expect(response.status).toBe(409);
+    expect(response.body.code).toBe('SOURCE_CONTROL_MUTATION_TARGET_MISMATCH');
+    expect(context.store.records.get('gitea-stale-head').state).toBe('failed');
+    expect(context.calls.some((call) => call.method === 'POST' && call.url.pathname.endsWith('/pulls/1/update'))).toBe(false);
+  });
+
+  it('keeps a base change unknown when the write was sent but its answer names another pull request', async () => {
+    const context = await mutationApp(forkNetworkRoutes({
+      'PATCH /repos/alice/app/pulls/1': { ...fixtures.forkPull, number: 2, base: { ...fixtures.forkPull.base, ref: 'release' } },
+    }));
+
+    const response = await context.send('/pr/base', 'gitea-base-mismatch', { base: 'release' });
+
+    expect(response.status).toBe(409);
+    expect(response.body.code).toBe('SOURCE_CONTROL_MUTATION_OUTCOME_UNKNOWN');
+    expect(context.calls.some((call) => call.method === 'PATCH' && call.url.pathname.endsWith('/pulls/1'))).toBe(true);
+    expect(context.store.records.get('gitea-base-mismatch').state).toBe('outcome-unknown');
+  });
+
+  it('answers 501 for review threads, uploads and the searched reference list', async () => {
     const { app } = await appWith();
     for (const [method, url] of [
       ['post', '/api/source-control/gitea/pr/thread/reply'],
       ['post', '/api/source-control/gitea/pr/thread/resolve'],
       ['get', '/api/source-control/gitea/uploads/0123456789abcdef0123456789abcdef/a.png'],
-      ['get', '/api/source-control/gitea/references'],
       ['post', '/api/source-control/gitea/auth/start'],
     ]) {
       const response = await request(app)[method](url);
       expect(response.status, url).toBe(501);
     }
+    // The picker's lists stay list-backed (`referenceSearch` off), so nothing
+    // serves the searched list; the across search is the provider's own read.
+    const references = await request(app).get('/api/source-control/gitea/references')
+      .query({ directory: '/repo', kind: 'issue' });
+    expect(references.status).toBe(500);
+  });
+
+  it('searches across a folder\'s bound repositories through the across route', async () => {
+    const issue = { ...fixtures.issue, html_url: `${ORIGIN}/bob/app/issues/6` };
+    const { app, impl, calls } = await appWith(forkNetworkRoutes({
+      'GET /repos/bob/app/issues': [issue],
+    }));
+    await impl.auth.connectToken({ instance: ORIGIN, token: 'pat-1' });
+    const accountId = await impl.auth.readCurrentAccountId({ instance: ORIGIN });
+    calls.length = 0;
+
+    const response = await request(app).post('/api/source-control/gitea/references/across').send({
+      contexts: [{
+        directory: '/repo', repositoryId: 'repo-1', provider: 'gitea', instance: ORIGIN,
+        accountId, bindingRevision: 1, primaryRemote: 'origin',
+      }],
+      kind: 'issue',
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.body.items).toEqual([expect.objectContaining({
+      kind: 'issue',
+      number: 6,
+      title: 'Crash on start',
+      directory: '/repo',
+      sourceRepo: { owner: 'bob', repo: 'app', source: 'origin' },
+    })]);
+    expect(response.body.repositories).toEqual([
+      { directory: '/repo', status: 'included', repo: { owner: 'bob', repo: 'app', url: `${ORIGIN}/bob/app` } },
+    ]);
+    const paths = calls.map((call) => `${call.method} ${call.url.pathname}`);
+    expect(paths).toEqual(expect.arrayContaining(['GET /api/v1/repos/bob/app/issues']));
+  });
+
+  it('reports a folder whose token was refused and writes the account off', async () => {
+    const { app, impl, events } = await appWith(forkNetworkRoutes({
+      'GET /repos/bob/app/issues': () => new Response(JSON.stringify({ message: 'invalid token' }), { status: 401 }),
+    }));
+    await impl.auth.connectToken({ instance: ORIGIN, token: 'pat-1' });
+    const accountId = await impl.auth.readCurrentAccountId({ instance: ORIGIN });
+
+    const response = await request(app).post('/api/source-control/gitea/references/across').send({
+      contexts: [{
+        directory: '/repo', repositoryId: 'repo-1', provider: 'gitea', instance: ORIGIN,
+        accountId, bindingRevision: 1, primaryRemote: 'origin',
+      }],
+      kind: 'issue',
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.body.repositories).toEqual([{ directory: '/repo', status: 'disconnected' }]);
+    expect(events.invalidated).toHaveBeenCalledWith({ provider: 'gitea', instance: ORIGIN, accountId });
+  });
+
+  it('writes the account off when a pull request read for the page is refused', async () => {
+    const listed = { ...fixtures.issue, number: 1, pull_request: { merged: false }, html_url: `${ORIGIN}/alice/app/pulls/1` };
+    const { app, impl, events } = await appWith(forkNetworkRoutes({
+      'GET /repos/alice/app/issues': [listed],
+      'GET /repos/alice/app/pulls/1': () => new Response(JSON.stringify({ message: 'invalid token' }), { status: 401 }),
+    }));
+    await impl.auth.connectToken({ instance: ORIGIN, token: 'pat-1' });
+    const accountId = await impl.auth.readCurrentAccountId({ instance: ORIGIN });
+
+    const response = await request(app).post('/api/source-control/gitea/references/across').send({
+      contexts: [{
+        directory: '/repo', repositoryId: 'repo-1', provider: 'gitea', instance: ORIGIN,
+        accountId, bindingRevision: 1, primaryRemote: 'origin',
+      }],
+      kind: 'pull',
+      people: 'created',
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.body.items).toEqual([]);
+    expect(response.body.repositories).toEqual([{ directory: '/repo', status: 'disconnected' }]);
+    expect(events.invalidated).toHaveBeenCalledWith({ provider: 'gitea', instance: ORIGIN, accountId });
+  });
+
+  it('refuses an across request that names another provider or more than 100 folders', async () => {
+    const { app } = await appWith();
+    const base = { directory: '/repo', repositoryId: 'repo-1', provider: 'gitea', instance: ORIGIN, accountId: 'acct', bindingRevision: 1, primaryRemote: 'origin' };
+
+    const otherProvider = await request(app).post('/api/source-control/gitea/references/across')
+      .send({ contexts: [{ ...base, provider: 'forgejo' }], kind: 'issue' });
+    expect(otherProvider.status).toBe(400);
+
+    const tooMany = await request(app).post('/api/source-control/gitea/references/across')
+      .send({ contexts: Array.from({ length: 101 }, (_value, index) => ({ ...base, directory: `/folder/${index}` })), kind: 'issue' });
+    expect(tooMany.status).toBe(400);
   });
 });
 

@@ -25,12 +25,13 @@ type Props = {
 
 export const ConversationResultRow: React.FC<Props> = ({ result, leading, age, context, selected = false, mobile = false, trailing, onOpen, onOpenExcerpt, onShowMoreMatches }) => {
   const { t } = useI18n();
-  const authorKey = result.excerpt?.role === 'user' ? 'search.omni.result.byYou' : result.excerpt?.role === 'reasoning' ? 'search.omni.result.inReasoning' : 'search.omni.result.byAgent';
+  const authorKey = result.excerpt?.role === 'user' ? 'search.omni.result.byYou' : 'search.omni.result.byAgent';
   const contextItems = context ? conversationContextItems(context, {
     project: t('search.omni.result.context.project'),
     folder: t('search.omni.result.context.folder'),
     branch: t('search.omni.result.context.branch'),
     space: t('search.omni.result.context.space'),
+    machine: t('sessions.sidebar.group.machine'),
   }) : [];
   return <div data-conversation-result={result.sessionId} className={cn('flex min-w-0 items-start gap-2 rounded-md px-2 py-1.5', selected ? 'bg-interactive-selection text-interactive-selection-foreground' : 'hover:bg-interactive-hover')}>
     <div className="min-w-0 flex-1">

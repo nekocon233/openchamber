@@ -93,7 +93,7 @@ test('a Code Mode call shows its script, the tools it called, and the truncation
   });
 
   try {
-    useUIStore.setState({ conciseTranscript: false });
+    useUIStore.setState({ chatTranscriptStyle: 'openchamber' });
     useGuestsStore.setState({ status: 'ready', guests: [], runtimeKey: 'test' });
     await act(async () => {
       root.render(

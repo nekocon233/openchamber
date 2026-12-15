@@ -4,11 +4,19 @@
 
 Keeps the sessions the user is working in in one block at the top of the
 sidebar until they mark them done. Sending a message puts a session in work;
-the user alone closes it. While a session is in work, Jev says after a turn
-whether the work looks done; Jev never decides what goes in. Independently of work, the
+the user alone closes it. While a session is in work and the done hint is on,
+Jev says after a turn whether the work looks done; Jev never decides what goes
+in. Independently of work, the
 same call says whether the turn handed over changes worth a look (the
 composer then offers an AI review or a walkthrough). The same turn-end Jev call tells session assist whether the
 Small Model is worth waking.
+
+Opt-in notification events also consume the same check. They ask for the
+measured looks-done signs or the existing `waits_reader` sign even with
+composer assistance off. They can classify a managed Chat without placing it
+In work. Only the hint settings can write hint metadata.
+If a notification is the only reason to classify, Jev receives the reply
+without fenced code, and no prompt, attachment or conversation history.
 
 ## Files
 
@@ -16,10 +24,12 @@ Small Model is worth waking.
   "Measurement"), the thresholds, and the decisions taken from the answers.
 - `state.ts` — `metadata.openchamber.work` and the merge patches that change
   it. Every patch is decided against the record at write time.
+- `settings.ts` — the two In work settings, read the same way by this runtime
+  and the agent tool.
 - `membership.ts` — which sessions can be in work and which ones the block
   shows.
 - `runtime.ts` — `createSessionWorkRuntime`: `processPayload` (a sent message,
-  a turn start), `evaluateTurnEnd` (called by session assist), `stop`.
+  a turn start, archive, or deletion), `evaluateTurnEnd` (called by session assist), `stop`.
 
 ## State
 
@@ -115,17 +125,29 @@ used for warning text.
   the user stayed quiet for 10 minutes after the turn; any new turn or message
   in that time cancels it, and when it lands it replaces the review offer.
   The wait lives in this process only: a server restart drops the pending
-  hint, and that turn gets none.
+  hint, and that turn gets none. The done hint setting
+  (`sessionDoneHintEnabled`) leaves the end-of-work question unasked and the
+  hint unwritten; a hint still pending when the setting turns off is dropped
+  before it writes.
 - A hint is current while its time `>= session.time.idle` (the assist's
   freshness rule). This runtime also deletes a hint it wrote when the next
-  turn starts. The runtime tracks its suggested sessions in memory.
-- Pinned sessions and sessions in pinned worktrees stay out of In work. Session
-  pins live in `openchamber.pinned`. Worktree pins come from
-  `isWorktreeDirectoryPinned`. The sidebar closes entries left open by an
-  older build, and users can still mark them done.
+  turn starts; the rule covers hints written by another process. It remembers
+  those sessions in memory (`suggested`), so retiring a hint costs no metadata
+  reads.
+- Unless `sessionWorkIncludesPinned` is on, a pinned session is never in work, whether the session is pinned
+  (`openchamber.pinned`, checked by `openPatch` against the record at write
+  time) or its worktree is (`branch.<name>.openchamberPinned`,
+  `isWorktreeDirectoryPinned` in `../git/service.js`, read before the write).
+  A sent message opens neither and the agent tool's `session.track` refuses
+  both; `isInWork` leaves out a session pinned itself (a worktree's pin needs
+  git, and such a session is closed by the UI the moment it opens). The UI closes the work of a session when it
+  pins it, and the sidebar closes what an older build left open
+  (`useClosePinnedWork`); Done stays allowed for that. With the setting on, a
+  pin changes nothing here: messages and Track open pinned sessions, and
+  nothing closes them but the user.
 - Only top-level, unarchived sessions that are not review sessions,
   `/btw` side questions or scheduled task runs (`openchamber.kind` `review` /
-  `btw` / `scheduled`) open or are asked about. A run's marker is set when
+  `btw` / `scheduled`) open or are asked about for a hint. A run's marker is set when
   the scheduled-tasks runtime creates the session; a user fork drops it
   (`fork-inheritance.js`, `sessionForkInheritance.ts`), so the fork counts.
   Managed Chats follow the same rules as project sessions, including native CLI chats.
@@ -159,9 +181,11 @@ the session opened or was already open, the user closed it after the message,
 it can never be in work, OpenCode no longer has it, or In work is off. A failed
 metadata read, session read or write is tried again after 2s, 10s and 60s,
 then given up with a warning. A session archived when the message arrived
-waits for OpenCode's `session.unarchived` and is tried again then; sending to
-an archived session restores it right after the send, so this is the usual
-order there. A restore that lands while a try already read the session as
+waits for OpenCode's `session.unarchived` and is tried again then; a prompt,
+command or skill the user sends to an archived session makes OpenChamber
+restore it right after the send, so this is the usual order there. A shell
+command does not restore it (OpenCode stopped unarchiving on input in 2.4.4),
+so its open waits until the user restores the session. A restore that lands while a try already read the session as
 archived triggers the next try at once; a session OpenCode no longer has
 (`SessionNotFoundError`) is not retried. One open is pending per session, the
 newest message's, and a retry never moves the turn counter: the message id is
@@ -277,9 +301,16 @@ the URL, and rejects non-ASCII header values, so the runtime sends
   Session Assistance); not offered in VS Code, inert without a classification
   provider, independent of In work.
 
-Both are read at every use. A session in work also stays under its project
-group or Chats and its folders. Existing chats enter work on their next sent
-message or through Track; historical messages are not backfilled.
+- `sessionWorkIncludesPinned`: whether pinned sessions and worktrees can be in
+  work, default off ("Also in work" on Pinned in Customize sections). One value
+  for every surface, because the state it rules is shared: a device with its
+  own value would close what another opened. The settings response always
+  carries it, so a client switching instances does not keep the last one's.
+
+All are read at every use. A session in work also stays under its project
+group or Chats and its folders: In work is an extra view of it, not a move.
+Existing chats enter work on their next sent message or through Track;
+historical messages are not backfilled.
 
 ## Runtime parity
 

@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,6 +11,7 @@ import { loadSourceSections, parseSource, sourceKey } from '../walkthrough/sourc
 import { registerGitRoutes } from './routes.js';
 import { isUserAction } from '../environment/refresh-scope.js';
 import { normalizeGitOutputPath } from './output-path.js';
+import { resolveSshAuthSock } from './ssh-auth-sock.js';
 import { configureProjectStartCommandSource } from '../opencode/project-start-command.js';
 
 import {
@@ -24,6 +26,7 @@ import {
   getWorktreeBootstrapGateStatus,
   waitForActiveWorktreeBootstrap,
   getBranches,
+  isExistingBranchAvailableLocally,
   getRepositoryRemoteUrls,
   parseRemoteListing,
   getRepositoryRoot,
@@ -41,6 +44,8 @@ import {
   getPathsWithoutChanges,
   stashPush,
   stashApply,
+  stashDrop,
+  stashPop,
   listStashes,
   countStashFiles,
   getWorktrees,
@@ -52,6 +57,7 @@ import {
   readRenameableGeneratedBranch,
   renameGeneratedWorktreeBranch,
   isGitRepository,
+  isLinkedWorktree,
   isPatchEquivalentOfHead,
   observeWorktreeTopology,
   populateWorktreeWithLockRecovery,
@@ -64,6 +70,7 @@ import {
   listWorktreeArchives,
   restoreWorktreeArchive,
   deleteWorktreeArchive,
+  deleteBranch,
   resolvePrimaryWorktreeRoot,
   resolveWorktreeTopLevel,
   resetToCommit,
@@ -88,6 +95,7 @@ import {
   validateWorktreeCreate,
   parseBranchCreationSource,
   getRangeFiles,
+  refreshRemoteRef,
   inspectContributorCheckoutActions,
   getConflictDetails,
   continueMerge,
@@ -115,6 +123,7 @@ const runGit = (cwd, args) =>
   execFileSync('git', args, {
     cwd,
     encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
     stdio: ['ignore', 'pipe', 'pipe'],
     env: process.platform === 'win32'
       ? { ...process.env, MSYS: [process.env.MSYS, 'noglob'].filter(Boolean).join(' ') }
@@ -171,7 +180,7 @@ const buildNodeSetupCommand = (scriptPath) => process.platform === 'win32'
 
 afterEach(() => {
   for (const dir of tempDirs.splice(0)) {
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -341,6 +350,294 @@ describe('git index path validation', () => {
   });
 });
 
+describe.runIf(canRunGit())('file actions on a name that reads as a pattern', () => {
+  // As a Git pattern, `page[1].ts` also matches `page1.ts`.
+  const BRACKET = 'page[1].ts';
+  const PLAIN = 'page1.ts';
+  const write = (repo, name, content) => fs.writeFileSync(path.join(repo, name), content);
+  const read = (repo, name) => (fs.existsSync(path.join(repo, name)) ? fs.readFileSync(path.join(repo, name), 'utf8') : null);
+  const nameList = (output) => output.split('\0').filter(Boolean).sort();
+  const staged = (repo) => nameList(runGit(repo, ['diff', '--cached', '--name-only', '-z']));
+  const committed = (repo) => nameList(runGit(repo, ['show', '--name-only', '-z', '--format=', 'HEAD']));
+  const repoWith = async (committedFiles) => {
+    const { tmpDir } = await createTempRepo();
+    write(tmpDir, 'README.md', '# pages\n');
+    for (const [name, content] of Object.entries(committedFiles)) write(tmpDir, name, content);
+    runGit(tmpDir, ['add', '.']);
+    runGit(tmpDir, ['commit', '-m', 'Initial commit']);
+    return tmpDir;
+  };
+
+  it.each([
+    ['both files are committed and the page1.ts edit is staged', { [BRACKET]: 'committed bracket\n', [PLAIN]: 'committed plain\n' }, 'committed bracket\n', [PLAIN]],
+    ['page[1].ts is new beside a committed page1.ts', { [PLAIN]: 'committed plain\n' }, null, []],
+    ['both files are new', {}, null, []],
+  ])('reverts only the named file when %s', async (_case, committedFiles, revertedBracket, stagedBefore) => {
+    const repo = await repoWith(committedFiles);
+    write(repo, BRACKET, 'edited bracket\n');
+    write(repo, PLAIN, 'edited plain\n');
+    if (stagedBefore.length > 0) runGit(repo, ['add', '--', ...stagedBefore]);
+    await revertFile(repo, BRACKET);
+    expect(read(repo, BRACKET)).toBe(revertedBracket);
+    expect(read(repo, PLAIN)).toBe('edited plain\n');
+    expect(staged(repo)).toEqual(stagedBefore);
+  });
+
+  it('stages and unstages only the named file', async () => {
+    const repo = await repoWith({});
+    write(repo, BRACKET, 'new bracket\n');
+    write(repo, PLAIN, 'new plain\n');
+    await stageFiles(repo, [BRACKET]);
+    expect(staged(repo)).toEqual([BRACKET]);
+
+    await stageFiles(repo, [PLAIN]);
+    await unstageFiles(repo, [BRACKET]);
+    expect(staged(repo)).toEqual([PLAIN]);
+  });
+
+  it('commits only the selected file and keeps the other one staged', async () => {
+    const repo = await repoWith({});
+    write(repo, BRACKET, 'new bracket\n');
+    write(repo, PLAIN, 'new plain\n');
+    runGit(repo, ['add', '.']);
+    await commit(repo, 'Add the bracket page', { files: [BRACKET] });
+    expect(committed(repo)).toEqual([BRACKET]);
+    expect(staged(repo)).toEqual([PLAIN]);
+
+    write(repo, BRACKET, 'edited bracket\n');
+    runGit(repo, ['add', '.']);
+    await commit(repo, 'Add the plain page', { files: [PLAIN], stageFiles: [] });
+    expect(committed(repo)).toEqual([PLAIN]);
+    expect(staged(repo)).toEqual([BRACKET]);
+  });
+
+  it('fails without committing other staged files when a selected file became ignored', async () => {
+    const repo = await repoWith({});
+    const head = runGit(repo, ['rev-parse', 'HEAD']).trim();
+    write(repo, 'notes.tmp', 'notes\n');
+    write(repo, PLAIN, 'new plain\n');
+    runGit(repo, ['add', '--', PLAIN]);
+    write(repo, '.gitignore', '*.tmp\n');
+    await expect(commit(repo, 'Add the notes', { files: ['notes.tmp'] })).rejects.toThrow();
+    expect(runGit(repo, ['rev-parse', 'HEAD']).trim()).toBe(head);
+    expect(staged(repo)).toEqual([PLAIN]);
+  });
+
+  it('fails without committing other staged files when a selected new file no longer matches', async () => {
+    const repo = await repoWith({});
+    const head = runGit(repo, ['rev-parse', 'HEAD']).trim();
+    write(repo, BRACKET, 'new bracket\n');
+    write(repo, PLAIN, 'new plain\n');
+    runGit(repo, ['add', '--', BRACKET, PLAIN]);
+    // Staging the selected file's deletion leaves Git nothing to match it against.
+    fs.rmSync(path.join(repo, BRACKET));
+    await expect(commit(repo, 'Add the bracket page', { files: [BRACKET] })).rejects.toThrow(/pathspec/);
+    expect(runGit(repo, ['rev-parse', 'HEAD']).trim()).toBe(head);
+    expect(staged(repo)).toEqual([PLAIN]);
+  });
+
+  const indexContent = (repo, name) => runGit(repo, ['show', `:${name}`]);
+  const stageOthers = (repo) => {
+    write(repo, BRACKET, 'new bracket\n');
+    runGit(repo, ['add', '--', BRACKET]);
+    write(repo, PLAIN, 'staged plain\n');
+    runGit(repo, ['add', '--', PLAIN]);
+    write(repo, PLAIN, 'unstaged plain\n');
+    runGit(repo, ['rm', '--cached', '--quiet', '--', 'README.md']);
+    runGit(repo, ['mv', 'old.ts', 'new.ts']);
+  };
+  const expectOthersKept = (repo) => {
+    expect(indexContent(repo, PLAIN)).toBe('staged plain\n');
+    expect(read(repo, PLAIN)).toBe('unstaged plain\n');
+    expect(runGit(repo, ['ls-files', '--', 'README.md'])).toBe('');
+    expect(runGit(repo, ['diff', '--cached', '--name-status', '-M', '--', 'old.ts', 'new.ts']).trim()).toMatch(/^R100\told\.ts\tnew\.ts$/);
+  };
+
+  it('keeps the exact staged content of other files after committing from the index', async () => {
+    const repo = await repoWith({ [PLAIN]: 'committed plain\n', 'old.ts': 'renamed\n' });
+    stageOthers(repo);
+    await commit(repo, 'Add the bracket page', { files: [BRACKET], stageFiles: [] });
+    expect(committed(repo)).toEqual([BRACKET]);
+    expectOthersKept(repo);
+  });
+
+  it('keeps the exact staged content of other files when committing from the index fails', async () => {
+    const repo = await repoWith({ [PLAIN]: 'committed plain\n', 'old.ts': 'renamed\n' });
+    const head = runGit(repo, ['rev-parse', 'HEAD']).trim();
+    const hook = path.join(repo, '.git', 'hooks', 'pre-commit');
+    fs.mkdirSync(path.dirname(hook), { recursive: true });
+    fs.writeFileSync(hook, '#!/bin/sh\necho blocked >&2\nexit 1\n', { mode: 0o755 });
+    stageOthers(repo);
+    await expect(commit(repo, 'Add the bracket page', { files: [BRACKET], stageFiles: [] })).rejects.toThrow();
+    expect(runGit(repo, ['rev-parse', 'HEAD']).trim()).toBe(head);
+    expectOthersKept(repo);
+    expect(indexContent(repo, BRACKET)).toBe('new bracket\n');
+  });
+
+  it('keeps a staged rename staged when its recreated source is the committed file', async () => {
+    const repo = await repoWith({ 'old.ts': 'renamed\n' });
+    runGit(repo, ['mv', 'old.ts', 'new.ts']);
+    write(repo, 'old.ts', 'recreated\n');
+    await commit(repo, 'Recreate old.ts', { files: ['old.ts'], stageFiles: ['old.ts'] });
+    expect(committed(repo)).toEqual(['old.ts']);
+    expect(indexContent(repo, 'old.ts')).toBe('recreated\n');
+    expect(staged(repo)).toEqual(['new.ts']);
+  });
+
+  it.runIf(path.sep === '/')('sets back other staged files when their records outgrow the argument limit', async () => {
+    const repo = await repoWith({});
+    const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: 'staged\n', encoding: 'utf8' }).trim();
+    // Path-only commands for these entries fit in the limit; mode, object ID and path per entry do not.
+    const count = Math.ceil(Number(execFileSync('getconf', ['ARG_MAX'], { encoding: 'utf8' })) * 0.6 / 42);
+    const names = Array.from({ length: count }, (_, index) => `staged/${String(index).padStart(22, '0')}`);
+    execFileSync('git', ['update-index', '-z', '--index-info'], { cwd: repo, input: names.map((name) => `100644 ${blob}\t${name}\0`).join('') });
+    write(repo, BRACKET, 'new bracket\n');
+    await commit(repo, 'Add the bracket page', { files: [BRACKET], stageFiles: [BRACKET] });
+    expect(committed(repo)).toEqual([BRACKET]);
+    expect(staged(repo)).toHaveLength(count);
+  });
+
+  it.runIf(path.sep === '/')('fails without committing another staged file whose status name lost its trailing space', async () => {
+    const repo = await repoWith({});
+    const head = runGit(repo, ['rev-parse', 'HEAD']).trim();
+    write(repo, PLAIN, 'new plain\n');
+    write(repo, 'notes ', 'notes\n');
+    runGit(repo, ['add', '--', PLAIN, 'notes ']);
+    await expect(commit(repo, 'Add the plain page', { files: [PLAIN], stageFiles: [] })).rejects.toThrow(/did not match/);
+    expect(runGit(repo, ['rev-parse', 'HEAD']).trim()).toBe(head);
+    expect(staged(repo)).toEqual(['notes ', PLAIN].sort());
+  });
+
+  it.runIf(path.sep === '/')('fails without committing another staged file whose name is not UTF-8', async () => {
+    const repo = await repoWith({});
+    const head = runGit(repo, ['rev-parse', 'HEAD']).trim();
+    const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: 'staged\n', encoding: 'utf8' }).trim();
+    const others = Array.from({ length: 70 }, (_, index) => Buffer.from(`100644 ${blob}\tother-${index}\0`));
+    execFileSync('git', ['update-index', '-z', '--index-info'], {
+      cwd: repo, input: Buffer.concat([...others, Buffer.from(`100644 ${blob}\tbad-`), Buffer.from([0xff]), Buffer.from('\0')]),
+    });
+    write(repo, PLAIN, 'new plain\n');
+    await expect(commit(repo, 'Add the plain page', { files: [PLAIN], stageFiles: [PLAIN] })).rejects.toThrow(/could not be read/);
+    expect(runGit(repo, ['rev-parse', 'HEAD']).trim()).toBe(head);
+    expect(staged(repo)).toHaveLength(71);
+  });
+
+  it.runIf(path.sep === '/')('fails without committing a deletion when a staged rename has a newline in its name', async () => {
+    const repo = await repoWith({ old: 'renamed\n' });
+    const head = runGit(repo, ['rev-parse', 'HEAD']).trim();
+    runGit(repo, ['mv', 'old', 'new\nname']);
+    // More other staged paths than the server narrows by pathspec.
+    for (let index = 0; index < 70; index += 1) write(repo, `other-${index}`, 'other\n');
+    runGit(repo, ['add', '--', '.']);
+    write(repo, PLAIN, 'new plain\n');
+    await expect(commit(repo, 'Add the plain page', { files: [PLAIN], stageFiles: [PLAIN] })).rejects.toThrow();
+    expect(runGit(repo, ['rev-parse', 'HEAD']).trim()).toBe(head);
+    expect(runGit(repo, ['ls-files', '-z', '--', 'old', 'new\nname'])).toBe('new\nname\0');
+  });
+
+  it.runIf(path.sep === '/')('unstages the deletion of a file whose name starts with a colon', async () => {
+    const repo = await repoWith({ ':name': 'committed\n' });
+    runGit(repo, ['rm', '--quiet', '--', ':(literal):name']);
+    await unstageFiles(repo, [':name']);
+    expect(staged(repo)).toEqual([]);
+    expect(runGit(repo, ['ls-files', '--', ':(literal):name'])).toBe(':name\n');
+  });
+
+  describe('when OpenChamber inherits Git literal pathspec mode', () => {
+    beforeEach(() => vi.stubEnv('GIT_LITERAL_PATHSPECS', '1'));
+    afterEach(() => vi.unstubAllEnvs());
+
+    it('stages a new file and reverts a tracked edit', async () => {
+      const repo = await repoWith({ note: 'committed\n' });
+      write(repo, BRACKET, 'new bracket\n');
+      await stageFiles(repo, [BRACKET]);
+      expect(staged(repo)).toEqual([BRACKET]);
+
+      write(repo, 'note', 'edited\n');
+      await revertFile(repo, 'note');
+      expect(read(repo, 'note')).toBe('committed\n');
+    });
+  });
+
+  it.runIf(path.sep === '/')('keeps a backslash in a POSIX file name instead of reading it as a separator', async () => {
+    const repo = await repoWith({});
+    fs.mkdirSync(path.join(repo, 'dir'));
+    write(repo, 'dir/file.ts', 'slash\n');
+    write(repo, 'dir\\file.ts', 'backslash\n');
+    await stageFiles(repo, ['dir\\file.ts']);
+    expect(staged(repo)).toEqual(['dir\\file.ts']);
+  });
+});
+
+// The mobile Changes row sends scope `unstaged` and leaves the conflict check
+// to the live index: the status the phone shows can predate a staged resolution.
+describe.runIf(canRunGit())('reverting a Changes row with scope unstaged', () => {
+  const write = (repo, name, content) => fs.writeFileSync(path.join(repo, name), content);
+  const read = (repo, name) => fs.readFileSync(path.join(repo, name), 'utf8');
+  const conflictedRepo = async () => {
+    const { tmpDir } = await createTempRepo();
+    write(tmpDir, 'notes.txt', 'base\n');
+    runGit(tmpDir, ['add', '.']);
+    runGit(tmpDir, ['commit', '-m', 'base']);
+    runGit(tmpDir, ['checkout', '-q', '-b', 'other']);
+    write(tmpDir, 'notes.txt', 'theirs\n');
+    runGit(tmpDir, ['commit', '-qam', 'theirs']);
+    runGit(tmpDir, ['checkout', '-q', 'main']);
+    write(tmpDir, 'notes.txt', 'ours\n');
+    runGit(tmpDir, ['commit', '-qam', 'ours']);
+    expect(() => runGit(tmpDir, ['merge', '-q', 'other'])).toThrow();
+    return tmpDir;
+  };
+
+  it('keeps a resolution staged after the status showed the conflict', async () => {
+    const repo = await conflictedRepo();
+    const shown = (await getStatus(repo)).files.find((file) => file.path === 'notes.txt');
+    expect(shown).toMatchObject({ index: 'U', working_dir: 'U' });
+
+    write(repo, 'notes.txt', 'resolved\n');
+    runGit(repo, ['add', 'notes.txt']);
+    write(repo, 'notes.txt', 'resolved, then edited\n');
+
+    await revertFile(repo, 'notes.txt', { scope: 'unstaged' });
+    expect(runGit(repo, ['show', ':notes.txt'])).toBe('resolved\n');
+    expect(runGit(repo, ['diff', '--cached', '--name-only'])).toBe('notes.txt\n');
+    expect(read(repo, 'notes.txt')).toBe('resolved\n');
+  });
+
+  it('reverts a file that is still unmerged back to HEAD', async () => {
+    const repo = await conflictedRepo();
+    await revertFile(repo, 'notes.txt', { scope: 'unstaged' });
+    expect(runGit(repo, ['ls-files', '--unmerged'])).toBe('');
+    expect(read(repo, 'notes.txt')).toBe('ours\n');
+  });
+
+  it('keeps the staged part of a partly staged file and drops the unstaged part', async () => {
+    const { tmpDir: repo } = await createTempRepo();
+    write(repo, 'notes.txt', 'committed\n');
+    runGit(repo, ['add', '.']);
+    runGit(repo, ['commit', '-qm', 'base']);
+    write(repo, 'notes.txt', 'staged\n');
+    runGit(repo, ['add', 'notes.txt']);
+    write(repo, 'notes.txt', 'staged, then edited\n');
+
+    await revertFile(repo, 'notes.txt', { scope: 'unstaged' });
+    expect(runGit(repo, ['show', ':notes.txt'])).toBe('staged\n');
+    expect(read(repo, 'notes.txt')).toBe('staged\n');
+  });
+
+  it('writes nothing when the index cannot be read', async () => {
+    const { tmpDir: repo } = await createTempRepo();
+    write(repo, 'notes.txt', 'committed\n');
+    runGit(repo, ['add', '.']);
+    runGit(repo, ['commit', '-qm', 'base']);
+    write(repo, 'notes.txt', 'edited\n');
+    fs.writeFileSync(path.join(repo, '.git', 'index'), 'not an index');
+
+    await expect(revertFile(repo, 'notes.txt', { scope: 'unstaged' })).rejects.toThrow(/Could not read the Git index/);
+    expect(read(repo, 'notes.txt')).toBe('edited\n');
+  });
+});
+
 describe.runIf(canRunGit())('configureRepositoryTransport', () => {
   const helper = "!'/data/bin/git-credential-openchamber'";
   const helpers = (repo) => {
@@ -420,6 +717,70 @@ describe.runIf(canRunGit() && process.platform !== 'win32')('SSH agent lookup', 
 
     const launches = fs.readFileSync(calls, 'utf8').split('\n').filter((line) => line === '--launch gpg-agent');
     expect(launches).toHaveLength(1);
+  });
+
+  it('answers a repository check when the gpg agent launch never returns, and stops the stalled launch', async () => {
+    const home = createTempDir();
+    const bin = path.join(home, 'bin');
+    const pids = path.join(home, 'launch-pids');
+    fs.mkdirSync(bin);
+    // The launch blocks in a child, as gpgconf does while gpg-connect-agent waits on a dead socket,
+    // and both ignore SIGTERM.
+    fs.writeFileSync(path.join(bin, 'gpgconf'), [
+      '#!/bin/sh',
+      `[ "$1" = --list-dirs ] && echo '${path.join(home, 'S.gpg-agent.ssh')}' && exit 0`,
+      "trap '' TERM",
+      'sleep 30 &',
+      `echo "$$ $!" > '${pids}'`,
+      'wait',
+      '',
+    ].join('\n'), { mode: 0o755 });
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('PATH', `${bin}${path.delimiter}${process.env.PATH}`);
+    vi.stubEnv('SSH_AUTH_SOCK', undefined);
+
+    await expect(isGitRepository(home, { failOnGitError: true })).resolves.toBe(false);
+
+    const launched = fs.readFileSync(pids, 'utf8').trim().split(' ').map(Number);
+    expect(launched).toHaveLength(2);
+    const alive = (pid) => {
+      try { process.kill(pid, 0); return true; } catch { return false; }
+    };
+    await vi.waitFor(() => expect(launched.filter(alive)).toEqual([]), { timeout: 2_000 });
+  }, 15_000);
+
+  it('shares one launch between concurrent cold checks and still finds a socket that appears later', async () => {
+    const home = createTempDir();
+    const bin = path.join(home, 'bin');
+    const calls = path.join(home, 'gpgconf-calls');
+    // A Unix socket path must stay short (104 bytes on macOS), so it lives outside a possibly long TMPDIR.
+    const socketDir = fs.mkdtempSync('/tmp/oc-gpg-');
+    const socketPath = path.join(socketDir, 'S.ssh');
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, 'gpgconf'), `#!/bin/sh\necho "$*" >> '${calls}'\n[ "$1" = --list-dirs ] && echo '${socketPath}' && exit 0\nsleep 0.3\nexit 0\n`, { mode: 0o755 });
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('PATH', `${bin}${path.delimiter}${process.env.PATH}`);
+    vi.stubEnv('SSH_AUTH_SOCK', undefined);
+    const launches = () => fs.readFileSync(calls, 'utf8').split('\n').filter((line) => line === '--launch gpg-agent');
+
+    await expect(Promise.all([
+      isGitRepository(home, { failOnGitError: true }),
+      isGitRepository(home, { failOnGitError: true }),
+    ])).resolves.toEqual([false, false]);
+    expect(launches()).toHaveLength(1);
+
+    const server = net.createServer();
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(socketPath, resolve);
+    });
+    try {
+      await expect(resolveSshAuthSock()).resolves.toBe(socketPath);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+      fs.rmSync(socketDir, { recursive: true, force: true });
+    }
+    expect(launches()).toHaveLength(1);
   });
 });
 
@@ -869,6 +1230,30 @@ describe.runIf(canRunGit())('untracked diffs', () => {
     expect(await getUntrackedDiffs(tmpDir, ['empty.txt'])).toEqual([diff]);
   });
 
+  it('reads a conflicted file as a unified patch of its working copy against HEAD on both sides', async () => {
+    const { tmpDir } = await createTempRepo();
+    fs.writeFileSync(path.join(tmpDir, 'f.txt'), 'a\nb\nc\n');
+    runGit(tmpDir, ['add', 'f.txt']);
+    runGit(tmpDir, ['commit', '-qm', 'base']);
+    runGit(tmpDir, ['checkout', '-qb', 'other']);
+    fs.writeFileSync(path.join(tmpDir, 'f.txt'), 'a\nB-other\nc\n');
+    runGit(tmpDir, ['commit', '-qam', 'other']);
+    runGit(tmpDir, ['checkout', '-q', '-']);
+    fs.writeFileSync(path.join(tmpDir, 'f.txt'), 'a\nB-main\nc\n');
+    runGit(tmpDir, ['commit', '-qam', 'main']);
+    expect(() => runGit(tmpDir, ['merge', 'other'])).toThrow();
+
+    for (const staged of [false, true]) {
+      const diff = await getDiff(tmpDir, { path: 'f.txt', staged });
+      expect(diff).toMatch(/^diff --git a\/f\.txt b\/f\.txt$/m);
+      expect(diff).toMatch(/^@@ -1,3 \+1,7 @@/m);
+      expect(diff).toContain('\n a\n+<<<<<<< HEAD\n B-main\n+=======\n+B-other\n+>>>>>>> other\n c\n');
+    }
+    await expect(applyHunk(tmpDir, 'f.txt', { patch: splitHunks(await getDiff(tmpDir, { path: 'f.txt' }))[0], action: 'discard' }))
+      .rejects.toThrow('Resolve the merge conflict');
+    expect(fs.readFileSync(path.join(tmpDir, 'f.txt'), 'utf8')).toContain('<<<<<<< HEAD');
+  });
+
   it('rejects fatal conversion errors while preserving other batch entries', async () => {
     const { tmpDir } = await createTempRepo();
     runGit(tmpDir, ['config', 'diff.broken.textconv', 'false']);
@@ -1260,6 +1645,25 @@ describe('getStatus', () => {
     expect(unstagedVersions.modified).toBe('one\ntwo\nthree\nfour\nstaged\nunstaged\n');
   });
 
+  // The Files editor shows a Windows-1252 file decoded; its change gutter compares
+  // against these sides, so they decode the same way (#7936).
+  it('reads both sides of a Windows-1252 file in its own encoding', async () => {
+    if (!canRunGit()) return;
+
+    const repo = createTempDir();
+    runGit(repo, ['init', '-b', 'main']);
+    runGit(repo, ['config', 'user.email', 'test@example.com']);
+    runGit(repo, ['config', 'user.name', 'Test User']);
+    fs.writeFileSync(path.join(repo, 'prices.txt'), Buffer.from('Caf\xe9 3,50 \x80\r\nTea\r\n', 'latin1'));
+    runGit(repo, ['add', 'prices.txt']);
+    runGit(repo, ['commit', '-m', 'Initial commit']);
+    fs.writeFileSync(path.join(repo, 'prices.txt'), Buffer.from('Caf\xe9 3,50 \x80\r\nTea 2,00\r\n', 'latin1'));
+
+    const fileDiff = await getFileDiff(repo, { path: 'prices.txt' });
+    expect(fileDiff.original).toBe('Café 3,50 €\nTea\n');
+    expect(fileDiff.modified).toBe('Café 3,50 €\nTea 2,00\n');
+  });
+
   it('keeps the old side of a staged rename that was edited in the working tree', async () => {
     if (!canRunGit()) return;
 
@@ -1393,6 +1797,103 @@ describe('getStatus', () => {
     await expect(getStatus(repo)).resolves.toMatchObject({ tracking: null, ahead: 1, aheadBase: 'origin/main' });
   });
 
+  it('counts a branch whose upstream branch is gone the way it counts a branch without an upstream', async () => {
+    if (!canRunGit()) return;
+
+    const repo = createTempDir();
+    runGit(repo, ['init', '-b', 'trunk']);
+    runGit(repo, ['config', 'user.email', 'test@example.com']);
+    runGit(repo, ['config', 'user.name', 'Test User']);
+    runGit(repo, ['commit', '--allow-empty', '-m', 'Initial commit']);
+    runGit(repo, ['remote', 'add', 'origin', 'https://example.invalid/repo.git']);
+    runGit(repo, ['update-ref', 'refs/remotes/origin/main', 'HEAD']);
+    runGit(repo, ['checkout', '-q', '-b', 'feature']);
+    runGit(repo, ['commit', '--allow-empty', '-m', 'Pushed work']);
+    runGit(repo, ['update-ref', 'refs/remotes/origin/feature', 'HEAD']);
+    runGit(repo, ['branch', '-q', '--set-upstream-to=origin/feature']);
+    await expect(getStatus(repo)).resolves.toMatchObject({ tracking: 'origin/feature', ahead: 0, aheadBase: null });
+
+    // Deleted on the remote and pruned: git reports nothing ahead of a branch that is gone.
+    runGit(repo, ['commit', '--allow-empty', '-m', 'Local work']);
+    runGit(repo, ['update-ref', '-d', 'refs/remotes/origin/feature']);
+    await expect(getStatus(repo)).resolves.toMatchObject({ tracking: 'origin/feature', ahead: 2, aheadBase: 'origin/main' });
+
+    // A base ref that is also a path in the worktree is still read as a ref.
+    fs.mkdirSync(path.join(repo, 'origin'));
+    fs.writeFileSync(path.join(repo, 'origin', 'main'), 'not a ref\n');
+    await expect(getStatus(repo)).resolves.toMatchObject({ tracking: 'origin/feature', ahead: 2, aheadBase: 'origin/main' });
+    fs.rmSync(path.join(repo, 'origin'), { recursive: true });
+
+    runGit(repo, ['update-ref', 'refs/remotes/origin/main', 'HEAD']);
+    await expect(getStatus(repo)).resolves.toMatchObject({ tracking: 'origin/feature', ahead: 0, aheadBase: 'origin/main' });
+
+    // With no base ref, the commits no remote branch has still count.
+    runGit(repo, ['update-ref', '-d', 'refs/remotes/origin/main']);
+    await expect(getStatus(repo)).resolves.toMatchObject({ tracking: 'origin/feature', ahead: 3, aheadBase: null });
+
+    // A remote-tracking ref left pointing at a missing object does not stop the count.
+    fs.mkdirSync(path.join(repo, '.git', 'refs', 'remotes', 'origin'), { recursive: true });
+    fs.writeFileSync(path.join(repo, '.git', 'refs', 'remotes', 'origin', 'stale'), `${'2'.repeat(40)}\n`);
+    await expect(getStatus(repo)).resolves.toMatchObject({ tracking: 'origin/feature', ahead: 3, aheadBase: null });
+
+    // A count that fails is an error, because `ahead: 0` here would read as everything pushed.
+    const brokenCommit = path.join(createTempDir(), 'commit');
+    fs.writeFileSync(brokenCommit, `tree ${runGit(repo, ['rev-parse', 'HEAD^{tree}']).trim()}\nparent ${'1'.repeat(40)}\nauthor A <a@example.com> 0 +0000\ncommitter A <a@example.com> 0 +0000\n\nParent missing\n`);
+    runGit(repo, ['update-ref', 'refs/heads/feature', runGit(repo, ['hash-object', '-t', 'commit', '-w', '--literally', brokenCommit]).trim()]);
+    await expect(getStatus(repo)).rejects.toThrow();
+  });
+
+  it('still reports the unpushed commits of a worktree whose published branch was deleted on the remote and pruned', async () => {
+    if (!canRunGit()) return;
+
+    const { remote, repository } = createRepositoryWithRemote({ defaultBranch: 'main' });
+    const linked = path.join(createTempDir(), 'feature');
+    runGit(repository, ['worktree', 'add', '-q', '-b', 'feature', linked, 'origin/main']);
+    runGit(linked, ['commit', '--allow-empty', '-m', 'Published work']);
+    runGit(linked, ['push', '-q', '-u', 'origin', 'feature']);
+    runGit(linked, ['commit', '--allow-empty', '-m', 'Unpublished work']);
+    await expect(getStatus(linked)).resolves.toMatchObject({ tracking: 'origin/feature', ahead: 1 });
+
+    // Someone deletes the branch on the remote; the next fetch prunes it here.
+    runGit(remote, ['branch', '-D', 'feature']);
+    runGit(linked, ['fetch', '-q', '--prune', 'origin']);
+    const head = runGit(linked, ['rev-parse', 'HEAD']).trim();
+
+    // Shift+click deletion needs `ahead: 0`; both commits are on no remote branch now.
+    await expect(getStatus(linked)).resolves.toMatchObject({ tracking: 'origin/feature', ahead: 2, aheadBase: 'origin/main' });
+
+    // Reading the status leaves the folder, the branch and its commits as they were.
+    expect(fs.existsSync(linked)).toBe(true);
+    expect(runGit(repository, ['rev-parse', 'refs/heads/feature']).trim()).toBe(head);
+    expect(runGit(repository, ['log', '--format=%s', 'origin/main..feature']).trim().split('\n')).toEqual(['Unpublished work', 'Published work']);
+  });
+
+  it('counts an upstream-less branch from the branch it was made on, as Changes does', async () => {
+    if (!canRunGit()) return;
+
+    const repo = createTempDir();
+    runGit(repo, ['init', '-b', 'main']);
+    runGit(repo, ['config', 'user.email', 'test@example.com']);
+    runGit(repo, ['config', 'user.name', 'Test User']);
+    runGit(repo, ['commit', '--allow-empty', '-m', 'Initial commit']);
+    runGit(repo, ['update-ref', 'refs/remotes/origin/main', 'HEAD']);
+    runGit(repo, ['checkout', '-q', '-b', 'feat/form']);
+    runGit(repo, ['commit', '--allow-empty', '-m', 'Feature work']);
+    runGit(repo, ['commit', '--allow-empty', '-m', 'More feature work']);
+    runGit(repo, ['checkout', '-q', '-b', 'task']);
+    runGit(repo, ['config', 'branch.task.gh-merge-base', 'feat/form']);
+    runGit(repo, ['commit', '--allow-empty', '-m', 'Task work']);
+
+    // The feature branch's own commits are not this branch's unpublished work.
+    await expect(getStatus(repo)).resolves.toMatchObject({ current: 'task', tracking: null, ahead: 1, aheadBase: 'feat/form' });
+
+    // A revision of its own line is no parent: the commit would be lost with the branch.
+    runGit(repo, ['branch', 'scratch', 'HEAD~0']);
+    runGit(repo, ['checkout', '-q', 'scratch']);
+    runGit(repo, ['commit', '--allow-empty', '-m', 'Scratch work']);
+    await expect(getStatus(repo)).resolves.toMatchObject({ current: 'scratch', tracking: null, ahead: 4, aheadBase: 'origin/main' });
+  });
+
   it('falls back to a local main as the base, but never to the branch itself', async () => {
     if (!canRunGit()) return;
 
@@ -1406,11 +1907,64 @@ describe('getStatus', () => {
     runGit(repo, ['worktree', 'add', '-q', linked, 'main']);
     runGit(linked, ['commit', '--allow-empty', '-m', 'Only on main']);
 
-    // No origin: `main` must not be measured against itself.
-    await expect(getStatus(linked)).resolves.toMatchObject({ current: 'main', tracking: null, aheadBase: null });
+    // No origin: `main` is measured against the branch it was made from, never against itself.
+    await expect(getStatus(linked)).resolves.toMatchObject({ current: 'main', tracking: null, ahead: 1, aheadBase: 'trunk' });
 
     runGit(repo, ['checkout', '-q', '-b', 'feature', 'main']);
     await expect(getStatus(repo)).resolves.toMatchObject({ current: 'feature', tracking: null, ahead: 0, aheadBase: 'main' });
+  });
+
+  it('finds a merge in progress from a subdirectory and in a linked worktree, also with a git older than 2.31', async () => {
+    if (!canRunGit()) return;
+
+    const repo = createTempDir();
+    runGit(repo, ['init', '-b', 'main']);
+    runGit(repo, ['config', 'user.email', 'test@example.com']);
+    runGit(repo, ['config', 'user.name', 'Test User']);
+    fs.mkdirSync(path.join(repo, 'sub'));
+    fs.writeFileSync(path.join(repo, 'sub', 'file.txt'), 'base\n');
+    runGit(repo, ['add', '.']);
+    runGit(repo, ['commit', '-m', 'Initial commit']);
+    runGit(repo, ['branch', 'feature']);
+    const linked = path.join(createTempDir(), 'linked');
+    runGit(repo, ['worktree', 'add', '-q', '-b', 'linked', linked, 'main']);
+    const conflict = (directory, branch) => {
+      fs.writeFileSync(path.join(directory, 'sub', 'file.txt'), `${branch}\n`);
+      runGit(directory, ['commit', '-qam', `Change on ${branch}`]);
+    };
+    runGit(repo, ['checkout', '-q', 'feature']);
+    conflict(repo, 'feature');
+    runGit(repo, ['checkout', '-q', 'main']);
+    conflict(repo, 'main');
+    conflict(linked, 'linked');
+    for (const directory of [repo, linked]) {
+      expect(() => runGit(directory, ['merge', 'feature'])).toThrow();
+    }
+    const featureHead = runGit(repo, ['rev-parse', 'feature']).trim().slice(0, 7);
+    const expected = [
+      [repo, "Merge branch 'feature'"],
+      [path.join(repo, 'sub'), "Merge branch 'feature'"],
+      [linked, "Merge branch 'feature' into linked"],
+      [path.join(linked, 'sub'), "Merge branch 'feature' into linked"],
+    ];
+    const readEach = async () => {
+      for (const [directory, message] of expected) {
+        await expect(getStatus(directory)).resolves.toMatchObject({ unborn: false, mergeInProgress: { head: featureHead, message } });
+      }
+    };
+    await readEach();
+
+    if (process.platform === 'win32') return;
+    // A git without `--path-format` prints relative paths: the status falls back to separate reads.
+    const oldGitDir = createTempDir();
+    const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    fs.writeFileSync(path.join(oldGitDir, 'git'), `#!/bin/sh\nfor a; do shift; [ "$a" = --path-format=absolute ] || set -- "$@" "$a"; done\nexec "${realGit}" "$@"\n`, { mode: 0o755 });
+    vi.stubEnv('PATH', `${oldGitDir}${path.delimiter}${process.env.PATH}`);
+    try {
+      await readEach();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('rejects a non-git folder without using process.cwd()', async () => {
@@ -1668,6 +2222,7 @@ describe('getStatus', () => {
     const invocations = path.join(createTempDir(), 'invocations');
     const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
     fs.writeFileSync(path.join(wrapperDirectory, 'git'), `#!/bin/sh
+if [ "$1" = -C ]; then cd "$2" || exit 128; shift 2; fi
 echo "$*" >> "${invocations}"
 exec "${realGit}" "$@"
 `);
@@ -1685,15 +2240,62 @@ exec "${realGit}" "$@"
     // `remote get-url` runs because this repository is new to the remote
     // existence cache; later reads within its window skip it.
     const commands = fs.readFileSync(invocations, 'utf8').trim().split('\n').sort();
+    // The probe also answers where the merge and rebase state lives and whether HEAD resolves.
+    const probe = 'rev-parse --git-dir --show-toplevel --path-format=absolute --git-path MERGE_HEAD --git-path MERGE_MSG --git-path rebase-merge --git-path rebase-apply --verify --quiet HEAD';
+    // A branch level with its upstream is asked whether that remote branch still exists.
     expect(commands).toEqual([
       'diff --cached --numstat -z',
       'diff-files -M --numstat -z',
       'remote get-url -- upstream',
-      'rev-parse --git-dir --show-toplevel',
-      'rev-parse --git-path MERGE_HEAD --git-path MERGE_MSG --git-path rebase-merge --git-path rebase-apply',
-      'rev-parse --verify --quiet HEAD',
+      probe,
+      'rev-parse --verify --quiet @{upstream}^{commit}',
       'status --porcelain -b -u --null -unormal',
     ]);
+
+    // A branch with no commit yet has nothing to count, so no base is looked for.
+    const unborn = createTempDir();
+    runGit(unborn, ['init', '-b', 'main']);
+    fs.rmSync(invocations);
+    vi.stubEnv('PATH', `${wrapperDirectory}${path.delimiter}${process.env.PATH || ''}`);
+    try {
+      await expect(getStatus(unborn)).resolves.toMatchObject({ current: 'main', unborn: true, aheadBase: null });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(fs.readFileSync(invocations, 'utf8').trim().split('\n').sort()).toEqual([
+      'diff --cached --numstat -z',
+      'diff-files -M --numstat -z',
+      'remote get-url -- upstream',
+      probe,
+      'status --porcelain -b -u --null -unormal',
+    ]);
+  });
+});
+
+describe.runIf(canRunGit())('isExistingBranchAvailableLocally', () => {
+  it('matches exact refs and never fetches a missing tracking ref, even when a local branch shares its short spelling', async () => {
+    const origin = createTempDir();
+    runGit(origin, ['init', '-b', 'main']);
+    runGit(origin, ['config', 'user.email', 'test@example.com']);
+    runGit(origin, ['config', 'user.name', 'Test User']);
+    fs.writeFileSync(path.join(origin, 'README.md'), 'initial\n');
+    runGit(origin, ['add', 'README.md']);
+    runGit(origin, ['commit', '-m', 'Initial commit']);
+    runGit(origin, ['branch', 'topic']);
+    runGit(origin, ['branch', 'fetched']);
+
+    const repo = path.join(createTempDir(), 'clone');
+    runGit(path.dirname(repo), ['clone', '--single-branch', '-b', 'main', origin, repo]);
+    runGit(repo, ['fetch', 'origin', 'fetched:refs/remotes/origin/fetched']);
+    // A local branch whose `git branch -a` spelling collides with the
+    // missing remote-tracking ref origin/topic.
+    runGit(repo, ['branch', 'remotes/origin/topic']);
+
+    expect(await isExistingBranchAvailableLocally(repo, 'origin/topic')).toBe(false);
+    expect(() => runGit(repo, ['show-ref', '--verify', 'refs/remotes/origin/topic'])).toThrow();
+    expect(await isExistingBranchAvailableLocally(repo, 'origin/fetched')).toBe(true);
+    expect(await isExistingBranchAvailableLocally(repo, 'main')).toBe(true);
+    expect(await isExistingBranchAvailableLocally(repo, 'missing')).toBe(false);
   });
 });
 
@@ -1845,6 +2447,51 @@ describe('worktree root resolution', () => {
 
     await expect(resolvePrimaryWorktreeRoot(worktree)).resolves.toEqual({ root: normalizeGitPath(fs.realpathSync(repo)) });
   });
+
+  it('counts a folder as a linked worktree only inside a linked worktree, also through a symlink', async () => {
+    if (!canRunGit()) return;
+
+    const repo = createTempDir();
+    const worktree = createTempDir();
+    const link = path.join(createTempDir(), 'link');
+    runGit(repo, ['init', '-b', 'main']);
+    runGit(repo, ['config', 'user.email', 'test@example.com']);
+    runGit(repo, ['config', 'user.name', 'Test User']);
+    fs.mkdirSync(path.join(repo, 'apps', 'web'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'apps', 'web', 'README.md'), '# Web\n');
+    runGit(repo, ['add', '.']);
+    runGit(repo, ['commit', '-m', 'Initial commit']);
+    fs.rmSync(worktree, { recursive: true, force: true });
+    runGit(repo, ['worktree', 'add', '-b', 'feature/test', worktree, 'HEAD']);
+    fs.symlinkSync(repo, link, process.platform === 'win32' ? 'junction' : 'dir');
+
+    await expect(isLinkedWorktree(repo)).resolves.toBe(false);
+    await expect(isLinkedWorktree(path.join(repo, 'apps', 'web'))).resolves.toBe(false);
+    await expect(isLinkedWorktree(path.join(link, 'apps', 'web'))).resolves.toBe(false);
+    await expect(isLinkedWorktree(worktree)).resolves.toBe(true);
+    await expect(isLinkedWorktree(path.join(worktree, 'apps', 'web'))).resolves.toBe(true);
+    // Spelled by hand: path.join would fold the `missing/..` away.
+    await expect(isLinkedWorktree([path.dirname(worktree), 'missing', '..', path.basename(worktree)].join(path.sep))).resolves.toBe(true);
+    await expect(isLinkedWorktree(createTempDir())).resolves.toBe(false);
+  });
+
+  it.skipIf(process.platform === 'win32')('keeps a checkout path holding a newline whole', async () => {
+    if (!canRunGit()) return;
+
+    const repo = path.join(createTempDir(), 'mono\nrepo');
+    const worktree = path.join(createTempDir(), 'mono\nfix');
+    fs.mkdirSync(repo);
+    runGit(repo, ['init', '-b', 'main']);
+    runGit(repo, ['config', 'user.email', 'test@example.com']);
+    runGit(repo, ['config', 'user.name', 'Test User']);
+    fs.writeFileSync(path.join(repo, 'README.md'), '# Mono\n');
+    runGit(repo, ['add', '.']);
+    runGit(repo, ['commit', '-m', 'Initial commit']);
+    runGit(repo, ['worktree', 'add', '-b', 'fix', worktree, 'HEAD']);
+
+    await expect(isLinkedWorktree(repo)).resolves.toBe(false);
+    await expect(isLinkedWorktree(worktree)).resolves.toBe(true);
+  });
 });
 
 describe.runIf(canRunGit())('isPatchEquivalentOfHead', () => {
@@ -1917,13 +2564,53 @@ describe('getWorktrees', () => {
     warnSpy.mockRestore();
   });
 
-  it('returns an empty list for a non-git directory without warning', async () => {
+  it('returns an empty list for a non-git directory without warning, even with localized Git and tracing', async () => {
     const nonGit = createTempDir();
+    if (process.platform !== 'win32') {
+      // Exercise translated Git diagnostics even on machines without the locale installed.
+      const wrapper = path.join(createTempDir(), 'git-wrapper');
+      fs.writeFileSync(wrapper, `#!/bin/sh
+if [ "$LC_ALL" = C ]; then exec git "$@"; fi
+printf '%s\n' 'Schwerwiegend: Kein Git-Repository (oder irgendeines der Elternverzeichnisse): .git' >&2
+exit 128
+`, { mode: 0o755 });
+      vi.stubEnv('GIT_BINARY', wrapper);
+      vi.stubEnv('LC_ALL', 'de_DE.UTF-8');
+    }
+    for (const flag of ['GIT_TRACE', 'GIT_TRACE2', 'GIT_TRACE2_EVENT', 'GIT_TRACE2_PERF']) vi.stubEnv(flag, '1');
 
-    const result = await getWorktrees(nonGit);
-
-    expect(result).toEqual([]);
+    try {
+      await expect(getWorktrees(nonGit)).resolves.toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
     expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it('returns an empty list for a non-git directory when Git warns before its diagnostic', async () => {
+    const nonGit = createTempDir();
+    vi.stubEnv('GIT_CONFIG_GLOBAL', createTempDir());
+    vi.stubEnv('GIT_TRACE_PERFORMANCE', 'bogus');
+    try {
+      await expect(getWorktrees(nonGit)).resolves.toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('rejects a checkout whose gitfile points at a missing repository', async () => {
+    const checkout = createTempDir();
+    const targets = ['missing'];
+    if (process.platform !== 'win32') targets.push('missing\nfatal: not a git repository (or any of the parent directories): .git');
+    vi.stubEnv('LC_ALL', 'C');
+    try {
+      for (const target of targets) {
+        fs.writeFileSync(path.join(checkout, '.git'), `gitdir: ${target}\n`);
+        await expect(getWorktrees(checkout)).rejects.toMatchObject({ code: 'GIT_REPOSITORY_UNREADABLE' });
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('returns the worktrees for a real git repository', async () => {
@@ -1941,6 +2628,22 @@ describe('getWorktrees', () => {
     expect(warnSpy).not.toHaveBeenCalled();
   });
 
+  it('lists linked checkouts when the primary checkout is the home directory', async () => {
+    const { tmpDir: repo } = await createTempRepo();
+    const linked = path.join(createTempDir(), 'linked');
+    runGit(repo, ['commit', '--allow-empty', '-m', 'init']);
+    runGit(repo, ['worktree', 'add', '-b', 'linked', linked]);
+
+    vi.stubEnv(process.platform === 'win32' ? 'USERPROFILE' : 'HOME', repo);
+    try {
+      expect((await getWorktrees(repo)).map((entry) => fs.realpathSync(entry.path))).toEqual([
+        fs.realpathSync(repo), fs.realpathSync(linked),
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('lists the linked worktrees of a bare repository used as the project directory', async () => {
     if (!canRunGit()) return;
 
@@ -1952,7 +2655,9 @@ describe('getWorktrees', () => {
 
     // Two bare layouts in the wild: a `clone --bare` directory whose git dir
     // is the directory itself, and one whose git dir is a `.git` child.
-    for (const bareRoot of [path.join(createTempDir(), 'repo.git'), path.join(createTempDir(), 'repo')]) {
+    const bareRoots = [path.join(createTempDir(), 'repo.git'), path.join(createTempDir(), 'repo')];
+    if (process.platform !== 'win32') bareRoots.push(path.join(createTempDir(), 'repo\nname.git'));
+    for (const bareRoot of bareRoots) {
       const gitDir = bareRoot.endsWith('.git') ? bareRoot : path.join(bareRoot, '.git');
       fs.mkdirSync(path.dirname(gitDir), { recursive: true });
       runGit(source, ['clone', '--bare', source, gitDir]);
@@ -2236,7 +2941,7 @@ describe('createWorktree', () => {
 
     await expect(getWorktreeBootstrapStatus(directory, { bootstrapStore })).resolves.toMatchObject({
       status: 'failed',
-      errorCode: 'UNKNOWN',
+      errorCode: 'OUTCOME_UNKNOWN',
       error: expect.stringContaining('repair'),
     });
     expect(bootstrapStore.write).toHaveBeenCalledOnce();
@@ -2251,7 +2956,7 @@ describe('createWorktree', () => {
 
     await expect(getWorktreeBootstrapStatus(directory, { bootstrapStore })).resolves.toMatchObject({
       status: 'failed',
-      errorCode: 'UNKNOWN',
+      errorCode: 'OUTCOME_UNKNOWN',
     });
   });
 
@@ -2422,11 +3127,29 @@ describe('createWorktree', () => {
       const link = path.join(worktreeRoot, fs.readdirSync(worktreeRoot)[0], 'cow');
       expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
 
-      await removeWorktree(repo, { directory: created.path, deleteLocalBranch: true });
+      const checkedRemoval = { directory: created.path, deleteLocalBranch: true, keepUncommittedChanges: true };
+      await expect(removeWorktree(repo, checkedRemoval)).rejects.toThrow();
+      expect(runGit(repo, ['worktree', 'list', '--porcelain'])).toContain('locked');
+      expect(fs.readFileSync(path.join(created.path, 'SETUP_RAN'), 'utf8')).toBe('setup\n');
+      fs.unlinkSync(path.join(created.path, 'SETUP_RAN'));
+      await removeWorktree(repo, checkedRemoval);
       expect(fs.existsSync(created.path)).toBe(false);
       expect(branchExists(repo, 'feature/cow')).toBe(false);
       // The tool's link goes with the worktree, so the name is free again.
       expect(() => fs.lstatSync(link)).toThrow();
+    });
+
+    it('preserves a replacement lock on a worktree created by a command', async () => {
+      if (!canRunGit() || process.platform === 'win32') return;
+      const repo = createRepo();
+      const created = await createWorktree(repo, {
+        mode: 'new', branchName: 'replacement-lock', worktreeName: 'replacement-lock',
+        createCommand: 'git worktree add "$WORKTREE_PATH" "$WORKTREE_BRANCH" && git worktree lock "$WORKTREE_PATH"',
+      });
+      runGit(repo, ['worktree', 'unlock', created.path]);
+      runGit(repo, ['worktree', 'lock', '--reason', 'someone else', created.path]);
+      await expect(removeWorktree(repo, { directory: created.path })).rejects.toThrow();
+      expect(runGit(repo, ['worktree', 'list', '--porcelain'])).toContain('locked someone else');
     });
 
     it('checks out an existing branch through the command', async () => {
@@ -2662,6 +3385,70 @@ describe('createWorktree', () => {
     expect(hydrateCheckout).toHaveBeenCalledWith({ directory: created.path, parentRemoteName: 'upstream' });
     // The branch it started from is recorded as its parent.
     expect(readBranchConfig(created.path, 'feature/from-local', 'gh-merge-base')).toBe('main');
+  });
+
+  it('reports a known checkout failure by its cause, not as an unknown outcome', async () => {
+    if (!canRunGit()) return;
+    const repo = createTempDir();
+    runGit(repo, ['init', '-b', 'main']);
+    runGit(repo, ['config', 'user.email', 'test@example.com']);
+    runGit(repo, ['config', 'user.name', 'Test User']);
+    runGit(repo, ['commit', '--allow-empty', '-m', 'init']);
+    const hydrateCheckout = vi.fn(async () => {
+      throw Object.assign(new Error('Git transport remote binding changed'), { code: 'SOURCE_CONTROL_BINDING_STALE' });
+    });
+    const bootstrapStore = createWorktreeBootstrapStore({ filePath: path.join(createTempDir(), 'bootstrap.json') });
+    const created = await createWorktree(repo, { mode: 'new', branchName: 'stale', worktreeName: 'stale' }, { hydrateCheckout, bootstrapStore });
+    await expect.poll(async () => (await getWorktreeBootstrapStatus(created.path, { bootstrapStore })).status, { timeout: 5_000 }).toBe('failed');
+    await expect(getWorktreeBootstrapStatus(created.path, { bootstrapStore })).resolves.toMatchObject({
+      errorCode: 'STALE_BINDING', error: 'Worktree source control binding changed',
+    });
+  });
+
+  it('hydrates a checkout whose remote is a path on disk without naming that remote', async () => {
+    if (!canRunGit()) return;
+    const remote = createTempDir();
+    const repo = createTempDir();
+    runGit(remote, ['init', '--bare', '-b', 'main']);
+    runGit(repo, ['init', '-b', 'main']);
+    runGit(repo, ['config', 'user.email', 'test@example.com']);
+    runGit(repo, ['config', 'user.name', 'Test User']);
+    runGit(repo, ['commit', '--allow-empty', '-m', 'init']);
+    runGit(repo, ['remote', 'add', 'origin', remote]);
+    runGit(repo, ['push', '-q', '-u', 'origin', 'main']);
+    // Source control transport leaves disk remotes out, so naming one fails the whole bootstrap.
+    const hydrateCheckout = vi.fn(async () => ({ status: 'not-needed', submodules: [], lfs: [] }));
+    const bootstrapStore = createWorktreeBootstrapStore({ filePath: path.join(createTempDir(), 'bootstrap.json') });
+    const created = await createWorktree(repo, { mode: 'new', branchName: 'on-disk', worktreeName: 'on-disk' }, { hydrateCheckout, bootstrapStore });
+    await expect.poll(async () => (await getWorktreeBootstrapStatus(created.path, { bootstrapStore })).status, { timeout: 5_000 }).toBe('ready');
+    expect(hydrateCheckout).toHaveBeenCalledWith({ directory: created.path, parentRemoteName: '' });
+
+    // A remote that fetches over HTTPS but pushes to disk is left out the same way.
+    runGit(repo, ['remote', 'set-url', 'origin', 'https://example.com/team/repo.git']);
+    runGit(repo, ['remote', 'set-url', '--push', 'origin', remote]);
+    const pushOnDisk = await createWorktree(repo, { mode: 'new', branchName: 'push-on-disk', worktreeName: 'push-on-disk' }, { hydrateCheckout, bootstrapStore });
+    await expect.poll(async () => (await getWorktreeBootstrapStatus(pushOnDisk.path, { bootstrapStore })).status, { timeout: 5_000 }).toBe('ready');
+    expect(hydrateCheckout).toHaveBeenLastCalledWith({ directory: pushOnDisk.path, parentRemoteName: '' });
+  });
+
+  it('records the parent of a branch started from HEAD or from a full branch ref', async () => {
+    if (!canRunGit()) return;
+    const repo = createTempDir();
+    runGit(repo, ['init', '-b', 'main']);
+    runGit(repo, ['config', 'user.email', 'test@example.com']);
+    runGit(repo, ['config', 'user.name', 'Test User']);
+    runGit(repo, ['commit', '--allow-empty', '-m', 'init']);
+    runGit(repo, ['branch', 'feat/form']);
+    const bootstrapStore = createWorktreeBootstrapStore({ filePath: path.join(createTempDir(), 'bootstrap.json') });
+    // Multi-run, extensions and the agent tool without a startRef all start from the checkout's HEAD.
+    const fromHead = await createWorktree(repo, { mode: 'new', branchName: 'from-head', worktreeName: 'from-head' }, { bootstrapStore });
+    const fromFullRef = await createWorktree(repo, {
+      mode: 'new', branchName: 'from-full-ref', worktreeName: 'from-full-ref', startRef: 'refs/heads/feat/form',
+    }, { bootstrapStore });
+    expect(readBranchConfig(repo, 'from-head', 'gh-merge-base')).toBe('main');
+    expect(readBranchConfig(repo, 'from-full-ref', 'gh-merge-base')).toBe('feat/form');
+    expect(await getBranchBase(fromHead.path, 'from-head')).toEqual({ base: 'main' });
+    expect(await getBranchBase(fromFullRef.path, 'from-full-ref')).toEqual({ base: 'feat/form' });
   });
 
   const installPostCheckoutHook = (repo, script, executable = true) => {
@@ -3101,6 +3888,7 @@ describe('createWorktree', () => {
     const wrapper = path.join(createTempDir(), 'git-de');
     fs.writeFileSync(wrapper, [
       '#!/bin/sh',
+      'if [ "$1" = -C ]; then cd "$2" || exit 128; shift 2; fi',
       `if [ "$1" = worktree ] && [ "$2" = add ]; then echo '${germanDiagnostic}' >&2; exit 128; fi`,
       'exec git "$@"',
       '',
@@ -3158,6 +3946,7 @@ describe('createWorktree', () => {
     const wrapper = path.join(createTempDir(), 'git-occupy');
     fs.writeFileSync(wrapper, [
       '#!/bin/sh',
+      'if [ "$1" = -C ]; then cd "$2" || exit 128; shift 2; fi',
       'if [ "$1" = worktree ] && [ "$2" = add ]; then',
       '  seen=""; for arg in "$@"; do',
       '    if [ "$seen" = name ]; then seen=dir; continue; fi',
@@ -3194,7 +3983,10 @@ describe('createWorktree', () => {
         { timeout: 5_000 },
       ).toBe('failed');
       await waitForActiveWorktreeBootstrap(created.path);
-      await expect(bootstrapStore.read(created.path)).resolves.toMatchObject({ errorCode: 'UNKNOWN' });
+      // Git's own text stays out of the record; the failure is reported as one, not as an unknown outcome.
+      await expect(bootstrapStore.read(created.path)).resolves.toMatchObject({
+        errorCode: 'UNKNOWN', error: 'Worktree setup failed. Git\'s message is in the server log.',
+      });
     } finally {
       if (previousGitBinary === undefined) delete process.env.OPENCHAMBER_GIT_BINARY;
       else process.env.OPENCHAMBER_GIT_BINARY = previousGitBinary;
@@ -3939,6 +4731,7 @@ describe('createWorktree from a forked GitHub PR', () => {
         const wrapper = path.join(wrapperDirectory, 'git');
         const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
         fs.writeFileSync(wrapper, `#!/bin/sh
+if [ "$1" = -C ]; then cd "$2" || exit 128; shift 2; fi
 if [ "$1" = "remote" ] && [ "$2" = "set-url" ]; then : > "$SET_URL_MARKER"; fi
 exec "$REAL_GIT" "$@"
 `);
@@ -4086,6 +4879,7 @@ exec "$REAL_GIT" "$@"
       const wrapper = path.join(wrapperDirectory, 'git');
       const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
       fs.writeFileSync(wrapper, `#!/bin/sh
+if [ "$1" = -C ]; then cd "$2" || exit 128; shift 2; fi
 if [ "$1" = "worktree" ] && [ "$2" = "add" ] && [ ! -e "$RACE_MARKER" ]; then
   : > "$RACE_MARKER"
   "$REAL_GIT" -C "$RACE_REPOSITORY" update-ref "$RACE_REF" "$RACE_REVISION" || exit $?
@@ -5900,7 +6694,7 @@ describe('snapshotWorktree', () => {
 
     expect(result).toMatchObject({ ref, head });
     expect(runGit(repo, ['rev-parse', ref]).trim()).toBe(result.commit);
-    expect(runGit(repo, ['rev-parse', `${result.commit}^`]).trim()).toBe(head);
+    expect(runGit(repo, ['rev-parse', `${result.commit}^@`]).trim()).toBe(head);
     const files = runGit(repo, ['ls-tree', '-r', '--name-only', result.commit]).trim().split('\n').sort();
     expect(files).toEqual(['.gitignore', 'README.md', 'new.txt', 'staged.txt']);
     expect(runGit(repo, ['show', `${result.commit}:README.md`])).toBe('# Changed\n');
@@ -5989,6 +6783,74 @@ describe('worktree archives', () => {
     expect(await listWorktreeArchives(repo)).toEqual([]);
   });
 
+  it('restores what was staged apart from the files on disk, including a file staged despite .gitignore', async () => {
+    if (!canRunGit()) return;
+    const { repo, linked } = createArchivableWorktree();
+    fs.writeFileSync(path.join(linked, 'README.md'), '# Changed  \n');
+    runGit(linked, ['add', 'README.md']);
+    fs.writeFileSync(path.join(linked, 'README.md'), '# Changed again\n');
+    fs.writeFileSync(path.join(linked, 'plan.md'), 'staged plan\n');
+    runGit(linked, ['add', 'plan.md']);
+    fs.rmSync(path.join(linked, 'plan.md'));
+    runGit(linked, ['add', '-f', 'secret.env']);
+
+    await archiveWorktree(repo, { directory: linked, id: 'staged' });
+    runGit(repo, ['worktree', 'add', linked, 'feature/task']);
+    // The user's whitespace rule neither refuses nor rewrites a staged line.
+    runGit(repo, ['config', 'apply.whitespace', 'error']);
+    await expect(restoreWorktreeArchive(linked, { id: 'staged' })).resolves.toEqual({ id: 'staged', conflicts: false });
+
+    expect(runGit(linked, ['status', '--porcelain']).split('\n').filter(Boolean).sort()).toEqual(['A  secret.env', 'AD plan.md', 'MM README.md', ' D gone.txt', '?? new.txt'].sort());
+    expect(runGit(linked, ['show', ':README.md'])).toBe('# Changed  \n');
+    expect(fs.readFileSync(path.join(linked, 'README.md'), 'utf8')).toBe('# Changed again\n');
+    expect(runGit(linked, ['show', ':plan.md'])).toBe('staged plan\n');
+    expect(fs.readFileSync(path.join(linked, 'secret.env'), 'utf8')).toBe('TOKEN=1\n');
+  });
+
+  it('keeps the version on disk of a file the index skips or no longer tracks', async () => {
+    if (!canRunGit()) return;
+    const { repo, linked } = createArchivableWorktree();
+    runGit(linked, ['update-index', '--skip-worktree', 'README.md']);
+    fs.writeFileSync(path.join(linked, 'gone.txt'), 'kept locally\n');
+    fs.appendFileSync(path.join(linked, '.gitignore'), 'gone.txt\n');
+    runGit(linked, ['rm', '--cached', '--quiet', 'gone.txt']);
+
+    await archiveWorktree(repo, { directory: linked, id: 'skip' });
+    runGit(repo, ['worktree', 'add', linked, 'feature/task']);
+    await expect(restoreWorktreeArchive(linked, { id: 'skip' })).resolves.toEqual({ id: 'skip', conflicts: false });
+    expect(fs.readFileSync(path.join(linked, 'README.md'), 'utf8')).toBe('# Changed\n');
+    expect(fs.readFileSync(path.join(linked, 'gone.txt'), 'utf8')).toBe('kept locally\n');
+    expect(runGit(linked, ['status', '--porcelain']).split('\n').filter(Boolean).sort()).toEqual([' M .gitignore', ' M README.md', '?? new.txt', 'D  gone.txt']);
+  });
+
+  it('keeps a staged submodule pointer when the submodule is not checked out', async () => {
+    if (!canRunGit()) return;
+    const { repo, linked } = createArchivableWorktree();
+    const [first, second] = ['1', '2'].map((digit) => digit.repeat(40));
+    runGit(linked, ['update-index', '--add', '--cacheinfo', `160000,${first},vendor/lib`]);
+    runGit(linked, ['commit', '-m', 'Add vendor/lib']);
+    fs.mkdirSync(path.join(linked, 'vendor', 'lib'), { recursive: true });
+    runGit(linked, ['update-index', '--cacheinfo', `160000,${second},vendor/lib`]);
+
+    await archiveWorktree(repo, { directory: linked, id: 'link' });
+    runGit(repo, ['worktree', 'add', linked, 'feature/task']);
+    await expect(restoreWorktreeArchive(linked, { id: 'link' })).resolves.toEqual({ id: 'link', conflicts: false });
+    expect(runGit(linked, ['rev-parse', ':vendor/lib']).trim()).toBe(second);
+  });
+
+  it('archives and restores a worktree whose index file is missing, as git reads it', async () => {
+    if (!canRunGit()) return;
+    const { repo, linked } = createArchivableWorktree();
+    fs.rmSync(path.join(runGit(linked, ['rev-parse', '--absolute-git-dir']).trim(), 'index'));
+    const statusBefore = runGit(linked, ['status', '--porcelain']).split('\n').filter(Boolean).sort();
+
+    await archiveWorktree(repo, { directory: linked, id: 'no-index' });
+    runGit(repo, ['worktree', 'add', linked, 'feature/task']);
+    await expect(restoreWorktreeArchive(linked, { id: 'no-index' })).resolves.toEqual({ id: 'no-index', conflicts: false });
+    expect(fs.readFileSync(path.join(linked, 'README.md'), 'utf8')).toBe('# Changed\n');
+    expect(runGit(linked, ['status', '--porcelain']).split('\n').filter(Boolean).sort()).toEqual(statusBefore);
+  });
+
   it('archives a worktree whose folder is gone and restores its branch', async () => {
     if (!canRunGit()) return;
     const { repo, linked: created } = createArchivableWorktree();
@@ -6020,16 +6882,86 @@ describe('worktree archives', () => {
   it('applies the changes over commits the branch got after archiving', async () => {
     if (!canRunGit()) return;
     const { repo, linked } = createArchivableWorktree();
+    const notes = (first, last) => `${[first, 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', last].join('\n')}\n`;
+    fs.writeFileSync(path.join(linked, 'notes.txt'), notes('one', 'nine'));
+    runGit(linked, ['add', 'notes.txt']);
+    runGit(linked, ['commit', '-m', 'notes']);
+    fs.writeFileSync(path.join(linked, 'notes.txt'), notes('staged one', 'nine'));
+    runGit(linked, ['add', 'README.md', 'notes.txt']);
     await archiveWorktree(repo, { directory: linked, id: 'a2' });
 
     runGit(repo, ['worktree', 'add', linked, 'feature/task']);
     fs.writeFileSync(path.join(linked, 'later.txt'), 'later\n');
-    runGit(linked, ['add', 'later.txt']);
+    fs.writeFileSync(path.join(linked, 'notes.txt'), notes('one', 'branch nine'));
+    runGit(linked, ['add', 'later.txt', 'notes.txt']);
     runGit(linked, ['commit', '-m', 'later']);
 
     await expect(restoreWorktreeArchive(linked, { id: 'a2' })).resolves.toEqual({ id: 'a2', conflicts: false });
     expect(fs.readFileSync(path.join(linked, 'later.txt'), 'utf8')).toBe('later\n');
     expect(fs.readFileSync(path.join(linked, 'README.md'), 'utf8')).toBe('# Changed\n');
+    expect(runGit(linked, ['show', ':notes.txt'])).toBe(notes('staged one', 'branch nine'));
+    expect(runGit(linked, ['status', '--porcelain']).split('\n').filter(Boolean).sort()).toEqual([' D gone.txt', '?? new.txt', 'M  README.md', 'M  notes.txt']);
+  });
+
+  it('restores the changes unstaged when the staged ones no longer apply over the branch', async () => {
+    if (!canRunGit()) return;
+    const { repo, linked } = createArchivableWorktree();
+    const notes = (first, fourth) => `${[first, 'two', 'three', fourth, 'five', 'six', 'seven', 'eight', 'nine'].join('\n')}\n`;
+    fs.writeFileSync(path.join(linked, 'notes.txt'), notes('one', 'four'));
+    runGit(linked, ['add', 'notes.txt']);
+    runGit(linked, ['commit', '-m', 'notes']);
+    fs.writeFileSync(path.join(linked, 'notes.txt'), notes('staged one', 'four'));
+    runGit(linked, ['add', 'notes.txt']);
+    await archiveWorktree(repo, { directory: linked, id: 'a5' });
+
+    runGit(repo, ['worktree', 'add', linked, 'feature/task']);
+    fs.writeFileSync(path.join(linked, 'notes.txt'), notes('one', 'branch four'));
+    runGit(linked, ['commit', '-am', 'branch']);
+
+    await expect(restoreWorktreeArchive(linked, { id: 'a5' })).resolves.toEqual({ id: 'a5', conflicts: false });
+    expect(fs.readFileSync(path.join(linked, 'notes.txt'), 'utf8')).toBe(notes('staged one', 'branch four'));
+    expect(runGit(linked, ['status', '--porcelain']).split('\n').filter(Boolean).sort()).toEqual([' D gone.txt', ' M README.md', ' M notes.txt', '?? new.txt']);
+  });
+
+  it('keeps the archive when the staged changes no longer apply and the files would not bring them back', async () => {
+    if (!canRunGit()) return;
+    const notes = (first, fourth) => `${[first, 'two', 'three', fourth, 'five', 'six', 'seven', 'eight', 'nine'].join('\n')}\n`;
+    const cases = [
+      // Put back on disk to the commit's version, with nothing else changed: the snapshot's tree is its head's tree.
+      { id: 'put-back', onDisk: 'one', status: ['MM notes.txt'], treeIsHead: true },
+      { id: 'edited-again', onDisk: 'disk one', status: ['MM notes.txt'], treeIsHead: false },
+      // A staged new file deleted from disk is the only staged version the files do not hold.
+      { id: 'added-then-deleted', onDisk: 'staged one', added: 'plan.txt', status: ['AD plan.txt', 'M  notes.txt'], treeIsHead: false },
+    ];
+    for (const { id, onDisk, added, status, treeIsHead } of cases) {
+      const { repo, linked } = createArchivableWorktree();
+      fs.writeFileSync(path.join(linked, 'notes.txt'), notes('one', 'four'));
+      runGit(linked, ['add', '-A']);
+      runGit(linked, ['commit', '-m', 'notes']);
+      fs.writeFileSync(path.join(linked, 'notes.txt'), notes('staged one', 'four'));
+      runGit(linked, ['add', 'notes.txt']);
+      fs.writeFileSync(path.join(linked, 'notes.txt'), notes(onDisk, 'four'));
+      if (added) {
+        fs.writeFileSync(path.join(linked, added), 'staged plan\n');
+        runGit(linked, ['add', added]);
+        fs.rmSync(path.join(linked, added));
+      }
+      expect(runGit(linked, ['status', '--porcelain']).split('\n').filter(Boolean).sort()).toEqual(status);
+      await archiveWorktree(repo, { directory: linked, id });
+      const ref = `refs/openchamber/archive/${id}`;
+      expect(runGit(repo, ['rev-parse', `${ref}^{tree}`]) === runGit(repo, ['rev-parse', `${ref}^1^{tree}`])).toBe(treeIsHead);
+
+      runGit(repo, ['worktree', 'add', linked, 'feature/task']);
+      fs.writeFileSync(path.join(linked, 'notes.txt'), notes('one', 'branch four'));
+      runGit(linked, ['commit', '-am', 'branch']);
+      await expect(restoreWorktreeArchive(linked, { id })).rejects.toMatchObject({ code: 'WORKTREE_ARCHIVE_NOT_APPLIED' });
+      expect((await listWorktreeArchives(repo)).map((entry) => entry.id)).toEqual([id]);
+
+      runGit(linked, ['reset', '--quiet', '--hard', 'HEAD~1']);
+      await expect(restoreWorktreeArchive(linked, { id })).resolves.toEqual({ id, conflicts: false });
+      expect(runGit(linked, ['show', ':notes.txt'])).toBe(notes('staged one', 'four'));
+      expect(fs.readFileSync(path.join(linked, 'notes.txt'), 'utf8')).toBe(notes(onDisk, 'four'));
+    }
   });
 
   it('leaves conflicts in the checkout, which then holds the changes, and drops the archive', async () => {
@@ -6048,6 +6980,100 @@ describe('worktree archives', () => {
     expect(await listWorktreeArchives(repo)).toEqual([]);
   });
 
+  it('keeps the archive when a conflict would drop a version only the index held, and restores it on a compatible branch', async () => {
+    if (!canRunGit()) return;
+    const notes = (first) => `${[first, 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'].join('\n')}\n`;
+    const cases = [
+      // The staged version differs from the file on disk: the index is its only copy.
+      { id: 'index-only', onDisk: 'disk one', rejects: true },
+      // The file on disk holds the staged version, so the conflict is git's usual one.
+      { id: 'held-on-disk', onDisk: 'staged one', rejects: false },
+    ];
+    for (const { id, onDisk, rejects } of cases) {
+      const { repo, linked } = createArchivableWorktree();
+      fs.writeFileSync(path.join(linked, 'notes.txt'), notes('one'));
+      runGit(linked, ['add', 'notes.txt']);
+      runGit(linked, ['commit', '-m', 'notes']);
+      fs.writeFileSync(path.join(linked, 'notes.txt'), notes('staged one'));
+      runGit(linked, ['add', 'notes.txt']);
+      fs.writeFileSync(path.join(linked, 'notes.txt'), notes(onDisk));
+      await archiveWorktree(repo, { directory: linked, id });
+      const ref = `refs/openchamber/archive/${id}`;
+
+      runGit(repo, ['worktree', 'add', linked, 'feature/task']);
+      fs.writeFileSync(path.join(linked, 'README.md'), '# Other\n');
+      runGit(linked, ['commit', '-am', 'other']);
+
+      if (!rejects) {
+        await expect(restoreWorktreeArchive(linked, { id })).resolves.toEqual({ id, conflicts: true });
+        expect(fs.readFileSync(path.join(linked, 'notes.txt'), 'utf8')).toBe(notes('staged one'));
+        continue;
+      }
+      await expect(restoreWorktreeArchive(linked, { id })).rejects.toMatchObject({ code: 'WORKTREE_ARCHIVE_NOT_APPLIED' });
+      expect((await listWorktreeArchives(repo)).map((entry) => entry.id)).toEqual([id]);
+      expect(runGit(repo, ['show', `${ref}^2:notes.txt`])).toBe(notes('staged one'));
+      // Nothing of the failed attempt is left in the checkout.
+      expect(runGit(linked, ['status', '--porcelain'])).toBe('');
+
+      runGit(linked, ['reset', '--quiet', '--hard', 'HEAD~1']);
+      await expect(restoreWorktreeArchive(linked, { id })).resolves.toEqual({ id, conflicts: false });
+      expect(runGit(linked, ['show', ':notes.txt'])).toBe(notes('staged one'));
+      expect(fs.readFileSync(path.join(linked, 'notes.txt'), 'utf8')).toBe(notes('disk one'));
+      expect(fs.readFileSync(path.join(linked, 'README.md'), 'utf8')).toBe('# Changed\n');
+    }
+  });
+
+  it('refuses to archive a worktree in the middle of a conflict and leaves it as it was', async () => {
+    if (!canRunGit()) return;
+    const { repo, linked } = createArchivableWorktree();
+    fs.writeFileSync(path.join(repo, 'README.md'), '# Main\n');
+    runGit(repo, ['commit', '-am', 'main']);
+    runGit(linked, ['commit', '-am', 'task']);
+    expect(() => runGit(linked, ['merge', '--quiet', 'main'])).toThrow();
+    const statusBefore = runGit(linked, ['status', '--porcelain']);
+    expect(runGit(linked, ['ls-files', '--unmerged']).trim()).not.toBe('');
+
+    await expect(archiveWorktree(repo, { directory: linked, id: 'merging' })).rejects.toThrow();
+    expect(await listWorktreeArchives(repo)).toEqual([]);
+    expect(runGit(linked, ['status', '--porcelain'])).toBe(statusBefore);
+    expect(runGit(linked, ['ls-files', '--unmerged']).trim()).not.toBe('');
+  });
+
+  it('stages again what git leaves out or the files cannot hold: an ignored submodule pointer and an executable bit', async () => {
+    if (!canRunGit()) return;
+    const notes = (first, fourth) => `${[first, 'two', 'three', fourth, 'five', 'six', 'seven', 'eight', 'nine'].join('\n')}\n`;
+    for (const branchMoved of [false, true]) {
+      const { repo, linked } = createArchivableWorktree();
+      runGit(repo, ['config', 'core.fileMode', 'false']);
+      const [first, second] = ['1', '2'].map((digit) => digit.repeat(40));
+      fs.writeFileSync(path.join(linked, '.gitmodules'), '[submodule "lib"]\n\tpath = vendor/lib\n\turl = ./lib\n\tignore = all\n');
+      fs.writeFileSync(path.join(linked, 'run.sh'), 'echo run\n');
+      fs.writeFileSync(path.join(linked, 'notes.txt'), notes('one', 'four'));
+      runGit(linked, ['update-index', '--add', '--cacheinfo', `160000,${first},vendor/lib`]);
+      runGit(linked, ['add', '.gitmodules', 'run.sh', 'notes.txt']);
+      runGit(linked, ['commit', '-m', 'Add vendor/lib']);
+      fs.mkdirSync(path.join(linked, 'vendor', 'lib'), { recursive: true });
+      runGit(linked, ['update-index', '--cacheinfo', `160000,${second},vendor/lib`]);
+      runGit(linked, ['update-index', '--chmod=+x', 'run.sh']);
+      fs.writeFileSync(path.join(linked, 'notes.txt'), notes('staged one', 'four'));
+      runGit(linked, ['add', 'notes.txt']);
+
+      const id = branchMoved ? 'moved' : 'same';
+      await archiveWorktree(repo, { directory: linked, id });
+      runGit(repo, ['worktree', 'add', linked, 'feature/task']);
+      if (branchMoved) {
+        // The staged notes no longer apply, so the restore falls back to the files and unstages them.
+        fs.writeFileSync(path.join(linked, 'notes.txt'), notes('one', 'branch four'));
+        runGit(linked, ['commit', '-am', 'branch']);
+      }
+      await expect(restoreWorktreeArchive(linked, { id })).resolves.toEqual({ id, conflicts: false });
+      expect(fs.readFileSync(path.join(linked, 'notes.txt'), 'utf8')).toBe(notes('staged one', branchMoved ? 'branch four' : 'four'));
+      expect(runGit(linked, ['rev-parse', ':vendor/lib']).trim()).toBe(second);
+      expect(runGit(linked, ['ls-files', '-s', 'run.sh']).split(' ')[0]).toBe('100755');
+      expect(await listWorktreeArchives(repo)).toEqual([]);
+    }
+  });
+
   it('keeps the archive and fails when git refuses to apply its changes', async () => {
     if (!canRunGit()) return;
     const { repo, linked } = createArchivableWorktree();
@@ -6060,6 +7086,34 @@ describe('worktree archives', () => {
     await expect(restoreWorktreeArchive(linked, { id: 'a4' })).rejects.toMatchObject({ code: 'WORKTREE_ARCHIVE_NOT_APPLIED' });
     expect(fs.readFileSync(path.join(linked, 'new.txt'), 'utf8')).toBe('written by setup\n');
     expect((await listWorktreeArchives(repo)).map((entry) => entry.id)).toEqual(['a4']);
+  });
+
+  it('keeps the archive and says nothing was applied when the checkout did not finish setting up', async () => {
+    if (!canRunGit()) return;
+    const { repo, linked } = createArchivableWorktree();
+    await archiveWorktree(repo, { directory: linked, id: 'a5' });
+
+    runGit(repo, ['worktree', 'add', linked, 'feature/task']);
+    // A bootstrap record left pending by a crash reads as a failed setup.
+    const bootstrapStore = {
+      read: vi.fn(async () => ({ status: 'pending', phase: 'directory-created', error: null, updatedAt: 1 })),
+      write: vi.fn(async (_directory, state) => state),
+    };
+    await expect(getWorktreeBootstrapStatus(linked, { bootstrapStore })).resolves.toMatchObject({ status: 'failed' });
+
+    // The client removes its new checkout only for this code.
+    await expect(restoreWorktreeArchive(linked, { id: 'a5' })).rejects.toMatchObject({ code: 'WORKTREE_ARCHIVE_NOT_APPLIED' });
+    expect((await listWorktreeArchives(repo)).map((entry) => entry.id)).toEqual(['a5']);
+  });
+
+  it('says nothing was applied when it fails before touching the checkout', async () => {
+    if (!canRunGit()) return;
+    const { repo, linked } = createArchivableWorktree();
+    await archiveWorktree(repo, { directory: linked, id: 'a6' });
+
+    await expect(restoreWorktreeArchive(linked, { id: 'a6' })).rejects.toMatchObject({ code: 'WORKTREE_ARCHIVE_NOT_APPLIED' });
+    await expect(restoreWorktreeArchive(repo, { id: 'missing' })).rejects.toMatchObject({ code: 'WORKTREE_ARCHIVE_NOT_FOUND' });
+    expect((await listWorktreeArchives(repo)).map((entry) => entry.id)).toEqual(['a6']);
   });
 
   it('refuses the primary checkout, a folder git does not register, and a taken id', async () => {
@@ -6090,6 +7144,197 @@ describe('worktree archives', () => {
     runGit(second.repo, ['worktree', 'add', second.linked, 'feature/task']);
     await expect(deleteWorktreeArchive(second.repo, { id: 'd2', deleteBranch: true })).resolves.toEqual({ id: 'd2', branchDeleted: false });
     await expect(deleteWorktreeArchive(second.repo, { id: 'd2' })).rejects.toThrow('not found');
+  });
+
+  describe('with a submodule', () => {
+    const gitFile = (cwd, args) => runGit(cwd, ['-c', 'protocol.file.allow=always', ...args]);
+    const archiveStore = (repo, id) => path.join(repo, '.git', 'openchamber', 'archive', id);
+    const identify = (cwd) => {
+      runGit(cwd, ['config', 'user.email', 'test@example.com']);
+      runGit(cwd, ['config', 'user.name', 'Test User']);
+    };
+    const createLibrary = (name) => {
+      const library = path.join(createTempDir(), name);
+      runGit(path.dirname(library), ['init', '-b', 'main', name]);
+      identify(library);
+      fs.writeFileSync(path.join(library, 'parser.js'), 'parse\n');
+      runGit(library, ['add', '.']);
+      runGit(library, ['commit', '-m', 'library']);
+      return library;
+    };
+    // A worktree whose vendor/lib holds an unpushed commit on its own branch,
+    // an edit and a new file: the work the issue lost.
+    const createWorktreeWithSubmoduleWork = () => {
+      const library = createLibrary('lib');
+      const repo = createTempDir();
+      runGit(repo, ['init', '-b', 'main']);
+      identify(repo);
+      gitFile(repo, ['submodule', 'add', library, 'vendor/lib']);
+      runGit(repo, ['commit', '-m', 'Add lib']);
+      const linked = path.join(createTempDir(), 'linked');
+      runGit(repo, ['worktree', 'add', '-b', 'feature/task', linked]);
+      gitFile(linked, ['submodule', 'update', '--init']);
+      const sub = path.join(linked, 'vendor/lib');
+      identify(sub);
+      runGit(sub, ['checkout', '-b', 'csv-trim']);
+      fs.writeFileSync(path.join(sub, 'parser.js'), 'parse and trim\n');
+      runGit(sub, ['commit', '-am', 'Trim CSV cells']);
+      const unpushed = runGit(sub, ['rev-parse', 'HEAD']).trim();
+      fs.writeFileSync(path.join(sub, 'parser.js'), 'parse, trim and quote\n');
+      fs.writeFileSync(path.join(sub, 'quotes.test.js'), 'test quotes\n');
+      return { library, repo, linked, sub, unpushed };
+    };
+
+    it('restores the submodule\'s unpushed commit, branch, staged and unstaged edits and new file into a checkout that fetched it again', async () => {
+      if (!canRunGit()) return;
+      const { library, repo, linked, sub, unpushed } = createWorktreeWithSubmoduleWork();
+      // A ref the archive does not keep, holding only pushed commits, does not stop it.
+      runGit(sub, ['update-ref', 'refs/keep/base', 'origin/main']);
+      fs.writeFileSync(path.join(sub, 'parser.js'), 'parse, trim and quote  \n');
+      runGit(sub, ['add', 'parser.js']);
+      fs.writeFileSync(path.join(sub, 'parser.js'), 'parse, trim, quote and escape\n');
+
+      await archiveWorktree(repo, { directory: linked, id: 's1' });
+      expect(fs.existsSync(linked)).toBe(false);
+
+      runGit(repo, ['worktree', 'add', linked, 'feature/task']);
+      // What worktree setup does: a clone inside the folder, detached at the gitlink.
+      runGit(linked, ['clone', '--quiet', '--no-checkout', '--no-tags', library, 'vendor/lib']);
+      runGit(sub, ['checkout', '--quiet', '--detach', runGit(linked, ['rev-parse', 'HEAD:vendor/lib']).trim()]);
+      runGit(sub, ['config', 'apply.whitespace', 'error']);
+      await expect(restoreWorktreeArchive(linked, { id: 's1' })).resolves.toEqual({ id: 's1', conflicts: false });
+
+      expect(runGit(sub, ['symbolic-ref', '--short', 'HEAD']).trim()).toBe('csv-trim');
+      expect(runGit(sub, ['rev-parse', 'HEAD']).trim()).toBe(unpushed);
+      expect(runGit(sub, ['log', '-1', '--format=%s']).trim()).toBe('Trim CSV cells');
+      expect(fs.readFileSync(path.join(sub, 'parser.js'), 'utf8')).toBe('parse, trim, quote and escape\n');
+      expect(runGit(sub, ['show', ':parser.js'])).toBe('parse, trim and quote  \n');
+      expect(fs.readFileSync(path.join(sub, 'quotes.test.js'), 'utf8')).toBe('test quotes\n');
+      expect(runGit(sub, ['status', '--porcelain']).split('\n').filter(Boolean).sort()).toEqual(['?? quotes.test.js', 'MM parser.js']);
+      expect(await listWorktreeArchives(repo)).toEqual([]);
+      expect(fs.existsSync(archiveStore(repo, 's1'))).toBe(false);
+    });
+
+    it('keeps a staged pointer to an ignored nested submodule that is not checked out', async () => {
+      if (!canRunGit()) return;
+      const { library, repo, linked, sub } = createWorktreeWithSubmoduleWork();
+      const [first, second] = ['1', '2'].map((digit) => digit.repeat(40));
+      fs.writeFileSync(path.join(sub, '.gitmodules'), '[submodule "deps"]\n\tpath = deps/x\n\turl = ./x\n\tignore = all\n');
+      runGit(sub, ['update-index', '--add', '--cacheinfo', `160000,${first},deps/x`]);
+      runGit(sub, ['add', '.gitmodules']);
+      runGit(sub, ['commit', '-m', 'Add deps/x']);
+      fs.mkdirSync(path.join(sub, 'deps', 'x'), { recursive: true });
+      runGit(sub, ['update-index', '--cacheinfo', `160000,${second},deps/x`]);
+      runGit(sub, ['add', 'parser.js']);
+
+      await archiveWorktree(repo, { directory: linked, id: 's-nested' });
+      runGit(repo, ['worktree', 'add', linked, 'feature/task']);
+      runGit(linked, ['clone', '--quiet', '--no-checkout', '--no-tags', library, 'vendor/lib']);
+      runGit(sub, ['checkout', '--quiet', '--detach', runGit(linked, ['rev-parse', 'HEAD:vendor/lib']).trim()]);
+      await expect(restoreWorktreeArchive(linked, { id: 's-nested' })).resolves.toEqual({ id: 's-nested', conflicts: false });
+
+      expect(runGit(sub, ['rev-parse', ':deps/x']).trim()).toBe(second);
+      expect(runGit(sub, ['show', ':parser.js'])).toBe('parse, trim and quote\n');
+    });
+
+    it('restores a nested submodule and a stash into a checkout whose submodules were never fetched', async () => {
+      if (!canRunGit()) return;
+      const inner = createLibrary('inner');
+      const library = createLibrary('lib');
+      gitFile(library, ['submodule', 'add', inner, 'deps/inner']);
+      runGit(library, ['commit', '-m', 'Add inner']);
+      const repo = createTempDir();
+      runGit(repo, ['init', '-b', 'main']);
+      identify(repo);
+      gitFile(repo, ['submodule', 'add', library, 'vendor/lib']);
+      runGit(repo, ['commit', '-m', 'Add lib']);
+      const linked = path.join(createTempDir(), 'linked');
+      runGit(repo, ['worktree', 'add', '-b', 'feature/task', linked]);
+      gitFile(linked, ['submodule', 'update', '--init', '--recursive']);
+      const sub = path.join(linked, 'vendor/lib');
+      const nested = path.join(sub, 'deps/inner');
+      identify(sub);
+      identify(nested);
+      fs.writeFileSync(path.join(nested, 'parser.js'), 'inner change\n');
+      runGit(nested, ['commit', '-am', 'Inner change']);
+      const nestedCommit = runGit(nested, ['rev-parse', 'HEAD']).trim();
+      fs.writeFileSync(path.join(sub, 'parser.js'), 'stashed\n');
+      runGit(sub, ['stash', 'push', '-m', 'half done']);
+
+      await archiveWorktree(repo, { directory: linked, id: 's2' });
+      runGit(repo, ['worktree', 'add', linked, 'feature/task']);
+      expect(fs.existsSync(path.join(sub, '.git'))).toBe(false);
+      await expect(restoreWorktreeArchive(linked, { id: 's2' })).resolves.toEqual({ id: 's2', conflicts: false });
+
+      expect(runGit(nested, ['rev-parse', 'HEAD']).trim()).toBe(nestedCommit);
+      expect(fs.readFileSync(path.join(nested, 'parser.js'), 'utf8')).toBe('inner change\n');
+      expect(runGit(sub, ['stash', 'list', '--format=%gs']).trim()).toBe('On (no branch): half done');
+      expect(runGit(sub, ['remote', 'get-url', 'origin']).trim()).toBe(library);
+      expect(runGit(sub, ['status', '--porcelain']).trim()).toBe('M deps/inner');
+    });
+
+    it('keeps a commit only a tag holds, and puts HEAD back on the archived commit when its branch moved on', async () => {
+      if (!canRunGit()) return;
+      const { library, repo, linked, sub } = createWorktreeWithSubmoduleWork();
+      runGit(sub, ['commit', '-qam', 'Edit on csv-trim']);
+      runGit(sub, ['checkout', '-q', '--detach']);
+      runGit(sub, ['commit', '-q', '--allow-empty', '-m', 'Tagged only']);
+      runGit(sub, ['tag', '-a', '-m', 'try', 'experiment']);
+      const tagged = runGit(sub, ['rev-parse', 'HEAD']).trim();
+      // HEAD on main at the commit the remote had, with an edit.
+      runGit(sub, ['checkout', '-q', 'main']);
+      const archivedHead = runGit(sub, ['rev-parse', 'HEAD']).trim();
+      fs.writeFileSync(path.join(sub, 'parser.js'), 'edit on main\n');
+      await archiveWorktree(repo, { directory: linked, id: 's5' });
+
+      // The remote's main moves on before the restore fetches it again.
+      fs.writeFileSync(path.join(library, 'later.js'), 'later\n');
+      runGit(library, ['add', '.']);
+      runGit(library, ['commit', '-qm', 'Later']);
+      runGit(repo, ['worktree', 'add', linked, 'feature/task']);
+      runGit(linked, ['clone', '--quiet', '--no-checkout', '--no-tags', library, 'vendor/lib']);
+      runGit(sub, ['checkout', '--quiet', '--detach', runGit(linked, ['rev-parse', 'HEAD:vendor/lib']).trim()]);
+      await expect(restoreWorktreeArchive(linked, { id: 's5' })).resolves.toEqual({ id: 's5', conflicts: false });
+
+      expect(runGit(sub, ['rev-parse', 'HEAD']).trim()).toBe(archivedHead);
+      expect(runGit(sub, ['symbolic-ref', '--short', 'HEAD']).trim()).toBe(`main-archived-${archivedHead.slice(0, 8)}`);
+      expect(fs.readFileSync(path.join(sub, 'parser.js'), 'utf8')).toBe('edit on main\n');
+      expect(runGit(sub, ['rev-parse', 'experiment^{commit}']).trim()).toBe(tagged);
+      expect(runGit(sub, ['cat-file', '-t', 'experiment']).trim()).toBe('tag');
+    });
+
+    it('refuses to archive, naming the submodule, when a ref it does not keep holds unpushed work, and deletes nothing', async () => {
+      if (!canRunGit()) return;
+      const { repo, linked, sub } = createWorktreeWithSubmoduleWork();
+      runGit(sub, ['notes', 'add', '-m', 'review later']);
+
+      await expect(archiveWorktree(repo, { directory: linked, id: 's3' })).rejects.toMatchObject({
+        code: 'WORKTREE_ARCHIVE_SUBMODULE',
+        message: expect.stringMatching(/vendor\/lib: refs\/notes\/commits /),
+      });
+      expect(fs.readFileSync(path.join(sub, 'quotes.test.js'), 'utf8')).toBe('test quotes\n');
+      expect(runGit(sub, ['for-each-ref', 'refs/openchamber/']).trim()).toBe('');
+      expect(await listWorktreeArchives(repo)).toEqual([]);
+      expect(fs.existsSync(archiveStore(repo, 's3'))).toBe(false);
+    });
+
+    it('deletes the saved submodule work with the archive, and never restores without it', async () => {
+      if (!canRunGit()) return;
+      const { repo, linked } = createWorktreeWithSubmoduleWork();
+      await archiveWorktree(repo, { directory: linked, id: 's4' });
+      expect(fs.existsSync(archiveStore(repo, 's4'))).toBe(true);
+      fs.renameSync(archiveStore(repo, 's4'), `${archiveStore(repo, 's4')}-moved`);
+      runGit(repo, ['worktree', 'add', linked, 'feature/task']);
+      await expect(restoreWorktreeArchive(linked, { id: 's4' })).rejects.toMatchObject({
+        code: 'WORKTREE_ARCHIVE_NOT_APPLIED',
+        message: expect.stringContaining('vendor/lib'),
+      });
+      expect((await listWorktreeArchives(repo)).map((entry) => entry.id)).toEqual(['s4']);
+
+      fs.renameSync(`${archiveStore(repo, 's4')}-moved`, archiveStore(repo, 's4'));
+      await deleteWorktreeArchive(repo, { id: 's4' });
+      expect(fs.existsSync(archiveStore(repo, 's4'))).toBe(false);
+    });
   });
 });
 
@@ -6127,6 +7372,16 @@ describe('checkoutCommit', () => {
 // ---------------------------------------------------------------------------
 
 describe('checkoutBranch', () => {
+  const commitDocsFolderWithEdit = (repository) => {
+    const guide = path.join(repository, 'docs', 'guide.md');
+    fs.mkdirSync(path.dirname(guide));
+    fs.writeFileSync(guide, 'committed\n');
+    runGit(repository, ['add', 'docs']);
+    runGit(repository, ['commit', '-m', 'docs']);
+    fs.writeFileSync(guide, 'unstaged edit\n');
+    return guide;
+  };
+
   it('checks out a local branch by name', async () => {
     const { repository } = createRepositoryWithRemote();
     runGit(repository, ['branch', 'feature']);
@@ -6176,9 +7431,40 @@ describe('checkoutBranch', () => {
     expect(runGit(repository, ['symbolic-ref', 'HEAD']).trim()).toBe('refs/heads/origin/react');
   });
 
-  it('rejects an unknown branch', async () => {
+  it('rejects an unknown branch and leaves a tracked folder of that name alone', async () => {
     const { repository } = createRepositoryWithRemote();
-    await expect(checkoutBranch(repository, 'does-not-exist')).rejects.toThrow();
+    const guide = commitDocsFolderWithEdit(repository);
+
+    await expect(checkoutBranch(repository, 'docs')).rejects.toThrow(/invalid reference/);
+
+    expect(fs.readFileSync(guide, 'utf8')).toBe('unstaged edit\n');
+    expect(runGit(repository, ['rev-parse', '--abbrev-ref', 'HEAD']).trim()).toBe('next');
+  });
+
+  it('rejects a name git would read as an option or the separator and leaves a tracked file of that name alone', async () => {
+    const { repository } = createRepositoryWithRemote();
+    const dashes = path.join(repository, '--');
+    fs.writeFileSync(dashes, 'committed\n');
+    runGit(repository, ['add', '--', '--']);
+    runGit(repository, ['commit', '-m', 'dashes']);
+    fs.writeFileSync(dashes, 'unstaged edit\n');
+
+    await expect(checkoutBranch(repository, '--')).rejects.toThrow(/Invalid branch name/);
+
+    expect(fs.readFileSync(dashes, 'utf8')).toBe('unstaged edit\n');
+  });
+
+  it('tracks the remote branch for a name only the remote has, also next to a tracked folder of that name', async () => {
+    const { repository } = createRepositoryWithRemote();
+    const guide = commitDocsFolderWithEdit(repository);
+    runGit(repository, ['push', 'origin', 'HEAD:docs']);
+    runGit(repository, ['fetch', 'origin']);
+
+    const result = await checkoutBranch(repository, 'docs');
+
+    expect(result).toEqual({ success: true, branch: 'docs' });
+    expect(runGit(repository, ['rev-parse', '--abbrev-ref', 'docs@{upstream}']).trim()).toBe('origin/docs');
+    expect(fs.readFileSync(guide, 'utf8')).toBe('unstaged edit\n');
   });
 
   it('fetches a remote-only branch that was never fetched locally (#2735)', async () => {
@@ -6831,6 +8117,7 @@ describe.runIf(canRunGit())('getRepositoryRemoteUrls', () => {
       const invocations = path.join(wrapperDirectory, 'invocations');
       const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
       fs.writeFileSync(path.join(wrapperDirectory, 'git'), `#!/bin/sh
+if [ "$1" = -C ]; then cd "$2" || exit 128; shift 2; fi
 echo "$*" >> "${invocations}"
 if [ "$1" = remote ] && [ "$2" = -v ]; then exit 2; fi
 ${configFailure ? 'if [ "$1" = config ]; then exit 2; fi' : ''}
@@ -7140,7 +8427,8 @@ describe.runIf(canRunGit())('getRangeDiff', () => {
 
     // Two layers at the same commit leave nothing to tell them apart: the record stands.
     runGit(repository, ['config', 'branch.company-refs.gh-merge-base', 'status-type']);
-    runGit(repository, ['branch', 'twin', 'identity-refresh']);
+    runGit(repository, ['branch', 'twin', 'status-type']);
+    runGit(repository, ['branch', '-f', 'twin', 'identity-refresh']);
     expect(await getBranchBase(repository, 'company-refs')).toEqual({ base: 'status-type' });
   });
 
@@ -7168,6 +8456,61 @@ describe.runIf(canRunGit())('getRangeDiff', () => {
       runGit(repository, ['rebase', onto]);
     }
     expect(await getBranchBase(repository, 'upper')).toEqual({ base: 'middle' });
+  });
+
+  it('follows a terminal restack onto a branch the recorded parent never was', async () => {
+    const { repository } = createRepositoryWithRemote();
+    const commit = (name) => {
+      fs.writeFileSync(path.join(repository, `${name}.txt`), `${name}\n`);
+      runGit(repository, ['add', '.']);
+      runGit(repository, ['commit', '-m', name]);
+    };
+    commit('base');
+    runGit(repository, ['checkout', '-b', 'feat']);
+    commit('feat');
+    // Made on a feature branch, then moved onto the main line by hand.
+    runGit(repository, ['checkout', '-b', 'task', 'feat']);
+    runGit(repository, ['config', 'branch.task.gh-merge-base', 'feat']);
+    commit('task');
+    runGit(repository, ['checkout', 'next']);
+    commit('next-moves');
+    runGit(repository, ['checkout', 'task']);
+    runGit(repository, ['rebase', '--onto', 'next', 'feat']);
+    expect(await getBranchBase(repository, 'task')).toEqual({ base: 'next' });
+    // The branch it landed on moving on afterwards does not change that.
+    runGit(repository, ['checkout', 'next']);
+    commit('next-moves-again');
+    expect(await getBranchBase(repository, 'task')).toEqual({ base: 'next' });
+    // A branch made later at the commit it landed on never was its target.
+    runGit(repository, ['branch', 'backup', 'next~1']);
+    expect(await getBranchBase(repository, 'task')).toEqual({ base: 'next' });
+    // Neither is a parent that no longer exists.
+    runGit(repository, ['branch', '-D', 'feat']);
+    expect(await getBranchBase(repository, 'task')).toEqual({ base: 'next' });
+    runGit(repository, ['branch', '-D', 'backup']);
+
+    // Made on the main line, then moved onto a layer that branched off before the main line moved.
+    runGit(repository, ['checkout', '-b', 'layer', 'next~2']);
+    commit('layer');
+    runGit(repository, ['checkout', '-b', 'upper', 'next']);
+    runGit(repository, ['config', 'branch.upper.gh-merge-base', 'next']);
+    commit('upper');
+    runGit(repository, ['rebase', '--onto', 'layer', 'next']);
+    expect(await getBranchBase(repository, 'upper')).toEqual({ base: 'layer' });
+
+    // Rebased onto the newer tip of its own parent, the parent stands, with or without a record.
+    runGit(repository, ['checkout', 'next']);
+    commit('next-moves-third');
+    runGit(repository, ['checkout', 'task']);
+    runGit(repository, ['rebase', 'next']);
+    expect(await getBranchBase(repository, 'task')).toEqual({ base: 'next' });
+    runGit(repository, ['checkout', '-b', 'unrecorded', 'next']);
+    commit('unrecorded');
+    runGit(repository, ['checkout', 'next']);
+    commit('next-moves-fourth');
+    runGit(repository, ['checkout', 'unrecorded']);
+    runGit(repository, ['rebase', 'next']);
+    expect(await getBranchBase(repository, 'unrecorded')).toEqual({ base: 'next' });
   });
 
   it('keeps the parent of a branch that merged a sibling in from the side', async () => {
@@ -7512,6 +8855,56 @@ describe.runIf(canRunGit())('getRangeFiles', () => {
     expect(copyEntry).toBeDefined();
     expect(copyEntry.path).toBe('copied destination.md');
   });
+
+  it('refreshes a stale remote base ref, throttles repeats, and honors force', async () => {
+    const { repository, remote } = createRepositoryWithRemote();
+    const peer = createTempDir();
+    runGit(peer, ['clone', '--branch', 'react', remote, '.']);
+    runGit(peer, ['config', 'user.email', 'peer@example.com']);
+    runGit(peer, ['config', 'user.name', 'Peer']);
+    fs.writeFileSync(path.join(peer, 'upstream-pr.txt'), 'merged on remote\n');
+    runGit(peer, ['add', 'upstream-pr.txt']);
+    runGit(peer, ['commit', '-m', 'upstream PR']);
+    runGit(peer, ['push', 'origin', 'react']);
+
+    // Simulate a branch that already includes the newer remote base while local origin/react stayed stale.
+    const staleOriginReact = runGit(repository, ['rev-parse', 'origin/react']).trim();
+    runGit(repository, ['fetch', remote, 'react:refs/heads/tmp-fresh-base']);
+    runGit(repository, ['update-ref', 'refs/remotes/origin/react', staleOriginReact]);
+    runGit(repository, ['checkout', '-B', 'next', 'tmp-fresh-base']);
+    runGit(repository, ['branch', '-D', 'tmp-fresh-base']);
+    fs.writeFileSync(path.join(repository, 'my-feature.txt'), 'mine\n');
+    runGit(repository, ['add', 'my-feature.txt']);
+    runGit(repository, ['commit', '-m', 'my feature']);
+
+    // Add a tag on the remote to confirm single-ref refresh does not pull unrelated tags.
+    runGit(peer, ['tag', 'unrelated-tag']);
+    runGit(peer, ['push', 'origin', 'unrelated-tag']);
+
+    const staleFiles = await getRangeFiles(repository, { base: 'origin/react', head: 'next' });
+    expect(staleFiles.map((file) => file.path)).toEqual(expect.arrayContaining(['upstream-pr.txt', 'my-feature.txt']));
+
+    expect(await refreshRemoteRef(repository, 'refs/heads/react')).toEqual({ updated: false, oid: '' });
+    expect(await refreshRemoteRef(repository, 'origin/bad*ref')).toEqual({ updated: false, oid: '' });
+    const firstRefresh = await refreshRemoteRef(repository, 'origin/react');
+    expect(firstRefresh.updated).toBe(true);
+    expect(firstRefresh.oid).toMatch(/^[0-9a-f]{40}$/);
+    expect(runGit(repository, ['tag', '--list']).trim()).toBe('');
+
+    const freshFiles = await getRangeFiles(repository, { base: 'origin/react', head: 'next' });
+    expect(freshFiles.map((file) => file.path)).toEqual(['my-feature.txt']);
+
+    // Another upstream commit lands right away: throttled without force, fetched with force.
+    fs.writeFileSync(path.join(peer, 'second-pr.txt'), 'second\n');
+    runGit(peer, ['add', 'second-pr.txt']);
+    runGit(peer, ['commit', '-m', 'second PR']);
+    runGit(peer, ['push', 'origin', 'react']);
+
+    expect(await refreshRemoteRef(repository, 'origin/react')).toEqual({ updated: false, oid: firstRefresh.oid });
+    const forcedRefresh = await refreshRemoteRef(repository, 'origin/react', { force: true });
+    expect(forcedRefresh.updated).toBe(true);
+    expect(forcedRefresh.oid).not.toBe(firstRefresh.oid);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -7655,6 +9048,105 @@ describe('carry path validation and stashing', () => {
     expect(runGit(repo, ['diff', '--cached', '--name-only']).trim()).toBe('nested/staged.ts');
   });
 
+  // Every worktree of a repository shares one stash list, so a stash pushed
+  // elsewhere moves the one the caller listed from stash@{0} to stash@{1}.
+  it('drops and pops the listed stash after another worktree pushed one', async () => {
+    if (!canRunGit()) return;
+    const repo = createTempDir();
+    runGit(repo, ['init', '-b', 'main']);
+    runGit(repo, ['config', 'user.email', 'test@example.com']);
+    runGit(repo, ['config', 'user.name', 'Test User']);
+    runGit(repo, ['commit', '--allow-empty', '-m', 'Initial commit']);
+    const other = createTempDir();
+    fs.rmSync(other, { recursive: true, force: true });
+    runGit(repo, ['worktree', 'add', '-b', 'other-task', other, 'HEAD']);
+    const stashFile = async (directory, name) => {
+      fs.writeFileSync(path.join(directory, name), `${name}\n`);
+      await stashPush(directory, { message: name });
+      return (await listStashes(directory))[0];
+    };
+    const messages = async () => (await listStashes(repo)).map((entry) => entry.message);
+
+    const dropped = await stashFile(repo, 'dropped.txt');
+    await stashFile(other, 'other-one.txt');
+    await stashDrop(repo, { ref: dropped.hash });
+    await expect(messages()).resolves.toEqual(['On other-task: other-one.txt']);
+
+    const popped = await stashFile(repo, 'popped.txt');
+    await stashFile(other, 'other-two.txt');
+    await stashPop(repo, { ref: popped.hash });
+    expect(fs.existsSync(path.join(repo, 'popped.txt'))).toBe(true);
+    expect(fs.existsSync(path.join(repo, 'other-two.txt'))).toBe(false);
+    await expect(messages()).resolves.toEqual(['On other-task: other-two.txt', 'On other-task: other-one.txt']);
+
+    // Gone from the list already: nothing is applied and nothing else is dropped.
+    fs.rmSync(path.join(repo, 'popped.txt'));
+    await expect(stashPop(repo, { ref: popped.hash })).rejects.toThrow('no longer in the list');
+    await expect(stashDrop(repo, { ref: popped.hash })).rejects.toThrow('no longer in the list');
+    expect(fs.existsSync(path.join(repo, 'popped.txt'))).toBe(false);
+    await expect(messages()).resolves.toHaveLength(2);
+  });
+
+  it('keeps a stash identity intact when its message holds the field separator', async () => {
+    if (!canRunGit()) return;
+    const repo = createTempDir();
+    runGit(repo, ['init', '-b', 'main']);
+    runGit(repo, ['config', 'user.email', 'test@example.com']);
+    runGit(repo, ['config', 'user.name', 'Test User']);
+    runGit(repo, ['commit', '--allow-empty', '-m', 'Initial commit']);
+    fs.writeFileSync(path.join(repo, 'odd.txt'), 'odd\n');
+    runGit(repo, ['stash', 'push', '-u', '-m', 'odd\x1fmessage\x1fhere']);
+    const hash = runGit(repo, ['rev-parse', 'stash@{0}']).trim();
+
+    const [entry] = await listStashes(repo);
+    expect(entry).toMatchObject({ ref: 'stash@{0}', hash, message: 'On main: odd\x1fmessage\x1fhere' });
+    await stashDrop(repo, { ref: entry.hash });
+    await expect(listStashes(repo)).resolves.toEqual([]);
+  });
+
+  it('rejects a blank or malformed stash target instead of acting on the newest stash', async () => {
+    if (!canRunGit()) return;
+    const repo = createTempDir();
+    runGit(repo, ['init', '-b', 'main']);
+    runGit(repo, ['config', 'user.email', 'test@example.com']);
+    runGit(repo, ['config', 'user.name', 'Test User']);
+    runGit(repo, ['commit', '--allow-empty', '-m', 'Initial commit']);
+    fs.writeFileSync(path.join(repo, 'kept.txt'), 'kept\n');
+    await stashPush(repo, { message: 'kept' });
+
+    for (const ref of ['', '   ', 'abc', 'HEAD', 42, null]) {
+      await expect(stashDrop(repo, { ref })).rejects.toThrow('Invalid stash reference');
+      await expect(stashPop(repo, { ref })).rejects.toThrow('Invalid stash reference');
+      await expect(stashApply(repo, { ref })).rejects.toThrow('Invalid stash reference');
+    }
+    await expect(listStashes(repo)).resolves.toHaveLength(1);
+    expect(fs.existsSync(path.join(repo, 'kept.txt'))).toBe(false);
+
+    // Only an omitted target means the newest stash.
+    await stashDrop(repo, {});
+    await expect(listStashes(repo)).resolves.toEqual([]);
+  });
+
+  it('refuses a stash commit listed twice instead of guessing the row', async () => {
+    if (!canRunGit()) return;
+    const repo = createTempDir();
+    runGit(repo, ['init', '-b', 'main']);
+    runGit(repo, ['config', 'user.email', 'test@example.com']);
+    runGit(repo, ['config', 'user.name', 'Test User']);
+    runGit(repo, ['commit', '--allow-empty', '-m', 'Initial commit']);
+    fs.writeFileSync(path.join(repo, 'twice.txt'), 'twice\n');
+    await stashPush(repo, { message: 'twice' });
+    const [twice] = await listStashes(repo);
+    fs.writeFileSync(path.join(repo, 'between.txt'), 'between\n');
+    await stashPush(repo, { message: 'between' });
+    runGit(repo, ['stash', 'store', '-m', 'again', twice.hash]);
+
+    await expect(stashDrop(repo, { ref: twice.hash })).rejects.toThrow('listed more than once');
+    await expect(stashPop(repo, { ref: twice.hash })).rejects.toThrow('listed more than once');
+    expect(fs.existsSync(path.join(repo, 'twice.txt'))).toBe(false);
+    await expect(listStashes(repo)).resolves.toHaveLength(3);
+  });
+
   it('reports paths git cannot resolve', async () => {
     if (!canRunGit()) return;
     await expect(getPathsWithoutChanges(createTempDir(), ['a.ts', 'b.ts'])).resolves.toEqual(['a.ts', 'b.ts']);
@@ -7753,7 +9245,48 @@ describe('getStatus untracked directories', () => {
       expect(httpStatus).toBe(422);
       expect(body).toEqual({ code: 'untracked_directory', error: 'Path is a directory of untracked files: node_modules/' });
     }
+
+    await stageFiles(repo, ['node_modules/']);
+    const staged = (await getStatus(repo)).files.filter((file) => file.path.startsWith('node_modules/'));
+    expect(staged).toHaveLength(1001);
+    expect(staged.every((file) => file.index === 'A')).toBe(true);
   });
+
+  it('commits a staged directory of more than a thousand new files picked by its earlier one entry', async () => {
+    if (!canRunGit()) return;
+
+    const repo = createCommittedRepo();
+    writeFiles(path.join(repo, 'bulk'), 1001);
+    fs.writeFileSync(path.join(repo, 'loose.txt'), 'loose\n');
+    await stageFiles(repo, ['bulk/', 'loose.txt']);
+
+    await commit(repo, 'Add bulk files', { files: ['bulk/'], stageFiles: [] });
+    expect((await getStatus(repo)).files.map((file) => [file.path, file.index])).toEqual([['loose.txt', 'A']]);
+  });
+
+  it('stages the file of a subfolder when the repository root has a new directory of the same name', async () => {
+    if (!canRunGit()) return;
+
+    const repo = fs.realpathSync(createCommittedRepo());
+    writeFiles(path.join(repo, 'bulk'), 2);
+    fs.mkdirSync(path.join(repo, 'project'));
+    fs.writeFileSync(path.join(repo, 'project', 'bulk'), 'file\n');
+
+    await stageFiles(path.join(repo, 'project'), ['bulk']);
+    expect((await getStatus(repo)).files.filter((file) => file.index === 'A').map((file) => file.path)).toEqual(['project/bulk']);
+  });
+
+  it('refuses to stage a directory of new files that holds another repository', async () => {
+    if (!canRunGit()) return;
+
+    const repo = createCommittedRepo();
+    writeFiles(path.join(repo, 'bulk'), 1001);
+    runGit(path.join(repo, 'bulk'), ['init', '-b', 'main', 'child']);
+
+    await expect(stageFiles(repo, ['bulk/'])).rejects.toMatchObject({ code: 'nested_repository' });
+    expect((await getStatus(repo)).files.map((file) => file.path)).toEqual(['bulk/']);
+  });
+
 });
 
 describe('git environment through simple-git', () => {
@@ -8114,6 +9647,50 @@ describe('worktree task titles', () => {
     expect(entry?.pinList).toBeUndefined();
     await expect(setWorktreePinned(linked, true, 'bad list')).rejects.toMatchObject({ status: 400 });
   });
+
+  it('keeps a worktree\'s pin and title while a rebase or bisect has detached it, and unpins it there', async () => {
+    const { repo, linked } = createLinkedWorktree();
+    const entryOf = async () => (await getWorktrees(repo)).find((worktree) => fs.realpathSync(worktree.path) === fs.realpathSync(linked));
+    for (const name of ['one', 'two', 'three']) runGit(linked, ['commit', '--allow-empty', '-m', name]);
+    runGit(repo, ['config', 'branch.feature/task.description', 'Login timeout fix']);
+    await setWorktreePinned(linked, true, 'release', 1234);
+
+    // An exec step that fails stops the rebase with HEAD detached, as a conflict does.
+    expect(() => runGit(linked, ['rebase', '--exec', 'false', 'HEAD~1'])).toThrow();
+    expect(await entryOf()).toMatchObject({ branch: '', pinnedAt: 1234, pinList: 'release', title: 'Login timeout fix' });
+    await setWorktreePinned(linked, false);
+    expect((await entryOf())?.pinnedAt).toBeUndefined();
+    await setWorktreePinned(linked, true, 'release', 1234);
+    runGit(linked, ['rebase', '--abort']);
+
+    runGit(linked, ['bisect', 'start', 'HEAD', 'HEAD~3']);
+    expect(await entryOf()).toMatchObject({ branch: '', pinnedAt: 1234, pinList: 'release', title: 'Login timeout fix' });
+    runGit(linked, ['bisect', 'reset']);
+  });
+
+  it('fails the listing when the pins cannot be read, instead of listing every worktree unpinned', async () => {
+    if (process.platform === 'win32') return;
+    const { repo, linked } = createLinkedWorktree();
+    await setWorktreePinned(linked, true, 'release', 1234);
+    const previousGitBinary = process.env.OPENCHAMBER_GIT_BINARY;
+    const wrapper = path.join(createTempDir(), 'git-config-fails');
+    fs.writeFileSync(wrapper, [
+      '#!/bin/sh',
+      'case "$*" in *openchamberpinned*) echo "fatal: unable to read config" >&2; exit 128;; esac',
+      'exec git "$@"',
+      '',
+    ].join('\n'), { mode: 0o755 });
+    try {
+      process.env.OPENCHAMBER_GIT_BINARY = wrapper;
+      await expect(getWorktrees(repo)).rejects.toThrow('unable to read config');
+    } finally {
+      if (previousGitBinary === undefined) delete process.env.OPENCHAMBER_GIT_BINARY;
+      else process.env.OPENCHAMBER_GIT_BINARY = previousGitBinary;
+    }
+    // No pin set at all is an empty answer, not a failure.
+    runGit(repo, ['config', '--unset', 'branch.feature/task.openchamberPinned']);
+    expect((await getWorktrees(repo)).every((worktree) => worktree.pinnedAt === undefined)).toBe(true);
+  });
 });
 
 describe.runIf(canRunGit())('getRangeFileVersions', () => {
@@ -8187,5 +9764,63 @@ describe.runIf(canRunGit())('getRangeFileVersions', () => {
     const commit = await getCommitFileDiff(directory, hash, 'new.xlsx', true, 'old.xlsx');
     expect(commit.original).toBe(dataUrl);
     fs.rmSync(repository, { recursive: true, force: true });
+  });
+});
+// ---------------------------------------------------------------------------
+// deleteBranch branch-name validation
+// ---------------------------------------------------------------------------
+
+describe.runIf(canRunGit())('deleteBranch branch names', () => {
+  const initRepo = () => {
+    const repo = createTempDir();
+    runGit(repo, ['init', '-b', 'main']);
+    runGit(repo, ['config', 'user.email', 'test@example.com']);
+    runGit(repo, ['config', 'user.name', 'Test User']);
+    fs.writeFileSync(path.join(repo, 'README.md'), '# Test\n');
+    runGit(repo, ['add', 'README.md']);
+    runGit(repo, ['commit', '-m', 'Initial commit']);
+    return repo;
+  };
+  const branches = (repo) => runGit(repo, ['branch', '--format=%(refname:short)']).split('\n').map((line) => line.trim()).filter(Boolean).sort();
+
+  it('refuses option-shaped and shorthand names before git deletes anything', async () => {
+    const repo = initRepo();
+    runGit(repo, ['branch', 'feature']);
+    runGit(repo, ['branch', 'other']);
+    // `@{-1}` is checkout shorthand for the previously checked-out branch.
+    runGit(repo, ['checkout', '-q', 'feature']);
+    runGit(repo, ['checkout', '-q', 'main']);
+
+    for (const name of ['-D', '--all', 'feature branch', '@{-1}', 'refs/heads/@{-1}', '']) {
+      await expect(deleteBranch(repo, name, { force: true })).rejects.toMatchObject({ statusCode: 400, message: 'Invalid branch name' });
+    }
+
+    expect(branches(repo)).toEqual(['feature', 'main', 'other']);
+  });
+
+  it('deletes a valid branch, by name or full ref', async () => {
+    const repo = initRepo();
+    runGit(repo, ['branch', 'topic']);
+    runGit(repo, ['branch', 'nested/topic']);
+
+    await expect(deleteBranch(repo, 'topic')).resolves.toEqual({ success: true });
+    await expect(deleteBranch(repo, 'refs/heads/nested/topic')).resolves.toEqual({ success: true });
+
+    expect(branches(repo)).toEqual(['main']);
+  });
+
+  it('treats a missing branch as already deleted only with ifExists', async () => {
+    const repo = initRepo();
+    runGit(repo, ['branch', 'cleanup']);
+
+    await expect(deleteBranch(repo, 'cleanup', { ifExists: true })).resolves.toEqual({ success: true });
+    expect(branches(repo)).toEqual(['main']);
+    await expect(deleteBranch(repo, 'cleanup', { ifExists: true })).resolves.toEqual({ success: true });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await expect(deleteBranch(repo, 'cleanup')).rejects.not.toMatchObject({ statusCode: 400 });
+    } finally {
+      log.mockRestore();
+    }
   });
 });

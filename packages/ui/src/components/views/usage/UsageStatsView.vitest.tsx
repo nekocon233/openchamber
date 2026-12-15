@@ -11,7 +11,7 @@ for (const [name, value] of Object.entries({
   Element: dom.Element, HTMLElement: dom.HTMLElement, Node: dom.Node, MutationObserver: dom.MutationObserver,
   ResizeObserver: dom.ResizeObserver, getComputedStyle: dom.getComputedStyle.bind(dom),
   requestAnimationFrame: dom.requestAnimationFrame.bind(dom), cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
-  KeyboardEvent: dom.KeyboardEvent,
+  Event: dom.Event, CustomEvent: dom.CustomEvent, KeyboardEvent: dom.KeyboardEvent,
 })) {
   originalGlobals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
   Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
@@ -26,7 +26,8 @@ const { flushSync } = await import('react-dom');
 const { I18nProvider, useI18nStore } = await import('@/lib/i18n');
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
 const { getRuntimeKey } = await import('@/lib/runtime-switch');
-const { useUsageStatsStore, usageStatsKey } = await import('./usageStatsStore');
+const { useUsageStatsStore, usageStatsKey, usageTokenKey } = await import('./usageStatsStore');
+const { buildActivitySeries } = await import('./usageStatsModel');
 const { UsageStatsView } = await import('./UsageStatsView');
 
 const changeLocale = (locale: Locale) => new Promise<void>((resolve) => {
@@ -49,7 +50,7 @@ const report = (): UsageStats => ({
 const render = async (stats: UsageStats) => {
   useProjectsStore.setState({ projects: [] });
   const key = usageStatsKey(getRuntimeKey(), { range: '30d', projectDirectory: null });
-  useUsageStatsStore.setState({ entries: { [key]: { stats, fetchedAt: Date.now(), loading: false, error: null } }, toolsRequested: false, toolEntries: {} });
+  useUsageStatsStore.setState({ entries: { [key]: { stats, fetchedAt: Date.now(), timeZone: 'UTC', loading: false, error: null } }, toolsRequested: false, toolEntries: {} });
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -127,41 +128,68 @@ test('source failures translate in place and follow RTL direction without missin
   expect(container.textContent).toContain('DeepSeek');
 });
 
-test('daily bars and keyboard tooltips show tokens independently of step counts', async () => {
+const tokenRecord = (total: number) => ({ input: total, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, total });
+
+test('daily bars and keyboard tooltips show steps and tokens independently', async () => {
   const stats = report();
   stats.range = { from: new Date(2026, 9, 17).getTime(), to: new Date(2026, 9, 19).getTime() };
   stats.activity = [
-    { date: '2026-10-17', steps: 1, tokens: 10_000, tokensComplete: true },
-    { date: '2026-10-18', steps: 100, tokens: 1_000, tokensComplete: true },
+    { date: '2026-10-17', steps: 1, tokens: null, tokensComplete: true },
+    { date: '2026-10-18', steps: 100, tokens: null, tokensComplete: true },
   ];
   stats.coverage = undefined;
   stats.sources = [{ source: 'opencode', status: 'ok' }];
+  const series = buildActivitySeries(stats);
+  const runtime = getRuntimeKey();
+  const tokenEntries = Object.fromEntries([
+    [usageTokenKey(runtime, 'UTC', null, { from: series.bars[0]!.from, to: series.bars[0]!.to }), { tokens: tokenRecord(10_000), loading: false, error: null }],
+    [usageTokenKey(runtime, 'UTC', null, { from: series.bars[1]!.from, to: series.bars[1]!.to }), { tokens: tokenRecord(1_000), loading: false, error: null }],
+  ]);
   const container = await render(stats);
-  const chart = container.querySelector<HTMLElement>('[role="group"][aria-label="Tokens per day"]')!;
+  useUsageStatsStore.setState({ tokenEntries });
+  const chart = container.querySelector<HTMLElement>('[role="group"][aria-label="Daily activity"]')!;
   expect(chart).toBeTruthy();
-  expect(Array.from(chart.querySelectorAll<HTMLElement>('[style]'), (element) => element.style.height)).toEqual(['100%', '10%']);
   flushSync(() => chart.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })));
-  expect(chart.querySelector('[aria-live]')?.textContent).toContain('tokens: 10,000');
+  expect(chart.querySelector('[aria-live]')?.textContent).toContain('steps: 1');
   flushSync(() => chart.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })));
-  expect(chart.querySelector('[aria-live]')?.textContent).toContain('tokens: 1,000');
+  expect(chart.querySelector('[aria-live]')?.textContent).toContain('steps: 100');
+
+  const tokensButton = [...container.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Tokens');
+  expect(tokensButton).toBeTruthy();
+  flushSync(() => tokensButton!.click());
+  expect(Array.from(chart.querySelectorAll<HTMLElement>('[style*="height"]'), (element) => element.style.height)).toEqual(['100%', '10%']);
+  flushSync(() => chart.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })));
+  expect(chart.querySelector('[aria-live]')?.textContent).toContain('tokens: 10K');
+  flushSync(() => chart.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })));
+  expect(chart.querySelector('[aria-live]')?.textContent).toContain('tokens: 1K');
 });
 
-test('partial usage, unknown days and recorded zero have distinct accessible descriptions', async () => {
+test('failed token buckets and recorded zero have distinct accessible descriptions', async () => {
   const stats = report();
   stats.range = { from: new Date(2026, 9, 17).getTime(), to: new Date(2026, 9, 20).getTime() };
   stats.activity = [
-    { date: '2026-10-17', steps: 1, tokens: 10_000, tokensComplete: false },
-    { date: '2026-10-18', steps: 1, tokens: null, tokensComplete: false },
-    { date: '2026-10-19', steps: 1, tokens: 0, tokensComplete: true },
+    { date: '2026-10-17', steps: 1, tokens: null, tokensComplete: true },
+    { date: '2026-10-18', steps: 1, tokens: null, tokensComplete: true },
+    { date: '2026-10-19', steps: 1, tokens: null, tokensComplete: true },
   ];
+  const series = buildActivitySeries(stats);
+  const runtime = getRuntimeKey();
+  const tokenEntries = Object.fromEntries([
+    [usageTokenKey(runtime, 'UTC', null, { from: series.bars[0]!.from, to: series.bars[0]!.to }), { tokens: tokenRecord(10_000), loading: false, error: null }],
+    [usageTokenKey(runtime, 'UTC', null, { from: series.bars[1]!.from, to: series.bars[1]!.to }), { tokens: null, loading: false, error: 'Unavailable' }],
+    [usageTokenKey(runtime, 'UTC', null, { from: series.bars[2]!.from, to: series.bars[2]!.to }), { tokens: tokenRecord(0), loading: false, error: null }],
+  ]);
   const container = await render(stats);
-  const chart = container.querySelector<HTMLElement>('[role="group"][aria-label="Tokens per day"]')!;
+  useUsageStatsStore.setState({ tokenEntries });
+  const tokensButton = [...container.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Tokens');
+  flushSync(() => tokensButton!.click());
+  const chart = container.querySelector<HTMLElement>('[role="group"][aria-label="Daily activity"]')!;
   expect(chart.querySelectorAll('.border-dashed')).toHaveLength(1);
-  expect(container.textContent).toContain('Dashed bars indicate unknown token usage.');
+  expect(container.textContent).toContain("1 of 3 couldn't load");
   flushSync(() => chart.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })));
-  expect(chart.querySelector('[aria-live]')?.textContent).toContain('recorded tokens: 10,000');
+  expect(chart.querySelector('[aria-live]')?.textContent).toContain('tokens: 10K');
   flushSync(() => chart.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })));
-  expect(chart.querySelector('[aria-live]')?.textContent).toContain('token usage unknown');
+  expect(chart.querySelector('[aria-live]')?.textContent).toContain('tokens unavailable');
   flushSync(() => chart.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
   expect(chart.querySelector('[aria-live]')?.textContent).toContain('tokens: 0');
 });

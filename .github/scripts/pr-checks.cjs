@@ -3,12 +3,12 @@
 // load this file from the base checkout, never from the PR head; stale loads it
 // for the team label only.
 //
-// - The contribution gate: a PR from outside the team needs a linked issue
-//   that is a bug report or a feature request the maintainer marked `accepted`.
-//   An issue labeled `in-house` is built by the core team (the chambermakers,
-//   who hold maintain or admin on the repository): a PR from anyone else that
-//   links one is closed whatever else it links, triage collaborators, trusted
-//   contributors and docs-only changes included.
+// - In-house issues: an issue labeled `in-house` is built by the core team (the
+//   chambermakers, who hold maintain or admin on the repository), so a PR from
+//   anyone else that links one is closed, triage collaborators, trusted
+//   contributors and docs-only changes included. No other link is required: a
+//   PR with no issue, or one linking a feature request that is not `accepted`
+//   yet, stays open and is judged in triage.
 // - Visual evidence: screenshots belong in the PR description, never in the
 //   branch, and a PR that changes UI shows one.
 //
@@ -17,16 +17,14 @@
 // waives that check for the PR for good; pr-intake retires the marker itself
 // when a check passes, so it can apply again later.
 
-const fs = require("node:fs");
-const path = require("node:path");
-
-const GATE_LABEL = {
-  name: "needs-accepted-issue",
-  color: "c5def5",
-  description: "Closed: no linked bug report or accepted feature request. Reopens when one is linked.",
+const IN_HOUSE_GATE = {
+  label: {
+    name: "links-in-house-issue",
+    color: "c5def5",
+    description: "Closed: links an issue the team builds itself. Reopens if that issue is handed to contributors.",
+  },
+  marker: "<!-- pr-intake:links-in-house-issue -->",
 };
-
-const GATE_MARKER = "<!-- pr-intake:needs-accepted-issue -->";
 
 const TEAM_LABEL = {
   name: "team",
@@ -63,10 +61,8 @@ const UNPROVEN_RUNTIME = {
   marker: "<!-- pr-intake:needs-live-run -->",
 };
 
-// PRs opened before the gate existed keep the rules they were opened under.
-const GATE_CUTOVER = "2026-10-28T14:00:00Z";
-
-const PASSING_ISSUE_LABELS = ["bug", "accepted"];
+// PRs opened before the rule existed keep the rules they were opened under.
+const IN_HOUSE_CUTOVER = "2026-10-28T14:00:00Z";
 
 const IN_HOUSE_LABEL = {
   name: "in-house",
@@ -85,30 +81,67 @@ const isDocsFile = (file) => {
 const isTestFile = (file) =>
   /(^|\/)(__tests__|test|tests)\//.test(file) || /\.(test|spec)\.[^/]+$/.test(file) || /\.snap$/.test(file);
 
-const readTrustedContributors = (workspace) => {
-  try {
-    return fs
-      .readFileSync(path.join(workspace, ".github", "trusted-contributors"), "utf8")
-      .split("\n")
-      .map((line) => line.replace(/#.*/, "").trim().toLowerCase())
-      .filter(Boolean);
-  } catch (error) {
-    if (error.code === "ENOENT") return [];
-    throw error;
-  }
-};
+const FENCE_OPEN = /^ {0,3}(`{3,}(?=[^`\n]*$)|~{3,})/;
 
-// `author_association` reports MEMBER only when the caller can see the author's
-// org membership, and an app token cannot see private members, so a maintainer
-// with hidden membership reads as CONTRIBUTOR. The permission level is asked
-// instead: it answers "read" for every GitHub user on a public repository, so
-// Triage and up tells the team apart. The collaborator check is not used: the
-// app token gets 404 there for maintainers whose access comes through the
-// organization.
-const hasRepoAccess = async ({ github, owner, repo, pr }) => {
-  if (["OWNER", "MEMBER", "COLLABORATOR"].includes(pr.author_association)) return true;
-  const { data } = await github.rest.repos.getCollaboratorPermissionLevel({ owner, repo, username: pr.user.login });
-  return ["admin", "maintain", "write", "triage"].includes(data.role_name ?? data.permission);
+// The text of a PR description a reader sees: each HTML comment replaced by a
+// space, one pass from left to right, so removing one never joins its
+// neighbours into another comment, number or image. `<!--` inside Markdown
+// code (fenced block or code span) is visible text. An unclosed comment that
+// starts a line hides the rest of the description, as GitHub does; a mid-line
+// one is shown as text.
+const stripComments = (text) => {
+  let out = "";
+  let fence = null;
+  let i = 0;
+  while (i < text.length) {
+    if (i === 0 || text[i - 1] === "\n") {
+      const eol = text.indexOf("\n", i);
+      const end = eol === -1 ? text.length : eol + 1;
+      const line = text.slice(i, end).replace(/\r?\n$/, "");
+      if (fence !== null) {
+        if (new RegExp(`^ {0,3}${fence[0]}{${fence.length},}\\s*$`).test(line)) fence = null;
+        out += text.slice(i, end);
+        i = end;
+        continue;
+      }
+      const open = FENCE_OPEN.exec(line);
+      if (open) {
+        fence = open[1];
+        out += text.slice(i, end);
+        i = end;
+        continue;
+      }
+    }
+    if (text[i] === "\\") {
+      out += text.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    if (text[i] === "`") {
+      const run = /^`+/.exec(text.slice(i))[0];
+      // A code span closes on the same number of backticks within its paragraph,
+      // which a blank line or a line-start comment ends.
+      const closer = new RegExp(`(?<!\`)${run}(?!\`)|\\n[ \\t]*\\n|\\n {0,3}<!--`, "g");
+      closer.lastIndex = i + run.length;
+      const match = closer.exec(text);
+      const spanEnd = match && match[0][0] === "`" ? match.index + run.length : i + run.length;
+      out += text.slice(i, spanEnd);
+      i = spanEnd;
+      continue;
+    }
+    if (text.startsWith("<!--", i)) {
+      // `<!-->` and `<!--->` are complete, empty comments.
+      const close = text.indexOf("-->", i + 2);
+      if (close !== -1 || /^ {0,3}<!--/.test(text.slice(text.lastIndexOf("\n", i - 1) + 1))) {
+        out += " ";
+        i = close === -1 ? text.length : close + 3;
+        continue;
+      }
+    }
+    out += text[i];
+    i += 1;
+  }
+  return out;
 };
 
 // `role_name` tells maintain from write, which `permission` reports alike. An
@@ -145,7 +178,7 @@ const linkedIssueNumbers = async ({ github, owner, repo, pr }) => {
     `\\bpart of\\s+(?:${owner}/${repo}#|#|https://github\\.com/${owner}/${repo}/issues/)(\\d+)`,
     "gi",
   );
-  for (const match of (pr.body ?? "").matchAll(partOf)) numbers.add(Number(match[1]));
+  for (const match of stripComments(pr.body ?? "").matchAll(partOf)) numbers.add(Number(match[1]));
   return [...numbers];
 };
 
@@ -163,34 +196,17 @@ const linkedIssues = async ({ github, owner, repo, pr }) => {
   return issues;
 };
 
-// Returns { exempt } when the gate does not apply to this PR, otherwise
-// { passes, issues } with the linked issues and their labels.
-// { passes: false, issues, inHouse } when a linked issue is one the team builds.
-const evaluateContributionGate = async ({ github, owner, repo, pr, files, workspace }) => {
-  if (pr.created_at < GATE_CUTOVER) return { exempt: "opened before the gate" };
-  if (pr.draft) return { exempt: "draft" };
-  if (pr.user.type === "Bot") return { exempt: "bot" };
-
-  const issues = await linkedIssues({ github, owner, repo, pr });
-  const inHouse = issues.filter((issue) => issue.labels.includes(IN_HOUSE_LABEL.name)).map((issue) => issue.number);
+// The in-house issues a PR links when its author is not on the core team;
+// empty when the PR may go ahead.
+const linkedInHouseIssues = async ({ github, owner, repo, pr }) => {
+  if (pr.created_at < IN_HOUSE_CUTOVER || pr.draft || pr.user.type === "Bot") return [];
+  const inHouse = (await linkedIssues({ github, owner, repo, pr }))
+    .filter((issue) => issue.labels.includes(IN_HOUSE_LABEL.name))
+    .map((issue) => issue.number);
   // Team membership needs an org permission the app token lacks; the core
   // team is exactly the maintain/admin role on this repository.
-  if (inHouse.length > 0 && !(await isMaintainer({ github, owner, repo, username: pr.user.login }))) {
-    return { passes: false, issues, inHouse };
-  }
-
-  if (await hasRepoAccess({ github, owner, repo, pr })) return { exempt: "collaborator" };
-
-  if (readTrustedContributors(workspace).includes(pr.user.login.toLowerCase())) return { exempt: "trusted contributor" };
-
-  // A rename counts by both names, so moving code into a test path is not a test change.
-  const paths = files.flatMap(({ filename, previous_filename }) => (previous_filename ? [filename, previous_filename] : [filename]));
-  if (paths.length > 0 && paths.every((file) => isDocsFile(file) || isTestFile(file))) {
-    return { exempt: "docs or tests only" };
-  }
-
-  const passes = issues.some((issue) => issue.labels.some((label) => PASSING_ISSUE_LABELS.includes(label)));
-  return { passes, issues };
+  if (inHouse.length === 0 || (await isMaintainer({ github, owner, repo, username: pr.user.login }))) return [];
+  return inHouse;
 };
 
 const listPullFiles = ({ github, owner, repo, pr }) =>
@@ -229,7 +245,7 @@ const evaluateVisualEvidence = ({ pr, files }) => ({
     .filter(({ status }) => status !== "removed")
     .map(({ filename }) => filename)
     .filter(isEvidenceFile),
-  missingScreenshots: !pr.draft && files.some(({ filename }) => isRenderedUiFile(filename)) && !DESCRIPTION_IMAGE.test(pr.body ?? ""),
+  missingScreenshots: !pr.draft && files.some(({ filename }) => isRenderedUiFile(filename)) && !DESCRIPTION_IMAGE.test(stripComments(pr.body ?? "")),
 });
 
 // The runtimes a change has to be run in, by the paths it touches: code that
@@ -258,8 +274,6 @@ const RUNTIME_PATHS = [
 ];
 
 const NOT_RUN = /\b(not\s+(yet\s+)?(run|ran|tested|verified|checked|exercised|applicable|available)\b|same\s+code\b|does\s+not\s+run\s+here|untested|unverified|n\/a|(could|can|did|was|were)\s?(not|n['’]t)\s+(be\s+)?(run|ran|test|tested|verify|verified|check|launch|build)|unable\s+to|no\s+access|no\s+(device|simulator|mac)\b)/i;
-
-const stripComments = (text) => text.replace(/<!--[\s\S]*?-->/g, "");
 
 const runtimeRow = (body, runtime) => {
   const escaped = runtime.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -310,17 +324,16 @@ const isWaived = async ({ github, owner, repo, pr, label, marker }) => {
 
 module.exports = {
   COMMITTED_MEDIA,
-  GATE_LABEL,
-  GATE_MARKER,
-  IN_HOUSE_LABEL,
+  IN_HOUSE_GATE,
   MISSING_SCREENSHOTS,
   TEAM_LABEL,
   UNPROVEN_RUNTIME,
-  evaluateContributionGate,
   evaluateRuntimeProof,
   evaluateVisualEvidence,
   hasMarkerComment,
   isMaintainer,
   isWaived,
+  linkedInHouseIssues,
+  linkedIssueNumbers,
   listPullFiles,
 };

@@ -30,6 +30,8 @@ function contextPreview(payload: ContextPartPayload): string {
             return payload.excerpt;
         case 'shared-page':
             return payload.title || payload.host;
+        case 'lead-return':
+            return '';
     }
 }
 

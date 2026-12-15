@@ -13,6 +13,7 @@ type BoardLinearFocus = { identifier: string; url: string; failureBehavior: Boar
 type BoardTrackerFocus = {
   provider: string;
   identifier: string;
+  instance?: string;
   url?: string;
   failureBehavior?: BoardLinkFailureBehavior;
 };
@@ -35,7 +36,7 @@ type SourceBoardState = {
   trackerFocus: BoardTrackerFocus | null;
   linearFocus: BoardLinearFocus | null;
   update: (patch: Partial<SourceBoardChoice>) => void;
-  focusTrackerItem: (provider: string, identifier: string, url?: string, failureBehavior?: BoardLinkFailureBehavior) => void;
+  focusTrackerItem: (provider: string, identifier: string, instance: string, url: string, failureBehavior?: BoardLinkFailureBehavior) => void;
   clearTrackerFocus: () => void;
   focusLinearIssue: (identifier: string, url?: string, failureBehavior?: BoardLinkFailureBehavior) => void;
   clearLinearFocus: () => void;
@@ -89,18 +90,19 @@ export const useSourceBoardStore = create<SourceBoardState>()(
           },
         };
       }),
-      focusTrackerItem: (provider, identifier, url, failureBehavior) => {
+      focusTrackerItem: (provider, identifier, instance, url, failureBehavior) => {
         get().update({ tab: `tracker:${provider}`, trackerContainerByProvider: { [provider]: null } });
         const trackerFocus: BoardTrackerFocus = {
           provider,
           identifier,
-          ...(url !== undefined ? { url } : {}),
+          instance,
+          url,
           ...(failureBehavior !== undefined ? { failureBehavior } : {}),
         };
         set({
           trackerFocus,
           ...(provider === 'linear'
-            ? { linearFocus: { identifier, url: url ?? '', failureBehavior: failureBehavior ?? 'automatic' } }
+            ? { linearFocus: { identifier, url, failureBehavior: failureBehavior ?? 'automatic' } }
             : {}),
         });
       },

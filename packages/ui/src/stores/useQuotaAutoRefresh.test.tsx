@@ -5,7 +5,12 @@ import { installHookTestDom } from '@/components/session/sidebar/test-utils/test
 import { initializeRuntimeEndpoint } from '@/lib/runtime-switch';
 import { QUOTA_PROVIDERS } from '@/lib/quota';
 import { useConfigStore } from './useConfigStore';
-import { refreshTrayQuotas, useQuotaAutoRefresh, useQuotaStore } from './useQuotaStore';
+import { quotaScopeKey, quotaScopeOf, refreshTrayQuotas, useQuotaAutoRefresh, useQuotaStore, type QuotaScope } from './useQuotaStore';
+
+const scope = () => quotaScopeOf(useQuotaStore.getState());
+const seedScope = (partial: Partial<QuotaScope>) => useQuotaStore.setState((state) => ({
+  scopes: { ...state.scopes, [quotaScopeKey(null)]: { ...quotaScopeOf(state), ...partial } },
+}));
 
 test('tray launch seeds dropdown quotas and native openings share freshness even in a hidden window', async () => {
   const dom = installHookTestDom();
@@ -16,7 +21,7 @@ test('tray launch seeds dropdown quotas and native openings share freshness even
   const initialized = useConfigStore.getState().isInitialized;
   useConfigStore.setState({ isInitialized: true });
   useQuotaStore.getState().resetForRuntimeSwitch();
-  useQuotaStore.setState({ dropdownProviderIds: ['claude'] });
+  useQuotaStore.setState({ savedDropdownProviderIds: ['claude'] });
   const actions = { loadSettings: useQuotaStore.getState().loadSettings, fetchProviderQuota: useQuotaStore.getState().fetchProviderQuota };
   let now = 100_000;
   const clock = spyOn(Date, 'now').mockImplementation(() => now);
@@ -82,15 +87,15 @@ test('another credential change aborts and clears the previous account while its
     for (let index = 0; index < 20; index += 1) await Promise.resolve();
     expect(network).toHaveBeenCalledTimes(1);
     const sample = { providerId: 'claude' as const, providerName: 'Claude', configured: true, ok: true, usage: null, fetchedAt: 1 };
-    useQuotaStore.setState({ results: [sample], loadedRuntimeKey: 'local' });
+    seedScope({ results: [sample], loadedRuntimeKey: 'local' });
     const secondChange = useQuotaStore.getState().refreshAfterCredentialChange();
     expect(signal?.aborted).toBe(true);
-    expect(useQuotaStore.getState().results).toEqual([]);
-    expect(useQuotaStore.getState().loadedRuntimeKey).toBeNull();
+    expect(scope().results).toEqual([]);
+    expect(scope().loadedRuntimeKey).toBeNull();
     expect(await oldRequest).toBe(false);
     release();
     await Promise.all([firstChange, secondChange]);
-    expect(useQuotaStore.getState().results).toEqual([]);
+    expect(scope().results).toEqual([]);
   } finally {
     release();
     await act(async () => root.unmount());
@@ -115,7 +120,7 @@ test('quota fetches belong to shown readouts and stop while the document is hidd
   const previousInitialized = useConfigStore.getState().isInitialized;
   useConfigStore.setState({ isInitialized: true });
   useQuotaStore.getState().resetForRuntimeSwitch();
-  useQuotaStore.setState({ dropdownProviderIds: ['claude'] });
+  useQuotaStore.setState({ savedDropdownProviderIds: ['claude'] });
   let now = 100_000;
   let nextTimer = 0;
   const timers = new Map<number, () => void>();
@@ -138,6 +143,7 @@ test('quota fetches belong to shown readouts and stop while the document is hidd
     listeners.delete(listener);
     events.removeEventListener(type, listener);
   });
+  const actions = { loadSettings: useQuotaStore.getState().loadSettings, fetchProviderQuota: useQuotaStore.getState().fetchProviderQuota };
   const settings = spyOn(useQuotaStore.getState(), 'loadSettings').mockResolvedValue();
   const fetch = spyOn(useQuotaStore.getState(), 'fetchProviderQuota').mockResolvedValue(true);
   const Readout = ({ visible = true, all = false }: { visible?: boolean; all?: boolean }) => {
@@ -203,7 +209,7 @@ test('quota fetches belong to shown readouts and stop while the document is hidd
 
     await render(null);
     useQuotaStore.getState().resetForRuntimeSwitch();
-    useQuotaStore.setState({ dropdownProviderIds: ['claude'] });
+    useQuotaStore.setState({ savedDropdownProviderIds: ['claude'] });
     const beforeSlowSettings = fetch.mock.calls.length;
     let finishSettings = () => {};
     const slowSettings = new Promise<void>(resolve => { finishSettings = resolve; });
@@ -218,6 +224,7 @@ test('quota fetches belong to shown readouts and stop while the document is hidd
   } finally {
     await act(async () => root.unmount());
     for (const spy of [clock, interval, clear, add, remove, settings, fetch]) spy.mockRestore();
+    useQuotaStore.setState(actions);
     useConfigStore.setState({ isInitialized: previousInitialized });
     useQuotaStore.getState().resetForRuntimeSwitch();
     if (locationDescriptor) Object.defineProperty(window, 'location', locationDescriptor);
@@ -247,7 +254,9 @@ test('hidden native windows stop quota requests even when Chromium reports visib
   const previousInitialized = useConfigStore.getState().isInitialized;
   useConfigStore.setState({ isInitialized: true });
   useQuotaStore.getState().resetForRuntimeSwitch();
-  useQuotaStore.setState({ dropdownProviderIds: ['claude'] });
+  useQuotaStore.setState({ savedDropdownProviderIds: ['claude'] });
+  // Spies sit on one store snapshot; restore the real actions on the current store explicitly.
+  const actions = { loadSettings: useQuotaStore.getState().loadSettings, fetchProviderQuota: useQuotaStore.getState().fetchProviderQuota };
   let now = 100_000;
   const callbacks: Array<() => void> = [];
   const clock = spyOn(Date, 'now').mockImplementation(() => now);
@@ -283,6 +292,7 @@ test('hidden native windows stop quota requests even when Chromium reports visib
   } finally {
     await act(async () => root.unmount());
     for (const spy of [clock, interval, clear, settings, fetch]) spy.mockRestore();
+    useQuotaStore.setState(actions);
     useConfigStore.setState({ isInitialized: previousInitialized });
     useQuotaStore.getState().resetForRuntimeSwitch();
     for (const [key, descriptor] of descriptors) {

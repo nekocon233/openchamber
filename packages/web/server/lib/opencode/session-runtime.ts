@@ -60,13 +60,14 @@ export const createSessionRuntime = <Client>({
       if (oldest !== undefined) contextReadings.delete(oldest);
     }
   };
-  const isolatedSessionIds = new Set<string>();
+  const isolatedSessionIds = new Map<string, string>();
   const pendingRequestsBySession = new Map<string, {
     permissions: Map<string, EventFields>;
     forms: Map<string, EventFields>;
     pages: Map<string, { id: string; sessionID: string; title: string }>;
     questions: Map<string, EventFields>;
   }>();
+  const pendingAskedAt = new Map<string, number>();
   let activeSessionCount = 0;
   let disposed = false;
 
@@ -82,9 +83,46 @@ export const createSessionRuntime = <Client>({
   const settlePendingRequest = (kind: 'permissions' | 'forms' | 'pages' | 'questions', sessionId: string, requestId: string) => {
     const entry = pendingRequestsBySession.get(sessionId);
     if (!entry) return;
+    for (const id of requestId ? [requestId] : entry[kind].keys()) pendingAskedAt.delete(id);
     if (requestId) entry[kind].delete(requestId);
     else entry[kind].clear();
     if (entry.permissions.size === 0 && entry.forms.size === 0 && entry.pages.size === 0 && entry.questions.size === 0) pendingRequestsBySession.delete(sessionId);
+  };
+
+  const forgetPendingRequests = (sessionId: string) => {
+    const entry = pendingRequestsBySession.get(sessionId);
+    if (!entry) return;
+    for (const id of [...entry.permissions.keys(), ...entry.forms.keys()]) pendingAskedAt.delete(id);
+    pendingRequestsBySession.delete(sessionId);
+  };
+
+  const replaceRemotePendingRequests = (origin: string, pending: Readonly<Record<string, { permissions: readonly EventFields[]; forms: readonly EventFields[] }>>, readStartedAt: number) => {
+    let changed = false;
+    for (const [sessionId, entry] of pendingRequestsBySession) {
+      if (isolatedSessionIds.get(sessionId) !== origin) continue;
+      for (const kind of ['permissions', 'forms'] as const) {
+        const held = new Set(pending[sessionId]?.[kind].map((request) => readRequestId(request.id)));
+        for (const requestId of [...entry[kind].keys()]) {
+          if (held.has(requestId) || (pendingAskedAt.get(requestId) ?? 0) >= readStartedAt) continue;
+          settlePendingRequest(kind, sessionId, requestId);
+          changed = true;
+        }
+      }
+    }
+    for (const [sessionId, requests] of Object.entries(pending)) {
+      isolatedSessionIds.set(sessionId, origin);
+      for (const kind of ['permissions', 'forms'] as const) {
+        for (const request of requests[kind]) {
+          const requestId = readRequestId(request.id);
+          if (!requestId) continue;
+          const requests = getOrCreatePendingRequests(sessionId)[kind];
+          if (JSON.stringify(requests.get(requestId)) === JSON.stringify(request)) continue;
+          requests.set(requestId, request);
+          changed = true;
+        }
+      }
+    }
+    return changed;
   };
 
   const trackWaitingPage = (change: WaitingPageChange) => {
@@ -120,6 +158,7 @@ export const createSessionRuntime = <Client>({
       const requestId = readRequestId(properties.id);
       if (!sessionId || !requestId) return;
       getOrCreatePendingRequests(sessionId).permissions.set(requestId, properties);
+      pendingAskedAt.set(requestId, Date.now());
       return;
     }
     if (payload.type === 'form.created') {
@@ -129,6 +168,7 @@ export const createSessionRuntime = <Client>({
       const requestId = readRequestId(form.id);
       if (!sessionId || !requestId) return;
       getOrCreatePendingRequests(sessionId).forms.set(requestId, form);
+      pendingAskedAt.set(requestId, Date.now());
       return;
     }
     if (payload.type === 'permission.replied') {
@@ -156,7 +196,7 @@ export const createSessionRuntime = <Client>({
         restartResumes.delete(sessionId);
         latestUserMessages.delete(sessionId);
         isolatedSessionIds.delete(sessionId);
-        pendingRequestsBySession.delete(sessionId);
+        forgetPendingRequests(sessionId);
         sessionAttentionStates.delete(sessionId);
         nativeUserStarts.delete(sessionId);
         turnStarts.delete(sessionId);
@@ -361,10 +401,11 @@ export const createSessionRuntime = <Client>({
     }
   };
 
-  const getSessionStateSnapshot = () => {
+  const getSessionStateSnapshot = (ownOnly = false) => {
     const result: Record<string, SessionStateSnapshot> = {};
     const now = Date.now();
     for (const [sessionId, data] of sessionStates) {
+      if (ownOnly && isolatedSessionIds.has(sessionId)) continue;
       if (now - data.lastUpdateAt > SESSION_STATE_MAX_AGE_MS) continue;
       result[sessionId] = {
         status: data.status,
@@ -457,7 +498,6 @@ export const createSessionRuntime = <Client>({
       isViewed: state.viewedByClients.size > 0,
     };
   };
-
   const getSessionActivitySnapshot = () => {
     const result: Record<string, { type: ActivityPhase }> = {};
     for (const [sessionId, data] of sessionActivityPhases) {
@@ -576,7 +616,7 @@ export const createSessionRuntime = <Client>({
     }
 
     for (const sessionId of pendingRequestsBySession.keys()) {
-      if (!isNativeSessionId(sessionId) && !isolatedSessionIds.has(sessionId)) pendingRequestsBySession.delete(sessionId);
+      if (!isNativeSessionId(sessionId) && !isolatedSessionIds.has(sessionId)) forgetPendingRequests(sessionId);
     }
     for (const sessionId of turnStarts.keys()) {
       if (!isNativeSessionId(sessionId) && !isolatedSessionIds.has(sessionId)) turnStarts.delete(sessionId);
@@ -638,10 +678,15 @@ export const createSessionRuntime = <Client>({
 
   const cleanupInterval = setInterval(cleanupOldSessionStates, SESSION_STATE_CLEANUP_INTERVAL_MS);
 
-  const processOpenCodeSsePayload = (input: JsonValue | undefined, { spaceId = null }: { spaceId?: string | null } = {}) => {
+  const processOpenCodeSsePayload = (input: JsonValue | undefined, { spaceId = null }: { spaceId?: string | null | undefined } = {}) => {
     if (disposed) return;
     const payload = eventFields(input);
     const properties = eventFields(payload?.properties);
+    if (spaceId) {
+      for (const sessionId of [properties?.sessionID, eventFields(properties?.info)?.sessionID, eventFields(properties?.form)?.sessionID].map(readRequestId)) {
+        if (sessionId) isolatedSessionIds.set(sessionId, spaceId);
+      }
+    }
     processBlockingRequestPayload(input);
     if (payload?.type === 'session.compacted') {
       const sessionId = readRequestId(properties?.sessionID);
@@ -676,7 +721,7 @@ export const createSessionRuntime = <Client>({
     }
     const update = extractSessionStatusUpdate(input);
     if (!update) return;
-    if (spaceId) isolatedSessionIds.add(update.sessionId);
+    if (spaceId) isolatedSessionIds.set(update.sessionId, spaceId);
 
     if (update.type === 'busy' || update.type === 'retry') {
       const nativeStart = nativeUserStarts.get(update.sessionId);
@@ -747,6 +792,7 @@ export const createSessionRuntime = <Client>({
     sessionAttentionStates.clear();
     nativeUserStarts.clear();
     pendingRequestsBySession.clear();
+    pendingAskedAt.clear();
     turnStarts.clear();
     turnStartReads.clear();
     activeSessionCount = 0;
@@ -760,7 +806,18 @@ export const createSessionRuntime = <Client>({
     getActiveSessionCount,
     getSessionStateSnapshot,
     getPendingBlockingRequestsSnapshot,
+    replaceRemotePendingRequests,
+    confirmRemoteStatus(origin: string, sessionId: string, status: string, readStartedAt: number) {
+      const state = sessionStates.get(sessionId);
+      if (!state || isolatedSessionIds.get(sessionId) !== origin) return false;
+      if (state.lastEventAt >= readStartedAt) return true;
+      if (state.status !== status) return false;
+      state.lastUpdateAt = state.lastEventAt = readStartedAt;
+      return true;
+    },
     getSessionContextSnapshot: () => Object.fromEntries(contextReadings),
+    isRemoteSession: (sessionId: string) => isolatedSessionIds.has(sessionId),
+    remoteOriginOf: (sessionId: string) => isolatedSessionIds.get(sessionId),
     trackWaitingPage,
     getSessionState,
     getSessionAttentionSnapshot,

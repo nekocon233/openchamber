@@ -3,13 +3,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-let openCodeAuth = { openai: { access: 'test-token' } };
+const credentials = vi.hoisted(() => ({ file: { openai: { access: 'test-token', accountId: 'stored-account', label: 'Work' } } }));
 
 vi.mock('../../opencode/auth.js', () => ({
-  readOpenCodeCredentials: async () => openCodeAuth,
+  readOpenCodeCredentials: async () => credentials.file,
 }));
 
 import { fetchQuota, isConfigured } from './codex.js';
+import { listCodexLimitResets } from './codex-limit-reset-claim.js';
 
 /**
  * A real CODEX_HOME rather than a mocked fs, so path resolution is covered too.
@@ -25,8 +26,8 @@ const writeCodexCliAuth = (tokens) => {
 };
 
 beforeEach(() => {
-  openCodeAuth = { openai: { access: 'test-token' } };
-  codexHome = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-quota-'));
+  credentials.file = { openai: { access: 'test-token', accountId: 'stored-account', label: 'Work' } };
+  codexHome = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-home-'));
   process.env.CODEX_HOME = codexHome;
 });
 
@@ -44,6 +45,16 @@ const mockUsage = (rateLimit) => {
     json: async () => ({ rate_limit: rateLimit }),
   }));
 };
+
+const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+
+// Settles only when the request's deadline fires, the way a stalled connection does.
+const untilDeadline = (signal) => new Promise((_resolve, reject) => {
+  signal.addEventListener('abort', () => reject(signal.reason));
+});
+
+// Headers arrive, then the body never does.
+const stalledBody = (status, signal) => ({ ok: status === 200, status, json: () => untilDeadline(signal) });
 
 describe('Codex quota windows', () => {
   it.each([
@@ -118,6 +129,16 @@ describe('Codex quota windows', () => {
 
     expect(result.usage.windows['5h'].usedPercent).toBe(10);
     expect(result.usage.windows.weekly.usedPercent).toBe(20);
+    expect(result.accountLabel).toBe('Work');
+  });
+
+  it('does not label a successful reading with a conflicting stored workspace', async () => {
+    vi.stubGlobal('fetch', async () => Response.json({ account_id: 'other-account', rate_limit: {
+      primary_window: { used_percent: 33, limit_window_seconds: 18000 },
+    } }));
+    const result = await fetchQuota();
+    expect(result.usage.windows['5h'].usedPercent).toBe(33);
+    expect(result.accountLabel).toBeUndefined();
   });
 
   it('surfaces spend_control individual limit for business accounts', async () => {
@@ -176,13 +197,120 @@ describe('Codex quota windows', () => {
     expect(result.ok).toBe(false);
     expect(result.error).toBe('Session expired \u2014 please re-authenticate with OpenAI');
   });
+
+  it('gives up on a usage request OpenAI never answers', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => realTimeout(5));
+    vi.stubGlobal('fetch', vi.fn((_url, init) => new Promise((_resolve, reject) => {
+      init.signal.addEventListener('abort', () => reject(init.signal.reason));
+    })));
+
+    try {
+      const result = await fetchQuota();
+
+      expect(timeout).toHaveBeenCalledWith(15_000);
+      expect(result.ok).toBe(false);
+      expect(result.configured).toBe(true);
+      expect(result.error).toBe('Request timed out');
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it('reports a 401 whose body never arrives as a timeout, not an expired session', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => realTimeout(5));
+    vi.stubGlobal('fetch', vi.fn(async (_url, init) => stalledBody(401, init.signal)));
+
+    try {
+      const result = await fetchQuota();
+
+      expect(result.ok).toBe(false);
+      expect(result.error).toBe('Request timed out');
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+});
+
+describe('Codex limit reset list', () => {
+  const USAGE_URL = 'https://chatgpt.com/backend-api/wham/usage';
+  const CREDITS_URL = 'https://chatgpt.com/backend-api/wham/rate-limit-reset-credits';
+  // An absent summary travels as `undefined`, which JSON leaves out.
+  const usage = (summary) => ({
+    rate_limit: { primary_window: { used_percent: 10, limit_window_seconds: 18000 } },
+    rate_limit_reset_credits: summary,
+  });
+  const credit = (overrides) => ({ id: 'credit', reset_type: 'codex_rate_limits', status: 'available', granted_at: '2026-06-17T00:00:00Z', expires_at: null, ...overrides });
+
+  const stubEndpoints = (usagePayload, creditsAnswer) => {
+    const calls = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+      calls.push({ url, headers: init.headers });
+      if (url === USAGE_URL) return Response.json(usagePayload);
+      return creditsAnswer();
+    }));
+    return calls;
+  };
+
+  it('reports the available count dated by the first reset to end', async () => {
+    const calls = stubEndpoints(usage({ available_count: 3 }), () => Response.json({
+      available_count: 3,
+      credits: [
+        credit({ expires_at: '2999-07-17T00:00:00Z' }),
+        credit({ expires_at: '2999-06-01T00:00:00Z' }),
+        credit({ expires_at: null }),
+        credit({ status: 'redeemed', expires_at: '2999-01-01T00:00:00Z' }),
+        credit({ expires_at: '2020-01-01T00:00:00Z' }),
+      ],
+    }));
+
+    const result = await listCodexLimitResets();
+
+    expect(result.limitResets).toEqual([{ kind: 'general', count: 3, expiresAt: Date.parse('2999-06-01T00:00:00Z'), spendable: true }]);
+    expect(result.account).toMatch(/^[0-9a-f]{32}$/);
+    expect(calls.map((call) => call.url)).toEqual([USAGE_URL, CREDITS_URL]);
+    expect(calls[1].headers.Authorization).toBe('Bearer test-token');
+  });
+
+  it.each([
+    ['fails', () => Response.json({}, { status: 500 })],
+    ['cannot be reached', () => { throw new Error('fetch failed'); }],
+    ['is not a list', () => Response.json({ credits: 'nope' })],
+  ])('keeps the count without a date when the credits list %s', async (_name, creditsAnswer) => {
+    stubEndpoints(usage({ available_count: 2 }), creditsAnswer);
+
+    const result = await listCodexLimitResets();
+
+    expect(result.limitResets).toEqual([{ kind: 'general', count: 2, expiresAt: null, spendable: true }]);
+  });
+
+  it.each([
+    [{ available_count: 0 }],
+    [{ available_count: 'nope' }],
+    [undefined],
+  ])('reports none and skips the credits list for a summary of %o', async (summary) => {
+    const calls = stubEndpoints(usage(summary), () => Response.json({ credits: [] }));
+
+    const result = await listCodexLimitResets();
+
+    expect(result.limitResets).toEqual([]);
+    expect(calls.map((call) => call.url)).toEqual([USAGE_URL]);
+  });
+
+  it('leaves the reset list out of the usage read', async () => {
+    const calls = stubEndpoints(usage({ available_count: 2 }), () => Response.json({ credits: [] }));
+
+    const result = await fetchQuota();
+
+    expect(result.usage).toEqual({ windows: expect.any(Object) });
+    expect(calls.map((call) => call.url)).toEqual([USAGE_URL]);
+  });
 });
 
 describe('Codex credential sources', () => {
   const authHeaders = (fetchMock) => fetchMock.mock.calls[0][1].headers;
 
   it('falls back to the Codex CLI credential when OpenCode has no entry', async () => {
-    openCodeAuth = {};
+    credentials.file = {};
     writeCodexCliAuth({ access_token: 'cli-token', account_id: 'acct-42' });
     mockUsage({ primary_window: { used_percent: 7, limit_window_seconds: 18000 } });
 
@@ -203,7 +331,7 @@ describe('Codex credential sources', () => {
   });
 
   it('reports unconfigured when neither source has a token', async () => {
-    openCodeAuth = {};
+    credentials.file = {};
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
 
@@ -215,14 +343,14 @@ describe('Codex credential sources', () => {
   });
 
   it('treats a CLI credential file without a token as no credential', async () => {
-    openCodeAuth = {};
+    credentials.file = {};
     writeCodexCliAuth({ account_id: 'acct-42' });
 
     expect(isConfigured({})).toBe(false);
   });
 
   it('counts a CLI sign-in as configured', () => {
-    openCodeAuth = {};
+    credentials.file = {};
     writeCodexCliAuth({ access_token: 'cli-token' });
 
     expect(isConfigured({})).toBe(true);
@@ -259,9 +387,21 @@ describe('Codex usage through the Codex CLI sign-in', () => {
     expect(result.ok).toBe(true);
     expect(result.usage.windows['5h'].usedPercent).toBe(42);
     expect(result.accountLabel).toBe('cli@example.com');
+    expect(result.accountSource).toBe('codex-cli');
     expect(calls).toHaveLength(2);
     expect(calls[1].url).toBe('https://chatgpt.com/backend-api/wham/usage');
     expect(calls[1].headers['ChatGPT-Account-Id']).toBe('acct_cli');
+  });
+
+  it('identifies the CLI as the source when neither the response nor the CLI token names the account', async () => {
+    signInCli();
+    vi.stubGlobal('fetch', async (_url, init) => init.headers.Authorization === 'Bearer test-token'
+      ? Response.json(REFUSED, { status: 401 })
+      : Response.json({ rate_limit: CLI_USAGE.rate_limit }));
+    const result = await fetchQuota();
+    expect(result.usage.windows['5h'].usedPercent).toBe(42);
+    expect(result.accountSource).toBe('codex-cli');
+    expect(result.accountLabel).toBeUndefined();
   });
 
   it('names the account from the CLI token when the answer carries no email', async () => {
@@ -284,6 +424,26 @@ describe('Codex usage through the Codex CLI sign-in', () => {
 
     expect(result.ok).toBe(false);
     expect(result.error).toBe('OpenAI shows usage for Sign in with ChatGPT only at chatgpt.com/settings/usage. The legacy Codex sign-ins show it here.');
+  });
+
+  it.each([
+    ['before headers', (signal) => untilDeadline(signal)],
+    ['after headers', (signal) => Promise.resolve(stalledBody(200, signal))],
+  ])('reports a CLI request that stalls %s as a timeout', async (_when, stall) => {
+    signInCli();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => realTimeout(5));
+    vi.stubGlobal('fetch', vi.fn(async (url, init) => init.headers.Authorization === 'Bearer test-token'
+      ? Response.json(REFUSED, { status: 401 })
+      : stall(init.signal)));
+
+    try {
+      const result = await fetchQuota();
+
+      expect(result.ok).toBe(false);
+      expect(result.error).toBe('Request timed out');
+    } finally {
+      timeout.mockRestore();
+    }
   });
 
   it('keeps the usage-page message without a CLI sign-in', async () => {
@@ -317,7 +477,83 @@ describe('Codex usage through the Codex CLI sign-in', () => {
     const result = await fetchQuota();
 
     expect(result.usage.windows['5h'].usedPercent).toBe(7);
-    expect(result.accountLabel).toBeUndefined();
+    expect(result.accountLabel).toBe('Work');
+    expect(result.accountSource).toBeUndefined();
     expect(calls).toEqual(['Bearer test-token']);
+  });
+});
+
+describe('Codex credential lookup across aliases', () => {
+  const apiKeyEntry = { type: 'api', key: 'sk-openai-api-key' };
+  const oauthEntry = (access) => ({ type: 'oauth', access, refresh: 'refresh-token', expires: Date.now() + 60_000, accountId: 'acct_oauth' });
+  const captureAuthorization = () => {
+    const calls = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+      calls.push(init.headers.Authorization);
+      return Response.json({ rate_limit: { primary_window: { used_percent: 9, limit_window_seconds: 18000 } } });
+    }));
+    return calls;
+  };
+
+  it('skips an openai API-key entry that carries no access token', async () => {
+    credentials.file = { openai: apiKeyEntry, codex: oauthEntry('oauth-token') };
+    const calls = captureAuthorization();
+
+    expect(isConfigured(credentials.file)).toBe(true);
+    const result = await fetchQuota();
+
+    expect(result.ok).toBe(true);
+    expect(calls).toEqual(['Bearer oauth-token']);
+  });
+
+  it('falls back to the chatgpt alias when codex is absent', async () => {
+    credentials.file = { openai: apiKeyEntry, chatgpt: oauthEntry('chatgpt-token') };
+    const calls = captureAuthorization();
+
+    await fetchQuota();
+
+    expect(calls).toEqual(['Bearer chatgpt-token']);
+  });
+
+  it('skips an alias whose access value is blank, matching the VS Code rule', async () => {
+    credentials.file = { openai: oauthEntry('   '), codex: oauthEntry('oauth-token') };
+    const calls = captureAuthorization();
+
+    expect(isConfigured(credentials.file)).toBe(true);
+    await fetchQuota();
+
+    expect(calls).toEqual(['Bearer oauth-token']);
+  });
+
+  it('sends the token when the picked alias has a blank access beside it', async () => {
+    credentials.file = { codex: { ...oauthEntry('   '), token: 'codex-token' } };
+    const calls = captureAuthorization();
+
+    expect(isConfigured(credentials.file)).toBe(true);
+    await fetchQuota();
+
+    expect(calls).toEqual(['Bearer codex-token']);
+  });
+
+  it('keeps the account id of the entry it picked', async () => {
+    credentials.file = { openai: apiKeyEntry, codex: oauthEntry('oauth-token') };
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ rate_limit: null })));
+
+    const result = await fetchQuota();
+
+    expect(result.usage.windows).toBeDefined();
+    expect(vi.mocked(fetch).mock.calls[0][1].headers['ChatGPT-Account-Id']).toBe('acct_oauth');
+  });
+
+  it('reports an API-key-only credential as not configured without a request', async () => {
+    credentials.file = { openai: apiKeyEntry };
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(isConfigured(credentials.file)).toBe(false);
+    const result = await fetchQuota();
+
+    expect(result.configured).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

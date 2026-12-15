@@ -2,7 +2,7 @@ import { OpenCodeCompatibilityGate } from '@/components/update/OpenCodeCompatibi
 import React from 'react';
 import { startDiagnosticCapture } from '@/lib/diagnostics/capture';
 import { AppStartupOverlay } from '@/components/ui/AppStartupOverlay';
-import { MainLayout } from '@/components/layout/MainLayout';
+import { WindowLayout } from '@/components/layout/WindowLayout';
 import { AppLinkConfirmDialog } from '@/components/chat/AppLinkConfirmDialog';
 import { SnippetQuickCreateDialog } from '@/components/snippets/SnippetQuickCreateDialog';
 import { GlobalQuestionDialogs } from '@/components/layout/GlobalQuestionDialogs';
@@ -15,7 +15,7 @@ import { setRequestsInFlightTrackingEnabled } from '@/stores/utils/requestsInFli
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 // useEventStream removed — replaced by SyncProvider + SyncBridge
 import { useMenuActions } from '@/hooks/useMenuActions';
-import { useGuestInstallLinks } from '@/hooks/useGuestInstallLinks';
+import { useInstallLinks } from '@/hooks/useInstallLinks';
 import { useSessionStatusBootstrap } from '@/hooks/useSessionStatusBootstrap';
 import { useTraySync } from '@/hooks/useTraySync';
 import { useGlobalSessionsPolling } from '@/hooks/useGlobalSessionsPolling';
@@ -35,12 +35,13 @@ import { useEnterprisePolicySync } from '@/hooks/useEnterprisePolicySync';
 import { useRelayLimitToast } from '@/hooks/useRelayLimitToast';
 import { useRoutingSync } from '@/hooks/useRoutingSync';
 import { useIntegrationCatalogPrefetch } from '@/hooks/useIntegrationCatalogPrefetch';
-import { usePwaInstallPrompt } from '@/hooks/usePwaInstallPrompt';
+import { useBrowserPwaInstallPrompt } from '@/hooks/usePwaInstallPrompt';
 import { useWindowTitle } from '@/hooks/useWindowTitle';
 import { useRootScrollLock } from '@/hooks/useRootScrollLock';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useDeepLinkSource } from '@/apps/deepLinkNavigation';
-import { isDesktopLocalOriginActive, isDesktopShell, restartDesktopApp, invokeDesktop, getMiniChatRuntimeArgs, openHostSession, openSessionInOwningHostWindow, takePendingDesktopSessionLinks } from '@/lib/desktop';
+import { useServerAvailabilityStore } from '@/lib/serverAvailability';
+import { isDesktopLocalOriginActive, isDesktopShell, restartDesktopApp, invokeDesktop, getMiniChatRuntimeArgs, openSessionInOwningHostWindow, takePendingDesktopSessionLinks } from '@/lib/desktop';
 import { isDesktopSafeStart } from '@/lib/desktopSafeStart';
 import { runPendingDesktopHostActions } from '@/lib/desktopHostActions';
 import {
@@ -54,13 +55,13 @@ import {
 } from '@/lib/desktopBoot';
 import type { RecoveryVariant } from '@/components/onboarding/DesktopConnectionRecovery';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { openSession, openSessionLink } from '@/lib/router/openSessionFromRoute';
+import { openSession, openSessionForNotice, openSessionLink } from '@/lib/router/openSessionFromRoute';
 import { parseRoute } from '@/lib/router';
 import { beginLastSessionRestore, type LastSessionRestoreResult } from '@/sync/last-session-restore';
 import { markSessionViewed } from '@/sync/notification-store';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { opencodeClient } from '@/lib/opencode/client';
-import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
+import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { SyncProvider } from '@/sync/sync-context';
 import { ConfigUpdateOverlay } from '@/components/ui/ConfigUpdateOverlay';
 import { RuntimeAPIProvider } from '@/contexts/RuntimeAPIProvider';
@@ -84,7 +85,6 @@ import { OpenCodeUpdateToast } from '@/components/update/OpenCodeUpdateToast';
 import { ProjectConfigErrorToast } from '@/components/projects/ProjectConfigErrorToast';
 import { markStartupTrace, startupTraceEnabled } from '@/lib/startupTrace';
 import { initializeSidebarStateSync } from '@/stores/useSidebarStateStore';
-import { openSessionFromRoute } from '@/lib/router/openSessionFromRoute';
 import { StartupInitializationRecovery } from './StartupInitializationRecovery';
 
 // Lazy-loaded heavy views — loaded on demand to reduce initial bundle size.
@@ -119,7 +119,7 @@ type AppProps = {
 };
 
 function App({ apis }: AppProps) {
-  useGuestInstallLinks();
+  useInstallLinks();
   React.useEffect(() => startDiagnosticCapture(), []);
   React.useEffect(() => {
     markStartupTrace('App:mounted');
@@ -130,6 +130,7 @@ function App({ apis }: AppProps) {
 
   const initializeApp = useConfigStore((s) => s.initializeApp);
   const isInitialized = useConfigStore((s) => s.isInitialized);
+  const serverUnavailable = useServerAvailabilityStore((s) => s.unavailable !== null);
   const isConnected = useConfigStore((s) => s.isConnected);
   useDeepLinkSource({ ready: isConnected && isInitialized });
   // Loaded flags, not list lengths: a catalog shown from the persisted cache is
@@ -419,22 +420,12 @@ function App({ apis }: AppProps) {
       const directory = typeof detail?.directory === 'string' && detail.directory.trim().length > 0
         ? detail.directory.trim()
         : null;
-      // A notification click names the runtime that owns the session. When
-      // this window is on another instance, the desktop shell opens the
-      // session in a window for the owning one.
-      const runtimeKey = typeof detail?.runtimeKey === 'string' ? detail.runtimeKey.trim() : '';
-      if (runtimeKey && runtimeKey !== getRuntimeKey() && openHostSession(runtimeKey, sessionId)) {
-        return;
-      }
+      const messageId = typeof detail?.messageId === 'string' ? detail.messageId.trim() || null : null;
+      if (openSessionInOwningHostWindow(sessionId, String(detail?.runtimeKey ?? '').trim(), messageId)) return;
       useUIStore.getState().setSettingsDialogOpen(false);
-      // A link (a desktop deep link, a link to this window's instance) carries
-      // no directory; the route opener resolves it from the global session
-      // list, as for a web link.
-      if (!directory) {
-        void openSessionLink(sessionId, typeof detail?.messageId === 'string' ? detail.messageId.trim() : null);
-        return;
-      }
-      void openSessionFromRoute(sessionId, directory);
+      // A session event carries the owning directory; a link carries none and
+      // lets the opener resolve it from the global session list.
+      void openSessionForNotice(sessionId, { directory, messageId, requireKnownSession: detail?.requireKnownSession === true });
     };
 
     window.addEventListener('openchamber:open-session', handler as EventListener);
@@ -608,7 +599,7 @@ function App({ apis }: AppProps) {
   // Desktop windows on a relay host; the phone has its own handling in MobileApp.
   useRelayLimitToast();
   useIntegrationCatalogPrefetch(isInitialized && isConnected, runtimeEndpointEpoch);
-  usePwaInstallPrompt();
+  useBrowserPwaInstallPrompt(isInitialized && isConnected && (!bootView || bootViewIsMain));
 
   useWindowTitle();
 
@@ -783,7 +774,7 @@ function App({ apis }: AppProps) {
     );
   }
 
-  if (initRetryExhausted && !isInitialized && !isVSCodeRuntime) {
+  if (initRetryExhausted && !isInitialized && !isVSCodeRuntime && !serverUnavailable) {
     return (
       <ErrorBoundary>
         <StartupInitializationRecovery
@@ -795,10 +786,8 @@ function App({ apis }: AppProps) {
     );
   }
 
-  // The full provider tree mounts before OpenCode is ready and stays mounted
-  // when initialization completes: the sidebar, composer and model picker are
-  // usable from the start (catalogs come from the persisted cache, then
-  // revalidate), and a message sent meanwhile waits for OpenCode.
+  // The provider tree mounts before OpenCode is ready and stays: sidebar, composer and model picker
+  // work from the start on cached catalogs that revalidate; a message sent meanwhile waits for OpenCode.
 
   return (
     <ErrorBoundary>
@@ -810,7 +799,7 @@ function App({ apis }: AppProps) {
                   <SyncAppEffects backgroundWorkEnabled />
                   <OpenCodeUpdateToast />
                   <ProjectConfigErrorToast />
-                  <MainLayout />
+                  <WindowLayout />
                   {/* Unmounted, not faded: the shell under it is ready, and a
                       fade only delays the moment it is seen. */}
                   {isDesktopRuntime && !(bootOutcomeKnown && bootViewIsMain) ? <AppStartupOverlay ready={false} /> : null}

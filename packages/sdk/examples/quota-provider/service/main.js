@@ -117,6 +117,7 @@ var HOST_PUSH_TYPES = new Set([
   "service-ws-closed",
   "workspace",
   "shells",
+  "knowledge",
   "ready",
   "directory",
   "session",

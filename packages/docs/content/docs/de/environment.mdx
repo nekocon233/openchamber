@@ -50,6 +50,10 @@ Startet OpenChamber im Headless-Modus, wenn auf `true` oder `1` gesetzt. API-Rou
 
 Origins, die OpenChamber in einem Frame auf ihrer eigenen Seite zeigen dürfen, durch Leerzeichen getrennt, zum Beispiel `https://dash.example.com`. `*` erlaubt jede Seite. Standardmäßig dürfen nur OpenChamber selbst und seine Desktop- und Mobile-Apps es einbetten, damit keine fremde Seite seine Schaltflächen überlagern kann.
 
+### `OPENCHAMBER_TRUSTED_PROXIES`
+
+Adressen von Reverse Proxys, die auf einem anderen Rechner oder in einem anderen Container laufen, durch Kommas getrennt, etwa `192.168.1.10` oder `172.18.0.0/16`. OpenChamber begrenzt fehlgeschlagene Anmeldeversuche pro Client und liest die Adresse des Clients nur dann aus `X-Forwarded-For`, wenn die Anfrage von diesem Rechner oder von einer hier eingetragenen Adresse kommt. Ein nicht eingetragener Proxy zählt als ein Client: Die Fehlversuche einer Person können dann alle dahinter eine Weile von der Anmeldung aussperren.
+
 ### `OPENCHAMBER_DATA_DIR`
 
 Überschreibt das OpenChamber-Datenverzeichnis. Standard ist `~/.config/openchamber`.
@@ -78,11 +82,19 @@ Aktiviert ausführliche HTTP-Request-Logs, wenn auf `true` oder `1` gesetzt.
 
 Erzwingt den Paketmanager, den Update-Operationen verwenden, wenn die automatische Erkennung falsch liegt.
 
+## Nutzungsberichte
+
+### `DO_NOT_TRACK`
+
+Schaltet den anonymen Nutzungsbericht ab, wenn sie einen anderen Wert als `0` oder `false` hat, etwa `DO_NOT_TRACK=1`. Update-Prüfungen laufen weiter, damit Sicherheitskorrekturen Sie erreichen, senden aber keine anonyme Installations-ID mehr. **Anonyme Nutzungsberichte senden** erscheint in den Einstellungen als aus, mit dem Grund.
+
 ## Proxy
 
 ### `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`
 
 Leitet die eigenen ausgehenden Anfragen von OpenChamber, etwa Nutzungslimits und Skill-Kataloge, über einen Proxy. Kleingeschriebene Namen funktionieren ebenfalls. Hosts in `NO_PROXY` verbinden sich direkt, `localhost`, `127.0.0.1` und `::1` immer, sodass Anmelde-Callbacks und der lokale OpenCode-Server weiter funktionieren.
+
+**Einstellungen > Allgemein > Ausgehender Proxy** gilt für Kontingent- und Verbrauchsabfragen von OpenChamber, Metadaten von models.dev, Skill-Kataloge (einschließlich Git mit der Systemidentität) und die Update-Suche des Servers. Geben Sie eine HTTP- oder HTTPS-Proxy-URL ohne Zugangsdaten oder Pfad ein. Neue Anfragen verwenden sie sofort und schlagen fehl, wenn der Proxy nicht erreichbar ist. Leeren Sie das Feld und speichern Sie, um wieder die Startumgebung zu verwenden. Die Einstellung ist in der Mobil-App, der mobilen Weboberfläche und in VS Code ausgeblendet.
 
 ## OpenCode-Server
 

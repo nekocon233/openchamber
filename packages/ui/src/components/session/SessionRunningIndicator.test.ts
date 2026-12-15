@@ -36,7 +36,7 @@ describe('shared running session indicator', () => {
   test('keeps unread and collapsed aggregate markers as static dots', () => {
     expect(activityIndicatorSource).toContain('{running && animated ? (');
     expect(activityIndicatorSource).toContain("unread: { icon: 'checkbox-circle'");
-    expect(nodeSource).toContain("state={turnActivity ?? 'unread'}");
+    expect(nodeSource).toContain("state={turnActivity ?? (isFailed ? 'failed' : 'unread')}");
     expect(mobileSwitcherSource).toContain('<SessionActivityIndicator');
     expect(collapsedIndicatorSource).not.toContain('SessionRunningIndicator');
     expect(collapsedIndicatorSource).not.toContain('animate-spin');

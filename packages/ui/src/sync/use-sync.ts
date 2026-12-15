@@ -1,12 +1,15 @@
 import type { State } from "./types"
-import { useCallback, useMemo, useRef } from "react"
-import type { Message, Part } from "@/lib/opencode/model"
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react"
+import type { Message, Part, Session } from "@/lib/opencode/model"
 import { opencodeClient } from "@/lib/opencode/client"
 import { Binary } from "./binary"
 import { upsertSessionRecord } from "./session-records"
-import { adoptSessionMove } from "./session-actions"
+import { adoptSessionMove, reconcileExternallyDeletedSession } from "./session-actions"
 import { resolveSessionReadDirectory, type SessionReadDirectorySources } from "./session-read-directory"
 import { withAdmittedLineage } from "./session-admission"
+import { detachedChildDirectory } from "./detached-child"
+import { resyncDirectorySessionStatuses } from "./session-status-recovery"
+import { normalizePath } from "@/lib/pathNormalization"
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
 import { retry } from "./retry"
 import {
@@ -20,11 +23,34 @@ import {
   markRecordedInterruptedTurn,
 } from "./sync-context"
 import { stripSessionDiffSnapshots } from "./sanitize"
+import { shouldSkipStaleSessionEvent } from "./session-event-freshness"
+import type { ChildStoreManager } from "./child-store"
 import { getSessionMaterializationStatus } from "./materialization"
 import { captureRuntimeInstance, getRuntimeKey } from "@/lib/runtime-switch"
 import { isNativeSessionId } from "@/lib/native-agents/ids"
 import { readNativeSession } from "./native-directory-snapshots"
 import type { SessionMessageLoader } from "./session-message-loader"
+import { nodeIdOfLocation, upstreamRootDirectory } from "@/lib/locations/location"
+import { seedTranscriptFromCache, settleSessionRead } from "./transcript-cache-sync"
+
+const syncFetchedSessionToGlobalStore = (baseline: Session | undefined, fetched: Session): void => {
+  if (!baseline || fetched.time?.archived) return
+  const store = useGlobalSessionsStore.getState()
+  const current = store.entityById.get(fetched.id)
+  if (!current || shouldSkipStaleSessionEvent(current, fetched)) return
+  if (nodeIdOfLocation(resolveGlobalSessionDirectory(current)) !== nodeIdOfLocation(resolveGlobalSessionDirectory(fetched))) return
+  const reconciled = reconcileFetchedRecord(baseline, current, fetched)
+  if (reconciled !== current) store.upsertSessions([reconciled])
+}
+
+export function machineDetailSuperseded(baseline: Session | undefined, live: Session | undefined, fetched: Session): boolean {
+  if (!live) return Boolean(baseline)
+  const directory = resolveGlobalSessionDirectory(live)
+  const incoming = resolveGlobalSessionDirectory(fetched)
+  if (nodeIdOfLocation(directory) !== nodeIdOfLocation(incoming)) return live !== baseline
+  return shouldSkipStaleSessionEvent(live, fetched) || (directory !== incoming
+    && (!baseline || resolveGlobalSessionDirectory(baseline) !== directory))
+}
 
 const sessionReadDirectorySources: SessionReadDirectorySources = {
   knownDirectory: (sessionID) => {
@@ -32,7 +58,11 @@ const sessionReadDirectorySources: SessionReadDirectorySources = {
     return record ? withAdmittedLineage(sessionID, resolveGlobalSessionDirectory(record)) : null
   },
   readUnscoped: (sessionID) => (isNativeSessionId(sessionID) ? Promise.resolve(null) : opencodeClient.getSessionUnscoped(sessionID)),
-  adopt: adoptSessionMove,
+  adopt: (sessionID, sourceDirectory, destinationDirectory) => {
+    const record = useGlobalSessionsStore.getState().entityById.get(sessionID)
+    if (record && normalizePath(resolveGlobalSessionDirectory(record)) !== destinationDirectory) return
+    adoptSessionMove(sessionID, sourceDirectory, destinationDirectory)
+  },
 }
 
 // Shared across useSync() hook instances. Chat, model controls, and sidebar can
@@ -45,6 +75,8 @@ type SyncSessionInflight = {
   forcedFollowUp: Promise<void> | null
 }
 const syncSessionInflightByKey = new Map<string, SyncSessionInflight>()
+
+const sessionRecordRefreshInflightByKey = new Map<string, Promise<void>>()
 
 // Per-session generation counter. When a newer syncSession request starts for
 // the same session, older in-flight requests become stale and must not write
@@ -156,8 +188,10 @@ export function useSync() {
       if (getRuntimeKey() !== runtimeKey) return
       const selectedDirectory = directoryOverride || directory
       if (!selectedDirectory) return
-      const targetDirectory = await resolveSessionReadDirectory(sessionID, selectedDirectory, captureRuntimeInstance(), sessionReadDirectorySources)
-      if (!targetDirectory) return
+      const nodeId = nodeIdOfLocation(selectedDirectory)
+      const isCurrentRuntime = captureRuntimeInstance()
+      const targetDirectory = await resolveSessionReadDirectory(sessionID, selectedDirectory, isCurrentRuntime, sessionReadDirectorySources)
+      if (!targetDirectory || !isCurrentRuntime()) return
       touch(sessionID, targetDirectory)
       const key = keyFor(sessionID, targetDirectory)
       const authorityEpoch = messageLoader.getAuthorityEpoch()
@@ -182,7 +216,8 @@ export function useSync() {
       const targetStore = targetDirectory === directory
         ? store
         : childStores.ensureChild(targetDirectory, { bootstrap: false })
-      const isStale = () => getRuntimeKey() !== runtimeKey
+      const isStale = () => !isCurrentRuntime()
+        || getRuntimeKey() !== runtimeKey
         || messageLoader.getAuthorityEpoch() !== authorityEpoch
         || syncSessionGenerationByKey.get(key) !== generation
         || childStores.children.get(targetDirectory) !== targetStore
@@ -197,21 +232,31 @@ export function useSync() {
         if (!isStale()) markRecordedInterruptedTurn(targetStore, sessionID)
         // Renders from cache; a transcript a stream gap left unconfirmed
         // refreshes its tail in the background.
-        messageLoader.revalidateIfStale({ directory: targetDirectory, sessionID })
+        const revalidated = { directory: targetDirectory, sessionID }
+        if (messageLoader.revalidateIfStale(revalidated)) settleSessionRead({ loader: messageLoader, store: targetStore, target: revalidated, runtimeKey, onMissing: reconcileExternallyDeletedSession })
         return
       }
       const shouldLoadMessages = Boolean(!cachedReady || force)
       const shouldFetchSession = shouldFetchSessionForRenderableSync({ hasSession, shouldLoadMessages, force: Boolean(force) })
+      const globalBaseline = shouldFetchSession ? useGlobalSessionsStore.getState().entityById.get(sessionID) : undefined
+      const statusUnknown = targetStore.getState().session_status[sessionID] === undefined && detachedChildDirectory(sessionID, targetDirectory) !== null
       const promise = (async () => {
         await Promise.all([
+          statusUnknown
+            ? resyncDirectorySessionStatuses(targetDirectory, targetStore, [sessionID], "monotonic", isStale)
+              .then(() => resyncBlockingRequestsForDirectory(targetDirectory, targetStore, [sessionID], { quiet: true }))
+            : Promise.resolve(),
           shouldFetchSession
             ? (async () => {
                 try {
+                  const readDirectory = nodeId ? upstreamRootDirectory(`node:${nodeId}`) : targetDirectory
                   const session = isNativeSessionId(sessionID)
                     ? await readNativeSession(sessionID, targetDirectory)
-                    : await retry(() => opencodeClient.getSession(sessionID, targetDirectory))
+                    : await retry(() => opencodeClient.getSession(sessionID, readDirectory))
                   if (!isStale()) {
                     const nextSession = stripSessionDiffSnapshots(session)
+                    const live = useGlobalSessionsStore.getState().entityById.get(sessionID)
+                    if (nodeId && machineDetailSuperseded(globalBaseline, live, nextSession)) return
                     const s = targetStore.getState()
                     if (
                       nextSession.time?.archived
@@ -228,6 +273,12 @@ export function useSync() {
                     ) {
                       targetStore.setState({ session: sessions })
                     }
+                    const authoritative = resolveGlobalSessionDirectory(nextSession)
+                    if (nodeId && authoritative && nodeIdOfLocation(authoritative) === nodeId && authoritative !== targetDirectory && !isStale()) {
+                      adoptSessionMove(sessionID, targetDirectory, authoritative)
+                      return
+                    }
+                    if (!isStale()) syncFetchedSessionToGlobalStore(globalBaseline, nextSession)
                   }
                 } catch (e) {
                   console.error("[sync] failed to fetch session", sessionID, e)
@@ -236,12 +287,19 @@ export function useSync() {
             : Promise.resolve(),
           shouldLoadMessages
             ? (async () => {
+                void seedTranscriptFromCache({
+                  store: targetStore,
+                  loader: messageLoader,
+                  target: { directory: targetDirectory, sessionID },
+                  isCurrent: () => !isStale(),
+                })
                 await messageLoader.ensure(
                   { directory: targetDirectory, sessionID },
                   { force, reason: "reactive" },
                 )
                 if (!isStale()) {
                   markRecordedInterruptedTurn(targetStore, sessionID)
+                  settleSessionRead({ loader: messageLoader, store: targetStore, target: { directory: targetDirectory, sessionID }, runtimeKey, onMissing: reconcileExternallyDeletedSession })
                 }
               })()
             : Promise.resolve(),
@@ -267,6 +325,15 @@ export function useSync() {
       return promise
     },
     [childStores, directory, keyFor, messageLoader, runtimeKey, store, touch],
+  )
+
+  const refreshRecord = useCallback(
+    async (sessionID: string, directoryOverride?: string): Promise<void> => {
+      const selectedDirectory = directoryOverride || directory
+      if (!selectedDirectory) return
+      return refreshSessionRecord({ childStores, sessionID, directory: selectedDirectory, runtimeKey })
+    },
+    [childStores, directory, runtimeKey],
   )
 
   // Load more (pagination)
@@ -345,10 +412,18 @@ export function useSync() {
     [directory, messageLoader],
   )
 
+  const optimisticAdmit = useCallback(
+    (input: { sessionID: string; directory?: string | null; messageID: string }) => {
+      messageLoader.optimisticAdmit({ directory: input.directory || directory, sessionID: input.sessionID, messageID: input.messageID })
+    },
+    [directory, messageLoader],
+  )
+
   return useMemo(
     () => ({
       ensureSessionRenderable: syncSession,
       syncSession,
+      refreshSessionRecord: refreshRecord,
       prefetchSession,
       loadMore,
       hasMore,
@@ -359,18 +434,135 @@ export function useSync() {
         add: optimisticAdd,
         remove: optimisticRemove,
         confirm: optimisticConfirm,
+        admit: optimisticAdmit,
       },
     }),
-    [syncSession, prefetchSession, loadMore, hasMore, isLoading, isComplete, recoverPendingQuestions, optimisticAdd, optimisticRemove, optimisticConfirm],
+    [syncSession, refreshRecord, prefetchSession, loadMore, hasMore, isLoading, isComplete, recoverPendingQuestions, optimisticAdd, optimisticRemove, optimisticConfirm, optimisticAdmit],
   )
+}
+
+function reconcileFetchedRecord(baseline: Session, shown: Session, fetched: Session): Session {
+  const before = new Map(Object.entries(baseline))
+  const live = new Map(Object.entries(shown))
+  const changedMeanwhile = [...new Set([...before.keys(), ...live.keys()])]
+    .filter((field) => JSON.stringify(live.get(field)) !== JSON.stringify(before.get(field)))
+    .map((field) => [field, live.get(field)] as const)
+  return { ...fetched, ...Object.fromEntries(changedMeanwhile) }
+}
+
+export async function refreshSessionRecord({ childStores, sessionID, directory, runtimeKey }: {
+  childStores: ChildStoreManager
+  sessionID: string
+  directory: string
+  runtimeKey: string
+}): Promise<void> {
+  const isCurrent = () => getRuntimeKey() === runtimeKey
+  if (!isCurrent()) return
+  const targetDirectory = await resolveSessionReadDirectory(sessionID, directory, captureRuntimeInstance(), sessionReadDirectorySources)
+  if (!targetDirectory || !isCurrent()) return
+  const key = `${runtimeKey}\n${targetDirectory}\n${sessionID}`
+  if (syncSessionInflightByKey.has(key)) return
+  const existing = sessionRecordRefreshInflightByKey.get(key)
+  if (existing) return existing
+  const targetStore = childStores.children.get(targetDirectory)
+  if (!targetStore) return
+
+  const findShown = (sessions: Session[]) => {
+    const result = Binary.search(sessions, sessionID, (s) => s.id)
+    return result.found ? sessions[result.index] : undefined
+  }
+  const baseline = findShown(targetStore.getState().session)
+  if (!baseline) return
+  const globalBaseline = useGlobalSessionsStore.getState().entityById.get(sessionID)
+  const promise = (async () => {
+    const session = isNativeSessionId(sessionID)
+      ? await readNativeSession(sessionID, targetDirectory).catch(() => null)
+      : await retry(() => opencodeClient.getSession(sessionID, targetDirectory)).catch(() => null)
+    if (!session || !isCurrent() || childStores.children.get(targetDirectory) !== targetStore) return
+    const fetched = stripSessionDiffSnapshots(session)
+    if (fetched.time?.archived) return
+    const current = targetStore.getState()
+    const shown = findShown(current.session)
+    if (!shown) return
+    const reconciled = reconcileFetchedRecord(baseline, shown, fetched)
+    const sessions = upsertSessionRecord(current.session, reconciled)
+    if (sessions !== current.session) targetStore.setState({ session: sessions })
+    syncFetchedSessionToGlobalStore(globalBaseline, fetched)
+  })()
+
+  sessionRecordRefreshInflightByKey.set(key, promise)
+  const clearInflightRequest = () => {
+    if (sessionRecordRefreshInflightByKey.get(key) === promise) {
+      sessionRecordRefreshInflightByKey.delete(key)
+    }
+  }
+  void promise.then(clearInflightRequest, clearInflightRequest)
+  return promise
+}
+
+const sessionRecordDemand = new Map<string, number>()
+const sessionRecordDemandListeners = new Set<() => void>()
+
+const notifySessionRecordDemand = () => {
+  for (const listener of sessionRecordDemandListeners) listener()
+}
+
+const subscribeSessionRecordDemand = (listener: () => void) => {
+  sessionRecordDemandListeners.add(listener)
+  return () => {
+    sessionRecordDemandListeners.delete(listener)
+  }
+}
+
+export function useSessionRecordDemand(sessionID: string | null, shown: boolean): void {
+  useEffect(() => {
+    if (!shown || !sessionID) return undefined
+    sessionRecordDemand.set(sessionID, (sessionRecordDemand.get(sessionID) ?? 0) + 1)
+    notifySessionRecordDemand()
+    return () => {
+      const count = (sessionRecordDemand.get(sessionID) ?? 1) - 1
+      if (count > 0) sessionRecordDemand.set(sessionID, count)
+      else sessionRecordDemand.delete(sessionID)
+      notifySessionRecordDemand()
+    }
+  }, [sessionID, shown])
+}
+
+export function useSessionRecordRefresh(
+  { sessionID, directory, ownsContextSources, hasRenderableSnapshot }: {
+    sessionID: string | null
+    directory: string | null
+    ownsContextSources: boolean
+    hasRenderableSnapshot: boolean
+  },
+  refresh: (sessionID: string, directory?: string) => Promise<void>,
+): void {
+  const demanded = useSyncExternalStore(
+    subscribeSessionRecordDemand,
+    () => (sessionID ? sessionRecordDemand.has(sessionID) : false),
+  )
+  const visitKeyRef = useRef<string | null>(null)
+  const visitKey = ownsContextSources && demanded && sessionID && directory
+    ? `${getRuntimeKey()}\n${directory}\n${sessionID}`
+    : null
+  useEffect(() => {
+    if (!visitKey || !sessionID || !directory) {
+      visitKeyRef.current = null
+      return
+    }
+    if (visitKeyRef.current === visitKey) return
+    visitKeyRef.current = visitKey
+    if (!hasRenderableSnapshot) return
+    void refresh(sessionID, directory)
+  }, [visitKey, sessionID, directory, hasRenderableSnapshot, refresh])
 }
 
 export function usePrefetchSessionMessages() {
   const { messageLoader, runtimeKey } = useSyncRuntime()
 
-  return useCallback(async ({ directory, sessionID }: { directory: string; sessionID: string }) => {
+  return useCallback(async ({ directory, sessionID }: { directory: string; sessionID: string }, options?: { opening?: boolean }) => {
     if (getRuntimeKey() !== runtimeKey) return
-    await messageLoader.prefetch({ directory, sessionID })
+    await messageLoader.prefetch({ directory: withAdmittedLineage(sessionID, directory) ?? directory, sessionID }, options)
   }, [messageLoader, runtimeKey])
 }
 

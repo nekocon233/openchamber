@@ -21,7 +21,7 @@ export const chatQuoteAnchorSchema = z.object({
     page: z.object({ partId: z.string(), kind: z.literal('ui').optional() }).optional(),
 });
 
-const CONTEXT_LENGTH = 32;
+export const CHAT_QUOTE_CONTEXT_LENGTH = 32;
 const MAX_OCCURRENCES = 200;
 
 const CHAT_QUOTE_ROOT_SELECTOR = '[data-chat-quote-root]';
@@ -39,15 +39,37 @@ export function findUiRenderQuoteRoot(scope: ParentNode, messageId: string, part
 function hasContextAt(stream: string, anchor: ChatQuoteAnchor, index: number): boolean {
     const end = index + anchor.text.length;
     const before = stream.slice(Math.max(0, index - anchor.prefix.length), index);
-    const after = stream.slice(end, end + anchor.suffix.length);
+    const after = stream.slice(end, Math.min(stream.length, end + anchor.suffix.length));
     return anchor.prefix.endsWith(before) && anchor.suffix.startsWith(after);
 }
 
-function streamOffset(root: Node, container: Node, offset: number): number {
-    const probe = root.ownerDocument!.createRange();
+function collectTextNodes(node: Node, into: Text[]): Text[] {
+    for (let child = node.firstChild; child; child = child.nextSibling) {
+        if (child.nodeType === 3) {
+            // SAFETY: nodeType 3 is TEXT_NODE.
+            into.push(child as Text);
+            continue;
+        }
+        // SAFETY: nodeType 1 is ELEMENT_NODE.
+        const nestedQuoteRoot = child.nodeType === 1 && (child as Element).matches(CHAT_QUOTE_ROOT_SELECTOR);
+        if (!nestedQuoteRoot) collectTextNodes(child, into);
+    }
+    return into;
+}
+
+const rootText = (root: Element): string => collectTextNodes(root, []).map((node) => node.data).join('');
+
+function streamOffset(root: Element, container: Node, offset: number): number {
+    const probe = root.ownerDocument.createRange();
     probe.setStart(root, 0);
     probe.setEnd(container, offset);
-    return probe.toString().length;
+    let length = 0;
+    for (const node of collectTextNodes(root, [])) {
+        if (node === container) return length + offset;
+        if (!probe.intersectsNode(node)) break;
+        length += node.data.length;
+    }
+    return length;
 }
 
 function joinStreams(roots: readonly Element[]) {
@@ -55,7 +77,7 @@ function joinStreams(roots: readonly Element[]) {
     let stream = '';
     for (const root of roots) {
         bases.push(stream.length);
-        stream += root.textContent ?? '';
+        stream += rootText(root);
     }
     return { stream, bases };
 }
@@ -72,8 +94,8 @@ export function captureChatQuoteAnchor(roots: Element | readonly Element[], rang
     if (!text.trim()) return null;
     return {
         text,
-        prefix: stream.slice(Math.max(0, start - CONTEXT_LENGTH), start),
-        suffix: stream.slice(end, end + CONTEXT_LENGTH),
+        prefix: stream.slice(Math.max(0, start - CHAT_QUOTE_CONTEXT_LENGTH), start),
+        suffix: stream.slice(end, Math.min(stream.length, end + CHAT_QUOTE_CONTEXT_LENGTH)),
         start,
     };
 }
@@ -92,18 +114,6 @@ export function locateChatQuote(stream: string, anchor: ChatQuoteAnchor): number
     return inContext.reduce((best, index) => (
         Math.abs(index - anchor.start) < Math.abs(best - anchor.start) ? index : best
     ));
-}
-
-function collectTextNodes(node: Node, into: Text[]): Text[] {
-    for (let child = node.firstChild; child; child = child.nextSibling) {
-        if (child.nodeType === 3) {
-            // SAFETY: nodeType 3 is TEXT_NODE.
-            into.push(child as Text);
-        } else {
-            collectTextNodes(child, into);
-        }
-    }
-    return into;
 }
 
 function isWholeMessage(roots: readonly Element[]): boolean {

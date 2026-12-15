@@ -11,7 +11,9 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import { directoryMayHaveActiveProjectAction, useTerminalStore } from '@/stores/useTerminalStore';
 import { useFilesViewTabsStore } from '../useFilesViewTabsStore';
 import { isVSCodeRuntime } from '@/lib/desktop';
-import { noteBrowserTabOpenedWithAddress, requestBrowserTabLoad } from '@/lib/browser/devServerWait';
+import { discardFileDrafts, readFileDraft } from '@/lib/fileDrafts';
+import { commentComparisonScope } from '@/lib/commentLocation';
+import { forgetBrowserTabOpenedWithAddress, noteBrowserTabOpenedWithAddress, requestBrowserTabLoad } from '@/lib/browser/devServerWait';
 import { CONTEXT_ZONES, getZoneView, resolveZoneActiveTab, resolveZoneActiveTabId, withZoneView, zoneOfMode, getDefaultContextZone, type ContextZone } from '@/lib/workspace/zones';
 import type { ContextPanelTab, ContextPanelDirectoryState, UIStore, UIStoreSlice } from './types';
 import {
@@ -35,6 +37,9 @@ import {
   clampContextPanelRoots,
   nextResidentTabOnClose,
   usesResidentEditor,
+  pushContextZoneReturnEntry,
+  clearContextZoneReturnStack,
+  pruneContextZoneReturnStacks,
 } from './contextPanelState';
 
 let remoteDesktopRequestCounter = 0;
@@ -57,9 +62,11 @@ const noteBrowserTabAddressRequested = (
 
 const openFileTab = (state: UIStore, directory: string, filePath: string, preview: boolean) => {
   const tabs = state.contextPanelByDirectory[directory]?.tabs ?? [];
-  const replacedPreviewPath = preview
-    ? tabs.find((tab) => tab.preview && tab.targetPath !== filePath)?.targetPath ?? null
-    : null;
+  const previewTab = preview ? tabs.find((tab) => tab.preview && tab.targetPath !== filePath) : undefined;
+  if (previewTab?.targetPath && readFileDraft(previewTab.targetPath)) {
+    state.pinContextPanelTab(directory, previewTab.id);
+  }
+  const replacedPreviewPath = previewTab?.targetPath && !readFileDraft(previewTab.targetPath) ? previewTab.targetPath : null;
   const alreadyOpen = tabs.some((tab) => tab.mode === 'file' && tab.targetPath === filePath);
   state.openContextPanelTab(directory, { mode: 'file', targetPath: filePath, preview });
   if (replacedPreviewPath && !alreadyOpen) {
@@ -76,6 +83,7 @@ export const createContextTabActions: UIStoreSlice<
   | 'openContextPanelTab'
   | 'openTrackerItem'
   | 'openContextDiff'
+  | 'openCommentLocation'
   | 'openContextFile'
   | 'openContextFileAtLine'
   | 'openContextOverview'
@@ -251,6 +259,16 @@ export const createContextTabActions: UIStoreSlice<
         } });
         return;
       }
+      if ((mode === 'diff' || mode === 'walkthrough') && mostRecent.targetDirectory) {
+        state.openContextPanelTab(normalizedDirectory, {
+          mode,
+          targetPath: mostRecent.targetPath,
+          stagedDiff: mostRecent.stagedDiff,
+          diffScope: mostRecent.diffScope,
+          targetDirectory: null,
+        }, { recordReturn: false });
+        return;
+      }
       state.setActiveContextPanelTab(normalizedDirectory, mostRecent.id);
       return;
     }
@@ -262,7 +280,7 @@ export const createContextTabActions: UIStoreSlice<
       return;
     }
 
-    state.openContextPanelTab(normalizedDirectory, { mode });
+    state.openContextPanelTab(normalizedDirectory, { mode }, { recordReturn: false });
   },
 
   retainAllProjectPanels: (from, to, supportsAcrossReferences) => {
@@ -329,27 +347,29 @@ export const createContextTabActions: UIStoreSlice<
         }
       : tab;
 
+    const reveals = options?.reveal !== false;
     // Revealing a real file shows it, even if the editor was hidden.
-    const showsFile = nextTab.mode === 'file' && Boolean(nextTab.targetPath) && options?.reveal !== false;
-    const isEditorMode = usesResidentEditor(get());
+    const showsFile = nextTab.mode === 'file' && Boolean(nextTab.targetPath) && reveals;
+    const isEditorMode = usesResidentEditor(currentState);
     const residentFile = nextTab.mode === 'file' && Boolean(nextTab.targetPath) && isEditorMode;
     const residentDiff = nextTab.mode === 'diff' && isEditorMode;
     const residentDesktop = nextTab.mode === DESKTOP_PANEL_MODE && isEditorMode;
 
     const diffOwner = workspaceViewKey(getRuntimeKey(), normalizedDirectory);
-    if (diffOwner && nextTab.mode === 'diff' && nextTab.targetPath?.trim() && options?.reveal !== false) {
+    if (diffOwner && nextTab.mode === 'diff' && nextTab.targetPath?.trim() && reveals) {
       useWorkspaceViewStateStore.getState().requestDiffNavigation(diffOwner, nextTab.targetPath.trim(),
         normalizePendingDiffScope(nextTab.diffScope) ?? (nextTab.stagedDiff ? 'staged' : 'working'));
     }
 
     set((state) => {
+      const placement = state.contextSurfaceZones;
       const prev = state.contextPanelByDirectory[normalizedDirectory];
       const defaultZone = getDefaultContextZone(state.workspaceLayout);
-      const current = touchContextPanelState(prev, state.contextSurfaceZones, defaultZone);
-      const revealsResidentDiff = residentDiff && options?.reveal !== false;
-      const revealsResidentDesktop = residentDesktop && options?.reveal !== false;
-      const currentDiffState = getEditorDiffTabState(current, state.contextSurfaceZones, defaultZone);
-      const currentDesktopState = getEditorDesktopTabState(current, state.contextSurfaceZones, defaultZone);
+      const current = touchContextPanelState(prev, placement, defaultZone);
+      const revealsResidentDiff = residentDiff && reveals;
+      const revealsResidentDesktop = residentDesktop && reveals;
+      const currentDiffState = getEditorDiffTabState(current, placement, defaultZone);
+      const currentDesktopState = getEditorDesktopTabState(current, placement, defaultZone);
       const editorDiffTab = revealsResidentDiff
         ? 'active'
         : ((residentFile && showsFile) || revealsResidentDesktop) && currentDiffState !== 'closed'
@@ -360,19 +380,30 @@ export const createContextTabActions: UIStoreSlice<
         : ((residentFile && showsFile) || revealsResidentDiff) && currentDesktopState !== 'closed'
           ? 'background'
           : current.editorDesktopTab;
+      const zone = zoneOfMode(placement, nextTab.mode, defaultZone);
+      const prevView = getZoneView(current, zone);
+      const prevActiveTab = prevView.isOpen ? resolveZoneActiveTab(current, placement, zone, defaultZone) : null;
+      const zoneReveals = reveals && !(residentFile || residentDesktop);
+      const contextZoneReturnStack = !zoneReveals
+        ? state.contextZoneReturnStack
+        : options?.recordReturn === false
+          ? clearContextZoneReturnStack(state.contextZoneReturnStack, normalizedDirectory, zone)
+          : pushContextZoneReturnEntry(state.contextZoneReturnStack, normalizedDirectory, zone, prevActiveTab, nextTab.mode);
       const byDirectory = {
         ...state.contextPanelByDirectory,
         [normalizedDirectory]: upsertContextPanelTab(
           { ...current, editorDiffTab, editorDesktopTab },
           nextTab,
-          state.contextSurfaceZones,
+          placement,
           defaultZone,
           residentFile || residentDesktop ? { reveal: false } : options,
         ),
       };
 
+      const clamped = clampContextPanelRoots(byDirectory, 20);
       return {
-        contextPanelByDirectory: clampContextPanelRoots(byDirectory, 20),
+        contextPanelByDirectory: clamped,
+        contextZoneReturnStack: pruneContextZoneReturnStacks(contextZoneReturnStack, clamped),
         contextEditorVisible: showsFile || state.contextEditorVisible,
         isEditorUsageStatsOpen: !(residentFile && showsFile || revealsResidentDiff || revealsResidentDesktop) && state.isEditorUsageStatsOpen,
       };
@@ -395,6 +426,16 @@ export const createContextTabActions: UIStoreSlice<
       const placement = state.contextSurfaceZones;
       const defaultZone = getDefaultContextZone(state.workspaceLayout);
       const current = touchContextPanelState(state.contextPanelByDirectory[normalizedDirectory], placement, defaultZone);
+      const zone = zoneOfMode(placement, 'pr', defaultZone);
+      const prevView = getZoneView(current, zone);
+      const prevActiveTab = prevView.isOpen ? resolveZoneActiveTab(current, placement, zone, defaultZone) : null;
+      const contextZoneReturnStack = pushContextZoneReturnEntry(
+        state.contextZoneReturnStack,
+        normalizedDirectory,
+        zone,
+        prevActiveTab,
+        'pr',
+      );
       // An item never shows without the branch's own tab beside it.
       const withBranch = current.tabs.some(isTrackerBranchTab)
         ? current
@@ -409,7 +450,11 @@ export const createContextTabActions: UIStoreSlice<
           targetDirectory: targetDirectory === normalizedDirectory ? null : targetDirectory,
         }, placement, defaultZone),
       };
-      return { contextPanelByDirectory: clampContextPanelRoots(byDirectory, 20) };
+      const clamped = clampContextPanelRoots(byDirectory, 20);
+      return {
+        contextPanelByDirectory: clamped,
+        contextZoneReturnStack: pruneContextZoneReturnStacks(contextZoneReturnStack, clamped),
+      };
     });
     return buildContextPanelTabID('pr', dedupeKey);
   },
@@ -429,6 +474,11 @@ export const createContextTabActions: UIStoreSlice<
       stagedDiff: diffScope === 'staged',
       diffScope,
     });
+  },
+
+  openCommentLocation: (request) => {
+    set({ pendingCommentLocation: request });
+    get().openContextDiff(request.directory, request.filePath, false, commentComparisonScope(request.origin));
   },
 
   openContextFile: (directory, filePath, options) => {
@@ -494,7 +544,7 @@ export const createContextTabActions: UIStoreSlice<
     });
   },
 
-  openAgentBrowserTab: (directory, url, ownerSessionId) => {
+  openAgentBrowserTab: (directory, url, ownerSessionId, options) => {
     const normalizedDirectory = normalizeDirectoryPath((directory || '').trim());
     if (!normalizedDirectory || isVSCodeRuntime()) return null;
     browserTabSequence += 1;
@@ -506,6 +556,7 @@ export const createContextTabActions: UIStoreSlice<
       dedupeKey,
       label: null,
       ownerSessionId,
+      usesUserLogins: options?.usesUserLogins === true,
     }, { reveal: false });
     return buildContextPanelTabID('browser', dedupeKey);
   },
@@ -597,6 +648,8 @@ export const createContextTabActions: UIStoreSlice<
       const showsFile = targetTab.mode === 'file' && Boolean(targetTab.targetPath);
       const zone = zoneOfMode(state.contextSurfaceZones, targetTab.mode, defaultZone);
       const view = getZoneView(current, zone);
+      const prevActiveTab = view.isOpen ? resolveZoneActiveTab(current, state.contextSurfaceZones, zone, defaultZone) : null;
+      const sameModeSwitch = view.isOpen && prevActiveTab?.mode === targetTab.mode;
 
       if (!residentFile && !residentDiff && !residentDesktop && view.activeTabId === normalizedTabID && view.isOpen) {
         return showsFile ? { contextEditorVisible: true } : state;
@@ -614,6 +667,9 @@ export const createContextTabActions: UIStoreSlice<
         : (residentFile || residentDiff) && currentDesktopState !== 'closed'
           ? 'background'
           : current.editorDesktopTab;
+      const contextZoneReturnStack = sameModeSwitch || residentFile || residentDesktop
+        ? state.contextZoneReturnStack
+        : clearContextZoneReturnStack(state.contextZoneReturnStack, normalizedDirectory, zone);
 
       const byDirectory = {
         ...state.contextPanelByDirectory,
@@ -628,8 +684,10 @@ export const createContextTabActions: UIStoreSlice<
         }, zone, residentFile || residentDesktop ? {} : { isOpen: true, activeTabId: normalizedTabID }),
       };
 
+      const clamped = clampContextPanelRoots(byDirectory, 20);
       return {
-        contextPanelByDirectory: clampContextPanelRoots(byDirectory, 20),
+        contextPanelByDirectory: clamped,
+        contextZoneReturnStack: pruneContextZoneReturnStacks(contextZoneReturnStack, clamped),
         contextEditorVisible: showsFile || state.contextEditorVisible,
         isEditorUsageStatsOpen: !(residentFile || residentDiff || residentDesktop) && state.isEditorUsageStatsOpen,
       };
@@ -732,26 +790,36 @@ export const createContextTabActions: UIStoreSlice<
         return state;
       }
 
-      const next = closeContextPanelTabs(current, normalizedTabIds, placement, getDefaultContextZone(state.workspaceLayout));
-      const fileView = getZoneView(next, zoneOfMode(placement, 'file', getDefaultContextZone(state.workspaceLayout)));
-      const activeTab = next.tabs.find((tab) => tab.id === fileView.activeTabId);
-      const returnedToTree = fileView.isOpen && activeTab?.mode === 'file' && !activeTab.targetPath;
+      const defaultZone = getDefaultContextZone(state.workspaceLayout);
+      const next = closeContextPanelTabs(current, normalizedTabIds, placement, defaultZone);
+      let contextZoneReturnStack = state.contextZoneReturnStack;
+
+      for (const zone of CONTEXT_ZONES) {
+        if (getZoneView(current, zone).isOpen && !getZoneView(next, zone).isOpen) {
+          contextZoneReturnStack = clearContextZoneReturnStack(contextZoneReturnStack, normalizedDirectory, zone);
+        }
+      }
       const byDirectory = {
         ...state.contextPanelByDirectory,
         [normalizedDirectory]: next,
       };
 
+      const clamped = clampContextPanelRoots(byDirectory, 20);
       return {
-        contextPanelByDirectory: clampContextPanelRoots(byDirectory, 20),
-        contextEditorTreeVisible: returnedToTree || state.contextEditorTreeVisible,
+        contextPanelByDirectory: clamped,
+        contextZoneReturnStack: pruneContextZoneReturnStacks(contextZoneReturnStack, clamped),
       };
     });
 
     // Keep the editor's own open-file state in sync so closed files do not
     // resurrect when the editor surface reopens.
     for (const tab of closedTabs) {
+      if (tab.mode === 'browser') forgetBrowserTabOpenedWithAddress(normalizedDirectory, tab.id);
       if (tab.mode === 'file' && tab.targetPath) {
         useFilesViewTabsStore.getState().removeOpenPath(normalizedDirectory, tab.targetPath);
+        const openElsewhere = Object.values(get().contextPanelByDirectory)
+          .some((panel) => panel.tabs.some((other) => other.mode === 'file' && other.targetPath === tab.targetPath));
+        if (!openElsewhere) discardFileDrafts([tab.targetPath]);
       }
     }
     if (selectedFileClosed && usesResidentEditor(get())) {

@@ -10,6 +10,7 @@ import { isGuestActive } from './capabilities.ts';
 import { parseGuestCatalogJson } from './parse.ts';
 import { proxyGuestServiceRequest } from './service.ts';
 import { useGuestsStore } from './store.ts';
+import { closeGuestTabsOutsideChangedFolders } from './tabs.ts';
 
 const alignCatalogRuntime = (runtimeKey: string): void => {
   const store = useGuestsStore.getState();
@@ -72,6 +73,7 @@ const loadGuestCatalogOnce = async (runtimeKey: string): Promise<void> => {
       store.markFailed(runtimeKey, { method: 'GET', path: '/api/guests', kind: 'invalid-response', status: response.status });
       return;
     }
+    const previous = useGuestsStore.getState().guests;
     useGuestsStore.getState().replaceCatalog(
       catalog.guests,
       runtimeKey,
@@ -79,6 +81,7 @@ const loadGuestCatalogOnce = async (runtimeKey: string): Promise<void> => {
       catalog.opencodePlugins,
       catalog.hostPlatform,
     );
+    closeGuestTabsOutsideChangedFolders(previous, catalog.guests);
     const desktopGuest = catalog.guests.find((guest) => guest.id === DESKTOP_GUEST_ID);
     if (!mobileSurface && catalog.hostPlatform === 'linux' && desktopGuest && isGuestActive(desktopGuest)) {
       void probeDesktopUrlReady(runtimeKey);

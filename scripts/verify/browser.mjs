@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process"
 import process from "node:process"
 
 import { CdpClient, launchChrome, reservePort, resolveChrome, resolveProfileDir, wait } from "../perf/cdp.mjs"
+import { guardedCommand } from "./guard.mjs"
 import { prioritizeWindowsProcess } from "./windows-priority.mjs"
 
 const VIEWPORT = { width: 1440, height: 900, deviceScaleFactor: 1 }
@@ -65,6 +66,16 @@ const FIND_ELEMENTS = `(selector, text, exact, all, inView, pathText) => {
   return matches
 }`
 
+/** The `/api/...` path of a request address, without its query; null for anything else. */
+export const apiPathOf = (address) => {
+  try {
+    const { pathname } = new URL(address)
+    return pathname === "/api" || pathname.startsWith("/api/") ? pathname : null
+  } catch {
+    return null
+  }
+}
+
 export class Page {
   constructor(client) {
     this.client = client
@@ -72,6 +83,15 @@ export class Page {
     client.on("Runtime.exceptionThrown", ({ exceptionDetails }) => {
       this.consoleErrors.push(exceptionDetails.exception?.description?.split("\n")[0] ?? exceptionDetails.text)
     })
+    // What the page asked the server for, as `METHOD /api/...`: `--changed`
+    // selects the scenarios of a changed server file by them.
+    this.apiRequests = new Set()
+    const noteRequest = (method, url) => {
+      const path = apiPathOf(url)
+      if (path) this.apiRequests.add(`${method} ${path}`)
+    }
+    client.on("Network.requestWillBeSent", ({ request }) => noteRequest(request.method, request.url))
+    client.on("Network.webSocketCreated", ({ url }) => noteRequest("WS", url))
     this.sourceUpdates = []
     this.expectedLoads = 0
     client.on("Page.loadEventFired", () => {
@@ -98,6 +118,7 @@ export class Page {
     const page = new Page(client)
     await client.send("Page.enable")
     await client.send("Runtime.enable")
+    await client.send("Network.enable")
     await client.send("Emulation.setDeviceMetricsOverride", { ...VIEWPORT, mobile: false })
     await client.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }, { name: "prefers-reduced-motion", value: "reduce" }] })
     await client.send("Emulation.setFocusEmulationEnabled", { enabled: true })
@@ -140,6 +161,7 @@ export class Page {
   }
 
   async point(target, timeoutMs, onCovered) {
+    const allowedCover = JSON.stringify(target.allowCover ?? null)
     const locate = `(() => {
       const element = ${this.query(target)}[${target.index ?? 0}]
       if (!element) return null
@@ -150,7 +172,8 @@ export class Page {
       const hit = element.getRootNode().elementFromPoint?.(x, y) ?? document.elementFromPoint(x, y)
       const same = globalThis.__verifyPointTarget?.deref() === element
       globalThis.__verifyPointTarget = new WeakRef(element)
-      return { x, y, same, hits: Boolean(hit && (element === hit || element.contains(hit) || hit.contains(element))) }
+      const cover = ${allowedCover}
+      return { x, y, same, hits: Boolean(hit && (element === hit || element.contains(hit) || hit.contains(element) || (cover && hit.matches(cover)))) }
     })()`
     const deadline = Date.now() + timeoutMs
     let previous = null
@@ -173,7 +196,7 @@ export class Page {
   }
 
   // A point another element still covers when the wait ends comes back
-  // unused: pressing there would act on whatever lies on top.
+  // unused unless the click explicitly allows that cover to receive the press.
   async hover(target, timeoutMs, modifiers = [], onCovered) {
     const point = await this.point(target, timeoutMs, onCovered)
     if (!point?.hits) return point
@@ -243,14 +266,32 @@ export class Page {
   }
 
   // The next file picker the page opens gets `paths` as if the user chose them.
-  async armFileChooser(paths) {
+  async armFileChooser(paths, capture) {
     this.fileChooserError = null
+    this.fileChooserSettled = false
     await this.client.send("Page.setInterceptFileChooserDialog", { enabled: true })
     const off = this.client.on("Page.fileChooserOpened", ({ backendNodeId }) => {
       off()
-      this.client.send("DOM.setFileInputFiles", { files: paths, backendNodeId })
+      const choose = async () => {
+        if (capture) {
+          const { node } = await this.client.send("DOM.describeNode", { backendNodeId })
+          const attrs = node.attributes ?? []
+          const attr = (name) => {
+            const index = attrs.findIndex((value, index) => index % 2 === 0 && value === name)
+            return index < 0 ? undefined : attrs[index + 1]
+          }
+          if (attr("capture") !== capture || attr("accept") !== "image/*" || attr("multiple") !== undefined) {
+            throw new Error("Expected a single-image camera picker")
+          }
+        }
+        await this.client.send("DOM.setFileInputFiles", { files: paths, backendNodeId })
+      }
+      choose()
         .catch((error) => { this.fileChooserError = error.message })
-        .finally(() => this.client.send("Page.setInterceptFileChooserDialog", { enabled: false }).catch(() => undefined))
+        .finally(async () => {
+          await this.client.send("Page.setInterceptFileChooserDialog", { enabled: false }).catch(() => undefined)
+          this.fileChooserSettled = true
+        })
     })
   }
 
@@ -319,6 +360,9 @@ export class Page {
     const text = isChar && !(mask & (MODIFIERS.meta | MODIFIERS.ctrl)) ? key : key === "Enter" && !(mask & ~MODIFIERS.shift) ? "\r" : undefined
     const down = { type: text ? "keyDown" : "rawKeyDown", ...base }
     if (text) down.text = text
+    // On macOS Cmd+V reaches the page as a bare key event: Chrome runs the
+    // paste only when the event names the editing command.
+    if (MOD === "meta" && key.toLowerCase() === "v" && mask === MODIFIERS.meta) down.commands = ["paste"]
     await this.client.send("Input.dispatchKeyEvent", down)
     await this.client.send("Input.dispatchKeyEvent", { type: "keyUp", ...base })
   }
@@ -356,8 +400,10 @@ export const startBrowser = async ({ chrome, headed = false, onSpawn }) => {
   const profile = resolveProfileDir(null, "verify")
   // A Windows SSH session or a Linux CI runner may have no input devices.
   // Desktop scenarios still use a mouse, including controls behind CSS (hover: hover).
+  // macOS does not nest sandboxes: the stand's replaces Chrome's own, and the
+  // pages it opens are the stand's.
   const pointerArgs = ["--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2"]
-  const child = launchChrome({ chrome: executable, profileDir: profile.dir, port, headless: !headed, extraArgs: ["--lang=en-US", `--window-size=${VIEWPORT.width},${VIEWPORT.height}`, ...pointerArgs] })
+  const child = launchChrome({ chrome: executable, profileDir: profile.dir, port, headless: !headed, extraArgs: ["--lang=en-US", `--window-size=${VIEWPORT.width},${VIEWPORT.height}`, ...pointerArgs, "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1", "--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=localhost;127.0.0.1", ...(process.platform === "darwin" ? ["--no-sandbox"] : [])], wrap: guardedCommand })
   profile.removeAfter(child)
   const spawnFailed = new Promise((_, reject) => child.once("error", (error) => reject(new Error(`Chrome did not start: ${error.message}`))))
   const connecting = Promise.resolve().then(() => {

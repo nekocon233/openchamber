@@ -5,7 +5,7 @@ import { ReferencePreview } from '@/components/references/ReferencePreview';
 import { invalidateRepositoryPullStatuses, useRepositoryPullStatuses } from '@/components/references/referenceSources';
 import { SourceBoardActions } from '@/components/sourceBoard/SourceBoardActions';
 import { SourceBoardChecksDialog } from '@/components/sourceBoard/SourceBoardChecksDialog';
-import { SourceBoardLabels, SourceBoardReviewers } from '@/components/sourceBoard/SourceBoardMetaEditors';
+import { SourceBoardLabels, SourceBoardReviewerPicker } from '@/components/sourceBoard/SourceBoardMetaEditors';
 import { SourceBoardReply } from '@/components/sourceBoard/SourceBoardReply';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { usePullAttachments } from '@/components/sourceBoard/pullAttachments';
@@ -87,7 +87,7 @@ export const PullRequestDetail: React.FC<{
         commentAttachments={{ onAttach: attachments.attachComment, onAttachAll: attachments.attachComments }}
         threadActions={threadActions}
         labelsControl={<SourceBoardLabels reference={reference} context={context} onChanged={refresh} />}
-        reviewersControl={<SourceBoardReviewers pull={reference} detail={githubDetail} context={context} onChanged={refresh} />}
+        reviewersControl={<SourceBoardReviewerPicker pull={reference} detail={githubDetail} context={context} onChanged={refresh} />}
         reply={canSubmitReview ? (
           <SourceBoardReply key={reference.number} reference={reference} context={context} onRefresh={refresh} onReviewDispatched={submitted} onReviewCompleted={refreshDetail} />
         ) : undefined}

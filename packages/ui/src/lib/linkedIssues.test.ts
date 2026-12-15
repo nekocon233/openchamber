@@ -4,7 +4,8 @@ import type { SessionMetadataRecord } from './sessionReviewMetadata';
 import { buildLinkedDiscussion, buildLinkedGuestIssue, buildLinkedIssue, buildLinkedIssueId, buildLinkedTrackerItem, getDistinctLinkedIssues, toStoredLinkedIssue, getLinkedIssues, getLinkedSidebarChanges, getLinkedSidebarIssues, getRepositoryThreadRef, withLinkedIssue, type LinkedIssue } from './linkedIssues';
 import { acmeDescriptor, githubLikeDescriptor, gitlabLikeDescriptor } from './source-control/providers/descriptor.fixture';
 import { createRepositoryUrlMatcher } from './source-control/repositoryUrlMatcher';
-import { repositoryThread } from './trackedItems/fromLinks';
+import { linkedWorkItem, repositoryThread } from './trackedItems/fromLinks';
+import { toLinkedIssue, type ComposerReference } from '@/components/chat/composer/composerReferences';
 import { trackedItemKey } from './trackedItems/model';
 
 type LinkedRepositoryIssue = Extract<LinkedIssue, { kind: 'issue' | 'pull' }>;
@@ -154,6 +155,44 @@ describe('buildLinkedTrackerItem', () => {
       authorAvatarUrl: 'https://avatars/1',
       linkedAt: 5,
     });
+  });
+});
+
+describe('site-bound tracker links', () => {
+  const sent = (instance: string): ComposerReference => ({
+    kind: 'tracker-item', provider: 'ext-jira', identifier: 'PROJ-7', title: `PROJ-7 on ${instance}`,
+    url: `${instance}/browse/PROJ-7`, instance, contextText: '',
+  });
+
+  test('the same key sent from two sites stays two links after a reload, each tracked on its own site', () => {
+    const onA = toLinkedIssue(sent('https://a.example.com'), 1);
+    const onB = toLinkedIssue(sent('https://b.example.com'), 2);
+    if (!onA || !onB) throw new Error('expected tracker links');
+    // The id the server writes for the same link, so the two paths dedupe as one.
+    expect(onA.id).toBe('ext-jira:PROJ-7@https://a.example.com');
+    const metadata = [onA, onB].reduce<SessionMetadataRecord>((current, entry) => withLinkedIssue(current, entry, true), {});
+    const session = sessionWith(JSON.parse(JSON.stringify(metadata)).openchamber.linked_issues);
+    expect(getLinkedIssues(session)).toEqual([onA, onB]);
+    const sidebar = getLinkedSidebarIssues(session, matcher);
+    expect(sidebar.map((entry) => (entry.source === 'tracker' ? entry.instance : null))).toEqual(['https://a.example.com', 'https://b.example.com']);
+    const tracked = sidebar.flatMap((entry) => (entry.source === 'tracker' ? [trackedItemKey(linkedWorkItem(entry))] : []));
+    expect(tracked).toEqual(['ext-jira|https://a.example.com|PROJ-7', 'ext-jira|https://b.example.com|PROJ-7']);
+  });
+
+  test('the stored site wins over the link origin, which only names the site of a link saved before sites were kept', () => {
+    // An accepted alias: the link points at the alias, the server verified the item on the site.
+    expect(linkedWorkItem({ provider: 'ext-jira', identifier: 'PROJ-7', url: 'https://jira.alias.example/browse/PROJ-7', instance: 'https://a.example.com' }))
+      .toEqual({ provider: 'ext-jira', kind: 'work-item', identifier: 'PROJ-7', instance: 'https://a.example.com' });
+    expect(linkedWorkItem({ provider: 'ext-jira', identifier: 'PROJ-7', url: 'https://b.example.com/browse/PROJ-7' }))
+      .toEqual({ provider: 'ext-jira', kind: 'work-item', identifier: 'PROJ-7', instance: 'https://b.example.com' });
+  });
+
+  test('a Linear link keeps its id and its unscoped tracked record', () => {
+    const linear = toLinkedIssue({ kind: 'tracker-item', provider: 'linear', identifier: 'ENG-12', title: 't', url: 'https://linear.app/oc/issue/ENG-12', contextText: '' }, 1);
+    expect(linear).toMatchObject({ id: 'linear:ENG-12' });
+    expect(linear && 'instance' in linear).toBe(false);
+    expect(linkedWorkItem({ provider: 'linear', identifier: 'ENG-12', url: 'https://linear.app/oc/issue/ENG-12' }))
+      .toEqual({ provider: 'linear', kind: 'work-item', identifier: 'ENG-12' });
   });
 });
 
@@ -384,6 +423,22 @@ describe('getLinkedSidebarChanges', () => {
         repository: { key: 'gitlab|https://gitlab.com|a/b|pull#42', provider: 'gitlab', instance: 'https://gitlab.com', owner: 'a', repo: 'b', number: 42, thread: 'pull' },
       },
     ]);
+  });
+
+  test('reads the same record again once a provider is known or the record changes', () => {
+    const mergeRequest = { id: 'link:https://gitlab.com/a/b/-/merge_requests/42', kind: 'external', thread: 'change', identifier: '!42', title: 'MR', url: 'https://gitlab.com/a/b/-/merge_requests/42', linkedAt: 1 };
+    const session = sessionWith([mergeRequest]);
+    const githubOnly = createRepositoryUrlMatcher([githubLikeDescriptor()], []);
+    expect(getLinkedSidebarChanges(session, githubOnly).map((change) => change.repository?.provider ?? null)).toEqual([null]);
+    expect(getLinkedSidebarChanges(session, matcher).map((change) => change.repository?.provider ?? null)).toEqual(['gitlab']);
+
+    const relinked = sessionWith([{ ...mergeRequest, title: 'MR, renamed' }]);
+    expect(getLinkedSidebarChanges(relinked, matcher).map((change) => change.title)).toEqual(['MR, renamed']);
+
+    const gitlabIssue = sessionWith([issue({ id: 'a/b#3', number: 3, url: 'https://gitlab.com/a/b/-/issues/3' })]);
+    expect(getLinkedSidebarIssues(gitlabIssue, githubOnly).map((entry) => entry.source)).toEqual(['external']);
+    expect(getLinkedSidebarIssues(gitlabIssue, matcher).map((entry) => entry.source)).toEqual(['repository']);
+    expect(getLinkedSidebarIssues(gitlabIssue, githubOnly).map((entry) => entry.source)).toEqual(['external']);
   });
 });
 

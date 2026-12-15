@@ -23,6 +23,7 @@ import {
   GUEST_SURFACE_DOCKS,
   GUEST_TOOLS_MAX,
   GUEST_TOOL_MATCH,
+  isAppUrlScheme,
   GUEST_TOOL_OUTPUTS,
   TRACKER_URL_TEMPLATES_MAX,
   isBuildableLinkTemplate,
@@ -33,8 +34,9 @@ import {
   isGuestProviderLogoPath,
   isGuestRequestPath,
   isOpenCodeProviderId,
+  linkOriginValidator,
 } from '@openchamber/sdk';
-import { guestToolCardSchema } from '@openchamber/sdk/schemas';
+import { guestToolCardSchema, guestToolInputCodeSchema } from '@openchamber/sdk/schemas';
 import { z } from 'zod';
 
 import type { GuestCatalog, InstalledGuest } from './types.ts';
@@ -120,6 +122,7 @@ const publicTrackerSchema = z.object({
     createPath: z.string().trim().min(1).max(256).optional(),
   }).optional(),
   oauth: z.object({ scopes: z.array(z.string().trim().min(1).max(64)).max(32) }).optional(),
+  login: z.object({ hint: z.string().trim().min(1).max(2_000) }).optional(),
 });
 
 const publicQuotaSchema = z.object({
@@ -157,6 +160,8 @@ const guestToolSchema = z.object({
   icon: z.string().trim().min(1).optional(),
   title: z.string().trim().min(1).optional(),
   subtitle: z.string().trim().min(1).optional(),
+  inputCode: guestToolInputCodeSchema.optional().catch(undefined),
+  hideInputPreview: z.boolean().optional().catch(undefined),
   output: z.enum(GUEST_TOOL_OUTPUTS).optional(),
   language: z.string().trim().min(1).optional(),
   columns: z.array(z.string().trim().min(1)).optional(),
@@ -179,7 +184,7 @@ const publicLinksSchema = z.object({
   action: z.enum(GUEST_LINK_ACTIONS),
   keys: z.array(z.string().regex(GUEST_LINK_KEY)).max(GUEST_LINK_KEYS_MAX),
   urls: z.object({
-    origin: z.string().refine((value) => URL.canParse(value) && new URL(value).protocol === 'https:' && new URL(value).origin === value),
+    origin: z.string().refine(linkOriginValidator((value) => URL.canParse(value) && new URL(value).protocol === 'https:' && new URL(value).origin === value)),
     identifierPattern: z.string().min(1),
     patterns: z.array(z.object({
       path: z.string().min(1),
@@ -218,6 +223,7 @@ const installedGuestSchema = z.object({
   integration: publicIntegrationSchema.optional(),
   filesystem: z.array(z.string().trim().min(1)).optional(),
   origins: z.array(z.string().trim().min(1)).optional(),
+  urlSchemes: z.array(z.string().refine(isAppUrlScheme)).optional().catch(undefined),
   service: publicServiceSchema.optional(),
   sourceControl: publicSourceControlSchema.optional().catch(undefined),
   sessionEvents: publicSessionEventsSchema.optional().catch(undefined),
@@ -251,6 +257,7 @@ const installedGuestSchema = z.object({
   source: z.enum(['bundled', 'path', 'zip', 'git']).optional(),
   path: z.string().nullable().optional(),
   enabled: z.boolean().optional(),
+  folders: z.array(z.string().min(1)).optional(),
   origin: z.object({
     url: z.string().trim().min(1),
     ref: z.string().trim().min(1).optional(),

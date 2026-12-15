@@ -61,7 +61,7 @@ const normalizePath = (value: string): string => {
     normalized = normalized.replace(/\/+$/, '');
   }
 
-  return normalized;
+  return /^[A-Za-z]:$/.test(normalized) ? `${normalized}/` : normalized;
 };
 
 const toComparablePath = (value: string): string => {
@@ -72,7 +72,7 @@ const toComparablePath = (value: string): string => {
 };
 
 const isPathWithinRoot = (path: string, root: string): boolean =>
-  isFilePathWithinDirectory(path, root, { preserveWhitespace: true });
+  isFilePathWithinDirectory(normalizePath(path), normalizePath(root), { preserveWhitespace: true });
 
 const sanitizeByRoot = (input: unknown): Record<string, RootTabsState> => {
   if (!input || typeof input !== 'object') {

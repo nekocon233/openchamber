@@ -7,7 +7,6 @@ import {
   SettingsSection,
   SettingsFieldRow,
   SettingsCheckboxRow,
-  SETTINGS_CUSTOM_TRIGGER_CLASS,
   SETTINGS_HELPER_CLASS,
 } from '@/components/sections/shared/SettingsSection';
 import { CompactionSettings } from './CompactionSettings';
@@ -17,17 +16,18 @@ import { SessionWarmingModeField } from './SessionWarmingModeField';
 import { PermissionDefaultModeField } from './PermissionDefaultModeField';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { loadDesktopSettings, updateDesktopSettings } from '@/lib/persistence';
-import { selectIsModelMissingFromCatalog, useConfigStore } from '@/stores/useConfigStore';
+import { selectConfigAgentsForDirectory, selectIsModelMissingFromCatalog, useConfigStore } from '@/stores/useConfigStore';
+import { useChatsRoot } from '@/hooks/useChatsRoot';
 import { useUIStore } from '@/stores/useUIStore';
 import { useSelectionStore } from '@/sync/selection-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useI18n } from '@/lib/i18n';
 import { parseModelIdentifier } from '@/lib/modelIdentifier';
+import { isAutoModel } from '@/lib/routing/autoModel';
 import { NATIVE_PROVIDER_CODEX } from '@/lib/native-agents/ids';
 import { useCallableModelProviders } from '@/hooks/useCallableModelProviders';
 import { isPrimaryMode } from '@/components/chat/mobileControlsUtils';
 import { listModelVariantIds, preferredModelVariant, type ModelVariantSource } from '@/lib/modelVariants';
-import { ModelVariantSelect } from './ModelVariantSelect';
 
 const getDisplayModel = (
   storedModel: string | undefined
@@ -45,12 +45,32 @@ type SessionDefaults = { model?: string; variant?: string; combination?: string 
 export const DefaultsSettings: React.FC = () => {
   const { t } = useI18n();
   const defaultSelectionRevision = React.useRef(0);
+  const setProvider = useConfigStore((state) => state.setProvider);
+  const setModel = useConfigStore((state) => state.setModel);
   const setAgent = useConfigStore((state) => state.setAgent);
+  const setCurrentVariant = useConfigStore((state) => state.setCurrentVariant);
   const setCurrentVariantOverride = useConfigStore((state) => state.setCurrentVariantOverride);
   const setSettingsDefaultAgentCombinationId = useConfigStore((state) => state.setSettingsDefaultAgentCombinationId);
   const setSettingsDefaultModel = useConfigStore((state) => state.setSettingsDefaultModel);
   const setSettingsDefaultVariant = useConfigStore((state) => state.setSettingsDefaultVariant);
   const setSettingsDefaultAgent = useConfigStore((state) => state.setSettingsDefaultAgent);
+  const setChatsDefaultModel = useConfigStore((state) => state.setChatsDefaultModel);
+  const setChatsDefaultVariant = useConfigStore((state) => state.setChatsDefaultVariant);
+  const setChatsDefaultAgent = useConfigStore((state) => state.setChatsDefaultAgent);
+  const chatDraftOpen = useSessionUIStore((state) => (
+    !state.currentSessionId && Boolean(state.newSessionDraft?.open) && state.newSessionDraft?.target === 'chat'
+  ));
+  const chatsRoot = useChatsRoot();
+  const chatDraftKeepsModel = useConfigStore((state) => {
+    const chatsModel = chatDraftOpen ? parseModelIdentifier(state.chatsDefaultModel) : null;
+    return chatsModel !== null
+      && !selectIsModelMissingFromCatalog(state, chatsRoot, chatsModel.providerId, chatsModel.modelId);
+  });
+  const chatDraftKeepsAgent = useConfigStore((state) => {
+    if (!chatDraftOpen || !state.chatsDefaultAgent) return false;
+    const agents = selectConfigAgentsForDirectory(state, chatsRoot);
+    return agents.length === 0 || agents.some((agent) => agent.name === state.chatsDefaultAgent);
+  });
   const selectionIsManual = useConfigStore((state) => state.selectionSource === 'manual');
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
   const getSessionModelSelection = useSelectionStore((state) => state.getSessionModelSelection);
@@ -85,6 +105,9 @@ export const DefaultsSettings: React.FC = () => {
   const [walkthroughModelVariant, setWalkthroughModelVariant] = React.useState<string | undefined>();
   const [fallbackModel, setFallbackModel] = React.useState<string | undefined>();
   const [fallbackVariant, setFallbackVariant] = React.useState<string | undefined>();
+  const [chatsModel, setChatsModel] = React.useState<string | undefined>();
+  const [chatsVariant, setChatsVariant] = React.useState<string | undefined>();
+  const [chatsAgent, setChatsAgent] = React.useState<string | undefined>();
   const [isLoading, setIsLoading] = React.useState(true);
 
   const parsedModel = React.useMemo(() => getDisplayModel(defaultModel), [defaultModel]);
@@ -92,6 +115,14 @@ export const DefaultsSettings: React.FC = () => {
     !defaultAgentCombinationId
     && selectIsModelMissingFromCatalog(state, undefined, parsedModel.providerId, parsedModel.modelId)
   ));
+  const parsedChatsModel = React.useMemo(() => getDisplayModel(chatsModel), [chatsModel]);
+  const chatsModelNote = useConfigStore((state) => {
+    if (!chatsRoot || !selectIsModelMissingFromCatalog(state, chatsRoot, parsedChatsModel.providerId, parsedChatsModel.modelId)) return null;
+    const global = parseModelIdentifier(state.settingsDefaultModel);
+    return global && !selectIsModelMissingFromCatalog(state, chatsRoot, global.providerId, global.modelId)
+      ? 'settings.openchamber.defaults.field.chatsModelUnavailableUsesGlobal' as const
+      : 'settings.openchamber.defaults.field.chatsModelUnavailable' as const;
+  });
 
   React.useEffect(() => {
     const loadSettings = async () => {
@@ -110,6 +141,9 @@ export const DefaultsSettings: React.FC = () => {
           confirmedDefaults.current = { revision: 0, selection };
           setDefaults(selection);
           if (agent !== undefined) setDefaultAgent(agent);
+          setChatsModel(data.chatsDefaultModel?.trim() || undefined);
+          setChatsVariant(data.chatsDefaultVariant?.trim() || undefined);
+          setChatsAgent(data.chatsDefaultAgent?.trim() || undefined);
           if (data.smallModelUseDefault !== undefined) setSmallModelUseDefault(data.smallModelUseDefault);
           const smallOverride = data.smallModelOverride?.trim();
           if (smallOverride) {
@@ -152,6 +186,17 @@ export const DefaultsSettings: React.FC = () => {
     const runtimeKey = getRuntimeKey();
     const generation = getRuntimeEndpointGeneration();
     setDefaults(next);
+    if (!applyEffortToChat && !next.combination && !chatHasOwnModel && !chatDraftKeepsModel) {
+      setCurrentVariant(next.variant);
+      const nextParsed = getDisplayModel(next.model);
+      if (nextParsed.providerId && nextParsed.modelId) {
+        const provider = providers.find((p) => p.id === nextParsed.providerId);
+        if (provider || isAutoModel(nextParsed.providerId, nextParsed.modelId)) {
+          setProvider(nextParsed.providerId);
+          setModel(nextParsed.modelId);
+        }
+      }
+    }
     const result = await updateDesktopSettings({
       defaultModel: next.model ?? '',
       defaultVariant: next.variant ?? '',
@@ -168,7 +213,7 @@ export const DefaultsSettings: React.FC = () => {
     }
     setSettingsDefaultVariant(saved.variant);
     setSettingsDefaultModel(saved.model);
-    if (!result.ok || !applyEffortToChat || chatHasOwnModel) return;
+    if (!result.ok || !applyEffortToChat || chatHasOwnModel || chatDraftKeepsModel) return;
     const current = useConfigStore.getState();
     if (currentSessionId === useSessionUIStore.getState().currentSessionId
       && next.model === `${current.currentProviderId}/${current.currentModelId}` && current.currentVariantSelection.override === undefined) {
@@ -182,8 +227,8 @@ export const DefaultsSettings: React.FC = () => {
       setDefaultAgent(newValue);
       setSettingsDefaultAgent(newValue);
 
-      if (agentName && !chatHasOwnAgent) {
-        setAgent(agentName);
+      if (agentName && !chatHasOwnAgent && !chatDraftKeepsAgent) {
+        setAgent(agentName, chatDraftKeepsModel ? { keepModel: true } : undefined);
       }
 
       try {
@@ -192,7 +237,50 @@ export const DefaultsSettings: React.FC = () => {
         console.warn('Failed to save default agent:', error);
       }
     },
-    [chatHasOwnAgent, setAgent, setSettingsDefaultAgent]
+    [chatDraftKeepsAgent, chatDraftKeepsModel, chatHasOwnAgent, setAgent, setSettingsDefaultAgent]
+  );
+
+  const handleChatsModelChange = React.useCallback(
+    async (providerId: string, modelId: string) => {
+      const newValue = providerId && modelId ? `${providerId}/${modelId}` : undefined;
+      setChatsModel(newValue);
+      setChatsVariant(undefined);
+      setChatsDefaultVariant(undefined);
+      setChatsDefaultModel(newValue);
+      try {
+        await updateDesktopSettings({ chatsDefaultModel: newValue ?? '', chatsDefaultVariant: '' });
+      } catch (error) {
+        console.warn('Failed to save chats default model:', error);
+      }
+    },
+    [setChatsDefaultModel, setChatsDefaultVariant]
+  );
+
+  const handleChatsVariantChange = React.useCallback(
+    async (newValue: string | undefined) => {
+      setChatsVariant(newValue);
+      setChatsDefaultVariant(newValue);
+      try {
+        await updateDesktopSettings({ chatsDefaultVariant: newValue ?? '' });
+      } catch (error) {
+        console.warn('Failed to save chats default variant:', error);
+      }
+    },
+    [setChatsDefaultVariant]
+  );
+
+  const handleChatsAgentChange = React.useCallback(
+    async (agentName: string) => {
+      const newValue = agentName || undefined;
+      setChatsAgent(newValue);
+      setChatsDefaultAgent(newValue);
+      try {
+        await updateDesktopSettings({ chatsDefaultAgent: newValue ?? '' });
+      } catch (error) {
+        console.warn('Failed to save chats default agent:', error);
+      }
+    },
+    [setChatsDefaultAgent]
   );
 
   const handleSmallModelUseDefaultChange = React.useCallback(
@@ -300,32 +388,17 @@ export const DefaultsSettings: React.FC = () => {
     [walkthroughModelOverride]
   );
   const parsedFallbackModel = React.useMemo(() => getDisplayModel(fallbackModel), [fallbackModel]);
-  const variantsOf = React.useCallback((providerId: string, modelId: string) => {
-    if (!providerId || !modelId) return [];
-    const provider = providers.find((p) => p.id === providerId);
-    const model = provider?.models.find((m: Record<string, unknown>) => (m as { id?: string }).id === modelId) as
+  const availableVariants = React.useMemo(() => {
+    if (!parsedModel.providerId || !parsedModel.modelId) return [];
+    const provider = providers.find((p) => p.id === parsedModel.providerId);
+    const model = provider?.models.find((m: Record<string, unknown>) => (m as { id?: string }).id === parsedModel.modelId) as
       | { variants?: ModelVariantSource }
       | undefined;
     return listModelVariantIds(model?.variants);
-  }, [providers]);
-  const availableVariants = React.useMemo(
-    () => variantsOf(parsedModel.providerId, parsedModel.modelId),
-    [parsedModel.modelId, parsedModel.providerId, variantsOf]
-  );
-  const displayedVariant = defaultVariant ?? (parsedModel.providerId === NATIVE_PROVIDER_CODEX
+  }, [parsedModel.modelId, parsedModel.providerId, providers]);
+  const isCodexDefaultModel = parsedModel.providerId === NATIVE_PROVIDER_CODEX && !defaultAgentCombinationId;
+  const displayedVariant = defaultVariant ?? (isCodexDefaultModel
     ? preferredModelVariant(availableVariants, parsedModel.providerId) : undefined);
-  const fallbackVariants = React.useMemo(
-    () => variantsOf(parsedFallbackModel.providerId, parsedFallbackModel.modelId),
-    [parsedFallbackModel.modelId, parsedFallbackModel.providerId, variantsOf]
-  );
-  const smallModelVariants = React.useMemo(
-    () => variantsOf(parsedSmallModel.providerId, parsedSmallModel.modelId),
-    [parsedSmallModel.modelId, parsedSmallModel.providerId, variantsOf]
-  );
-  const walkthroughModelVariants = React.useMemo(
-    () => variantsOf(parsedWalkthroughModel.providerId, parsedWalkthroughModel.modelId),
-    [parsedWalkthroughModel.modelId, parsedWalkthroughModel.providerId, variantsOf]
-  );
 
   if (isLoading) {
     return null;
@@ -351,8 +424,11 @@ export const DefaultsSettings: React.FC = () => {
                 model: provider && model ? `${provider}/${model}` : undefined,
                 variant: variant ?? undefined,
               })}
+              variant={isCodexDefaultModel ? undefined : defaultVariant}
               selectedVariant={displayedVariant ?? null}
-              className={SETTINGS_CUSTOM_TRIGGER_CLASS}
+              onVariantChange={isCodexDefaultModel || defaultAgentCombinationId
+                ? undefined
+                : (variant) => void saveDefaults({ model: defaultModel, variant }, true)}
               allowNativeModels
               offerAuto
               agentCombination={isVSCode ? undefined : {
@@ -362,7 +438,7 @@ export const DefaultsSettings: React.FC = () => {
             />
           </SettingsFieldRow>
 
-          {availableVariants.length > 0 || Boolean(displayedVariant) || Boolean(defaultAgentCombinationId) ? (
+          {(isCodexDefaultModel && (availableVariants.length > 0 || Boolean(displayedVariant))) || Boolean(defaultAgentCombinationId) ? (
             <DefaultModelVariantFields
               scope="sessions"
               providerId={parsedModel.providerId}
@@ -381,7 +457,6 @@ export const DefaultsSettings: React.FC = () => {
               agentName={defaultAgent || ''}
               onChange={handleAgentChange}
               filter={(agent) => isPrimaryMode(agent.mode)}
-              className={SETTINGS_CUSTOM_TRIGGER_CLASS}
             />
           </SettingsFieldRow>
 
@@ -389,9 +464,48 @@ export const DefaultsSettings: React.FC = () => {
         </div>
       </SettingsSection>
 
-      <SettingsSection title={t('settings.layout.sessions.helperModels.title')} contentClassName="space-y-2">
+      {isVSCode || !chatsRoot ? null : (
+        <SettingsSection
+          title={t('settings.openchamber.defaults.chatsTitle')}
+          info={t('settings.openchamber.defaults.chatsInfo')}
+        >
+          <div>
+            <SettingsFieldRow
+              settingsItem="sessions.chats-default-model"
+              label={t('settings.openchamber.defaults.field.model')}
+              description={chatsModelNote
+                ? <span className="text-[var(--status-warning)]">{t(chatsModelNote)}</span>
+                : undefined}
+            >
+              <ModelSelector
+                directory={chatsRoot}
+                providerId={parsedChatsModel.providerId}
+                modelId={parsedChatsModel.modelId}
+                onChange={handleChatsModelChange}
+                variant={chatsVariant}
+                onVariantChange={handleChatsVariantChange}
+                offerAuto
+              />
+            </SettingsFieldRow>
+
+            <SettingsFieldRow
+              settingsItem="sessions.chats-default-agent"
+              label={t('settings.openchamber.defaults.field.agent')}
+            >
+              <AgentSelector
+                directory={chatsRoot}
+                agentName={chatsAgent || ''}
+                onChange={handleChatsAgentChange}
+                filter={(agent) => isPrimaryMode(agent.mode)}
+              />
+            </SettingsFieldRow>
+          </div>
+        </SettingsSection>
+      )}
+
+      <SettingsSection title={t('settings.layout.sessions.helperModels.title')} settingsItem="sessions.small-model" contentClassName="space-y-2">
         <SettingsCheckboxRow
-          settingsItem="sessions.small-model"
+          settingsItem="sessions.small-model-use-default"
           checked={smallModelUseDefault}
           onChange={(checked) => {
             void handleSmallModelUseDefaultChange(checked);
@@ -408,15 +522,10 @@ export const DefaultsSettings: React.FC = () => {
                   providerId={parsedSmallModel.providerId}
                   modelId={parsedSmallModel.modelId}
                   onChange={handleSmallModelOverrideChange}
+                  variant={smallModelVariant}
+                  onVariantChange={handleSmallModelVariantChange}
                   allowedProviderIds={smallModelProviders}
                   allowNativeModels
-                  className={SETTINGS_CUSTOM_TRIGGER_CLASS}
-                />
-                <ModelVariantSelect
-                  variants={smallModelVariants}
-                  value={smallModelVariant}
-                  onChange={handleSmallModelVariantChange}
-                  ariaLabel={t('settings.openchamber.defaults.smallModel.thinking')}
                 />
               </SettingsFieldRow>
             </>
@@ -430,17 +539,12 @@ export const DefaultsSettings: React.FC = () => {
               providerId={parsedWalkthroughModel.providerId}
               modelId={parsedWalkthroughModel.modelId}
               onChange={handleWalkthroughModelOverrideChange}
+              variant={walkthroughModelVariant}
+              onVariantChange={handleWalkthroughModelVariantChange}
               allowedProviderIds={smallModelProviders}
               allowNativeModels
               isModelAllowed={isStructuredOutputCapable}
               placeholder={t('settings.openchamber.defaults.walkthroughModel.usesSmallModel')}
-              className={SETTINGS_CUSTOM_TRIGGER_CLASS}
-            />
-            <ModelVariantSelect
-              variants={walkthroughModelVariants}
-              value={walkthroughModelVariant}
-              onChange={handleWalkthroughModelVariantChange}
-              ariaLabel={t('settings.openchamber.defaults.smallModel.thinking')}
             />
           </SettingsFieldRow>
         </div>
@@ -457,15 +561,10 @@ export const DefaultsSettings: React.FC = () => {
               providerId={parsedFallbackModel.providerId}
               modelId={parsedFallbackModel.modelId}
               onChange={handleFallbackModelChange}
+              variant={fallbackVariant}
+              onVariantChange={handleFallbackVariantChange}
               allowedProviderIds={smallModelProviders}
               placeholder={t('settings.openchamber.defaults.field.fallbackModelNone')}
-              className={SETTINGS_CUSTOM_TRIGGER_CLASS}
-            />
-            <ModelVariantSelect
-              variants={fallbackVariants}
-              value={fallbackVariant}
-              onChange={handleFallbackVariantChange}
-              ariaLabel={t('settings.openchamber.defaults.field.fallbackThinking')}
             />
           </SettingsFieldRow>
           <p className={SETTINGS_HELPER_CLASS}>

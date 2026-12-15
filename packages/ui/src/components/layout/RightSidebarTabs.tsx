@@ -21,6 +21,11 @@ import { useProjectsStore } from '@/stores/useProjectsStore';
 import { sharedKnowledgeViewKey } from '@/stores/useWorkspaceViewStateStore';
 import { WorkspaceProjectGroups } from './WorkspaceProjectGroups';
 import { WorkspacePanelToolbar } from './WorkspacePanelChrome';
+import { NodePlanView } from '@/components/views/NodePlanView';
+import { useViewedNodePlan } from '@/lib/viewedNodePlan';
+import { nodeIdOfLocation } from '@/lib/locations/location';
+import { useMachineHubProject } from './useMachineHubProject';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 
 type ProjectContextPanelProps = {
   visible?: boolean;
@@ -32,23 +37,41 @@ export const ProjectContextPanel: React.FC<ProjectContextPanelProps> = ({ visibl
   const gitDirectories = useGitStore((state) => state.directories);
   const chatSessionDirectory = useSessionUIStore((state) => state.currentSessionDirectory);
 
-  const projectRef = useProjectContextOwner(chatSessionDirectory);
+  const sessionId = useSessionUIStore((state) => state.currentSessionId);
+  const plan = useViewedNodePlan((state) => state.plan);
 
+  const node = nodeIdOfLocation(chatSessionDirectory);
+  const projectID = useGlobalSessionsStore((state) => node && sessionId ? state.entityById.get(sessionId)?.projectID : null);
+  const hubRoot = useMachineHubProject(chatSessionDirectory, projectID);
+  const projectRef = useProjectContextOwner(hubRoot ?? chatSessionDirectory);
+  const executionDirectory = node ? chatSessionDirectory : projectRef?.path;
   const canCreateWorktree = React.useMemo(() => {
     if (!projectRef || projectRef.id === CHAT_DRAFT_PROJECT_ID) {
       return false;
     }
-    return gitDirectories.get(projectRef.path)?.isGitRepo === true;
-  }, [gitDirectories, projectRef]);
+    return Boolean(executionDirectory && gitDirectories.get(executionDirectory)?.isGitRepo);
+  }, [executionDirectory, gitDirectories, projectRef]);
 
-  if (!isVSCodeRuntime()) {
-    return <WorkspaceKnowledge current={projectRef} visible={visible} onActionComplete={onActionComplete} onOpenPlan={onOpenPlan} />;
+  if (plan && sessionId === plan.sessionId && chatSessionDirectory === plan.directory) {
+    return <NodePlanView plan={plan} />;
   }
 
+  if (!isVSCodeRuntime()) {
+    return (
+      <WorkspaceKnowledge
+        current={projectRef}
+        executionDirectory={executionDirectory ?? undefined}
+        visible={visible}
+        onActionComplete={onActionComplete}
+        onOpenPlan={onOpenPlan}
+      />
+    );
+  }
   return (
     <div className="h-full min-h-0 overflow-hidden bg-background">
       <ProjectNotesTodoPanel
         projectRef={projectRef}
+        executionDirectory={executionDirectory ?? undefined}
         visible={visible}
         canCreateWorktree={canCreateWorktree}
         onActionComplete={onActionComplete}
@@ -58,7 +81,7 @@ export const ProjectContextPanel: React.FC<ProjectContextPanelProps> = ({ visibl
   );
 };
 
-function WorkspaceKnowledge({ current, visible = true, onActionComplete }: ProjectContextPanelProps & { current: ProjectRef | null }) {
+function WorkspaceKnowledge({ current, executionDirectory, visible = true, onActionComplete }: ProjectContextPanelProps & { current: ProjectRef | null; executionDirectory?: string }) {
   const { t } = useI18n();
   const runtime = getRuntimeKey();
   const showAllProjects = useUIStore(state => state.showAllWorkspaceProjects);
@@ -106,7 +129,7 @@ function WorkspaceKnowledge({ current, visible = true, onActionComplete }: Proje
             variant="active-pill" layoutMode="scrollable" intrinsicWidth />}
         />}>
         {(project, groupVisible, detail) => (
-          <WorkspaceProjectKnowledge project={project} current={project.id === currentId} visible={groupVisible}
+          <WorkspaceProjectKnowledge project={project} current={project.id === currentId} executionDirectory={project.id === currentId ? executionDirectory : undefined} visible={groupVisible}
             group={{ tab, detail, canCreate: project.id === listProjectId, openDetail: () => setDetailProjectId(project.id) }}
             onActionComplete={onActionComplete} />
         )}
@@ -115,14 +138,15 @@ function WorkspaceKnowledge({ current, visible = true, onActionComplete }: Proje
   );
 }
 
-function WorkspaceProjectKnowledge({ project, current, group, visible = true, onActionComplete }: ProjectContextPanelProps & {
+function WorkspaceProjectKnowledge({ project, current, executionDirectory, group, visible = true, onActionComplete }: ProjectContextPanelProps & {
   project: PanelProject;
   current: boolean;
+  executionDirectory?: string;
   group: GroupedProjectKnowledge;
 }) {
   const { rootIsGitRepo } = useNestedGitDirectory(project.path, { enabled: visible && project.id !== CHAT_DRAFT_PROJECT_ID });
   return (
-    <ProjectNotesTodoPanel projectRef={project} visible={visible}
+    <ProjectNotesTodoPanel projectRef={project} executionDirectory={executionDirectory} visible={visible}
       canCreateWorktree={rootIsGitRepo === true && project.id !== CHAT_DRAFT_PROJECT_ID}
       group={group} sessionKnowledge={current} onActionComplete={onActionComplete} />
   );

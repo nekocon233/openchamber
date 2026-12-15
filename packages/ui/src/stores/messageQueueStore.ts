@@ -1,7 +1,9 @@
 import { create } from 'zustand';
+import type { z } from 'zod';
 import type { SyncEvent } from '@/lib/opencode/events';
+import type { UpstreamKey } from '@/lib/locations/location';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
-import type { FollowUpQueueAPI, FollowUpQueueAdditionalPart, FollowUpQueueAttachment, FollowUpQueueItem, FollowUpQueueMutationResult, FollowUpQueueOperation, FollowUpQueueSnapshot, FollowUpQueueStatus } from '@/lib/api/types';
+import type { FollowUpQueueAPI, FollowUpQueueAdditionalPart, FollowUpQueueAttachment, FollowUpQueueItem, FollowUpQueueMutationResult, FollowUpQueueOperation, FollowUpQueueSendConfig, FollowUpQueueSnapshot, FollowUpQueueStatus } from '@/lib/api/types';
 import {
   FOLLOW_UP_QUEUE_CLAIM_TTL_MS,
   FollowUpQueueConflictError,
@@ -18,8 +20,17 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import type { AttachedFile } from './types/sessionTypes';
 import { getSafeStorage } from './utils/safeStorage';
 import { isNativeSessionId } from '@/lib/native-agents/ids';
-import { createMessageQueueServer, messageQueueUpdatedEventSchema, readLegacyServerQueueItem } from './messageQueueServer';
-import type { MessageQueueUpdatedEvent } from './messageQueueServer';
+import type { QueuedMentions } from './messageQueueMentions';
+import {
+  broadcastOwner,
+  createMessageQueueServer,
+  messageQueueUpdatedEventSchema,
+  readLegacyServerQueueItem,
+  serverSendConfigSchema,
+  type MessageQueueUpdatedEvent,
+  type ScheduledQueueTask,
+  type ServerQueueSession,
+} from './messageQueueServer';
 
 export { messageQueueUpdatedEventSchema };
 export type { MessageQueueUpdatedEvent };
@@ -42,10 +53,14 @@ type QueuedAdditionalPart = Omit<FollowUpQueueAdditionalPart, 'attachments'> & {
     attachments?: AttachedFile[];
 };
 
-export interface QueuedMessage extends Omit<FollowUpQueueItem, 'attachments' | 'additionalParts' | 'goal'> {
+export type QueuedMessageSendConfig = FollowUpQueueSendConfig & z.infer<typeof serverSendConfigSchema>;
+
+export interface QueuedMessage extends Omit<FollowUpQueueItem, 'attachments' | 'additionalParts' | 'goal' | 'sendConfig' | 'messageId' | 'status'>, QueuedMentions {
+    messageId?: string | null;
+    status?: FollowUpQueueItem['status'];
     deliveryOwner?: 'server';
     text?: string;
-    agentMention?: string;
+    sendConfig?: QueuedMessageSendConfig;
     goal?: QueuedMessageGoal | null;
     attachments?: AttachedFile[];
     additionalParts?: QueuedAdditionalPart[];
@@ -59,7 +74,7 @@ export interface QueuedMessage extends Omit<FollowUpQueueItem, 'attachments' | '
      * outgoing batch. `FollowUpQueueItem` and its parser must carry the field
      * for the host projection to reach the UI.
      */
-    scheduledTask?: { projectId: string; taskId: string };
+    scheduledTask?: ScheduledQueueTask;
 }
 
 /**
@@ -112,8 +127,8 @@ export type QueuedContextPart =
         /** Handed to the composer by another surface (conflict resolution); restored as pending on edit. */
         kind: 'synthetic';
         text: string;
+        id?: string;
     };
-
 export type MessageQueueTarget = {
     runtimeKey: string;
     directory: string;
@@ -159,6 +174,9 @@ export type MessageQueueRuntimeContext = {
     generation: number;
 };
 
+export type PendingQueueItem = { itemId: Promise<string | null>; isCurrent: () => boolean };
+export type PendingQueueDrag = { id: string; item: PendingQueueItem };
+
 interface MessageQueueActions {
     initialize: () => Promise<void>;
     watchSession: (identity: MessageQueueIdentity) => () => void;
@@ -167,12 +185,14 @@ interface MessageQueueActions {
         identity: MessageQueueIdentity,
         message: NewQueuedMessage,
     ) => Promise<QueuedMessage>;
+    capturePendingQueueItem: (target: MessageQueueTarget, messageId: string, signal?: AbortSignal) => PendingQueueItem | undefined;
     removeFromQueue: (identity: MessageQueueIdentity, messageId: string) => void;
     setQueuedStatus: (identity: MessageQueueIdentity, messageId: string, status: QueuedMessageStatus) => void;
-    reorderQueue: (identity: MessageQueueIdentity, fromId: string, toId: string) => void;
-    popToInput: (identity: MessageQueueIdentity, messageId: string) => QueuedMessage | null | Promise<QueuedMessage | null>;
+    reorderQueue: (identity: MessageQueueIdentity, fromId: string, toId: string, drag?: PendingQueueDrag) => void;
+    popToInput: (identity: MessageQueueIdentity, messageId: string, signal?: AbortSignal) => QueuedMessage | null | Promise<QueuedMessage | null>;
     clearQueue: (identity: MessageQueueIdentity) => void;
     clearAllQueues: () => void;
+    locateQueuedMessage: (target: MessageQueueTarget, messageId: string) => MessageQueueTarget;
     setFollowUpBehavior: (behavior: FollowUpBehavior) => void;
     getQueueForSession: (sessionId: string) => QueuedMessage[];
     getQueueForTarget: (target: MessageQueueTarget) => QueuedMessage[];
@@ -194,7 +214,6 @@ interface MessageQueueActions {
     handleTransportReady: (context?: MessageQueueRuntimeContext) => void;
     dropSession: (sessionId: string, context?: MessageQueueRuntimeContext) => void;
     switchRuntime: (runtimeKey: string) => void;
-    /** Removes the messages the composer is about to send itself and returns them in full. */
     /** Drops the local projection only (the session is gone); never a server call. */
     forgetQueue: (identity: MessageQueueIdentity) => void;
     /** Re-read the authoritative queues for the active runtime. */
@@ -202,9 +221,11 @@ interface MessageQueueActions {
     /** Re-read after an event-stream gap. */
     resync: () => Promise<void>;
     refreshSpaceQueue: (spaceId: string) => Promise<void>;
-    takeForSend: (identity: MessageQueueIdentity, messageId?: string) => Promise<QueuedMessage[]>;
+    refreshUpstreamQueue: (owner: UpstreamKey) => Promise<void>;
+    /** Removes the messages the composer is about to send itself and returns them in full. */
+    takeForSend: (identity: MessageQueueIdentity, messageId?: string, pending?: PendingQueueItem) => Promise<QueuedMessage[]>;
     sendServerItem: ReturnType<typeof createMessageQueueServer>['sendNow'];
-    applyServerSession: ReturnType<typeof createMessageQueueServer>['applySession'];
+    applyServerSession: (session: ServerQueueSession, revision: number, expectedRuntimeKey: string, owner?: UpstreamKey) => void;
     followSessionMove: (target: MessageQueueTarget, previousDirectory?: string) => void;
     resetForRuntimeSwitch: (previousRuntimeKey: string | null | undefined) => void;
 }
@@ -368,6 +389,13 @@ const toAttachmentDTO = (attachment: AttachedFile): FollowUpQueueAttachment => (
     ...(attachment.vscodeSource !== undefined ? { vscodeSource: attachment.vscodeSource } : {}),
 });
 
+const toFollowUpSendConfig = (sendConfig: QueuedMessageSendConfig): FollowUpQueueSendConfig => {
+    const { keepSessionModel: _keepSessionModel, keepSessionAgent: _keepSessionAgent, ...rest } = sendConfig;
+    void _keepSessionModel;
+    void _keepSessionAgent;
+    return rest;
+};
+
 const createPlaceholderFile = (attachment: FollowUpQueueAttachment): File => {
     if (typeof File === 'function') return new File([], attachment.filename, { type: attachment.mimeType });
     return {
@@ -489,11 +517,21 @@ export const createMessageQueueStore = (
     let handleStorageChange: (key: string, newValue: string | null) => void = () => {};
 
     const useStore = create<MessageQueueStore>((set, get) => {
+        const locateQueuedMessage = (target: MessageQueueTarget, messageId: string): MessageQueueTarget => {
+            const { queuedMessages, sendingIds } = get();
+            for (const key of new Set([...Object.keys(queuedMessages), ...Object.keys(sendingIds)])) {
+                const parsed = parseMessageQueueKey(key);
+                if (parsed?.runtimeKey !== target.runtimeKey || parsed.sessionId !== target.sessionId) continue;
+                if (queuedMessages[key]?.some((message) => message.id === messageId) || sendingIds[key]?.includes(messageId)) return parsed;
+            }
+            return target;
+        };
         const server = createMessageQueueServer({
             read: get,
             update: set,
             runtimeKey: dependencies.getRuntimeKey,
             generateId: dependencies.createItemId,
+            locateQueuedMessage,
             legacyItems: (runtimeKey) => {
                 const envelope = readLegacyEnvelope(dependencies.storage);
                 const state = envelope?.state;
@@ -1410,6 +1448,30 @@ export const createMessageQueueStore = (
             }
         };
 
+        handleStorageChange = (key, newValue) => {
+            if (runtimeSupported !== false) return;
+            const deletedLane = [...lanes.values()].find((candidate) => (
+                laneIsCurrent(candidate)
+                && laneDeletionKey(candidate.runtimeKey, candidate.storageId) === key
+            ));
+            if (deletedLane && newValue === '1') {
+                removeLegacySession(deletedLane.sessionId);
+                clearCurrentSessionLane(deletedLane.sessionId);
+                return;
+            }
+            if (newValue === null) return;
+            const lane = [...lanes.values()].find((candidate) => (
+                laneIsCurrent(candidate)
+                && laneStorageKey(candidate.runtimeKey, candidate.storageId) === key
+            ));
+            if (!lane) return;
+            const stored = parseStoredLane(newValue);
+            if (!stored || stored.pending.length > 0 || stored.localRevision < lane.localRevision) return;
+            lane.localItems = stored.localItems;
+            lane.localRevision = stored.localRevision;
+            publishLane(lane);
+        };
+
         return {
             queuedMessages: {},
             sendingIds: {},
@@ -1492,7 +1554,7 @@ export const createMessageQueueStore = (
                     createdAt: dependencies.now(),
                     status: message.status ?? 'staged',
                     ...(message.goal ? { goal: message.goal } : {}),
-                    ...(message.sendConfig ? { sendConfig: { ...message.sendConfig } } : {}),
+                    ...(message.sendConfig ? { sendConfig: toFollowUpSendConfig(message.sendConfig) } : {}),
                 }, { allowClaim: false });
                 return enqueueOperation(identity, { type: 'add', item }).then((result) => {
                     const persisted = result.snapshot.items.find((candidate) => candidate.id === item.id);
@@ -1501,8 +1563,12 @@ export const createMessageQueueStore = (
                 });
             },
 
+            capturePendingQueueItem: (target, messageId, signal) => (
+                isServerTarget(target) ? server.capturePending(target, messageId, signal) : undefined
+            ),
+
             removeFromQueue: (identity, messageId) => {
-                if (isServerTarget(identity) && isServerItem(identity, messageId)) {
+                if (isServerTarget(identity) && (server.capturePending(identity, messageId) || isServerItem(identity, messageId))) {
                     server.remove(identity, messageId);
                     return;
                 }
@@ -1514,10 +1580,10 @@ export const createMessageQueueStore = (
                 fireAndPersist(identity, { type: 'set-status', itemId: messageId, status });
             },
 
-            reorderQueue: (identity, fromId, toId) => {
+            reorderQueue: (identity, fromId, toId, drag) => {
                 if (fromId === toId) return;
-                if (isServerTarget(identity) && isServerItem(identity, fromId)) {
-                    server.reorder(identity, fromId, toId);
+                if (isServerTarget(identity) && (drag?.id === fromId || server.capturePending(identity, fromId) || isServerItem(identity, fromId))) {
+                    server.reorder(identity, fromId, toId, drag);
                     return;
                 }
                 if (isServerItem(identity, toId)) return;
@@ -1536,9 +1602,12 @@ export const createMessageQueueStore = (
                 });
             },
 
-            popToInput: (identity, messageId) => {
-                if (isServerTarget(identity) && isServerItem(identity, messageId)) {
-                    return server.take(identity, messageId).then(([message]) => message ?? null);
+            popToInput: (identity, messageId, signal) => {
+                if (isServerTarget(identity)) {
+                    const pending = server.capturePending(identity, messageId, signal);
+                    if (pending || isServerItem(identity, messageId)) {
+                        return server.take(identity, messageId, pending).then(([message]) => message ?? null);
+                    }
                 }
                 const message = (get().queuedMessages[getQueueKey(identity)] ?? []).find((item) => item.id === messageId) ?? null;
                 if (message) fireAndPersist(identity, { type: 'remove', itemId: messageId });
@@ -1561,6 +1630,8 @@ export const createMessageQueueStore = (
                 }
             },
 
+            locateQueuedMessage,
+
             setFollowUpBehavior: (behavior) => {
                 set({ followUpBehavior: behavior });
                 try {
@@ -1575,6 +1646,7 @@ export const createMessageQueueStore = (
             getQueueForTarget: (target) => get().queuedMessages[getMessageQueueKey(target)] ?? [],
 
             forgetQueue: (identity) => {
+                if (typeof identity !== 'string') server.forget(identity);
                 const key = getQueueKey(identity);
                 set((state) => {
                     const queuedMessages = { ...state.queuedMessages };
@@ -1598,8 +1670,13 @@ export const createMessageQueueStore = (
             },
 
             refreshSpaceQueue: async (spaceId) => {
-                if (dependencies.serverOwnsQueue()) await server.read(spaceId).catch(() => undefined);
+                await get().refreshUpstreamQueue(`space:${spaceId}`);
             },
+
+            refreshUpstreamQueue: async (owner) => {
+                if (dependencies.serverOwnsQueue()) await server.read(owner).catch(() => undefined);
+            },
+
             sendServerItem: server.sendNow,
             applyServerSession: (session, revision, key, owner) => {
                 if (key !== dependencies.getRuntimeKey()) return;
@@ -1607,8 +1684,10 @@ export const createMessageQueueStore = (
                 server.applySession(session, revision, key, owner);
             },
 
-            takeForSend: async (identity, messageId) => {
-                if (isServerTarget(identity)) return server.take(identity, messageId);
+            takeForSend: async (identity, messageId, pending) => {
+                if (isServerTarget(identity)) return server.take(identity, messageId, pending);
+                // A local row leaves only under its claim (`sendClaimedFollowUp`), so a
+                // composer send never takes one another panel may be delivering.
                 return [];
             },
 
@@ -1634,7 +1713,7 @@ export const createMessageQueueStore = (
             },
 
             resetForRuntimeSwitch: (previousRuntimeKey) => {
-                server.reset();
+                server.reset(previousRuntimeKey);
                 if (!previousRuntimeKey) return;
                 set((state) => ({
                     queuedMessages: Object.fromEntries(Object.entries(state.queuedMessages).filter(([key]) => (
@@ -1780,30 +1859,6 @@ export const createMessageQueueStore = (
 
             switchRuntime,
         };
-
-        handleStorageChange = (key, newValue) => {
-            if (runtimeSupported !== false) return;
-            const deletedLane = [...lanes.values()].find((candidate) => (
-                laneIsCurrent(candidate)
-                && laneDeletionKey(candidate.runtimeKey, candidate.storageId) === key
-            ));
-            if (deletedLane && newValue === '1') {
-                removeLegacySession(deletedLane.sessionId);
-                clearCurrentSessionLane(deletedLane.sessionId);
-                return;
-            }
-            if (newValue === null) return;
-            const lane = [...lanes.values()].find((candidate) => (
-                laneIsCurrent(candidate)
-                && laneStorageKey(candidate.runtimeKey, candidate.storageId) === key
-            ));
-            if (!lane) return;
-            const stored = parseStoredLane(newValue);
-            if (!stored || stored.pending.length > 0 || stored.localRevision < lane.localRevision) return;
-            lane.localItems = stored.localItems;
-            lane.localRevision = stored.localRevision;
-            publishLane(lane);
-        };
     });
 
     dependencies.subscribeStorage((key, newValue) => handleStorageChange(key, newValue));
@@ -1840,8 +1895,8 @@ export const applyMessageQueueUpdatedEvent = (payload: SyncEvent | MessageQueueU
     if (!isServerOwnedMessageQueue()) return;
     const parsed = messageQueueUpdatedEventSchema.safeParse(payload);
     if (!parsed.success) return;
-    const { session, revision, spaceId } = parsed.data.properties;
-    useMessageQueueStore.getState().applyServerSession(session, revision, expectedRuntimeKey, spaceId ?? '');
+    const { session, revision, spaceId, nodeId } = parsed.data.properties;
+    useMessageQueueStore.getState().applyServerSession(session, revision, expectedRuntimeKey, broadcastOwner(spaceId, nodeId));
 };
 
 export { migrateMessageQueueState } from './storedMessageQueue';

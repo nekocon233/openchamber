@@ -8,6 +8,7 @@ import type { LocalImageInspection } from '../markdown-image-grants/inspect-imag
 import type { ControlInput, ActionContext } from './contracts.js';
 import type { createLaterPages } from './later-pages.js';
 import type { createSharePagesRuntime } from '../share-pages/runtime.js';
+import { renderShareResult } from '../share-pages/tool-result.js';
 
 export type PageImageInspection = { source: string } & (LocalImageInspection | { status: 'too-heavy'; size: number });
 export interface PageAnswerInput {
@@ -60,7 +61,7 @@ export const RENDER_PAGE_MAX_TITLE_LENGTH = 120;
 const RENDER_PAGE_MAX_SUMMARY_LENGTH = 500;
 const RENDER_PAGE_MAX_ANSWER_DATA_LENGTH = 16_000;
 
-const LOCAL_IMAGE_RE = /(["'`])((?:file:\/\/|\/(?!\/)|[A-Za-z]:[\\/])[^"'`<>\n]*?\.(?:png|jpe?g|gif|webp))\1|url\(\s*((?:file:\/\/|\/(?!\/)|[A-Za-z]:[\\/])[^"'`<>()\s]*?\.(?:png|jpe?g|gif|webp))\s*\)/gi;
+const LOCAL_IMAGE_RE = /(["'`])((?:file:\/\/|\/(?!\/)|[A-Za-z]:[\\/])(?:(?!\1)[^<>\n])*?\.(?:png|jpe?g|gif|webp))\1|url\(\s*((?:file:\/\/|\/(?!\/)|[A-Za-z]:[\\/])[^"'`<>()\s]*?\.(?:png|jpe?g|gif|webp))\s*\)/gi;
 export const RENDER_PAGE_IMAGE_BUDGET_BYTES = 25 * 1024 * 1024;
 
 export const renderPageImageSources = (html: string) => {
@@ -154,7 +155,11 @@ const ANSWERED_NOTE = "The user answered on the page. summary is their choice in
 
 export const RENDER_PAGE_CLOSED_IN_CHAT_NOTE = "The user did not answer on the page and wrote in the chat instead; their message follows this result. Continue from that message and don't ask the same question on a page again unless they want it.";
 
+export const RENDER_PAGE_CONNECTION_LOST_NOTE = "The connection to OpenChamber was lost while this call waited for the user, so the page is closed and no answer came back. Don't show it again on your own: say what is blocked and end your turn; the user can ask you to continue.";
+
 const UI_NOT_DRAWN_NOTE = "The chat could not draw this ui, so the user saw its source instead of fields. Fix the program from the errors below and call again.";
+
+const PAGE_SCRIPT_FAILED_NOTE = "The page's script threw before the page showed anything to answer with, so the user saw an empty page. Fix the script from the errors below and call again.";
 
 const DECLINED_NOTE = "The user declined to answer on the page. Don't choose for them and don't ask the same question again. Stop here: say in one short line that you left it, and wait for their next message.";
 
@@ -166,8 +171,6 @@ export const isAgentPrompt = (metadata: AgentPromptInput['metadata']) => {
   const record = fields(metadata);
   return [fields(fields(record?.openchamber)?.promptedBy)?.sessionID, fields(record?.schedule)?.id].some((value) => isText(value) && value.trim() !== '');
 };
-
-const SHARED_NOTE = "Shown to the user in the chat with a card per recipient, where the user copies each link and PIN and sends them; you never get them. Each answer arrives later in this session as an <openchamber-share-answer> message. End your turn or go on with other work; don't wait, poll or ask the user to paste the answer.";
 
 const SHARED_REMOTE_IMAGES_NOTE = "The page names https images: they show here but not on the shared page, which loads only data: and the local images the chat inlines.";
 
@@ -277,6 +280,10 @@ export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, 
     throw new OpenChamberControlError(OPERATOR_CHILD_REFUSAL, 403);
   }
   const shareRequested = input.share !== undefined && input.share !== null;
+  if (!shareRequested && input.recipients !== undefined) {
+    if (sharePages?.isAvailable() !== true) throw new OpenChamberControlError('Sharing pages is not available in enterprise mode without a relay the policy allows. Nothing was shown or sent', 403, { code: 'enterprise_mode' });
+    throw new OpenChamberControlError('recipients belongs inside share: { "share": { "recipients": [...] } }. Nothing was shown or sent', 400);
+  }
   const sharing = shareRequested ? sharePages : null;
   if (shareRequested) {
     if (!sharing) throw new OpenChamberControlError('Sharing pages is not available on this server', 503);
@@ -292,6 +299,13 @@ export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, 
   }
   const html = isText(input.html) ? input.html : '';
   const ui = isText(input.ui) ? input.ui : '';
+  const share = sharing ? sharing.parseRequest(input.share) : null;
+  if (sharing && share && (share.message !== null || share.plan !== null)) {
+    if (html.trim() || ui.trim()) throw new OpenChamberControlError('share.message and share.plan replace ui and html: send one of them', 400);
+    const title = (isText(input.title) ? input.title.trim() : '') || (share.plan ? 'Plan' : 'Message');
+    if (title.length > RENDER_PAGE_MAX_TITLE_LENGTH) throw new OpenChamberControlError(`title is ${title.length} characters; the limit is ${RENDER_PAGE_MAX_TITLE_LENGTH}`, 400);
+    return renderShareResult(title, await sharing.createGroup({ sessionId, callId, title, share }));
+  }
   if (html.trim() && ui.trim()) {
     throw new OpenChamberControlError('Send html or ui, not both', 400);
   }
@@ -312,11 +326,9 @@ export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, 
   const withHidden = <Result>(result: Result, note: string) => (hidden
     ? { ...result, note: `${note} ${hidden.note}`, images: hidden.images }
     : { ...result, note });
-  if (sharing) {
-    const share = sharing.parseRequest(input.share);
-    const shared = await sharing.createGroup({ sessionId, callId, title, share });
-    const note = REMOTE_IMAGE_RE.test(html) ? `${SHARED_NOTE} ${SHARED_REMOTE_IMAGES_NOTE}` : SHARED_NOTE;
-    return withHidden({ title, shared: { recipients: shared.recipients, expiresAt: new Date(shared.expiresAt).toISOString() } }, note);
+  if (sharing && share) {
+    const { note, ...result } = renderShareResult(title, await sharing.createGroup({ sessionId, callId, title, share }));
+    return withHidden(result, REMOTE_IMAGE_RE.test(html) ? `${note}\n${SHARED_REMOTE_IMAGES_NOTE}` : note);
   }
   if (input.answerLater === true) {
     if (input.awaitAnswer === true) {
@@ -328,7 +340,7 @@ export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, 
     if (!laterPages) {
       throw new OpenChamberControlError('This server cannot keep a page open for a later answer; ask in text', 503);
     }
-    await laterPages.open({ sessionId, callId, title, ...renderPageQuestion(field, content), directory });
+    await laterPages.open({ sessionId, callId, title, field, ...renderPageQuestion(field, content), directory });
     return withHidden({ shown: true, title, answerLater: true }, LATER_NOTE);
   }
   if (input.awaitAnswer !== true) {
@@ -342,7 +354,8 @@ export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, 
   }
   const answer = await pageAnswers.wait({ sessionId, callId, title, directory, signal });
   if (answer.reason === 'ui-not-drawn') {
-    return { title, answer: { answered: false, reason: 'ui-not-drawn' }, note: [UI_NOT_DRAWN_NOTE, ...answer.errors].join('\n') };
+    const note = field === 'html' ? PAGE_SCRIPT_FAILED_NOTE : UI_NOT_DRAWN_NOTE;
+    return { title, answer: { answered: false, reason: 'ui-not-drawn' }, note: [note, ...answer.errors].join('\n') };
   }
   if (answer.reason === 'declined') {
     return { title, answer, note: DECLINED_NOTE };

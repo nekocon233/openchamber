@@ -1,4 +1,3 @@
-import { z } from 'zod';
 import type { JsonObject, StreamEvent } from './contracts.js';
 import { isJsonObject, isString } from './guards.js';
 
@@ -19,54 +18,53 @@ export function resolveDeltaCoalesceWindowMs(env: NodeJS.ProcessEnv = process.en
   return value;
 }
 
-const DELTA_EVENT_TYPES = new Set(['session.text.delta', 'session.reasoning.delta', 'session.tool.input.delta']);
-
-const deltaEventSchema = z.object({
-  envelope: z.object({ directory: z.string().nullish() }).nullish(),
-  payload: z.object({
-    type: z.enum(['session.text.delta', 'session.reasoning.delta', 'session.tool.input.delta']),
-    data: z.object({
-      sessionID: z.string().default(''),
-      assistantMessageID: z.string(),
-      ordinal: z.number().int().nullish(),
-      id: z.string().nullish(),
-      delta: z.string(),
-    }),
-  }),
-});
-
-const nativeDeltaEventSchema = z.object({
-  envelope: z.object({ source: z.literal('native'), directory: z.string().nullish() }),
-  payload: z.object({
-    type: z.literal('message.part.delta'),
-    properties: z.object({
-      sessionID: z.string(),
-      messageID: z.string(),
-      partID: z.string(),
-      field: z.enum(['text', 'raw']),
-      delta: z.string(),
-    }),
-  }),
-});
+type OpenCodeDeltaEventType = 'session.text.delta' | 'session.reasoning.delta' | 'session.tool.input.delta';
+const DELTA_EVENT_TYPES = new Set<string>(['session.text.delta', 'session.reasoning.delta', 'session.tool.input.delta']);
 
 type OpenCodeDeltaEvent = Omit<StreamEvent, 'payload'> & {
   payload: JsonObject & {
-    type: z.input<typeof deltaEventSchema>['payload']['type'];
-    data: JsonObject & z.input<typeof deltaEventSchema>['payload']['data'];
+    type: OpenCodeDeltaEventType;
+    data: JsonObject & { sessionID?: string; assistantMessageID: string; ordinal?: number | null; id?: string | null; delta: string };
   };
 };
 
 type NativeDeltaEvent = Omit<StreamEvent, 'payload'> & {
   payload: JsonObject & {
     type: 'message.part.delta';
-    properties: JsonObject & z.input<typeof nativeDeltaEventSchema>['payload']['properties'];
+    properties: JsonObject & {
+      sessionID: string;
+      messageID: string;
+      partID: string;
+      field: 'text' | 'raw';
+      delta: string;
+    };
   };
 };
 
 type CoalescedDeltaEvent = OpenCodeDeltaEvent | NativeDeltaEvent;
 
-const isOpenCodeDeltaEvent = (event: StreamEvent): event is OpenCodeDeltaEvent => deltaEventSchema.safeParse(event).success;
-const isNativeDeltaEvent = (event: StreamEvent): event is NativeDeltaEvent => nativeDeltaEventSchema.safeParse(event).success;
+const isOpenCodeDeltaEvent = (event: StreamEvent): event is OpenCodeDeltaEvent => {
+  if (!isJsonObject(event.payload) || !isString(event.payload.type) || !DELTA_EVENT_TYPES.has(event.payload.type)) return false;
+  const data = event.payload.data;
+  return isJsonObject(data) && isString(data.assistantMessageID) && isString(data.delta)
+    && (data.sessionID === undefined || isString(data.sessionID))
+    && (data.ordinal == null || Number.isSafeInteger(data.ordinal))
+    && (data.id == null || isString(data.id))
+    && (event.envelope?.directory == null || isString(event.envelope.directory));
+};
+
+const isNativeDeltaEvent = (event: StreamEvent): event is NativeDeltaEvent => {
+  if (event.envelope?.source !== 'native') return false;
+  if (event.envelope.directory != null && !isString(event.envelope.directory)) return false;
+  if (!isJsonObject(event.payload) || event.payload.type !== 'message.part.delta') return false;
+  const props = event.payload.properties;
+  return isJsonObject(props)
+    && isString(props.sessionID)
+    && isString(props.messageID)
+    && isString(props.partID)
+    && (props.field === 'text' || props.field === 'raw')
+    && isString(props.delta);
+};
 
 interface PendingDelta {
   text: string;
@@ -151,6 +149,8 @@ export function createDeltaCoalescer({
         const props = event.payload.properties;
         deltaText = props.delta;
         key = [
+          event.envelope?.nodeId ?? '',
+          event.envelope?.spaceId ?? '',
           event.envelope?.directory ?? '',
           payloadType,
           props.sessionID,
@@ -163,6 +163,8 @@ export function createDeltaCoalescer({
         const delta = event.payload.data;
         deltaText = delta.delta;
         key = [
+          event.envelope?.nodeId ?? '',
+          event.envelope?.spaceId ?? '',
           event.envelope?.directory ?? '',
           payloadType,
           delta.sessionID ?? '',

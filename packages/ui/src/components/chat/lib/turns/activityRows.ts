@@ -19,7 +19,6 @@ export const isToolRowShown = (toolPart: ToolPart): boolean => {
     if (state.status !== 'completed' && state.status !== 'error') return false;
     return state.time.end >= state.time.start;
 };
-
 export const isActivityRowPart = (part: Part, fileChangesOnly: boolean, hideFileOperations = false): boolean => {
     if (part.type === 'tool') {
         return isToolRowShown(part) && (!fileChangesOnly || showsWithFileChangesOnly(part, { hideFileOperations })

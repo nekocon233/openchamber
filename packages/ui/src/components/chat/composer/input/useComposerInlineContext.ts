@@ -6,7 +6,9 @@ import { useInputStore, type ComposerAddress } from '@/sync/input-store';
 import type { AttachedFile } from '@/stores/types/sessionTypes';
 import { getInlineCommentDraftKey, useInlineCommentDraftStore, type InlineCommentDraftTarget } from '@/stores/useInlineCommentDraftStore';
 import { attachmentsCitedIn } from '@/lib/attachmentIdentity';
+import { useAnnotationScreenshots } from '@/hooks/useAnnotationScreenshots';
 import { useMobileCommentComposerController } from '../../composer/comment/MobileCommentComposerContext';
+import { getVSCodeBootstrapConfig } from '@/lib/vscodeBootstrap';
 
 type Dependencies = {
     sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'isBtwActive' | 'btwComposerSessionId' | 'currentSessionId' | 'newSessionDraftOpen' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'attachedFiles' | 'activeRuntimeKey' | 'chatDraftIdentity'>;
@@ -25,7 +27,9 @@ export function useComposerInlineContext({
     const { columnPinned } = column;
     const { isMobile } = preferences;
 
-    const inlineDraftSessionKey = isBtwActive ? btwComposerSessionId ?? '' : currentSessionId ?? (newSessionDraftOpen ? 'draft' : '');
+    const editorDraftId = getVSCodeBootstrapConfig()?.editorDraftId;
+    const draftSessionKey = editorDraftId ? chatDraftIdentity?.sessionId ?? 'draft' : 'draft';
+    const inlineDraftSessionKey = isBtwActive ? btwComposerSessionId ?? '' : currentSessionId ?? (newSessionDraftOpen ? draftSessionKey : '');
 
     const inlineDraftDirectory = currentSessionDirectoryForSync ?? currentDirectory;
 
@@ -46,6 +50,8 @@ export function useComposerInlineContext({
     const inlineDraftKey = inlineDraftTarget
         ? getInlineCommentDraftKey(activeRuntimeKey, inlineDraftTarget.directory, inlineDraftTarget.sessionKey)
         : null;
+
+    useAnnotationScreenshots(inlineDraftKey, attachedFiles, chatDraftIdentity);
 
     const composerAddress = React.useMemo<ComposerAddress | null>(
         () => ({ inline: inlineDraftTarget, attachments: chatDraftIdentity }),

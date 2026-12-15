@@ -63,14 +63,12 @@ Do not hide a required architectural migration behind a local heuristic. Do not 
 
 ## Answering Review Findings
 
-When a reviewer (a subagent, a review session, a bot) reports on your change, you own the change and the reviewer advises. Review loops grow a change one cheap-looking fix at a time; hold it at the size its goal needs.
+Run one review per change. A second review may only recheck fixes to severe findings. Give the reviewer those findings and fixes, then stop.
 
-- Weigh every finding yourself before acting. A problem the change neither causes nor set out to fix (another path, a rare case, a small cost that was there before) is a nit, whatever label it came with. A regression this change introduces is never a nit, however rare its case.
-- Fix what is wrong in the case the change is for, with the smallest fix. A fix that deletes or narrows code beats a new guard, helper, option, or test the goal does not need.
-- A finding you think is wrong stays unfixed, with evidence: file and line, a test, command output. Decline nits and out-of-scope items in one line each; a real problem outside the change goes to the report as a follow-up.
-- Never agree with a finding just to end the review.
-- A finding still disputed after you and the reviewer have each answered twice goes to the maintainer, with both positions in two or three lines each. Do not argue a third round.
-- After the fixes, compare the diff size with the one before review. If review grew it, cut first.
+- Fix a finding only if a trace or reproduction shows a realistic flow where the change causes or fails to prevent wrong or lost data, an action on the wrong machine, project or account, a secret leak, a policy or permission bypass, or a crash or hang. Decline everything else in one line per finding, even if true. A plausible but unverified finding can be noted only.
+- If the lead or coordinator who dispatched the work wants to weigh the findings, bring them the review before editing and fix only what they select.
+- Write regression tests for the bugs you fix. A hypothetical race or edge case earns no test.
+- Before handoff, report total lines added to the change, including separate counts for tests and defensive guards. If the change is roughly twice the size the feature needs or larger, explain the excess or cut it before committing.
 
 ## Validation Matrix
 
@@ -81,7 +79,7 @@ When a reviewer (a subagent, a review session, a bot) reports on your change, yo
 | Added/deleted/renamed source file, export/type/entrypoint/import shape | Relevant checks; dead code comes from the pre-commit gate |
 | Persisted or external contract | Compatibility and round-trip tests plus the persisted-state cases in `sync-state-invariants`, *Persisted Snapshot Ordering*, and failed-write rollback |
 | Dependency or lockfile | Workspace-wide checks and affected builds |
-| Added, renamed, or removed `packages/*` workspace | Mirror it in the Dockerfile `deps` stage, which copies those manifests by name, then run `docker build .`: a `COPY` of a missing workspace fails the build, and a workspace another one depends on fails the frozen install when absent. CI does not build the image. |
+| Added, renamed, or removed `packages/*` workspace | Mirror it in the Dockerfile `deps` stage, which copies those manifests by name, then run `docker build .`: a `COPY` of a missing workspace fails the build, and a workspace another one depends on fails the frozen install when absent. Pull request CI does not build the image; `release.yml` does, so a broken Dockerfile first fails at release time. |
 | Generated asset | Regeneration check plus consumer build/test |
 | Docs-only or isolated config | Narrow syntax/schema/link validation; do not run unrelated full suites |
 | UI or server behavior a user sees | Run it and look before calling it done, where the change lives (*Where to run it*, below) |
@@ -127,7 +125,7 @@ The panel's browser actions run in the app the agent itself works from, so they 
 
 The net is the gate at handoff, run once on the finished change: when the work is about to be committed, pushed or opened as a pull request, or handed to the maintainer to test. While building and trying things out, look at the result yourself in a dev instance (*Where to run it*) and run focused tests; a net run in the middle of the work spends minutes of a shared machine on code that is about to change again. A refactor is the exception in one place only: step 2 below runs the selection before the first edit.
 
-A split, move or rewrite of a large file keeps behavior identical. `bun run verify` proves it for the features its map covers: it starts its own isolated instance, plays the user scenarios and exits non-zero on a red one. For a normal change the command is `bun run verify -- --changed`: it runs only the scenarios whose sources the change's files are, or import, and prints which file led to which feature and which changed files no scenario covers. The full run (about 25 minutes) is for merging a large batch and before a release.
+A split, move or rewrite of a large file keeps behavior identical. `bun run verify` proves it for the features its map covers: it starts its own isolated instance, plays the user scenarios and exits non-zero on a red one. For a normal change the command is `bun run verify -- --changed`: it runs only the scenarios whose sources the change's files are, or import, and prints which file led to which feature and which changed files no scenario covers. The full run (about 25 minutes) is for merging a large batch and before a release. It plays on CI, never on the laptop: push the branch and run `gh workflow run "pr checks" --ref <branch>`; the green counts only when the log says `N of M scenarios` with N above 0. Locally play only the scenarios you are fixing.
 
 1. See what your files select: `bun run verify -- --changed --list` once the first edit is in, or the zones by name before it (`bun run verify -- --list composer`). A file reported as covered by no scenario has no net yet.
 2. Before the first edit, run the selection on the unchanged code (`bun run verify -- composer.send chat.footer`). All green. A red scenario on untouched code is a finding: report it before refactoring.
@@ -166,7 +164,7 @@ The document describes the module as it is now. When a decision changes, rewrite
 
 - Implement the behavior end to end, including rollback and cleanup.
 - Prove the changed behavior (*Proof*): the reproduction passes in every runtime the change has code of its own in.
-- No known problem is handed over. A case noticed on the way (a runtime that may differ, state that may not survive a reload, a server switch or eviction from cache) is run, and fixed when it breaks. Between several ways to fix something, pick the one that works and passes the checks, and show it; only a product decision goes to the maintainer. The report names what could not be run at all and the reason, which is a missing device or account and never a missing step.
+- No known problem is handed over. A case noticed on the way (a runtime that may differ, state that may not survive a reload, a server switch or eviction from cache) is run, and fixed when it breaks. Between several ways to fix something, pick the one that works and passes the checks, and show it; only a product decision goes to the maintainer. The reply names what could not be run at all and the reason, which is a missing device or account and never a missing step; what did run is said in a clause, not listed.
 - Preserve unrelated changes encountered in shared files.
 - The owning `DOCUMENTATION.md` is true of the new code and has a decision entry for every non-obvious choice the change made; a new module that meets the bar in *Module Documentation* has its own document.
 - Perform a final simplification pass over your own diff, hardest after a rework or a removal: every branch, condition, prop, parameter, export, key, and helper the change made unreachable, always-true, or single-valued is gone, along with speculative branches, shallow wrappers, stale compatibility, and names that do not clarify intent.

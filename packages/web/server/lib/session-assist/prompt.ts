@@ -1,3 +1,4 @@
+import { renderActivity } from './activity.js';
 import { excerpt } from './context.js';
 import type { AssistTargets, AssistTurn } from './contracts.js';
 
@@ -15,16 +16,19 @@ export function buildAssistSystemPrompt({ recap, suggestion }: AssistTargets) {
     suggestion ? 'Examples: after fixing a bug when the user requested tests, suggest "run the tests"; after writing code, "try it out"; after finished work with an obvious commit step, "commit this"; when asked whether to proceed, "go ahead". Prefer the concrete next action over a generic continuation.' : '',
     suggestion ? 'Return "" when the likely next input is unclear, the user needs to assess an error or misunderstanding, or a prediction would involve sensitive or potentially unsafe actions. Do not invent a new topic, feature, or preference.' : '',
     suggestion ? 'Write only the proposed input in suggestion, in the user\'s voice and style. Use one brief sentence, normally 2-12 words or an equally short phrase in languages without word spaces, under 100 characters. A natural short confirmation is allowed. Omit labels, quotes, Markdown, explanations, praise, thanks, questions, and assistant-voice offers such as "I will" or "Let me".' : '',
+    'Each turn ends with the session record of what actually ran, outputs omitted. When a response says it could not summarize or confirm the work, take what was done from that record and leave the missing summary or confirmation out. Never call recorded work missing, undone or unconfirmed, and never present a failed, stopped or unfinished step as successful. Without a record, claim no work beyond what the response reports.',
+    suggestion ? 'Do not suggest repeating recorded work that succeeded.' : '',
     'Language: all requested fields follow the latest user-authored communication, including the user\'s comments on quotes. Ignore the language of the quoted material, code, logs, assistant responses, and these instructions. For a language-neutral acknowledgment use recent user-authored communication. Keep technical names unchanged where useful.',
     recap && suggestion ? 'Keep recap and suggestion independent: recap recalls recent work, while suggestion predicts the user\'s next message in the current conversation. A completed recap can accompany a useful follow-up; an empty suggestion can accompany a useful recap.' : '',
   ].filter(Boolean).join('\n');
 }
 
-function renderTurn(turn: AssistTurn, index: number, userText = turn.user.text, answerText = turn.assistant?.text ?? '') {
+function renderTurn(turn: AssistTurn, index: number, userText = turn.user.text, answerText = turn.assistant?.text ?? '', activity = renderActivity(turn.activity)) {
   return [
     `Turn ${index + 1}${turn.complete ? '' : ' (interrupted before a final response)'}`,
     'User message with attached context:', userText,
     turn.complete ? 'Assistant final response:' : 'Assistant progress before interruption:', answerText,
+    'What actually ran in this turn, from the session record:', activity,
   ].join('\n');
 }
 
@@ -46,11 +50,12 @@ export function buildAssistPrompt(turns: AssistTurn[], targets: AssistTargets, c
   if (body.length > available) {
     const turn = kept[0];
     if (!turn) return null;
-    const textBudget = available - renderTurn(turn, 0, '', '').length;
+    const activity = renderActivity(turn.activity, Math.floor(available / 4));
+    const textBudget = available - renderTurn(turn, 0, '', '', activity).length;
     if (textBudget < 128) return null;
     const answer = turn.assistant?.text ?? '';
     const userBudget = Math.min(turn.user.text.length, Math.max(Math.floor(textBudget / 3), textBudget - answer.length));
-    body = renderTurn(turn, 0, excerpt(turn.user.text, userBudget), excerpt(answer, textBudget - userBudget));
+    body = renderTurn(turn, 0, excerpt(turn.user.text, userBudget), excerpt(answer, textBudget - userBudget), activity);
   }
   return { text: header + body + footer, language };
 }

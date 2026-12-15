@@ -486,14 +486,17 @@ export const OPERATOR_PROMPT = "Start a worker session of your own for the parse
 export const OPERATOR_WORKTREE_PROMPT = "Start a worker of your own in a new worktree for the lexer fix."
 export const OPERATOR_TAKEOVER_PROMPT = "Start a worker of your own in a new worktree that I may take over."
 export const OPERATOR_PHONE_PROMPT = "Start a worker of your own in a new worktree that I may take over on my phone."
-const operatorWorktreeCode = (title, worktree) => [
-  `return await tools.openchamber({ action: 'session.create', parameters: { title: '${title}', prompt: 'Fix it.', model: 'perf/think-30s', ownWork: true, worktree: '${worktree}' } })`,
+// The worker reads `notes.secret`, which the verify stand asks permission for,
+// so a worker in another directory than its agent waits on the user.
+const OPERATOR_SECRET_WORKTREE_PROMPT = "Start a worker of your own in a new worktree for the secret notes."
+const operatorWorktreeCode = (title, worktree, task = "Fix it.", model = "perf/think-30s") => [
+  `return await tools.openchamber({ action: 'session.create', parameters: { title: '${title}', prompt: '${task}', model: '${model}', ownWork: true, worktree: '${worktree}' } })`,
 ].join("\n")
 
-const operatorWorktreeTurn = (id, prompt, title, worktree) => ({
+const operatorWorktreeTurn = (id, prompt, title, worktree, task, model) => ({
   id,
   prompt,
-  steps: [{ text: "Starting a worker in its own worktree.", calls: [{ name: "execute", arguments: { code: operatorWorktreeCode(title, worktree) } }] }],
+  steps: [{ text: "Starting a worker in its own worktree.", calls: [{ name: "execute", arguments: { code: operatorWorktreeCode(title, worktree, task, model) } }] }],
   answer: "The worker runs in its own worktree.\n",
 })
 
@@ -522,7 +525,39 @@ const subagentTurn = (id, prompt, task, model) => ({
 
 const LOCALES = ["de", "fr", "pl", "uk", "ja"]
 
+// A reply many screens tall, cut into dozens of timeline rows, whose rare word
+// "quokka" sits near both ends, in the middle and twice in the last paragraphs:
+// chat search has to bring each occurrence on screen, also when the rows of two
+// neighbouring occurrences are never mounted together.
+const LONG_SEARCH_MATCHES = new Map([
+  [8, "The quokka table needs its foreign keys dropped first."],
+  [150, "After that the quokka report reads from the new table."],
+  [298, "The nightly job counts the quokka rows once more."],
+  [300, "Delete the old quokka table last."],
+])
+const LONG_SEARCH_ANSWER = Array.from({ length: 300 }, (_, index) => {
+  const step = index + 1
+  const line = `Step ${step} of the migration moves one more table to the new schema, checks the row counts on both sides and keeps the old table until the nightly backup has run twice.`
+  const match = LONG_SEARCH_MATCHES.get(step)
+  return match ? `${line} ${match}` : line
+}).join("\n\n")
+
+// Thinking before and after a long text: the second block starts in the last
+// of the message's rows.
+const THINKING_BEFORE = "The wombat index stays until the copy is done."
+const THINKING_AFTER = "Only then does the wombat index go."
+
 const VERIFY_TURNS = [
+{
+  id: "verify_long_search",
+  prompt: "Write the long migration plan.",
+  answer: `${LONG_SEARCH_ANSWER}\n`,
+},
+{
+  id: "verify_long_reasoning_search",
+  prompt: "Think the migration through first.",
+  steps: [{ reasoning: THINKING_BEFORE, text: LONG_SEARCH_ANSWER, reasoningAfter: THINKING_AFTER, calls: [] }],
+},
 {
   id: "verify_locales",
   prompt: "Add a locale file for each language we ship.",
@@ -583,6 +618,7 @@ const VERIFY_TURNS = [
   operatorWorktreeTurn("operator_worktree_1", OPERATOR_WORKTREE_PROMPT, "Lexer worker", "lexer-fix"),
   operatorWorktreeTurn("operator_takeover_1", OPERATOR_TAKEOVER_PROMPT, "Takeover worker", "takeover-fix"),
   operatorWorktreeTurn("operator_phone_1", OPERATOR_PHONE_PROMPT, "Phone worker", "phone-fix"),
+  operatorWorktreeTurn("operator_secret_worktree_1", OPERATOR_SECRET_WORKTREE_PROMPT, "Notes worker", "notes-check", `${SECRET_NOTES_PROMPT}.`, "perf/stream-20000cps"),
   // Tool rows of the chat (scripts/verify/zones/chat.json, feature `tools`):
   // one turn per kind of row, each with output a scenario can name.
   {
@@ -750,9 +786,198 @@ const VERIFY_TURNS = [
     }],
     answer: "Releasing on the day you picked.\n",
   },
+  {
+    id: "verify_markdown_links_and_media",
+    prompt: "Show the release references for",
+    answer: (prompt) => {
+      const target = /\bses_[A-Za-z0-9_-]+/.exec(prompt)?.[0]
+      return [
+        "[Open the release source](./src/release-check.ts)",
+        target ? `[Open the release discussion](openchamber://session/${target})` : "No release discussion was supplied.",
+        "![Release swatch](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAYCAIAAAAUMWhjAAAAJElEQVR4nGNQKZ1FU8QwasGoBaMWjFowasGoBaMWjFowNCwAAEhtmS5ocEjmAAAAAElFTkSuQmCC)",
+        ["```mermaid", "flowchart LR", "  A[Review release] --> B[Publish release]", "```"].join("\n"),
+      ].join("\n\n")
+    },
+  },
+  {
+    id: "verify_assistant_attachments",
+    prompt: "Return the verification attachments.",
+    steps: [{ text: "Collecting the attachments.", calls: [{ name: "shell", arguments: { command: "echo verify-attachments", description: "Collect the verification attachments" } }] }],
+    answer: "The verification attachments are ready.\n",
+  },
+  {
+    id: "verify_code_block_actions",
+    prompt: "Show the verification code blocks.",
+    answer: [
+      "```text",
+      "Code block copy marker",
+      "  This deliberately long line has enough words to wrap onto a second line in the transcript when line wrapping is on.",
+      "```",
+      "",
+      "```bash",
+      "echo v9-code-run-marker This deliberately long command has enough words to wrap onto a second line in the transcript.",
+      "```",
+    ].join("\n"),
+  },
+  {
+    id: "verify_code_block_command_finished",
+    prompt: "The command the user ran from your reply has ended; its output is above. Continue from it.",
+    answer: "The verification command finished.\n",
+  },
+  {
+    id: "verify_prompt_parts",
+    prompt: "בבקשה קראו את ההערות לפני הסקירה",
+    answer: "The review prompt arrived.\n",
+  },
+  {
+    id: "verify_session_notices",
+    prompt: "Read the sample release notes.",
+    steps: [{ text: "Reading the release notes.", calls: [{ name: "read", arguments: { path: "session-notice-trigger.txt" } }] }],
+    answer: "The sample release notes are ready.\n",
+  },
+  {
+    id: "verify_session_notices_after_wake",
+    prompt: "The sample release checks passed.",
+    answer: "The sample release notes are ready.\n",
+  },
+  {
+    id: "verify_hoisted_page",
+    prompt: "Show the release checklist between verification steps.",
+    steps: [
+      {
+        text: "Reading the release notes first.",
+        calls: [{ name: "read", arguments: { path: "src/api/retry.ts" } }],
+      },
+      {
+        text: "Putting the checklist here.",
+        calls: [{
+          name: "openchamber_render",
+          arguments: { action: "render.page", parameters: { title: "Release checklist", html: "<p>Review the release notes before publishing.</p>" } },
+        }],
+      },
+      {
+        text: "Checking the release gate next.",
+        calls: [{ name: "shell", arguments: { command: fixtureCommand({ gate: "release-checklist.ready" }) } }],
+      },
+    ],
+    answer: "The release checks are complete.\n",
+  },
+  {
+    id: "verify_live_reasoning",
+    prompt: "Check the migration batches one by one.",
+    steps: [{
+      // Scripted turns otherwise use the provider's fast seed rate.
+      charactersPerSecond: 100,
+      reasoning: [
+        "- First check the source inventory.",
+        ...Array.from({ length: 30 }, (_, index) => `- Compare source and destination row counts for batch ${index + 1}.`),
+        "- The copied rows match the inventory.",
+        ...Array.from({ length: 24 }, (_, index) => `- Confirm the destination checksum for batch ${index + 1}.`),
+      ].join("\n"),
+      text: "The migration batches are verified.",
+      calls: [],
+    }],
+  },
+  {
+    id: "verify_read_files",
+    prompt: "Read the two verification notes.",
+    steps: [{
+      text: "Reading both notes.",
+      calls: [
+        { name: "read", arguments: { path: "arrival.md" } },
+        { name: "read", arguments: { path: "departure.md" } },
+      ],
+    }],
+    answer: "I read both verification notes.\n",
+  },
+  {
+    id: "verify_compaction_history",
+    prompt: "Record the release checklist for compaction.",
+    answer: "The release checklist is ready to summarize.\n",
+  },
+  {
+    id: "verify_compaction_summary",
+    prompt: "Summarize only what the user and the assistant said and did.",
+    answer: [
+      "## Work State",
+      "### Completed",
+      "- The **release checklist** is complete.",
+      "",
+      "## Next Move",
+      "1. Review the changelog.",
+    ].join("\n"),
+  },
+  {
+    id: "verify_prompt_origin_sender",
+    prompt: "Send the review request to the notice recipient.",
+    steps: [{
+      text: "Sending the review request to the other session.",
+      calls: [{
+        name: "execute",
+        arguments: {
+          code: [
+            "const listing = await tools.openchamber({ action: 'session.list', parameters: { query: 'Notice recipient' } })",
+            "const recipient = JSON.parse(listing).data.sessions.find((session) => session.title === 'Notice recipient')",
+            "if (!recipient) throw new Error('Notice recipient session was not found')",
+            "return await tools.openchamber({ action: 'session.send', parameters: { sessionId: recipient.id, prompt: 'Review the release notes for missing entries.' } })",
+          ].join("\n"),
+        },
+      }],
+    }],
+    answer: "The sender finished dispatching the review request.\n",
+  },
+  {
+    id: "verify_prompt_origin_recipient",
+    prompt: "Review the release notes for missing entries.",
+    answer: "The release notes have no missing entries.\n",
+  },
+  {
+    id: "verify_subagent_notice_parent",
+    prompt: "Delegate the release checklist to a subagent.",
+    steps: [{
+      text: "Delegating the checklist.",
+      calls: [{ name: "subagent", arguments: { agent: "general", description: "Check release readiness", prompt: "Verify the checklist once the release gate opens." } }],
+    }],
+    answer: "The release checklist is with the subagent.\n",
+  },
+  {
+    id: "verify_subagent_notice_child",
+    prompt: "Verify the checklist once the release gate opens.",
+    steps: [{
+      text: "Waiting for the release gate.",
+      calls: [{ name: "shell", arguments: { command: fixtureCommand({ gate: "subagent-notice.ready" }) } }],
+    }],
+    answer: "The changelog and release checklist agree.\n",
+  },
+  {
+    id: "verify_subagent_notice_report",
+    prompt: "Check release readiness",
+    answer: "I received the release readiness report.\n",
+  },
+  {
+    id: "verify_prompt_origin_history",
+    prompt: "Start a release notes review.",
+    answer: "Ready to review the release notes.\n",
+  },
 ]
 
 const TURNS = [
+  {
+    id: "verify_reply_decisions_received",
+    prompt: "The user answered the UI block in your previous reply:",
+    answer: "Decision choices received.\n",
+  },
+  {
+    id: "verify_reply_decisions",
+    prompt: "Show the verification decision cards.",
+    answer: [
+      '```openui-lang',
+      'root = Stack([policy, date])',
+      'policy = Card("Q1: Which document takes precedence when the rules conflict?", [Text("Choose the policy to use for conflicting rules."), Button("Use version 1.1 for conflicts", "primary"), Button("Keep the old rules")])',
+      'date = Card("Q2: When does attendance resume?", [Button("On the return date"), Button("On the following day")])',
+      '```',
+    ].join('\n'),
+  },
   ...DESIGN_SESSIONS.flatMap((session) => session.turns.map((turn, index) => ({ ...turn, id: `${session.key}_${index + 1}` }))),
   ...VERIFY_TURNS,
 ]
@@ -774,11 +999,13 @@ export const planScriptedResponse = (messages) => {
     if (toolResults <= callsBefore) {
       return {
         reasoning: step.reasoning,
+        reasoningAfter: step.reasoningAfter,
         text: `${step.text}\n\n`,
         toolCalls: step.calls.map((call, index) => ({ id: `call_${turn.id}_${stepIndex + 1}_${index + 1}`, ...call })),
+        ...(step.charactersPerSecond === undefined ? {} : { charactersPerSecond: step.charactersPerSecond }),
       }
     }
     callsBefore += step.calls.length
   }
-  return { text: turn.answer, toolCalls: [] }
+  return { text: typeof turn.answer === "function" ? turn.answer(prompt) : turn.answer, toolCalls: [] }
 }

@@ -1,6 +1,5 @@
 import { BLOCK_PATH_TOKEN_RE, localPathFromFileUrl, normalizeReferencePath, parseFileReference } from '../fileReferenceParser';
-import { checkFileReference, fileReferenceExists, findUniqueFileByName, lookupFilesByName } from '../fileReferenceStat';
-import { toastContextFileOpenFailure } from '@/lib/contextFileOpenGuard';
+import { fileReferenceExists, findUniqueFileByName } from '../fileReferenceStat';
 import { isFilePathWithinDirectory, toAbsoluteFilePath } from '@/lib/path-utils';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import type { ConfirmedCodePath } from './streamdownCode';
@@ -9,19 +8,66 @@ import { useMobileAppActions } from '@/apps/mobileAppContext';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { isBrowserClientRuntime, isDesktopLocalOriginActive, openDesktopPath } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
+import { directoryKeyOn, locationOf } from '@/lib/locations/location';
+import { traitsOf } from '@/lib/locations/traits';
 import { toast } from '@/components/ui';
 import { useUIStore } from '@/stores/useUIStore';
 import { useMarkdownPresentation, type FileReferenceSource } from './MarkdownPresentationContext';
 import { HighlightResultCache } from './highlightResultCache';
 import { hasTextSelectionInside } from '@/lib/textSelection';
+import { runNextTask } from '@/lib/timing/runNextTask';
 
-export function activateMarkdownFile(event: React.MouseEvent | React.KeyboardEvent, open: (external: boolean) => void): void {
+const DRAG_START_DISTANCE_PX = 4;
+
+const onUpstreamOf = (directory: string, path: string): string => {
+  const place = locationOf(directory);
+  return place.kind === 'node' && locationOf(path).kind === 'local' ? directoryKeyOn(place, path) : path;
+};
+let press: { reference: HTMLElement; tabIndex: string; x: number; y: number; dragged: boolean } | null = null;
+
+export function activateMarkdownFile(event: React.MouseEvent | React.KeyboardEvent | MouseEvent | KeyboardEvent, open: (external: boolean) => void): void {
   if ('key' in event && event.key !== 'Enter' && event.key !== ' ') return;
   event.preventDefault();
   event.stopPropagation();
-  if (!('key' in event) && hasTextSelectionInside(event.currentTarget.closest('[data-markdown-content]'))) return;
+  if (!('key' in event)) {
+    const pressed = event.detail > 0 && press && event.target instanceof Node && press.reference.contains(event.target) ? press : null;
+    if (event.detail > 0) press = null;
+    if (pressed && (pressed.dragged || Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > DRAG_START_DISTANCE_PX)) return;
+    if (event.currentTarget instanceof Element && hasTextSelectionInside(event.currentTarget.closest('[data-markdown-content]'))) return;
+    if (pressed) {
+      pressed.reference.setAttribute('tabindex', pressed.tabIndex);
+      pressed.reference.focus({ preventScroll: true });
+    }
+  }
   const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
   open(isMac ? event.metaKey : event.ctrlKey);
+}
+
+export function releaseFileReferenceTabStop(event: React.PointerEvent | PointerEvent): void {
+  press = null;
+  if (event.button !== 0 || !(event.target instanceof Element)) return;
+  const reference = event.target.closest<HTMLElement>('[data-openchamber-file-link="true"][tabindex]');
+  const tabIndex = reference?.getAttribute('tabindex');
+  if (!reference || tabIndex == null) return;
+  reference.removeAttribute('tabindex');
+  const gesture = { reference, tabIndex, x: event.clientX, y: event.clientY, dragged: false };
+  press = gesture;
+  const track = (move: PointerEvent) => {
+    if (move.pointerId === event.pointerId && Math.hypot(move.clientX - gesture.x, move.clientY - gesture.y) > DRAG_START_DISTANCE_PX) gesture.dragged = true;
+  };
+  const end = (done: PointerEvent) => {
+    if (done.pointerId !== event.pointerId) return;
+    window.removeEventListener('pointermove', track, true);
+    window.removeEventListener('pointerup', end, true);
+    window.removeEventListener('pointercancel', end, true);
+    if (done.type === 'pointercancel' && press === gesture) press = null;
+  };
+  window.addEventListener('pointermove', track, true);
+  window.addEventListener('pointerup', end, true);
+  window.addEventListener('pointercancel', end, true);
+  runNextTask(() => {
+    if (reference.isConnected) reference.setAttribute('tabindex', tabIndex);
+  });
 }
 
 const codePathCandidates = new HighlightResultCache<Array<{ raw: string; start: number }>>({ maxEntries: 64, maxBytes: 1024 * 1024 });
@@ -36,36 +82,13 @@ export function useOpenMarkdownFile() {
     const reference = resolveMarkdownFile(raw, directory, 'click', inputKind);
     if (!reference) return;
     const target = path ?? reference.resolvedPath;
-    if (external && isDesktopLocalOriginActive() && await openDesktopPath(target)) return;
+    if (external && !traitsOf(directory).foreignDisk && isDesktopLocalOriginActive() && await openDesktopPath(target)) return;
     if (isVSCode && editor) { void editor.openFile(target, reference.line, reference.column); return; }
     const ui = useUIStore.getState();
     if (reference.line) ui.openContextFileAtLine(directory, target, reference.line, reference.column ?? 1);
     else ui.openContextFile(directory, target);
     mobileActions?.openFiles();
   }, [directory, editor, isVSCode, mobileActions]);
-}
-
-export function useOpenTappedMarkdownFile() {
-  const { directory } = useMarkdownPresentation();
-  const open = useOpenMarkdownFile();
-  const mounted = React.useRef(false);
-  React.useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
-  return React.useCallback(async (raw: string) => {
-    const reference = resolveMarkdownFile(raw, directory);
-    if (!reference) return;
-    const runtimeKey = getRuntimeKey();
-    const check = await checkFileReference(reference.resolvedPath, directory);
-    const named = check === 'missing' && !/[\\/]/.test(reference.path)
-      ? await lookupFilesByName(reference.path, directory)
-      : [];
-    if (!mounted.current || getRuntimeKey() !== runtimeKey) return;
-    if (check === 'failed' || !named || named.length > 1) toastContextFileOpenFailure(reference.resolvedPath, { reason: 'unreadable', message: null });
-    else if (check === 'missing' && named.length === 0) toastContextFileOpenFailure(reference.resolvedPath, { reason: 'missing' });
-    else await open(raw, named[0] ?? reference.resolvedPath);
-  }, [directory, open]);
 }
 
 export function useRevealMarkdownPath(): ((path: string) => void) | null {
@@ -101,29 +124,51 @@ const isLikelyFilePath = (path: string, purpose: FileReferencePurpose, explicitH
   return purpose === 'click' ? /\.[A-Za-z0-9_-]{1,16}$/.test(name) : /\.[A-Za-z][A-Za-z0-9_-]{0,15}$/.test(name);
 };
 
+function decodeReferencePath(path: string): string {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
 export function resolveMarkdownFile(raw: string, directory: string, purpose: FileReferencePurpose = 'probe', inputKind: FileReferenceSource = 'path') {
   const fileUrl = /^\s*file:/i.test(raw);
   const reference = parseFileReference(fileUrl ? localPathFromFileUrl(raw) ?? raw : raw);
   const explicitHref = inputKind === 'href' && !fileUrl;
   if (reference && explicitHref) {
     if (reference.path.startsWith('//') || (/^[A-Za-z][A-Za-z\d+.-]*:/.test(reference.path) && !/^[A-Za-z]:[\\/]/.test(reference.path))) return null;
-    try {
-      reference.path = decodeURIComponent(reference.path);
-    } catch {
-      // Malformed escapes retain their literal spelling, as native paths do.
-    }
+    reference.path = decodeReferencePath(reference.path);
   }
   if (!reference || !directory || !isLikelyFilePath(reference.path, purpose, explicitHref)) return null;
   const path = toAbsoluteFilePath(directory, reference.path, { preserveWhitespace: explicitHref });
-  return path ? { ...reference, resolvedPath: path } : null;
+  return path ? { ...reference, resolvedPath: onUpstreamOf(directory, path) } : null;
 }
 
-export async function confirmMarkdownFile(raw: string, directory: string, inputKind: FileReferenceSource = 'path'): Promise<string | null> {
+async function confirmMarkdownFile(raw: string, directory: string, inputKind: FileReferenceSource = 'path'): Promise<string | null> {
   const reference = resolveMarkdownFile(raw, directory, 'probe', inputKind);
   if (!reference) return null;
   if (!isFilePathWithinDirectory(reference.resolvedPath, directory)) return reference.resolvedPath;
   if (await fileReferenceExists(reference.resolvedPath, directory)) return reference.resolvedPath;
   return !/[\\/]/.test(reference.path) ? findUniqueFileByName(reference.path, directory) : null;
+}
+
+export function createMarkdownFileConfirmer(directory: string, runtimeKey: string, isVSCode: boolean, enabled: boolean) {
+  const results = new Map<string, Promise<string | null>>();
+  return (source: string, inputKind: FileReferenceSource = 'path'): Promise<string | null> => {
+    if (!enabled || !resolveMarkdownFile(source, directory, 'probe', inputKind) || getRuntimeKey() !== runtimeKey) {
+      return Promise.resolve(null);
+    }
+    const key = `${inputKind}:${source}`;
+    const existing = results.get(key);
+    if (existing) return existing;
+    if (results.size >= (isVSCode ? 40 : 80)) return Promise.resolve(null);
+    const request = confirmMarkdownFile(source, directory, inputKind).then(
+      (path) => getRuntimeKey() === runtimeKey ? path : null,
+    );
+    results.set(key, request);
+    return request;
+  };
 }
 
 export async function confirmCodePaths(code: string, directory: string, limit: number, confirm: (raw: string) => Promise<string | null> = (raw) => confirmMarkdownFile(raw, directory)): Promise<ConfirmedCodePath[]> {

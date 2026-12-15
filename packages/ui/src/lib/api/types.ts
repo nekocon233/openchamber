@@ -5,6 +5,7 @@ import type {
 import type { SessionMetadataRecord } from '@/lib/sessionReviewMetadata';
 import type { WorktreeMetadata } from '@/types/worktree';
 import type { ContextPartMetadata } from '@/lib/messages/contextParts';
+import type { NotificationPayload } from '@/lib/notifications/notificationShapes';
 import type { DesktopSettings } from '@/lib/settings/registry';
 import type { Session } from '@/lib/opencode/model';
 import type { NativeMemoryStatus, NativeMemoryConnection } from '@/lib/native-agents/memory-schemas';
@@ -29,13 +30,29 @@ import type { NativeChecklistSnapshot, NativePlanSnapshot, NativeTaskOutput, Nat
 import type { GitIdentityProfile, GitIdentitySummary } from './git-identity';
 import type { GitPathUnavailableReason } from './git-path-diff';
 import type { GitHubPendingReviewInput, GitHubPendingReviewState } from '../source-control/pendingReview';
+import type { GitWorktreeValidationResult } from './worktree-validation';
+import type { GitWorktreeInfo } from './git-worktree-info';
+export type { GitWorktreeInfo } from './git-worktree-info';
+export type { GitWorktreeValidationResult };
 import type { PushAPI } from './push';
+import type { FilesAPI as BaseFilesAPI } from './files-api';
+import type { HubAgentsAPI, RemoteClientRecord } from './remote-client-record';
+export type { RemoteClientRecord } from './remote-client-record';
+import type {
+  RepositoryReferenceComment,
+  RepositoryReferenceCommit,
+  RepositoryReferenceReviewer,
+  RepositoryReferenceThread,
+} from './repositoryReferenceTypes';
+import type { RepositoryReferenceDetail } from './repository-reference-detail';
+import type { SetAssigneesInput, SetIssueStateInput } from '../source-control/mutation-writes';
+import type { SourceControlBranchWrites } from './source-control-branch-writes';
+export { SourceControlInstanceAliasError, SourceControlInstanceOtherProviderError } from './source-control-errors';
+export type { RepositoryReferenceReviewer } from './repositoryReferenceTypes';
+export type { FileDownloadProgress, FileDownloadResult, FileDownloadTransfer, FileReadOptions, FileTextEncoding, TextFileReadResult } from './files-api';
 import type {
   ChangeRequest,
   ChangeRequestContext,
-  ChangeRequestRevision,
-  ChangeRequestSubmitRequirement,
-  ChangeRequestVoteLabel,
   CISummary,
   CiJobLogResult,
   CiRunStatusFilter,
@@ -48,7 +65,6 @@ import type {
   IssueComment,
   MergeChangeRequestInput,
   PageResult,
-  PullRequestStack,
   ProjectUpstream,
   ReadyChangeRequestInput,
   DraftChangeRequestInput,
@@ -59,10 +75,7 @@ import type {
   DiscussionCommentInput,
   ChangeRequestReviewStateResult,
   ReviewChangeRequestInput,
-  ReviewCommentDeleteInput,
-  ReviewCommentInput,
-  ReviewCommentUpdateInput,
-  ReviewDiscardInput,
+  SourceControlReviewWrites,
   SetDiscussionAnswerInput,
   SetDiscussionStateInput,
   SetStateInput,
@@ -103,6 +116,7 @@ import type { SourceControlProviderDescriptor } from '../source-control/provider
 import type { TrackerAPI } from '../trackers/types';
 
 export type * from '../source-control/types';
+export type { IssueCloseReason, SetAssigneesInput, SetIssueStateInput } from '../source-control/mutation-writes';
 export type * from '../trackers/types';
 export type {
   GitIdentityProfile,
@@ -138,7 +152,7 @@ export interface TerminalSession {
 
 export type TerminalSessionPurpose =
   | { type: 'terminal' }
-  | { type: 'project-action'; actionId: string; executionId: string };
+  | { type: 'project-action'; actionId: string; executionId: string; agentSessionId?: string };
 
 export type TerminalShell = 'auto' | 'bash' | 'zsh' | 'sh' | 'fish' | 'pwsh' | 'powershell' | 'cmd' | 'dash' | 'ksh' | 'nu';
 
@@ -703,7 +717,7 @@ export type GitNetworkOperationErrorCode =
   | 'GIT_LFS_CLIENT_MISSING'
   | 'CHECKOUT_TOO_LARGE'
   | 'PATH_LENGTH_LIMIT'
-  | 'BRANCH_NAME_CONFLICT'
+  | 'BRANCH_NAME_CONFLICT' | 'SUBMODULE_SOURCE_LOCAL' | 'LFS_SOURCE_LOCAL'
   | 'UNKNOWN';
 
 export interface GitNetworkOperationError<Code extends GitNetworkOperationErrorCode = GitNetworkOperationErrorCode> {
@@ -908,17 +922,6 @@ export interface CommitFileDiffResponse {
   isBinary: boolean;
 }
 
-export interface GitWorktreeInfo {
-  head: string;
-  name: string;
-  branch: string;
-  path: string;
-  title?: string;
-  pinnedAt?: number;
-  pinList?: string;
-  provenance?: GitContributorWorktreeProvenance;
-}
-
 export interface GitWorktreeTitleResult {
   title: string;
   branch: string;
@@ -935,20 +938,6 @@ export interface GitContributorWorktreeProvenance {
   trust: 'untrusted';
   push: 'destination-selection-required';
   prunable?: boolean;
-}
-
-export interface GitWorktreeValidationError {
-  code: string;
-  message: string;
-}
-
-export interface GitWorktreeValidationResult {
-  ok: boolean;
-  errors: GitWorktreeValidationError[];
-  resolved?: {
-    mode?: 'new' | 'existing';
-    localBranch?: string | null;
-  };
 }
 
 export class GitWorktreeRequestError extends Error {
@@ -1025,6 +1014,7 @@ export interface GitCheckoutTrustInspection {
 
 export interface RemoveGitWorktreePayload {
   directory: string;
+  discardChanges?: boolean;
   deleteLocalBranch?: boolean;
   teardownCommand?: string;
 }
@@ -1117,7 +1107,7 @@ interface GitWorktreeAPI {
   create?(directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeCreateResult>;
   remove?(directory: string, payload: RemoveGitWorktreePayload): Promise<{ success: boolean }>;
   teardown?(directory: string, payload: TeardownGitWorktreePayload): Promise<{ success: boolean }>;
-  setTitle?(directory: string, title: string, by?: 'user' | 'agent'): Promise<GitWorktreeTitleResult>;
+  setTitle?(directory: string, title: string, by?: 'user' | 'agent', session?: string): Promise<GitWorktreeTitleResult>;
   setPinned?(directory: string, pinned: boolean, list?: string | null): Promise<GitWorktreePinResult>;
   snapshot?(directory: string, payload: GitWorktreeSnapshotPayload): Promise<GitWorktreeSnapshotResult>;
   archive?(directory: string, payload: ArchiveGitWorktreePayload): Promise<GitWorktreeArchive>;
@@ -1136,7 +1126,7 @@ export interface GitAPI {
   getGitRangeDiff?(directory: string, options: GetGitRangeDiffOptions): Promise<GitDiffResponse>;
   getGitRangeFiles?(directory: string, options: GetGitRangeFilesOptions): Promise<GitRangeFileEntry[]>;
   getBranchBase?(directory: string, branch: string): Promise<GitBranchBaseResponse>;
-  revertGitFile(directory: string, filePath: string, options?: { scope?: 'all' | 'working' }): Promise<void>;
+  revertGitFile(directory: string, filePath: string, options?: { scope?: 'all' | 'working' | 'unstaged' }): Promise<void>;
   stageGitFile(directory: string, filePath: string): Promise<void>;
   stageGitFiles?(directory: string, filePaths: string[]): Promise<void>;
   unstageGitFile(directory: string, filePath: string): Promise<void>;
@@ -1170,8 +1160,8 @@ export interface GitAPI {
   inspectCheckoutTrust(directory: string): Promise<GitCheckoutTrustInspection>;
   decideCheckoutTrust(directory: string, digest: string, decision: 'run' | 'skip'): Promise<{ state: string }>;
   executeNetworkOperation(operationId: string): Promise<GitNetworkOperation>;
-  getNetworkOperation(operationId: string): Promise<GitNetworkOperation>;
-  cancelNetworkOperation(operationId: string): Promise<GitNetworkOperation>;
+  getNetworkOperation(operationId: string, directory?: string | null): Promise<GitNetworkOperation>;
+  cancelNetworkOperation(operationId: string, directory?: string | null): Promise<GitNetworkOperation>;
   managedSshCredentials?(intent: GitManagedSshIntent): Promise<GitManagedSshResult>;
   configureTransportBinding?(intent: GitTransportBindingIntent): Promise<GitTransportBindingResult>;
   removeTransportBinding?(intent: GitTransportBindingRemovalIntent): Promise<GitTransportBindingRemovalResult>;
@@ -1209,8 +1199,6 @@ export interface GitAPI {
   cherryPick?(directory: string, hash: string): Promise<CherryPickResponse>;
   revertCommit?(directory: string, hash: string): Promise<RevertCommitResponse>;
   resetToCommit?(directory: string, hash: string, mode: 'soft' | 'mixed' | 'hard', force?: boolean): Promise<ResetToCommitResponse>;
-  stash(directory: string, options?: { message?: string; includeUntracked?: boolean }): Promise<{ success: boolean }>;
-  stashPop(directory: string): Promise<{ success: boolean }>;
   getConflictDetails?(directory: string): Promise<MergeConflictDetails>;
   validateWorktreeDirectory?(directory: string, worktreeRoot: string): Promise<{
     valid: boolean;
@@ -1321,32 +1309,8 @@ export type FileContentSearchOutcome =
   | { status: 'invalid-pattern'; message: string }
   | { status: 'unavailable' };
 
-interface ListDirectoryOptions {
-  respectGitignore?: boolean;
-}
-
-interface FileReadOptions {
-  allowOutsideWorkspace?: boolean;
-  outsideFileGrant?: string;
-  optional?: boolean;
-  directory?: string;
-  fresh?: boolean;
-}
-
-export interface FilesAPI {
-  listDirectory(path: string, options?: ListDirectoryOptions): Promise<DirectoryListResult>;
-  search(payload: FileSearchQuery): Promise<FileSearchResult[]>;
-  searchContents?(payload: FileContentSearchQuery): Promise<FileContentSearchOutcome>;
+export interface FilesAPI extends BaseFilesAPI {
   createDirectory(path: string, options?: { directory?: string }): Promise<{ success: boolean; path: string }>;
-  statFile?(path: string, options?: FileReadOptions): Promise<{ path: string; isFile: boolean; size: number; mtimeMs?: number }>;
-  readFile?(path: string, options?: FileReadOptions): Promise<{ content: string; path: string }>;
-  readFileBinary?(path: string, options?: FileReadOptions): Promise<{ dataUrl: string; path: string }>;
-  writeFile?(path: string, content: string): Promise<{ success: boolean; path: string }>;
-  uploadFile?(path: string, file: Blob, options?: { overwrite?: boolean; directory?: string }): Promise<{ success: boolean; path: string }>;
-  delete?(path: string): Promise<{ success: boolean }>;
-  rename?(oldPath: string, newPath: string): Promise<{ success: boolean; path: string }>;
-  revealPath?(path: string): Promise<{ success: boolean }>;
-  downloadFile?(path: string, options?: FileReadOptions): Promise<void>;
 }
 
 export interface ProjectEntry {
@@ -1533,7 +1497,7 @@ export interface SettingsLoadResult {
 
 export interface SettingsAPI {
   load(): Promise<SettingsLoadResult>;
-  save(changes: Partial<SettingsPayload>): Promise<SettingsPayload>;
+  save(changes: Partial<SettingsPayload>, options?: { keepalive?: boolean }): Promise<SettingsPayload>;
 
   restartOpenCode?: () => Promise<{ restarted: boolean }>;
 }
@@ -1559,18 +1523,7 @@ export interface PermissionsAPI {
   stopAccessingDirectory(path: string): Promise<StartAccessingResult>;
 }
 
-export interface NotificationPayload {
-  title?: string;
-  body?: string;
-
-  tag?: string;
-  kind?: string;
-  sessionId?: string;
-  directory?: string;
-  runtimeKey?: string;
-  requireHidden?: boolean;
-  showWhenFocused?: boolean;
-}
+export type { NotificationPayload };
 
 export interface NotificationsAPI {
   notifyAgentCompletion(payload?: NotificationPayload): Promise<boolean>;
@@ -1587,7 +1540,7 @@ export interface EditorAPI {
     original: string,
     modified: string,
     label?: string,
-    options?: { line?: number; patch?: string },
+    options?: { line?: number; patch?: string; snapshot?: boolean },
   ): Promise<void>;
 }
 
@@ -1652,7 +1605,7 @@ export type ChangeRequestLiveSummary = RepositoryItemRef & {
 
 export type IssueLiveSummary = RepositoryItemRef & {
   title: string;
-  state: 'open' | 'completed' | 'not_planned';
+  state: 'open' | 'completed' | 'not_planned' | 'duplicate';
 };
 
 export type DiscussionState = 'open' | DiscussionCloseReason;
@@ -1747,69 +1700,14 @@ export type RepositoryChangeRequestReference = RepositoryReferenceCommon & {
   revisionNumber?: number;
 };
 
-export type ReviewCommentExcerpt = { startLine: number; lines: string[] };
+export type {
+  RepositoryReferenceComment,
+  RepositoryReferenceCommit,
+  RepositoryReferenceThread,
+  ReviewCommentExcerpt,
+} from './repositoryReferenceTypes';
 
-export type RepositoryReferenceComment = {
-  author: { login: string; avatarUrl?: string } | null;
-  body: string;
-  createdAt: string | null;
-  url: string;
-  id?: string;
-  canUpdate?: boolean;
-  canDelete?: boolean;
-  path: string | null;
-  line: number | null;
-  review: 'approved' | 'changes_requested' | 'commented' | 'dismissed' | null;
-  excerpt?: ReviewCommentExcerpt;
-  thread?: RepositoryReferenceThread;
-  answer?: { chosen: boolean; canChange: boolean };
-};
-
-export type RepositoryReferenceThread = {
-  id: string;
-  resolved: boolean;
-  canResolve: boolean;
-  canReply: boolean;
-  replies: RepositoryReferenceComment[];
-};
-
-export type RepositoryReferenceReviewer = {
-  id: string;
-  login: string;
-  avatarUrl?: string;
-};
-
-export type RepositoryReferenceDetail = {
-  number: number;
-  body?: string;
-  viewerCanUpdate?: boolean;
-  comments: RepositoryReferenceComment[];
-  commentTotal: number;
-  pull: {
-    reviewDecision: 'approved' | 'changes_requested' | 'review_required' | null;
-    reviewers: RepositoryReferenceReviewer[];
-    additions: number;
-    deletions: number;
-    changedFiles: number;
-    checks?: CISummary | null;
-    commits: RepositoryReferenceCommit[];
-    commitTotal: number | null;
-    stack?: PullRequestStack | null;
-    voteLabels?: ChangeRequestVoteLabel[];
-    submitRequirements?: ChangeRequestSubmitRequirement[];
-    revisions?: ChangeRequestRevision[];
-  } | null;
-  discussion?: { canComment: boolean; canClose: boolean; canReopen: boolean };
-};
-
-export type RepositoryReferenceCommit = {
-  sha: string;
-  headline: string;
-  author: { login: string; avatarUrl?: string } | null;
-  authorName: string | null;
-  committedAt: string | null;
-  url: string | null;
-};
+export type { RepositoryReferenceDetail } from './repository-reference-detail';
 
 export type RepositoryReferenceDetailResult =
   | { connected: false }
@@ -1866,44 +1764,22 @@ export type RepositoryReferencesAcrossResult = Pick<RepositoryReferenceQuery, 's
   >;
 };
 
-export class SourceControlInstanceOtherProviderError extends Error {
-  readonly provider: string;
-
-  constructor(message: string, provider: string) {
-    super(message);
-    this.name = 'SourceControlInstanceOtherProviderError';
-    this.provider = provider;
-  }
-}
-
-export class SourceControlInstanceAliasError extends Error {
-  readonly reason: 'invalid' | 'taken';
-  readonly alias: string;
-
-  constructor(message: string, reason: 'invalid' | 'taken', alias: string) {
-    super(message);
-    this.name = 'SourceControlInstanceAliasError';
-    this.reason = reason;
-    this.alias = alias;
-  }
-}
-
-export interface SourceControlAPI {
+export interface SourceControlAPI extends SourceControlBranchWrites, SourceControlReviewWrites {
   providers(): Promise<SourceControlProviderDescriptor[]>;
   repositoryContext(directory: string): Promise<SourceControlRepositoryContext>;
   repositoryBinding(directory: string): Promise<SourceControlBindingRead>;
   resetRepositoryBinding(intent: SourceControlRepositoryBindingResetIntent): Promise<SourceControlBindingRead>;
   repositoryProviderBindingMutate(input: SourceControlProviderBindingMutation): Promise<SourceControlBindingRead>;
   authInstances(): Promise<SourceControlIdentity[]>;
-  capabilities(identity: SourceControlIdentity): Promise<SourceControlCapabilities>;
-  authStatus(identity: SourceControlIdentity): Promise<SourceControlAuthStatus>;
+  capabilities(identity: SourceControlIdentity, directory?: string): Promise<SourceControlCapabilities>;
+  authStatus(identity: SourceControlIdentity, directory?: string): Promise<SourceControlAuthStatus>;
   authStart(identity: SourceControlIdentity): Promise<SourceControlDeviceFlowStart>;
   authComplete(identity: SourceControlIdentity, flowId: string): Promise<SourceControlDeviceFlowComplete>;
   authSetToken(identity: SourceControlIdentity, token: string, options?: { username?: string }): Promise<SourceControlAuthStatus>;
   authSetSshUrl(identity: SourceControlIdentity, sshUrl: string | null): Promise<{ sshUrl: string | null }>;
   setInstanceAliases(identity: SourceControlIdentity, aliases: string[]): Promise<{ aliases: string[] }>;
   authDisconnect(identity: SourceControlIdentity, accountId: string): Promise<{ removed: boolean }>;
-  authActivate(identity: SourceControlIdentity, accountId: string): Promise<SourceControlAuthStatus>;
+  authActivate(identity: SourceControlIdentity, accountId: string, directory?: string): Promise<SourceControlAuthStatus>;
   authSetCliDisabled(identity: SourceControlIdentity, disabled: boolean): Promise<{ disabled: boolean }>;
 
   changeRequestStatus(
@@ -1925,17 +1801,13 @@ export interface SourceControlAPI {
   changeRequestResolveThread(payload: ThreadResolveInput): Promise<SourceControlMutationReceipt<SourceControlEmptyMutationResult>>;
   changeRequestReview(payload: ReviewChangeRequestInput): Promise<SourceControlMutationReceipt<SourceControlReviewMutationResult>>;
   changeRequestReviewState(context: SourceControlReadContext, ref: { owner: string; repo: string; number: number }): Promise<ChangeRequestReviewStateResult>;
-  changeRequestReviewComment(payload: ReviewCommentInput): Promise<SourceControlMutationReceipt<SourceControlEmptyMutationResult>>;
-  changeRequestReviewCommentUpdate(payload: ReviewCommentUpdateInput): Promise<SourceControlMutationReceipt<SourceControlEmptyMutationResult>>;
-  changeRequestReviewCommentDelete(payload: ReviewCommentDeleteInput): Promise<SourceControlMutationReceipt<SourceControlEmptyMutationResult>>;
-  changeRequestReviewDiscard(payload: ReviewDiscardInput): Promise<SourceControlMutationReceipt<SourceControlEmptyMutationResult>>;
   githubPendingReview?(context: SourceControlReadContext, pull: GitHubPullRequestRef): Promise<GitHubPendingReviewState>;
   githubPendingReviewAction?(payload: GitHubPendingReviewInput): Promise<SourceControlMutationReceipt<SourceControlEmptyMutationResult>>;
   issueComment(payload: CommentInput): Promise<SourceControlMutationReceipt<SourceControlEmptyMutationResult>>;
   issueCommentUpdate(payload: CommentUpdateInput): Promise<SourceControlMutationReceipt<SourceControlEmptyMutationResult>>;
   issueCommentDelete(payload: CommentDeleteInput): Promise<SourceControlMutationReceipt<SourceControlEmptyMutationResult>>;
   changeRequestSetState(payload: SetStateInput): Promise<SourceControlMutationReceipt<SourceControlStateMutationResult>>;
-  issueSetState(payload: SetStateInput): Promise<SourceControlMutationReceipt<SourceControlStateMutationResult>>;
+  issueSetState(payload: SetIssueStateInput): Promise<SourceControlMutationReceipt<SourceControlStateMutationResult>>;
   changeRequestSetLabels(payload: SetLabelsInput): Promise<SourceControlMutationReceipt<SourceControlEmptyMutationResult>>;
   issueSetLabels(payload: SetLabelsInput): Promise<SourceControlMutationReceipt<SourceControlEmptyMutationResult>>;
   discussionComment(payload: DiscussionCommentInput): Promise<SourceControlMutationReceipt<SourceControlEmptyMutationResult>>;
@@ -1946,9 +1818,10 @@ export interface SourceControlAPI {
   discussionCommentUpdate(payload: CommentUpdateInput): Promise<SourceControlMutationReceipt<SourceControlEmptyMutationResult>>;
   discussionCommentDelete(payload: CommentDeleteInput): Promise<SourceControlMutationReceipt<SourceControlEmptyMutationResult>>;
   changeRequestSetReviewers(payload: SetReviewersInput): Promise<SourceControlMutationReceipt<SourceControlEmptyMutationResult>>;
+  issueSetAssignees(payload: SetAssigneesInput): Promise<SourceControlMutationReceipt<SourceControlEmptyMutationResult>>;
   refreshProviderReads(identity: SourceControlIdentity, scope?: ProviderReadsRefreshScope): Promise<void>;
   referenceLabels(context: SourceControlReadContext, project: RepositorySelector): Promise<Label[]>;
-  referenceReviewers(context: SourceControlReadContext, project: RepositorySelector): Promise<RepositoryReferenceReviewer[]>;
+  referenceReviewers(context: SourceControlReadContext, project: RepositorySelector, role?: 'assignee' | 'reviewer'): Promise<RepositoryReferenceReviewer[]>;
   changeRequestsList(
     context: SourceControlReadContext,
     options?: { page?: number; query?: string; state?: RepositoryReferenceState; people?: RepositoryReferencePeople; labels?: string[] },
@@ -1960,6 +1833,7 @@ export interface SourceControlAPI {
       includeDiff?: boolean;
       includeCIDetails?: boolean;
       includeTimeline?: boolean;
+      includeReferences?: boolean;
       project?: { owner: string; name: string };
       revision?: string;
     },
@@ -1979,6 +1853,7 @@ export interface SourceControlAPI {
     context: SourceControlReadContext,
     number: number,
     project?: { owner: string; name: string },
+    options?: { includeReferences?: boolean },
   ): Promise<Issue | null>;
   issueComments(
     context: SourceControlReadContext,
@@ -1990,7 +1865,7 @@ export interface SourceControlAPI {
 
   references(context: SourceControlReadContext, query: RepositoryReferenceQuery): Promise<RepositoryReferencePage>;
   referencesAcross?(contexts: SourceControlReadContext[], query: RepositoryReferenceQuery): Promise<RepositoryReferencesAcrossResult>;
-  referenceDetail(context: SourceControlReadContext, ref: RepositoryItemRef & { kind?: 'discussion' }): Promise<RepositoryReferenceDetailResult>;
+  referenceDetail(context: SourceControlReadContext, ref: RepositoryItemRef & { kind?: 'discussion' }, options?: { includeReferences?: boolean }): Promise<RepositoryReferenceDetailResult>;
   changeRequestListStatuses(context: SourceControlReadContext, refs: RepositoryItemRef[]): Promise<ChangeRequestListStatusesResult>;
   /** Paginated workflow runs of the bound primary repository (`ci`). */
   ciRunsList(
@@ -2001,22 +1876,6 @@ export interface SourceControlAPI {
   ciRunDetail(context: SourceControlReadContext, runId: string): Promise<CiWorkflowRunDetail>;
   /** Bounded plain-text tail of one workflow job's log (`ci`). */
   ciJobLog(context: SourceControlReadContext, jobId: string): Promise<CiJobLogResult>;
-}
-
-export interface RemoteClientRecord {
-  id: string;
-  label: string;
-  createdAt: string;
-  lastUsedAt: string | null;
-  revokedAt: string | null;
-  expiresAt?: string | null;
-  clientKind?: string | null;
-  authMethod?: string | null;
-  pairingId?: string | null;
-  deviceName?: string | null;
-  devicePlatform?: string | null;
-  usesRelay?: boolean;
-  lastTransport?: 'relay' | 'direct' | null;
 }
 
 export interface PendingPairingRecord {
@@ -2037,10 +1896,6 @@ export interface RemoteClientRevokeResult {
   client?: RemoteClientRecord;
 }
 
-export interface RemoteClientPurgeRevokedResult {
-  purged: number;
-}
-
 export interface PairingSessionCreateResult {
   pairing: {
     id: string;
@@ -2049,23 +1904,20 @@ export interface PairingSessionCreateResult {
     expiresAt?: string;
     secret: string;
   };
-  server: {
-    label: string;
-    candidates: Array<Record<string, unknown>>;
-  };
+  server: { label: string; serverId?: string; candidates: Array<Record<string, unknown>> };
 }
 
-export interface ClientAuthAPI {
+export interface ClientAuthAPI extends HubAgentsAPI {
   listClients(): Promise<RemoteClientRecord[]>;
   createClient(input?: { label?: string }): Promise<RemoteClientCreateResult>;
   createPairingSession(input?: {
     label?: string;
-    allowedClientKinds?: Array<'mobile' | 'desktop'>;
+    clientName?: string;
+    allowedClientKinds?: Array<'mobile' | 'desktop' | 'hub'>;
     serverUrl?: string;
     includeRelay?: boolean;
     includeDirect?: boolean;
   }): Promise<PairingSessionCreateResult>;
-  purgeRevokedClients(): Promise<RemoteClientPurgeRevokedResult>;
   revokeClient(id: string): Promise<RemoteClientRevokeResult>;
   listPendingPairings(): Promise<PendingPairingRecord[]>;
   cancelPairing(id: string): Promise<{ cancelled: boolean }>;
@@ -2427,7 +2279,7 @@ export interface LinearAPI {
 
 export interface RuntimeAPIs {
   themeFiles?: {
-    pick(): Promise<{ status: 'unsupported' } | { status: 'picked'; file: { name: string; size: number; text: string } | null }>;
+    pick(): Promise<{ status: 'unsupported' } | { status: 'picked'; file: { name: string; size: number; text?: string; bytes?: Uint8Array } | null }>;
   };
   clipboard?: ClipboardAPI;
   runtime: RuntimeDescriptor;
@@ -2453,107 +2305,10 @@ export interface RuntimeAPIs {
 
 export type RuntimeAPISelector<TValue> = (apis: RuntimeAPIs) => TValue;
 
-type SkillsCatalogSourceId = string;
-
-type SkillsCatalogSourceType = 'github';
-
-export interface SkillsCatalogSource {
-  id: SkillsCatalogSourceId;
-  label: string;
-  description?: string;
-  source: string;
-  defaultSubpath?: string;
-  sourceType?: SkillsCatalogSourceType;
-  stars?: number | null;
-  repoUpdatedAt?: string | null;
-}
-
-interface SkillsCatalogItemInstalledBadge {
-  isInstalled: boolean;
-  scope?: 'user' | 'project';
-  source?: 'opencode' | 'agents' | 'claude';
-}
-
-export interface SkillsCatalogItem {
-  sourceId: SkillsCatalogSourceId;
-  repoSource: string;
-  repoSubpath?: string;
-  gitIdentityId?: string;
-  skillDir: string;
-  skillName: string;
-  frontmatterName?: string;
-  description?: string;
-  installable: boolean;
-  warnings?: string[];
-  installed?: SkillsCatalogItemInstalledBadge;
-}
-
-export interface SkillsCatalogResponse {
-  ok: boolean;
-  sources?: SkillsCatalogSource[];
-  itemsBySource?: Record<SkillsCatalogSourceId, SkillsCatalogItem[]>;
-  error?: { kind: string; message: string };
-}
-
-export interface SkillsCatalogSourceResponse {
-  ok: boolean;
-  items?: SkillsCatalogItem[];
-  error?: { kind: string; message: string };
-}
-
-export interface SkillsRepoScanRequest {
-  source: string;
-  subpath?: string;
-  gitIdentityId?: string;
-}
-
-type SkillsRepoScanError =
-  | { kind: 'authRequired'; message: string; sshOnly: true; identities?: Array<{ id: string; name: string }> }
-  | { kind: 'invalidSource'; message: string }
-  | { kind: 'gitUnavailable'; message: string }
-  | { kind: 'networkError'; message: string }
-  | { kind: 'unknown'; message: string };
-
-export interface SkillsRepoScanResponse {
-  ok: boolean;
-  items?: SkillsCatalogItem[];
-  error?: SkillsRepoScanError;
-}
-
-interface SkillsInstallSelection {
-  skillDir: string;
-}
-
-export interface SkillsInstallRequest {
-  source: string;
-  subpath?: string;
-  sourceId?: string;
-  gitIdentityId?: string;
-  scope: 'user' | 'project';
-  targetSource?: 'opencode' | 'agents';
-  selections: SkillsInstallSelection[];
-  conflictPolicy?: 'prompt' | 'skipAll' | 'overwriteAll';
-  conflictDecisions?: Record<string, 'skip' | 'overwrite'>;
-}
-
-export type SkillsInstallError = SkillsRepoScanError | {
-  kind: 'conflicts';
-  message: string;
-  conflicts: Array<{ skillName: string; scope: 'user' | 'project'; source?: 'opencode' | 'agents' }>;
-};
-
-export interface SkillsInstallResponse {
-  ok: boolean;
-  installed?: Array<{ skillName: string; skillDir?: string; scope: 'user' | 'project'; source?: 'opencode' | 'agents' }>;
-  skipped?: Array<{ skillName: string; reason: string }>;
-  error?: SkillsInstallError;
-  requiresReload?: boolean;
-  requiresManualRestart?: boolean;
-  reloadFailed?: boolean;
-  warning?: string;
-  message?: string;
-  reloadDelayMs?: number;
-}
+export type {
+  SkillsCatalogSource, SkillsCatalogItem, SkillsCatalogResponse, SkillsCatalogSourceResponse,
+  SkillsRepoScanRequest, SkillsRepoScanResponse, SkillsInstallRequest, SkillsInstallError, SkillsInstallResponse,
+} from './skills-catalog';
 
 export interface SkillsUpdateInstalledPlanItem {
   skillName: string;
@@ -2633,9 +2388,6 @@ export interface SkillsUserSyncResponse {
   failed?: number;
   error?: SkillsUserSyncError;
 }
-
-
-
 
 export interface CommandExecResult {
   command: string;

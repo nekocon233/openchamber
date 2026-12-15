@@ -1,5 +1,6 @@
 import UIKit
 import Capacitor
+import CryptoKit
 import GameController
 import UserNotifications
 import WebKit
@@ -98,6 +99,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 /// production. Exposed to the web layer so the server can deliver each device token to
 /// the APNs endpoint that actually knows it (sandbox vs production).
 let apnsEnvironment: String = {
+    #if targetEnvironment(simulator)
+    return "development"
+    #else
     guard let path = Bundle.main.path(forResource: "embedded", ofType: "mobileprovision"),
           let data = FileManager.default.contents(atPath: path),
           // isoLatin1, not ascii/utf8: the profile is a binary CMS envelope around the XML
@@ -107,6 +111,7 @@ let apnsEnvironment: String = {
     }
     let pattern = "<key>aps-environment</key>\\s*<string>development</string>"
     return profile.range(of: pattern, options: .regularExpression) != nil ? "development" : "production"
+    #endif
 }()
 
 /// The key this phone opens end-to-end sealed push text with (base64, 32 bytes).
@@ -128,6 +133,44 @@ let pushSealKey: String = {
     let key = Data(bytes).base64EncodedString()
     defaults?.set(key, forKey: storageKey)
     return key
+}()
+
+/// The P-256 key this phone opens `v2.` sealed pushes with, which a server seals to an
+/// OpenChamber account device without ever holding a shared secret. Made once and kept in the
+/// App Group next to the v1 key, where the notification service extension reads it. Nil when
+/// the App Group is unavailable, since the extension could not open anything sealed to it.
+let pushSealPrivateKeyV2: P256.KeyAgreement.PrivateKey? = {
+    let storageKey = "pushSealKeyV2"
+    guard let defaults = UserDefaults(suiteName: "group.com.openchamber.app") else { return nil }
+    if let stored = defaults.string(forKey: storageKey),
+       let raw = Data(base64Encoded: stored),
+       let key = try? P256.KeyAgreement.PrivateKey(rawRepresentation: raw) {
+        return key
+    }
+    let key = P256.KeyAgreement.PrivateKey()
+    defaults.set(key.rawRepresentation.base64EncodedString(), forKey: storageKey)
+    return key
+}()
+
+/// The public half of `pushSealPrivateKeyV2` as JWK JSON (`__OPENCHAMBER_PUSH_SEAL_JWK__`,
+/// mobilePushSealKey.ts), or "" when there is no key.
+let pushSealPublicJwkV2: String = {
+    guard let point = pushSealPrivateKeyV2?.publicKey.x963Representation, point.count == 65 else { return "" }
+    let base64url = { (bytes: Data) -> String in
+        bytes.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+    let jwk = [
+        "kty": "EC",
+        "crv": "P-256",
+        "x": base64url(point.subdata(in: 1..<33)),
+        "y": base64url(point.subdata(in: 33..<65)),
+    ]
+    guard let data = try? JSONSerialization.data(withJSONObject: jwk, options: [.sortedKeys]),
+          let text = String(data: data, encoding: .utf8) else { return "" }
+    return text
 }()
 
 /// Bridge subclass (referenced from Main.storyboard) whose job is to expose native-only
@@ -157,6 +200,7 @@ class BridgeViewController: CAPBridgeViewController {
         let source = """
         window.__OPENCHAMBER_APNS_ENV__ = '\(apnsEnvironment)';
         window.__OPENCHAMBER_PUSH_KEY__ = '\(pushSealKey)';
+        window.__OPENCHAMBER_PUSH_SEAL_JWK__ = '\(pushSealPublicJwkV2)';
         window.__OPENCHAMBER_HARDWARE_KEYBOARD__ = \(attached ? "true" : "false");
         """
         webView?.configuration.userContentController.addUserScript(
@@ -168,6 +212,10 @@ class BridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(RuntimeWebSocketPlugin())
         bridge?.registerPluginInstance(MobileDevTunnelPlugin())
         bridge?.registerPluginInstance(KeepAwakePlugin())
+        bridge?.registerPluginInstance(SharedFilesPlugin())
+        bridge?.registerPluginInstance(PushBannersPlugin())
+        bridge?.registerPluginInstance(PushSealDevicesPlugin())
+        bridge?.registerPluginInstance(AccountKeyPlugin())
         restrictBridgeToMainFrame()
     }
 
@@ -257,6 +305,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         if let urlContext = connectionOptions.urlContexts.first {
             _ = ApplicationDelegateProxy.shared.application(UIApplication.shared, open: urlContext.url, options: [:])
         }
+        // A quick action that launched the app arrives here rather than in performActionFor.
+        if let shortcutItem = connectionOptions.shortcutItem {
+            _ = openShortcut(shortcutItem)
+        }
         if let userActivity = connectionOptions.userActivities.first {
             _ = ApplicationDelegateProxy.shared.application(UIApplication.shared, continue: userActivity) { _ in }
         }
@@ -290,6 +342,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         writeWidgetSnapshot()
     }
 
+    private static let dictateShortcutType = "com.openchamber.app.shortcut.dictate"
     private static let widgetAppGroup = "group.com.openchamber.app"
     private static let widgetSnapshotKey = "widgetSnapshot"
 
@@ -345,6 +398,32 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
         _ = ApplicationDelegateProxy.shared.application(UIApplication.shared, continue: userActivity) { _ in }
+    }
+
+    func windowScene(
+        _ windowScene: UIWindowScene,
+        performActionFor shortcutItem: UIApplicationShortcutItem,
+        completionHandler: @escaping (Bool) -> Void
+    ) {
+        completionHandler(openShortcut(shortcutItem))
+    }
+
+    /// The quick actions are declared in Info.plist. A navigation action carries the deep link it
+    /// opens in its user info, so the routes stay in the web layer's vocabulary (`deepLinks.ts`).
+    /// Dictate starts the microphone, which no link may do since any app or web page can open
+    /// one, so it goes to the page through the shortcut inbox (ShortcutRequests.swift) instead;
+    /// only the system delivers a quick action.
+    @discardableResult
+    private func openShortcut(_ item: UIApplicationShortcutItem) -> Bool {
+        if item.type == SceneDelegate.dictateShortcutType {
+            ShortcutRequestInbox.deliverDictation()
+            return true
+        }
+        guard let text = item.userInfo?["url"] as? String, let url = URL(string: text) else {
+            return false
+        }
+        _ = ApplicationDelegateProxy.shared.application(UIApplication.shared, open: url, options: [:])
+        return true
     }
 }
 

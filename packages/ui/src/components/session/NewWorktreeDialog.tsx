@@ -13,6 +13,7 @@ import { GuestAttachDialog } from '@/components/layout/GuestAttachDialog';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { useGuestAttachItems } from '@/hooks/useGuestSurfaces';
 import { guestWorktreeBranch } from '@/lib/guests/start-session';
+import { LinkedItemOpenControl } from './LinkedItemOpenControl';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui';
@@ -35,6 +36,7 @@ import { generateBranchSlug } from '@/lib/git/branchNameGenerator';
 import { handleWorktreeCreateKeyDown } from './worktreeCreateKeyboard';
 import { NewWorktreeBranchPicker } from './NewWorktreeBranchPicker';
 import { resolveBranchOnTopSource, resolveDefaultSourceBranch } from '@/lib/worktrees/worktreeSourceBranchPreference';
+import { remoteDefaultBranches, splitBranchList } from '@/lib/worktrees/branchSearch';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useGitBranches, useGitBranchesFetchedAt, useGitStore, useGitLoadingBranches } from '@/stores/useGitStore';
 import { ReferencePickerDialog, type ReferencePickerConfirmFailure } from '@/components/references/ReferencePickerDialog';
@@ -134,16 +136,16 @@ export function NewWorktreeDialog({
   const trustConfirmation = useConfirmDialog();
   const isMobile = useUIStore((state) => state.isMobile);
   const trackerSources = useTrackerSources();
-  const guestAttachItems = useGuestAttachItems();
-  const dialogGuests = React.useMemo(
-    () => guestAttachItems.filter((item) => item.mode === 'dialog'),
-    [guestAttachItems],
-  );
   const [guestDialogId, setGuestDialogId] = React.useState<string | null>(null);
   const [referencePickerSource, setReferencePickerSource] = React.useState<ReferencePickerSource | null>(null);
   const activeProject = useProjectsStore((state) => state.getActiveProject());
   const projectId = project?.id ?? activeProject?.id ?? null;
   const projectDirectory = project?.path ?? activeProject?.path ?? null;
+  const guestAttachItems = useGuestAttachItems([projectDirectory]);
+  const dialogGuests = React.useMemo(
+    () => guestAttachItems.filter((item) => item.mode === 'dialog'),
+    [guestAttachItems],
+  );
   const projectRef: ProjectRef | null = React.useMemo(
     () => (projectId && projectDirectory ? { id: projectId, path: projectDirectory } : null),
     [projectDirectory, projectId],
@@ -173,18 +175,7 @@ export function NewWorktreeDialog({
   const isLoadingBranches = useGitLoadingBranches(projectDirectory);
   const fetchBranches = useGitStore((state) => state.fetchBranches);
 
-  const localBranches = React.useMemo(() => {
-    if (!branches?.all) return [];
-    return branches.all.filter((branchName: string) => !branchName.startsWith('remotes/')).sort();
-  }, [branches]);
-
-  const remoteBranches = React.useMemo(() => {
-    if (!branches?.all) return [];
-    return branches.all
-      .filter((branchName: string) => branchName.startsWith('remotes/'))
-      .map((branchName: string) => branchName.replace(/^remotes\//, ''))
-      .sort();
-  }, [branches]);
+  const { localBranches, remoteBranches } = React.useMemo(() => splitBranchList(branches?.all), [branches]);
 
   const availableWorktreesByProject = useSessionUIStore((state) => state.availableWorktreesByProject);
   const existingWorktreeNames = React.useMemo(() => {
@@ -224,7 +215,7 @@ export function NewWorktreeDialog({
     touched: false,
   });
   const [isCreating, setIsCreating] = React.useState(false);
-  const [validationAbortController, setValidationAbortController] = React.useState<AbortController | null>(null);
+  const validationAbortController = React.useRef<AbortController | null>(null);
   const [fallbackFolderName, setFallbackFolderName] = React.useState('');
   const folderNameForBranch = React.useCallback(
     (branch: string) => slugifyWorktreeName(branch) || fallbackFolderName,
@@ -251,6 +242,10 @@ export function NewWorktreeDialog({
   const startsNewBranch = mode === 'new-branch' || (mode === 'from-item' && !linkedPr);
 
   const onTopRemote = repositoryContext && repositoryContext !== 'missing' ? repositoryContext.primaryRemote : 'origin';
+  const remoteDefaults = React.useMemo(
+    () => remoteDefaultBranches({ defaultBranches: branches?.defaultBranches, remoteBranches, primaryRemote: onTopRemote }),
+    [branches?.defaultBranches, remoteBranches, onTopRemote],
+  );
   React.useEffect(() => {
     if (!open || !initialSourceBranch || !fetchedBranchList || sourceBranch) return;
     setSourceBranch(resolveBranchOnTopSource(fetchedBranchList, initialSourceBranch) || `remotes/${onTopRemote}/${initialSourceBranch}`);
@@ -305,11 +300,9 @@ export function NewWorktreeDialog({
   const validateInputs = React.useCallback(async () => {
     if (!projectRef || !validation.touched || isCreating) return;
 
-    if (validationAbortController) {
-      validationAbortController.abort();
-    }
+    validationAbortController.current?.abort();
     const abortController = new AbortController();
-    setValidationAbortController(abortController);
+    validationAbortController.current = abortController;
     setValidation(prev => ({ ...prev, isValidating: true }));
 
     try {
@@ -362,7 +355,6 @@ export function NewWorktreeDialog({
     linkedPrContext,
     branches?.branches,
     validation.touched,
-    validationAbortController,
     isCreating,
     t,
   ]);
@@ -386,8 +378,8 @@ export function NewWorktreeDialog({
     void resolveComposerReferences([item.selection], {
       sourceControl,
       context: item.kind === 'pr' ? item.context : (repositoryContext && repositoryContext !== 'missing' ? repositoryContext : null),
-      readTrackerDetail: (provider, itemId) => (trackers
-        ? readTrackerItemDetail(trackers, provider, itemId)
+      readTrackerDetail: (provider, itemId, instance) => (trackers
+        ? readTrackerItemDetail(trackers, provider, itemId, instance)
         : Promise.reject(new Error('Trackers are not available here'))),
       trackerName: (provider) => readTrackerDescriptor(provider).name,
     }).then(({ references, failures }) => {
@@ -419,10 +411,8 @@ export function NewWorktreeDialog({
       return;
     }
 
-    if (validationAbortController) {
-      validationAbortController.abort();
-      setValidationAbortController(null);
-    }
+    validationAbortController.current?.abort();
+    validationAbortController.current = null;
     setValidation((prev) => ({ ...prev, isValidating: false, branchError: null, worktreeError: null }));
     setIsCreating(true);
 
@@ -538,7 +528,7 @@ export function NewWorktreeDialog({
       const failure = (message: string): ReferencePickerConfirmFailure => ({ failedKeys: [referencePickerItemKey(choice)], message });
       try {
         const result = await validateWorktreeCreate(projectRef, { mode: 'new', branchName: branch, worktreeName: branch });
-        if (result.errors.some((entry) => entry.code === 'branch_in_use')) {
+        if (result.errors.some((entry) => entry.code === 'branch_in_use' && !entry.setupFailed)) {
           return failure(t('session.githubIntegration.validation.branchAlreadyCheckedOut'));
         }
       } catch {
@@ -658,15 +648,7 @@ export function NewWorktreeDialog({
       {linkedView.icon}
       <span className="shrink-0 typography-micro text-muted-foreground">{linkedView.id}</span>
       <span className="min-w-0 flex-1 truncate typography-ui-label text-foreground">{linkedView.title}</span>
-      <a
-        href={linkedView.url}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="shrink-0 text-muted-foreground hover:text-foreground"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <Icon name="external-link" className="h-3.5 w-3.5" />
-      </a>
+      <LinkedItemOpenControl url={linkedView.url} />
       <button
         type="button"
         onClick={handleClearLinkedItem}
@@ -771,6 +753,7 @@ export function NewWorktreeDialog({
       title={t('session.newWorktree.selectSourceBranch')}
       localBranches={localBranches}
       remoteBranches={remoteBranches}
+      remoteDefaults={remoteDefaults}
       isLoading={isLoadingBranches}
       isMobile={isMobile}
       disabled={!startsNewBranch}

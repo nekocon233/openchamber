@@ -297,7 +297,7 @@ test('Remote Desktop opens in the resident editor without touching zones or spli
   expect(desktopState()).toBe('active');
   expect(useUIStore.getState().editorChatSplitRatio).toBe(0.61);
   expect(getZoneView(useUIStore.getState().contextPanelByDirectory[directory], 'left').isOpen).toBe(false);
-  expect(useGuestItemStore.getState().pendingItemByGuest[DESKTOP_GUEST_ID]).toMatchObject({
+  expect(useGuestItemStore.getState().pendingItemByGuest[DESKTOP_GUEST_ID]?.item).toMatchObject({
     providerId: DESKTOP_GUEST_ID,
     url: 'https://example.test/page',
   });

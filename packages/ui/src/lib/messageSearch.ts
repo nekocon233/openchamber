@@ -13,12 +13,13 @@ export const MIN_QUERY_TERM_LENGTH = 3;
 const hitSchema = z.object({
   id: z.string().min(1),
   sessionId: z.string().min(1),
-  role: z.enum(['user', 'assistant', 'reasoning']),
+  role: z.enum(['user', 'assistant']),
   createdAt: z.number(),
   sessionTitle: z.string(),
   directory: z.string(),
   snippet: z.string(),
   archived: z.boolean().optional(),
+  matchCount: z.number().int().nonnegative().optional(),
 });
 
 const indexSchema = z.object({
@@ -47,7 +48,6 @@ type MessageSearchRequest = {
   sessionId?: string | null;
   directories?: readonly string[];
   role?: MessageSearchRole | null;
-  includeReasoning?: boolean;
   order?: 'asc' | 'desc';
   before?: string | null;
   limit: number;
@@ -57,7 +57,7 @@ type MessageSearchRequest = {
 
 const conversationHitSchema = z.object({
   sessionId: z.string().min(1), sessionTitle: z.string(), directory: z.string(), archived: z.boolean().optional().default(false),
-  messageId: z.string().min(1), role: z.enum(['user', 'assistant', 'reasoning']), createdAt: z.number(), snippet: z.string(), matchCount: z.number(),
+  messageId: z.string().min(1), role: z.enum(['user', 'assistant']), createdAt: z.number(), snippet: z.string(), matchCount: z.number(),
 });
 const conversationResponseSchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('ok'), hits: z.array(conversationHitSchema), next: z.string().nullable(), totals: z.object({ sessions: z.number(), byDirectory: z.record(z.string(), z.number()) }).nullable().optional().default(null), index: indexSchema }),
@@ -67,7 +67,7 @@ export type ConversationContentHit = z.infer<typeof conversationHitSchema>;
 type ConversationContentResult =
   | { status: 'ok'; hits: ConversationContentHit[]; next: string | null; totals: { sessions: number; byDirectory: Record<string, number> } | null; index: MessageSearchIndexStatus | null }
   | { status: 'query-too-short' } | { status: 'unavailable' };
-type ConversationSearchRequest = { query: string; lifecycle: OmniLifecycle; directories?: readonly string[]; exclude?: readonly string[]; role?: MessageSearchRole | null; includeReasoning?: boolean; before?: string | null; limit: number; signal?: AbortSignal };
+type ConversationSearchRequest = { query: string; lifecycle: OmniLifecycle; directories?: readonly string[]; exclude?: readonly string[]; role?: MessageSearchRole | null; before?: string | null; limit: number; signal?: AbortSignal };
 
 export const isSearchableQuery = (query: string): boolean => (
   query.trim().split(/\s+/).some((term) => Array.from(term).length >= MIN_QUERY_TERM_LENGTH)
@@ -78,7 +78,6 @@ export const searchMessages = async (request: MessageSearchRequest): Promise<Mes
   if (request.sessionId) params.set('session', request.sessionId);
   for (const directory of request.directories ?? []) params.append('directory', directory);
   if (request.role) params.set('role', request.role);
-  if (request.includeReasoning === false) params.set('reasoning', '0');
   if (request.order) params.set('order', request.order);
   if (request.before) params.set('before', request.before);
   if (request.lifecycle) params.set('lifecycle', request.lifecycle);
@@ -95,7 +94,6 @@ export const searchConversations = async (request: ConversationSearchRequest): P
   for (const directory of request.directories ?? []) params.append('directory', directory);
   for (const sessionId of request.exclude ?? []) params.append('exclude', sessionId);
   if (request.role) params.set('role', request.role);
-  if (request.includeReasoning === false) params.set('reasoning', '0');
   if (request.before) params.set('before', request.before);
   const response = await runtimeFetch(`/api/openchamber/message-search/sessions?${params}`, { signal: request.signal });
   if (response.status === 503 || response.status === 404) return { status: 'unavailable' };

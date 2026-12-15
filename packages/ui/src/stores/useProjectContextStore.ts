@@ -16,6 +16,7 @@ import {
   updateProjectNote,
   updateProjectPlan,
   writeProjectTodo,
+  type ProjectContextData,
   type ProjectNote,
   type ProjectNoteSource,
   type ProjectNotesTodosStore,
@@ -30,6 +31,7 @@ interface ProjectContextEntry {
   todos: ProjectTodoItem[];
   plans: ProjectPlanLink[];
   sharedPlansDir: string | null;
+  sharedPlansError: string | null;
   notesTodosStore: ProjectNotesTodosStore | null;
   loaded: boolean;
   loading: boolean;
@@ -75,6 +77,7 @@ export const EMPTY_PROJECT_CONTEXT_ENTRY: ProjectContextEntry = {
   todos: [],
   plans: [],
   sharedPlansDir: null,
+  sharedPlansError: null,
   notesTodosStore: null,
   loaded: false,
   loading: false,
@@ -110,6 +113,7 @@ const errorMessage = (error: unknown, fallback: string): string => (
 export const useProjectContextStore = create<ProjectContextStore>((set, get) => {
   let generation = 0;
   const loads = new Map<string, { promise: Promise<void>; refresh: () => void }>();
+  const bodySaves = new Map<string, { stored: string; open: number }>();
   const patchEntry = (projectId: string, patch: Partial<ProjectContextEntry>) => {
     set((state) => ({
       entries: {
@@ -122,6 +126,16 @@ export const useProjectContextStore = create<ProjectContextStore>((set, get) => 
   const currentEntry = (projectId: string): ProjectContextEntry => (
     get().entries[projectId] ?? EMPTY_PROJECT_CONTEXT_ENTRY
   );
+
+  const plansOf = (projectId: string, context: ProjectContextData, movedPlanId?: string): Pick<ProjectContextEntry, 'plans' | 'sharedPlansDir' | 'sharedPlansError'> => {
+    if (!context.sharedPlansError) return { plans: context.plans, sharedPlansDir: context.sharedPlansDir, sharedPlansError: null };
+    const committed = currentEntry(projectId);
+    return {
+      plans: [...context.plans, ...committed.plans.filter((plan) => plan.source === 'shared' && plan.id !== movedPlanId)],
+      sharedPlansDir: committed.sharedPlansDir,
+      sharedPlansError: context.sharedPlansError,
+    };
+  };
 
   return {
     entries: {},
@@ -173,13 +187,14 @@ export const useProjectContextStore = create<ProjectContextStore>((set, get) => 
             }
             const committed = currentEntry(projectId);
             const keepTodos = flags.todos || flags.revisions.todos !== revisions.todos;
+            const loadedPlans = plansOf(projectId, data);
 
             patchEntry(projectId, {
               notes: flags.notes || flags.revisions.notes !== revisions.notes ? committed.notes : data.notes,
               todos: keepTodos ? committed.todos : data.todos,
               notesTodosStore: keepTodos ? committed.notesTodosStore : data.notesTodosStore,
-              plans: flags.plans || flags.revisions.plans !== revisions.plans ? committed.plans : data.plans,
-              sharedPlansDir: data.sharedPlansDir,
+              ...loadedPlans,
+              plans: flags.plans || flags.revisions.plans !== revisions.plans ? committed.plans : loadedPlans.plans,
               loaded: true,
               error: null,
             });
@@ -281,9 +296,13 @@ export const useProjectContextStore = create<ProjectContextStore>((set, get) => 
       const trimmed = body.trim();
       if (!projectId || !trimmed) return false;
 
-      const previous = currentEntry(projectId).notes;
+      const notes = currentEntry(projectId).notes;
+      const key = `${projectId}/${noteId}`;
+      const save = bodySaves.get(key) ?? { stored: notes.find((note) => note.id === noteId)?.body ?? trimmed, open: 0 };
+      save.open += 1;
+      bodySaves.set(key, save);
       patchEntry(projectId, {
-        notes: previous.map((note) => (note.id === noteId ? { ...note, body: trimmed } : note)),
+        notes: notes.map((note) => (note.id === noteId ? { ...note, body: trimmed } : note)),
         error: null,
       });
 
@@ -300,15 +319,24 @@ export const useProjectContextStore = create<ProjectContextStore>((set, get) => 
           patchEntry(projectId, { notes: currentEntry(projectId).notes.filter((note) => note.id !== noteId) });
           return false;
         }
+        save.stored = saved.body;
         patchEntry(projectId, {
           notes: currentEntry(projectId).notes.map((note) => (note.id === noteId ? saved : note)),
         });
         return true;
       } catch (error) {
-        if (isCurrent()) patchEntry(projectId, { notes: previous, error: errorMessage(error, 'Failed to save note') });
+        if (isCurrent()) {
+          const current = currentEntry(projectId).notes;
+          patchEntry(projectId, {
+            notes: save.open > 1 ? current : current.map((note) => (note.id === noteId ? { ...note, body: save.stored } : note)),
+            error: errorMessage(error, 'Failed to save note'),
+          });
+        }
         return false;
       } finally {
         flags.notes = false;
+        save.open -= 1;
+        if (save.open === 0 && bodySaves.get(key) === save) bodySaves.delete(key);
       }
     },
 
@@ -380,7 +408,7 @@ export const useProjectContextStore = create<ProjectContextStore>((set, get) => 
           if (!isCurrent()) throw new Error('Project context runtime changed');
           return createProjectPlan(project, value);
         });
-        if (isCurrent()) patchEntry(projectId, { plans: context.plans, loaded: true, error: null });
+        if (isCurrent()) patchEntry(projectId, { ...plansOf(projectId, context), loaded: true, error: null });
         return plan;
       } catch (error) {
         if (isCurrent()) patchEntry(projectId, { error: errorMessage(error, 'Failed to create plan') });
@@ -471,7 +499,7 @@ export const useProjectContextStore = create<ProjectContextStore>((set, get) => 
           patchEntry(projectId, { plans: currentEntry(projectId).plans.filter((plan) => plan.id !== planId) });
           return null;
         }
-        patchEntry(projectId, { plans: result.context.plans, sharedPlansDir: result.context.sharedPlansDir, error: null });
+        patchEntry(projectId, { ...plansOf(projectId, result.context, planId), error: null });
         return result.plan.id;
       } catch (error) {
         patchEntry(projectId, { error: errorMessage(error, direction === 'share' ? 'Failed to share plan' : 'Failed to make plan personal') });
@@ -491,7 +519,7 @@ export const useProjectContextStore = create<ProjectContextStore>((set, get) => 
       try {
         const result = await enqueueWrite(projectId, 'plans', () => linkProjectPlanSession(project, planId, sessionId));
         if (!result) return false;
-        patchEntry(projectId, { plans: result.context.plans, error: null });
+        patchEntry(projectId, { ...plansOf(projectId, result.context), error: null });
         return true;
       } catch (error) {
         patchEntry(projectId, { error: errorMessage(error, 'Failed to link plan to session') });
@@ -513,7 +541,7 @@ export const useProjectContextStore = create<ProjectContextStore>((set, get) => 
 
       try {
         const context = await enqueueWrite(projectId, 'plans', () => deleteProjectPlan(project, planId));
-        patchEntry(projectId, { plans: context.plans });
+        patchEntry(projectId, plansOf(projectId, context));
         return true;
       } catch (error) {
         patchEntry(projectId, {
@@ -529,6 +557,7 @@ export const useProjectContextStore = create<ProjectContextStore>((set, get) => 
     reset: () => {
       generation += 1;
       loads.clear();
+      bodySaves.clear();
       writeChains.clear();
       mutationFlags.clear();
       set({ entries: {} });

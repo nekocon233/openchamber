@@ -25,7 +25,20 @@
         "packages/extensions/**/*.ts"
       ]
     },
+    "packages/account-core": {
+      "entry": [
+        "src/index.ts",
+        "test/**/*.ts"
+      ],
+      "project": [
+        "src/**/*.ts",
+        "test/**/*.ts"
+      ]
+    },
     "packages/ui": {
+      "paths": {
+        "@openchamber/account-core": ["../account-core/src/index.ts"]
+      },
       "entry": [
         "src/apps/renderVSCodeApp.tsx",
         "src/share-document/entry.tsx",
@@ -166,14 +179,20 @@
       ]
     },
     "packages/web": {
+      "paths": {
+        "@openchamber/account-core": ["../account-core/src/index.ts"]
+      },
       "entry": [
         "bin/cli.js",
+        "server/lib/git/credential-helper.js",
+        "server/lib/git/ssh-wrapper.js",
         "server/lib/gitlab/routes.js",
         "server/lib/notifications/pull-request-locales.ts",
         "server/lib/notifications/template-locales.ts",
         "server/lib/session-folders/folder-changes.ts",
         "src/api/github-references.ts",
         "server/lib/opencode/login-shell-env.ts",
+        "server/lib/routing/iuliia/worker-process.js",
         "server/index.js",
         "scripts/build-server.mjs",
         "scripts/check-server-types.mjs",
@@ -190,6 +209,7 @@
       "project": [
         "bin/**/*.js",
         "server/**/*.{js,mjs,cjs}",
+        "server/lib/routing/runtime.ts",
         "src/**/*.{ts,tsx}"
       ]
     },
@@ -197,22 +217,27 @@
       "entry": [
         "entry.mjs",
         "main.mjs",
-        "preload.mjs",
+        "preload.cjs",
         "browser-panel-preload.cjs",
         "tray.mjs",
         "ssh-manager.mjs",
         "opencode-cwd.mjs",
+        "server-service/service.mjs",
+        "server-service/agent.mjs",
         "*.{test,spec}.{js,cjs,mjs}",
+        "server-service/*.{test,spec}.{js,cjs,mjs}",
         "scripts/**/*.{js,cjs,mjs}"
       ],
       "project": [
         "*.{js,cjs,mjs}",
+        "server-service/*.{js,cjs,mjs}",
         "scripts/**/*.{js,cjs,mjs}"
       ]
     },
     "packages/vscode": {
       "entry": [
         "src/extension.ts",
+        "src/opencode-restart.integration.ts",
         "webview/main.tsx",
         "src/**/*.{test,spec}.{js,cjs,mjs,ts,tsx}",
         "webview/**/*.{test,spec}.{js,cjs,mjs,ts,tsx}"

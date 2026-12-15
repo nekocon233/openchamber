@@ -17,6 +17,7 @@ export interface GitOptions {
 export interface GitCommandOptions {
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
+  input?: string;
 }
 export interface GitCommandResult {
   success: boolean;
@@ -64,6 +65,8 @@ export interface BootstrapStore {
 export interface BootstrapOptions {
   bootstrapStore?: BootstrapStore | undefined;
 }
+export const RESOLVED_WORKTREE_START_COMMIT = Symbol('resolvedWorktreeStartCommit');
+
 export interface WorktreeCreateInput {
   mode?: string;
   name?: string;
@@ -71,6 +74,7 @@ export interface WorktreeCreateInput {
   branchName?: string;
   existingBranch?: string;
   startRef?: string | null;
+  [RESOLVED_WORKTREE_START_COMMIT]?: string;
   expectedRevision?: string;
   setUpstream?: boolean;
   upstreamRemote?: string;
@@ -117,12 +121,18 @@ export interface ChangeRequestLocalBranch {
   tip: string;
   backupBranch: string | null;
 }
+export interface PlannedRemote {
+  name: string;
+  url: string;
+}
 export interface WorktreeServerOptions extends BootstrapOptions {
   contributorSource?: ContributorSource | null;
   contributorProvenance?: {
     compareAndSwap(directory: string, revision: number, record: ContributorProvenanceInput): Promise<{ revision: number }>;
+    read?(directory: string): Promise<{ revision: number; provenance: Omit<ContributorProvenanceInput, 'sourceSha'> & { sourceSha: unknown } | null }>;
   } | undefined;
   changeRequestLocalBranch?: ChangeRequestLocalBranch;
+  disposeInstance?: WorktreeRemovalInput['disposeInstance'];
   hydrateCheckout?: ((input: { directory: string; parentRemoteName: string }) => Promise<CheckoutHydration | null | undefined>) | undefined;
 }
 export interface WorktreeCandidate {
@@ -145,6 +155,7 @@ export interface WorktreeCreateResult {
   path: string;
   directoryCreated: boolean;
   bootstrapStatus: WorktreeBootstrapState;
+  branchCreated?: boolean;
   sourceFetchFailed?: boolean;
   sourceFetchReason?: string;
   branchBackup?: string;
@@ -161,6 +172,7 @@ export interface UpstreamConfiguration {
   ensureRemoteUrl: string;
 }
 export interface WorktreeBootstrapTask extends WorktreeServerOptions {
+  resumed?: boolean;
   directory: string;
   projectDirectory: string;
   primaryWorktree: string;
@@ -177,7 +189,10 @@ export interface WorktreeBootstrapTask extends WorktreeServerOptions {
 }
 export interface WorktreeRemovalInput {
   directory?: string;
+  keepUncommittedChanges?: boolean;
+  registeredOnly?: boolean;
   deleteLocalBranch?: boolean;
+  createdBranch?: string;
   cancelSetup?: boolean;
   forceLocked?: boolean;
   teardownCommand?: string | undefined;
@@ -195,11 +210,10 @@ export interface IntegratePlanInput {
   targetBranch?: unknown;
   commits?: unknown;
 }
-export interface IntegrateStateInput extends IntegratePlanInput {
+export interface IntegrateStateInput {
+  repoRoot?: unknown;
   tempWorktreePath?: unknown;
-  cleanTargetWorktrees?: unknown;
-  remainingCommits?: unknown;
-  currentCommit?: unknown;
+  revision?: unknown;
 }
 export interface DiffOptions {
   path?: string | undefined;

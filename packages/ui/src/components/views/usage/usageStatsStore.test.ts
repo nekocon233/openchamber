@@ -39,6 +39,7 @@ function setup() {
     () => runtime,
     () => 1000,
     (request, window) => new Promise<UsageTools>((resolve, reject) => pendingTools.push({ request, window, resolve, reject })),
+    () => 'UTC',
   );
   return { store, pending, pendingTools, setRuntime: (next: string) => { runtime = next; } };
 }
@@ -46,7 +47,7 @@ function setup() {
 const A: UsageStatsRequest = { range: '7d', projectDirectory: null };
 const B: UsageStatsRequest = { range: '30d', projectDirectory: '/code/app' };
 const entry = (ctx: ReturnType<typeof setup>, request: UsageStatsRequest, runtime = 'runtime-a') =>
-  ctx.store.getState().entries[usageStatsKey(runtime, request)];
+  ctx.store.getState().entries[usageStatsKey(runtime, request, 'UTC')];
 
 describe('usage stats cache', () => {
   test('keys by runtime, range and project', () => {
@@ -60,7 +61,7 @@ describe('usage stats cache', () => {
     const first = ctx.store.getState().load(A);
     ctx.pending[0].resolve(report(3));
     await first;
-    expect(entry(ctx, A)).toEqual({ stats: report(3), fetchedAt: 1000, loading: false, error: null });
+    expect(entry(ctx, A)).toEqual({ stats: report(3), timeZone: 'UTC', fetchedAt: 1000, loading: false, error: null });
 
     await ctx.store.getState().load(A);
     expect(ctx.pending).toHaveLength(1);
@@ -79,7 +80,7 @@ describe('usage stats cache', () => {
     const refresh = ctx.store.getState().load(A, { force: true });
     ctx.pending[1].reject(new Error('offline'));
     await refresh;
-    expect(entry(ctx, A)).toEqual({ stats: report(3), fetchedAt: 1000, loading: false, error: 'offline' });
+    expect(entry(ctx, A)).toEqual({ stats: report(3), timeZone: 'UTC', fetchedAt: 1000, loading: false, error: 'offline' });
   });
 
   test('a read that finishes after switching filters lands on its own key only', async () => {
@@ -107,7 +108,7 @@ describe('usage stats cache', () => {
 
 describe('tool calls on request', () => {
   const tools = (ctx: ReturnType<typeof setup>, request: UsageStatsRequest) =>
-    ctx.store.getState().toolEntries[usageStatsKey('runtime-a', request)];
+    ctx.store.getState().toolEntries[usageStatsKey('runtime-a', request, 'UTC')];
 
   const loaded = async (ctx: ReturnType<typeof setup>, request: UsageStatsRequest, stats: UsageStats) => {
     const read = ctx.store.getState().load(request);

@@ -1,7 +1,7 @@
 import React from 'react';
 import { OpenChamberVisualSettings } from './OpenChamberVisualSettings';
-import { TranscriptDisplaySettings } from './TranscriptDisplaySettings';
 import { SessionRetentionSettings } from './SessionRetentionSettings';
+import { SessionCostSettings } from './SessionCostSettings';
 import { FinishedWorktreesSettings } from './FinishedWorktreesSettings';
 import { SessionWorkSettings } from './SessionWorkSettings';
 import { PasskeySettings } from './PasskeySettings';
@@ -9,6 +9,7 @@ import { AppLinkSecuritySettings } from './AppLinkSecuritySettings';
 import { DefaultsSettings, SessionContextSettings } from './DefaultsSettings';
 import { AgentCombinationsSettings } from './AgentCombinationsSettings';
 import { OpenCodeCliSettings } from './OpenCodeCliSettings';
+import { OutboundProxySettings } from './OutboundProxySettings';
 import { EnvironmentVariablesSettings } from './EnvironmentVariablesSettings';
 import { IsolatedSpacesSettings } from './IsolatedSpacesSettings';
 import { OpenChamberToolsSettings } from './OpenChamberToolsSettings';
@@ -19,6 +20,7 @@ import { GeneralConnectionAndPrivacySettings, GeneralFilesAndTerminalSettings, G
 import { MobileAppSettings } from './MobileAppSettings';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
+import { SettingsAnchorGate } from '@/components/sections/shared/SettingsSection';
 import { isDesktopLocalOriginActive, isDesktopShell, isVSCodeRuntime, isWebRuntime } from '@/lib/desktop';
 import { isCapacitorApp } from '@/lib/platform';
 import { useI18n } from '@/lib/i18n';
@@ -129,6 +131,9 @@ const GeneralSectionContent: React.FC = () => {
             {!isVSCode && <OpenChamberVisualSettings visibleSettings={['workspaceLayout']} />}
             {isLocalDesktop && <DesktopQuickAccessSettings />}
             {!isVSCode && <OpenCodeCliSettings />}
+            <SettingsAnchorGate id="general.outbound-proxy">
+                <OutboundProxySettings key={runtimeEndpointEpoch} />
+            </SettingsAnchorGate>
             {!isVSCode && <EnvironmentVariablesSettings key={runtimeEndpointEpoch} />}
             <GeneralFilesAndTerminalSettings />
             <AppLinkSecuritySettings />
@@ -157,12 +162,7 @@ const VisualSectionContent: React.FC = () => {
     ]} />;
 };
 
-const ChatSectionContent: React.FC = () => (
-    <>
-        <ChatSettings />
-        <TranscriptDisplaySettings />
-    </>
-);
+const ChatSectionContent: React.FC = () => <ChatSettings />;
 
 const SessionsSectionContent: React.FC<{ runtimeEndpointEpoch: number }> = ({ runtimeEndpointEpoch }) => {
     return (
@@ -170,6 +170,7 @@ const SessionsSectionContent: React.FC<{ runtimeEndpointEpoch: number }> = ({ ru
             <DefaultsSettings key={`defaults-${runtimeEndpointEpoch}`} />
             {!isVSCodeRuntime() && <AgentCombinationsSettings />}
             <SessionWorkSettings />
+            <SessionCostSettings />
             <SessionRetentionSettings />
             {!isVSCodeRuntime() && <FinishedWorktreesSettings />}
             <SessionContextSettings key={`context-${runtimeEndpointEpoch}`} />
@@ -199,4 +200,9 @@ const SpacesSectionContent: React.FC = () => {
     return <IsolatedSpacesSettings />;
 };
 
-const TunnelSectionContent: React.FC = () => wrapLazySection(<TunnelSettings />);
+const TunnelSectionContent: React.FC = () => {
+    if (isVSCodeRuntime()) {
+        return null;
+    }
+    return wrapLazySection(<TunnelSettings />);
+};

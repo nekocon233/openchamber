@@ -4,13 +4,20 @@ import type { useI18n } from '@/lib/i18n';
 import type { useComposerDraftHistory } from './useComposerDraftHistory';
 import { DraftSendError } from '@/sync/session-ui-store';
 import { useInputStore } from '@/sync/input-store';
-import { ImageSaveForTextModelError } from '@/sync/text-model-images';
+import { AttachmentPathSaveError } from '@/sync/model-attachment-paths';
 import type { AttachedFile } from '@/stores/types/sessionTypes';
 import { createChatDraftIdentity, readChatDraft, getChatDraftIdentityKey, clearChatDraft, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { toast } from '@/components/ui';
 import { useLinkedReferenceDrafts } from '../../composer/linkedReferenceDrafts';
 import { AgentUnavailableError } from '@/lib/opencode/client';
+import { failedSkillLoad } from '@/lib/opencode/skill-load-error';
 import { isLocationNotFoundError } from '@/lib/opencode/location-errors';
+import { isAmbiguousTransportFailure, isUndeliveredTransportFailure } from '@/lib/relay/transport-error';
+
+const isLostPromptTransport = (error: unknown): boolean => {
+    const cause = error instanceof Error ? error.cause : undefined;
+    return [error, cause].some((candidate) => isAmbiguousTransportFailure(candidate) || isUndeliveredTransportFailure(candidate));
+};
 
 type SendFailureContext = Pick<ReturnType<typeof useComposerDraftText>, 'currentChatDraftIdentityRef' | 'composerText'>
     & Pick<ReturnType<typeof useI18n>, 't'>
@@ -19,13 +26,13 @@ type SendFailureContext = Pick<ReturnType<typeof useComposerDraftText>, 'current
     & {
     allAttachments: AttachedFile[];
     submitRuntimeKey: string;
-    restoreConsumedDrafts: () => void;
+    restoreConsumedContext: (owner: ChatDraftIdentity | null) => void;
     restoreComposerText: (target?: ChatDraftIdentity | null) => void;
 };
 
 export function handleComposerSendFailure(error: unknown, {
     currentChatDraftIdentityRef, handoffDraft, chatDraftIdentity, composerText, restoreDraft, t,
-    sessionFolder, isBtwActive, allAttachments, submitRuntimeKey, restoreConsumedDrafts, restoreComposerText,
+    sessionFolder, isBtwActive, allAttachments, submitRuntimeKey, restoreConsumedContext, restoreComposerText,
 }: SendFailureContext) {
         const rawMessage =
             error instanceof Error
@@ -36,7 +43,6 @@ export function handleComposerSendFailure(error: unknown, {
         const normalized = rawMessage.toLowerCase();
 
         console.error('Message send failed:', rawMessage || error);
-        restoreConsumedDrafts();
         const failedDraftSend = error instanceof DraftSendError ? error : null;
         const failedSessionIdentity = failedDraftSend
             ? createChatDraftIdentity(submitRuntimeKey, failedDraftSend.directory, failedDraftSend.sessionId)
@@ -55,6 +61,7 @@ export function handleComposerSendFailure(error: unknown, {
         if (failedDraftSend?.sessionCreated) {
             useLinkedReferenceDrafts.getState().move(chatDraftIdentity, restoreTarget);
         }
+        restoreConsumedContext(restoreTarget);
         restoreComposerText(restoreTarget);
 
         const isSoftNetworkError =
@@ -84,6 +91,14 @@ export function handleComposerSendFailure(error: unknown, {
             return;
         }
 
+        if (isLostPromptTransport(error)) {
+            if (allAttachments.length > 0) {
+                useInputStore.getState().restoreAttachedFiles(allAttachments, restoreTarget);
+            }
+            toast.error(t('chat.chatInput.toast.messageSendFailed'));
+            return;
+        }
+
         if (normalized.includes('runtime changed')) {
             if (allAttachments.length > 0) {
                 useInputStore.getState().restoreAttachedFiles(allAttachments, restoreTarget);
@@ -109,11 +124,17 @@ export function handleComposerSendFailure(error: unknown, {
             return;
         }
 
-        const unsavedImages = error instanceof ImageSaveForTextModelError ? error
-            : error instanceof Error && error.cause instanceof ImageSaveForTextModelError ? error.cause
+        const unloadedSkill = failedSkillLoad(error);
+        if (unloadedSkill) {
+            toast.error(t('chat.chatInput.toast.skillLoadFailed', { skill: unloadedSkill }));
+            return;
+        }
+
+        const unsavedAttachments = error instanceof AttachmentPathSaveError ? error
+            : error instanceof Error && error.cause instanceof AttachmentPathSaveError ? error.cause
                 : null;
-        if (unsavedImages) {
-            toast.error(t('chat.chatInput.toast.textModelImageSaveFailed', { files: unsavedImages.filenames.join(', ') }));
+        if (unsavedAttachments) {
+            toast.error(t('chat.chatInput.toast.textModelImageSaveFailed', { files: unsavedAttachments.filenames.join(', ') }));
             return;
         }
 

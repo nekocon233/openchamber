@@ -3,11 +3,15 @@ import type { ModelSelection, Session, SessionStatus } from "@/lib/opencode/mode
 import { opencodeClient } from "@/lib/opencode/client"
 import type { MessagePage } from "@/lib/opencode/client"
 import { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from "@/lib/runtime-switch"
+import { translateWireEvent } from "@/lib/opencode/events"
 import { createPendingDraftWorktreeRequest, resolvePendingDraftWorktreeRequest } from "@/lib/worktrees/pendingDraftWorktree"
 import { useConfigStore } from "@/stores/useConfigStore"
 import { useProjectsStore } from "@/stores/useProjectsStore"
+import { useSessionFoldersStore } from "@/stores/useSessionFoldersStore"
 import { useSessionGoalArmStore } from "@/stores/useSessionGoalArmStore"
 import { ChildStoreManager } from "./child-store"
+import { createEventRoutingIndex } from "./event-routing-index"
+import { handleEvent } from "./sync-event-dispatch"
 import { sendRecoveredFormAnswer, setActionRefs, setOptimisticRefs } from "./session-actions"
 import { resetRecoverableQuestions } from "./recoverable-questions"
 import { SessionMessageLoader, setImperativeSessionMessageLoader, type SessionMessagePageSource } from "./session-message-loader"
@@ -200,9 +204,11 @@ beforeEach(() => {
     return sessionRecord(params?.id ?? "ses_server", directory ?? DIRECTORY)
   }
   opencodeClient.sendMessage = async (params) => {
+    // The client decides the model and agent writes inside its send order.
+    const selection = params.resolveSelection ? await params.resolveSelection() : params
     sendCalls.push({
       id: params.id,
-      model: params.model,
+      model: selection.model,
       text: params.text,
       context: (params.context ?? []).map((item) => item.text),
       pendingAtSend: useSessionUIStore.getState().pendingDraftSends.get(params.id),
@@ -360,7 +366,7 @@ describe("the first message of a draft", () => {
     expect(state.newSessionDraft).toMatchObject({ open: true, draftId: draft.draftId, directoryOverride: DIRECTORY })
     expect(state.pendingDraftSends.size).toBe(0)
     expect(messagesOf(sessionId)).toEqual([])
-    expect(childStores.getChild(DIRECTORY)?.getState().session_status[sessionId]).toEqual({ type: "idle" })
+    expect(childStores.getChild(DIRECTORY)?.getState().session_status[sessionId]).toBeUndefined()
     expect(sendCalls).toEqual([])
 
     // The same draft can be sent again.
@@ -404,6 +410,78 @@ describe("the first message of a draft", () => {
     creation.resolve()
     await retry
     expect(sendCalls).toHaveLength(1)
+  })
+
+  test("a worktree-folder draft starts in the project subfolder and reconciles its first prompt there", async () => {
+    const worktree = "/repo-wt"
+    const directory = `${worktree}/app`
+    const refuse = globalThis.fetch
+    // The project sits in `app` inside its repository, so a session in the
+    // worktree starts in `/repo-wt/app`; the folder belongs to the worktree.
+    Object.defineProperty(globalThis, "fetch", { configurable: true, writable: true, value: async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes("/toplevel")) return Response.json({ root: DIRECTORY, prefix: "app" })
+      if (url.includes("/validate-directory")) return Response.json({ valid: true, insideWorktreeRoot: true, resolvedWorktreeRoot: worktree, resolvedCwd: directory })
+      return refuse(input)
+    } })
+    const previousFolders = useSessionFoldersStore.getState().foldersMap
+    const routing = createEventRoutingIndex()
+    opencodeClient.sendMessage = async (params) => {
+      params.beforeSend?.()
+      const { id: sessionID, messageId: inboxID, text } = params
+      const local = childStores.getChild(directory)?.getState().message[sessionID]?.find(({ id }) => id === inboxID)
+      if (!inboxID || !local) throw new Error("The first prompt has no optimistic row in the created directory")
+      for (const event of translateWireEvent({
+        id: "evt_enqueue", type: "session.inbox.enqueued", created: local.time.created + 10, location: { directory },
+        durable: { aggregateID: sessionID, seq: 1, version: 1 },
+        data: {
+          sessionID, inboxID,
+          item: { type: "user", delivery: "queue", payload: { text, skills: [{ id: "demo", name: "Demo" }] } },
+        },
+      })) handleEvent(directory, event, childStores, routing, getRuntimeKey())
+      return inboxID
+    }
+    useSessionFoldersStore.setState({ foldersMap: { [worktree]: [{ id: "plans", name: "Plans", sessionIds: [], createdAt: 1 }] } })
+    useSessionUIStore.setState({ availableWorktreesByProject: new Map([["project", [{ path: worktree, projectDirectory: DIRECTORY, branch: "feature", label: "feature" }]]]) })
+    try {
+      const draft: NewSessionDraftState = { ...openDraft(41), selectedProjectId: "project", directoryOverride: worktree, targetFolderId: "plans" }
+      useSessionUIStore.setState({ newSessionDraft: draft, currentSessionId: null, currentSessionDirectory: null })
+      const sending = send("hello", "normal", draft)
+      await flush()
+      creation.resolve()
+      await sending
+
+      const sessionId = createSessionCalls[0]?.id
+      if (!sessionId) throw new Error("The draft did not become a session")
+      expect(createSessionCalls).toEqual([{ id: sessionId, directory }])
+      expect(useSessionFoldersStore.getState().foldersMap[worktree]?.[0]?.sessionIds).toEqual([sessionId])
+      expect(useSessionFoldersStore.getState().foldersMap[directory]).toBeUndefined()
+      expect(childStores.getChild(directory)?.getState().message[sessionId]?.[0]).toMatchObject({
+        role: "user", pending: true, skills: [{ id: "demo", name: "Demo" }],
+      })
+    } finally {
+      Object.defineProperty(globalThis, "fetch", { configurable: true, writable: true, value: refuse })
+      useSessionFoldersStore.setState({ foldersMap: previousFolders })
+    }
+  })
+
+  test("a session another action creates in the project root while a worktree-folder draft is open stays out of that folder", async () => {
+    const worktree = "/repo-wt"
+    const previousFolders = useSessionFoldersStore.getState().foldersMap
+    useSessionFoldersStore.setState({ foldersMap: { [worktree]: [{ id: "plans", name: "Plans", sessionIds: [], createdAt: 1 }] } })
+    try {
+      useSessionUIStore.setState({ newSessionDraft: { ...openDraft(42), directoryOverride: worktree, targetFolderId: "plans" }, currentSessionId: null })
+      creation.resolve()
+      const elsewhere = await useSessionUIStore.getState().createSession("Memory tidy", DIRECTORY)
+      expect(elsewhere?.directory).toBe(DIRECTORY)
+      expect(useSessionFoldersStore.getState().foldersMap[worktree]?.[0]?.sessionIds).toEqual([])
+
+      useSessionUIStore.setState({ newSessionDraft: { ...openDraft(43), directoryOverride: worktree, targetFolderId: "plans" }, currentSessionId: null })
+      const inside = await useSessionUIStore.getState().createSession(undefined, `${worktree}/app`)
+      expect(useSessionFoldersStore.getState().foldersMap[worktree]?.[0]?.sessionIds).toEqual([inside?.id])
+    } finally {
+      useSessionFoldersStore.setState({ foldersMap: previousFolders })
+    }
   })
 
   test("a send that fails before the create response waits for it: a created session stays, with Send free again", async () => {

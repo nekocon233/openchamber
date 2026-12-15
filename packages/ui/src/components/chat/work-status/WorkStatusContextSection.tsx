@@ -11,6 +11,7 @@ import type { State } from '@/sync/types';
 import type { Message } from '@/lib/opencode/model';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { resolveLoadedSkillTarget, sameLoadedSkills, selectLoadedSkills, type LoadedSkill } from './loadedSkills';
+import { openSkillSettings } from '@/components/sections/skills/openSkillSettings';
 import { getDistinctLinkedIssues, getLinkedSidebarChanges, getLinkedSidebarIssues, getRepositoryThreadRef, isLinkedChange, type LinkedIssue, type RepositoryThreadRef } from '@/lib/linkedIssues';
 import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 import { formatChangeRequestReference } from '@/lib/source-control/providers/terminology';
@@ -19,7 +20,7 @@ import { useFreshestSourceControlVisualSummaryForBranch, type PrVisualSummary } 
 import { useEffectiveGitDirectory, useGitStore } from '@/stores/useGitStore';
 import { useTrackedIssueStates, useTrackedPullVisualSummaries, useTrackedWorkItemStates } from '@/stores/useTrackedItemsStore';
 import { useTrackedItems } from '@/lib/trackedItems/interest';
-import { repositoryThread, workItem } from '@/lib/trackedItems/fromLinks';
+import { linkedWorkItem, repositoryThread } from '@/lib/trackedItems/fromLinks';
 import { trackerPresentation } from '@/lib/trackers/presentation';
 import { useTrackerDescriptors } from '@/lib/trackers/registry';
 import { getPrStatusLabel } from '@/components/session/sidebar/prStatusLabel';
@@ -91,14 +92,12 @@ const LoadedSkillRows: React.FC<SkillRowsProps> = ({ skills, directory, native }
   const leaveWorkStatus = useLeaveWorkStatus();
   const installed = useSkillsStore((state) => selectSkillsForDirectory(state, directory));
   const openLoadedSkill = (target: ReturnType<typeof resolveLoadedSkillTarget>) => {
-    const ui = useUIStore.getState();
     if (target.kind === 'settings') {
-      useSkillsStore.getState().setSelectedSkill(target.name);
-      ui.setSettingsPage('skills.installed');
-      ui.setSettingsDialogOpen(true);
+      openSkillSettings(target.name, directory);
       leaveWorkStatus?.();
       return;
     }
+    const ui = useUIStore.getState();
     if (runtimeApis?.editor) {
       void runtimeApis.editor.openFile(target.path);
       return;
@@ -285,7 +284,9 @@ const OpenCodeContextSection: React.FC<Props> = ({ sessionId, directory }) => {
   );
   const repositoryIssueItems = React.useMemo(() => repositoryIssueRefs.map((ref) => repositoryThread(ref.thread, ref)), [repositoryIssueRefs]);
   const linkedTrackerEntries = React.useMemo(
-    () => linkedSidebarIssues.flatMap((issue) => (issue.source === 'tracker' ? [{ key: issue.key, identifier: issue.identifier, item: workItem(issue.provider, issue.identifier) }] : [])),
+    () => linkedSidebarIssues.flatMap((issue) => (issue.source === 'tracker'
+      ? [{ key: issue.key, identifier: issue.identifier, item: linkedWorkItem(issue) }]
+      : [])),
     [linkedSidebarIssues],
   );
   const linkedWorkItems = React.useMemo(() => linkedTrackerEntries.map((entry) => entry.item), [linkedTrackerEntries]);
@@ -427,7 +428,7 @@ const OpenCodeContextSection: React.FC<Props> = ({ sessionId, directory }) => {
     return (
       <Icon
         name={isLinkedChange(entry) ? 'git-pull-request' : entry.kind === 'tracker' ? trackerPresentation(entry.provider).icon : 'record-circle'}
-        className={cn('size-[13px] shrink-0', color ? 'oc-ref-tint' : 'text-muted-foreground')}
+        className={cn('size-[0.8125rem] shrink-0', color ? 'oc-ref-tint' : 'text-muted-foreground')}
         style={color ? refTintStyle(color) : undefined}
       />
     );
@@ -459,7 +460,7 @@ const OpenCodeContextSection: React.FC<Props> = ({ sessionId, directory }) => {
             }}
             className="-m-0.5 shrink-0 rounded p-0.5 opacity-70 transition-opacity hover:opacity-100 disabled:opacity-40"
           >
-            <Icon name="pushpin-2-fill" className="size-[13px]" style={{ color: 'var(--primary)' }} />
+            <Icon name="pushpin-2-fill" className="size-[0.8125rem]" style={{ color: 'var(--primary)' }} />
           </button>
         </span>
       </TooltipTrigger>
@@ -480,7 +481,7 @@ const OpenCodeContextSection: React.FC<Props> = ({ sessionId, directory }) => {
           muted
           leading={pinnedPlanIds.has(plan.id)
             ? renderUnpinButton(() => unpinPlan(plan.id))
-            : <Icon name="file-text" className="size-[13px] shrink-0 text-muted-foreground" />}
+            : <Icon name="file-text" className="size-[0.8125rem] shrink-0 text-muted-foreground" />}
           label={<span dir="auto">{plan.title}</span>}
           tooltip={plan.title}
           onClick={projectRef && directory ? () => {
@@ -504,8 +505,7 @@ const OpenCodeContextSection: React.FC<Props> = ({ sessionId, directory }) => {
           tooltip={entry.title ? renderLinkedLabel(entry) : undefined}
           muted
           onClick={(event) => {
-            openTrackerItem(entry.url, directory, event);
-            leaveWorkStatus?.();
+            if (openTrackerItem(entry.url, directory, event) !== 'guest-panel') leaveWorkStatus?.();
           }}
           className="group/linked"
           value={(
@@ -521,7 +521,7 @@ const OpenCodeContextSection: React.FC<Props> = ({ sessionId, directory }) => {
                     }}
                     className="hidden shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground group-focus-within/linked:block group-hover/linked:block pointer-coarse:block pointer-coarse:p-2"
                   >
-                    <Icon name="link" className="size-[13px]" />
+                    <Icon name="link" className="size-[0.8125rem]" />
                   </button>
                 </TooltipTrigger>
                 <TooltipContent side="top" sideOffset={4}>{t('references.link.copy')}</TooltipContent>
@@ -539,7 +539,7 @@ const OpenCodeContextSection: React.FC<Props> = ({ sessionId, directory }) => {
                       }}
                       className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40 disabled:hover:text-muted-foreground pointer-coarse:p-2"
                     >
-                      <Icon name="close" className="size-[13px]" />
+                      <Icon name="close" className="size-[0.8125rem]" />
                     </button>
                   </span>
                 </TooltipTrigger>

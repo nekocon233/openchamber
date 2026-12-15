@@ -252,21 +252,21 @@ describe('chat tracker link destinations', () => {
     const panel = useUIStore.getState().contextPanelByDirectory['/repo'];
     expect(getEditorDesktopTabState(panel, {}, 'left')).toBe('active');
     expect(panel?.zones.left.isOpen).toBe(false);
-    expect(useGuestItemStore.getState().pendingItemByGuest[DESKTOP_GUEST_ID]).toMatchObject({
+    expect(useGuestItemStore.getState().pendingItemByGuest[DESKTOP_GUEST_ID]?.item).toMatchObject({
       providerId: DESKTOP_GUEST_ID,
       url: 'http://localhost:5173/app',
     });
 
     await clickLink('http://127.0.0.1:4173/preview');
     expect(external).toEqual([]);
-    expect(useGuestItemStore.getState().pendingItemByGuest[DESKTOP_GUEST_ID]).toMatchObject({
+    expect(useGuestItemStore.getState().pendingItemByGuest[DESKTOP_GUEST_ID]?.item).toMatchObject({
       providerId: DESKTOP_GUEST_ID,
       url: 'http://127.0.0.1:4173/preview',
     });
 
     await clickLink('http://192.168.1.50:8080/dashboard');
     expect(external).toEqual([]);
-    expect(useGuestItemStore.getState().pendingItemByGuest[DESKTOP_GUEST_ID]).toMatchObject({
+    expect(useGuestItemStore.getState().pendingItemByGuest[DESKTOP_GUEST_ID]?.item).toMatchObject({
       providerId: DESKTOP_GUEST_ID,
       url: 'http://192.168.1.50:8080/dashboard',
     });
@@ -336,7 +336,7 @@ describe('chat tracker link destinations', () => {
       expect(external).toEqual([publicUrl]);
       expect(useUIStore.getState().contextPanelByDirectory).toEqual({});
       const pending = useGuestItemStore.getState().pendingItemByGuest[DESKTOP_GUEST_ID];
-      expect(pending).toMatchObject({ providerId: DESKTOP_GUEST_ID, url: local });
+      expect(pending?.item).toMatchObject({ providerId: DESKTOP_GUEST_ID, url: local });
 
       Object.defineProperty(dom, 'Capacitor', { configurable: true, value: { isNativePlatform: () => true } });
       await clickLink(nativeUrl);

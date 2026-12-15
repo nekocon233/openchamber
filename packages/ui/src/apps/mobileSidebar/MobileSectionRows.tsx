@@ -1,11 +1,16 @@
 import React from 'react';
+import { FolderFailureText } from '@/components/session/sidebar/list/FolderFailureText';
+import { useResumeOpenCodeFolder } from '@/components/projects/useOpenCodeTrustPause';
 import { Icon } from '@/components/icon/Icon';
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
+import { ContextMenuItem } from '@/components/ui/context-menu';
 import { ACTIVITY_TITLE_KEY, isBuiltinActivityKey } from '@/components/session/sidebar/sessionSidebarActivityLabels';
 import type { SessionSidebarRow } from '@/components/session/sidebar/sessionSidebarRowModel';
+import { CollapsedSessionActivityIndicator } from '@/components/session/sidebar/sessions/collapsedActivityIndicator';
 import { FileTreeChevron } from '@/components/views/files/FileTreeRowParts';
+import { ProjectMachineMark } from '@/components/session/sidebar/works/MachineStatus';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { formatProjectLabel } from '@/components/session/sidebar/utils';
@@ -16,6 +21,7 @@ import { MobileSwipeActionsRow, ROW_ACTION_SLOT_WIDTH } from '../MobileSessionSw
 import type { MobileTreeGeometry } from './mobileSidebarGeometry';
 import { useMobileRowSwipe, useMobileSidebarActions, useMobileSidebarRowsStore } from './mobileSidebarState';
 import { MobileSwipeAction } from './mobileRowParts';
+import { MobileRowMenu } from './MobileRowMenu';
 
 const SECTION_HEADER_CLASS = 'flex min-h-10 min-w-0 flex-1 items-center gap-1.5 ps-2 pe-3 py-1.5 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring';
 
@@ -29,8 +35,9 @@ const putAwayRevealed = (): boolean => {
 const MobileCaption: React.FC<{
   label: string;
   collapsed: boolean;
+  statusIndicator?: React.ReactNode;
   onToggle: () => void;
-}> = ({ label, collapsed, onToggle }) => {
+}> = ({ label, collapsed, statusIndicator = null, onToggle }) => {
   const { t } = useI18n();
   return (
     <button
@@ -45,6 +52,7 @@ const MobileCaption: React.FC<{
     >
       <span className="min-w-0 truncate typography-ui-label font-medium text-muted-foreground">{label}</span>
       <Icon name={collapsed ? 'arrow-right-s' : 'arrow-down-s'} className="size-4 shrink-0 text-muted-foreground" />
+      {statusIndicator ? <span className="ms-0.5 inline-flex shrink-0 items-center">{statusIndicator}</span> : null}
     </button>
   );
 };
@@ -54,13 +62,22 @@ export const MobileZoneHeader: React.FC<{
   onToggle: () => void;
 }> = ({ row, onToggle }) => {
   const { t } = useI18n();
-  return <MobileCaption label={row.label ?? (isBuiltinActivityKey(row.activityKey) ? t(ACTIVITY_TITLE_KEY[row.activityKey]) : '')} collapsed={row.collapsed} onToggle={onToggle} />;
+  const statusIndicator = row.collapsed && row.collapsedNodes && row.collapsedNodes.length > 0
+    ? <CollapsedSessionActivityIndicator nodes={row.collapsedNodes} />
+    : null;
+  return <MobileCaption label={row.label ?? (isBuiltinActivityKey(row.activityKey) ? t(ACTIVITY_TITLE_KEY[row.activityKey]) : '')} collapsed={row.collapsed} statusIndicator={statusIndicator} onToggle={onToggle} />;
 };
 
 export const MobileProjectsCaption: React.FC<{
   row: Extract<SessionSidebarRow, { kind: 'caption' }>;
   onToggle: () => void;
-}> = ({ row, onToggle }) => <MobileCaption label={row.label} collapsed={row.collapsed} onToggle={onToggle} />;
+}> = ({ row, onToggle }) => {
+  const { t } = useI18n();
+  const statusIndicator = row.collapsed && row.collapsedNodes && row.collapsedNodes.length > 0
+    ? <CollapsedSessionActivityIndicator nodes={row.collapsedNodes} />
+    : null;
+  return <MobileCaption label={row.label ?? t('sessions.sidebar.activity.projectsTitle')} collapsed={row.collapsed} statusIndicator={statusIndicator} onToggle={onToggle} />;
+};
 
 const HeaderIconButton: React.FC<{ icon: 'add' | 'git-branch'; label: string; onClick: () => void }> = ({ icon, label, onClick }) => (
   <button
@@ -85,8 +102,9 @@ export const MobileProjectHeader: React.FC<{
   active: boolean;
   onToggle: () => void;
   onNewSession: () => void;
-  onRemove: () => void;
-}> = ({ row, label, isRepo, active, onToggle, onNewSession, onRemove }) => {
+  onNewLead: () => void;
+  onRemove?: () => void;
+}> = ({ row, label, isRepo, active, onToggle, onNewSession, onNewLead, onRemove }) => {
   const { t } = useI18n();
   const actions = useMobileSidebarActions();
   const project = row.section.project;
@@ -94,10 +112,10 @@ export const MobileProjectHeader: React.FC<{
   const setRevealed = (next: boolean) => useMobileSidebarRowsStore.getState().setRevealed(row.key, next);
   return (
     <MobileSwipeActionsRow
-      actionsWidth={2 * ROW_ACTION_SLOT_WIDTH}
-      revealed={revealed}
+      actionsWidth={onRemove ? 2 * ROW_ACTION_SLOT_WIDTH : 0}
+      revealed={onRemove ? revealed : false}
       onRevealedChange={setRevealed}
-      actions={<>
+      actions={onRemove ? <>
         <MobileSwipeAction
           icon="delete-bin"
           tone="destructive"
@@ -123,7 +141,7 @@ export const MobileProjectHeader: React.FC<{
             actions.openProjectEdit(project.id);
           }}
         />
-      </>}
+      </> : null}
     >
       <div data-active-project={active || undefined} className="flex min-h-10 w-full items-center">
         <button
@@ -137,10 +155,27 @@ export const MobileProjectHeader: React.FC<{
           style={{ touchAction: 'manipulation' }}
         >
           <MobileProjectIcon project={project} size="xs" />
-          <span className="block min-w-0 flex-1 truncate ps-1 typography-ui-label font-medium text-foreground">{label}</span>
+          <span className="flex min-w-0 flex-1 items-center gap-1.5 ps-1">
+            <span className="min-w-0 truncate typography-ui-label font-medium text-foreground">{label}</span>
+            <ProjectMachineMark directory={project.normalizedPath} />
+          </span>
+          {row.collapsed && row.collapsedNodes && row.collapsedNodes.length > 0 ? (
+            <CollapsedSessionActivityIndicator nodes={row.collapsedNodes} />
+          ) : null}
         </button>
         {isRepo ? <HeaderIconButton icon="git-branch" label={t('sessions.sidebar.project.actions.newWorktree')} onClick={() => actions.openNewWorktree(project.id)} /> : null}
-        <HeaderIconButton icon="add" label={t('mobile.sessions.newSessionInProjectAria', { label })} onClick={onNewSession} />
+        <MobileRowMenu menu={<>
+          <ContextMenuItem onClick={onNewSession}>
+            <Icon name="add" className="me-1 size-4" />
+            {t('sessions.sidebar.project.actions.newSession')}
+          </ContextMenuItem>
+          <ContextMenuItem onClick={onNewLead}>
+            <Icon name="lead" className="me-1 size-4" />
+            {t('sessions.sidebar.project.actions.newLead')}
+          </ContextMenuItem>
+        </>}>
+          <HeaderIconButton icon="add" label={t('mobile.sessions.newSessionInProjectAria', { label })} onClick={onNewSession} />
+        </MobileRowMenu>
       </div>
     </MobileSwipeActionsRow>
   );
@@ -209,19 +244,24 @@ export const MobileStatusRow: React.FC<{
   onGrantAccess: () => void;
 }> = ({ row, indent, onRetry, onGrantAccess }) => {
   const { t } = useI18n();
-  const label = row.status.state === 'permission-denied'
+  const resumeFolder = useResumeOpenCodeFolder();
+  const pausedDirectory = row.status.state === 'trust-paused' ? row.status.directory : null;
+  const label = row.status.state === 'trust-paused'
+    ? t('sessions.sidebar.group.empty.trustPaused')
+    : row.status.state === 'permission-denied'
     ? t('sessions.sidebar.group.empty.permissionDenied')
     : row.status.state === 'load-failed'
-      ? t('sessions.sidebar.group.empty.loadFailed')
+      ? <FolderFailureText directory={row.status.directory} fallbackKey="sessions.sidebar.group.empty.loadFailed" />
       : row.status.state === 'initialization-failed'
-        ? t('sessions.sidebar.group.empty.initializationFailed')
+        ? <FolderFailureText directory={row.status.directory} fallbackKey="sessions.sidebar.group.empty.initializationFailed" />
         : t('sessions.sidebar.group.empty.loadingSessions');
   return (
     <div className="flex min-h-9 flex-wrap items-center gap-2 py-1 pe-3 typography-micro text-muted-foreground" style={{ paddingInlineStart: indent }}>
       {row.status.state === 'loading' ? <Spinner className="size-3" /> : null}
       <span>{label}</span>
       {row.status.canGrantAccess ? <Button variant="link" size="xs" className="h-auto p-0 typography-micro" onClick={onGrantAccess}>{t('sessions.sidebar.group.empty.grantAccess')}</Button> : null}
-      {row.status.state !== 'loading' ? <Button variant="link" size="xs" className="h-auto p-0 typography-micro" onClick={onRetry}>{t('sessions.sidebar.group.empty.retry')}</Button> : null}
+      {pausedDirectory ? <Button variant="link" size="xs" className="h-auto p-0 typography-micro" onClick={() => void resumeFolder(pausedDirectory)}>{t('sessions.sidebar.group.empty.reviewTrust')}</Button> : null}
+      {row.status.state !== 'loading' && !pausedDirectory ? <Button variant="link" size="xs" className="h-auto p-0 typography-micro" onClick={onRetry}>{t('sessions.sidebar.group.empty.retry')}</Button> : null}
     </div>
   );
 };

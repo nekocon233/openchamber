@@ -47,13 +47,14 @@ import { Button } from '@/components/ui/button';
 
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useUIStore } from '@/stores/useUIStore';
-import { useDraftSpaceTarget } from '@/lib/spaces/useDraftSpaceTarget';
+import { useDraftRemoteTarget } from '@/lib/locations/useDraftRemoteTarget';
 import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
 import { SpacePreparing } from '@/components/session/spaces/SpacePreparing';
 import { useDetectedWorktreeMetadata } from '@/hooks/useDetectedWorktreeRoot';
 import { useSessionWorktreeStore } from '@/sync/session-worktree-store';
 import { getSessionWorktreeRepairActions, getMutationBlockingReasons } from '@/sync/session-worktree-contract';
-import { IntegrateCommitsSection } from './git/IntegrateCommitsSection';
+import { IntegrateCommitsDialog } from './git/IntegrateCommitsDialog';
+import { useIntegrateConflicts } from './git/useIntegrateConflicts';
 
 import { GitHeader } from './git/GitHeader';
 import { gitRequestErrorMessage } from './git/gitRequestErrorMessage';
@@ -82,7 +83,7 @@ import { useRepositoryBinding } from '@/lib/source-control/repository-binding';
 import { useBranchPullRequestBase } from '@/hooks/useBranchComparisonBase';
 import { useBranchPullRequestRequest } from '@/hooks/useBranchPullRequestRequest';
 import { hasConfigChangedGrant } from '@/lib/source-control/types';
-import { createGitIndexMutationQueue, type GitIndexMutationDirection, type GitIndexMutationQueue } from './git/gitIndexMutationQueue';
+import { createGitIndexMutationQueue, type GitIndexMutationDirection } from './git/gitIndexMutationQueue';
 import type { GitRemote } from '@/lib/gitApi';
 import { getRootBranch } from '@/lib/worktrees/worktreeStatus';
 import { findWorktreeHoldingDirectory } from '@/lib/worktrees/worktreePaths';
@@ -234,7 +235,7 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
   const { t } = useI18n();
   const { git, sourceControl, runtime } = useRuntimeAPIs();
   const panelDirectory = useEffectiveDirectory();
-  const draftSpace = useDraftSpaceTarget();
+  const draftSpace = useDraftRemoteTarget();
   const currentDirectory = panelContentDirectory(draftSpace, panelDirectory) ?? undefined;
   const contributorDestination = useContributorDestinationChooser();
   const [worktreeBootstrapSnapshot, setWorktreeBootstrapSnapshot] = React.useState<{
@@ -465,7 +466,7 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
     await Promise.all(paths.map((filePath) => git.unstageGitFile(directory, filePath)));
   }, [git]);
 
-  const gitIndexMutationQueue = React.useMemo<GitIndexMutationQueue>(() => createGitIndexMutationQueue({
+  const gitIndexMutationQueue = React.useMemo(() => createGitIndexMutationQueue({
     runMutation: ({ directory, direction, paths }) => runGitIndexMutation(directory, direction, paths),
     onMutationComplete: ({ directory }) => {
       bumpIndexRevision(directory);
@@ -1549,6 +1550,7 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
     worktreeMetadata && repoRootForIntegrate && sourceBranchForIntegrate && shouldShowIntegrateCommits
   );
   const canShowBranchWorkflows = Boolean(currentBranch);
+  const integrateConflicts = useIntegrateConflicts(gitDirectory, isGitRepo === true);
   const integrateCommitsProps =
     canShowIntegrateCommitsSection && repoRootForIntegrate && sourceBranchForIntegrate && worktreeMetadata
       ? {
@@ -1667,6 +1669,7 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
       directory: gitDirectory,
       direction,
       paths: new Set(uniquePaths),
+      readAt: Date.now(),
       rollback: () => restoreStatus(gitDirectory, previousStatus),
     });
 
@@ -2142,9 +2145,8 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
       const hadStagedChanges = (status?.files ?? []).some(isStagedStatusFile);
 
       try {
-        await git.stash(gitDirectory, {
+        await git.stashGitChanges(gitDirectory, {
           message: `Auto-stash before ${operation} with ${branchLabel}`,
-          includeUntracked: true,
         });
         if (hadStagedChanges) {
           bumpIndexRevision(gitDirectory);
@@ -2187,7 +2189,7 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
 
         if (restoreAfter && operationSucceeded) {
           try {
-            await git.stashPop(gitDirectory);
+            await git.popGitStash(gitDirectory, { ref: 'stash@{0}' });
             bumpIndexRevision(gitDirectory);
             toast.success(t('gitView.toast.stashedRestored'));
           } catch (popErr) {
@@ -2203,7 +2205,7 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
       } catch (err) {
         if (restoreAfter) {
           try {
-            await git.stashPop(gitDirectory);
+            await git.popGitStash(gitDirectory, { ref: 'stash@{0}' });
             bumpIndexRevision(gitDirectory);
           } catch {
             // Ignore stash pop errors in this case
@@ -2394,7 +2396,6 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
               gitDirectory ? () => openContextPanelTab(panelDirectory ?? gitDirectory, { mode: 'pr' }) : undefined
             }
             repositoryOptions={repositoryOptions ?? undefined}
-            selectedRepository={repositoryOptions ? gitDirectory : null}
             onSelectRepository={
               repositoryOptions && currentDirectory
                 ? (repository) => selectNestedRepo(currentDirectory, repository)
@@ -2517,38 +2518,23 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={isIntegrateCommitsDialogOpen} onOpenChange={setIsIntegrateCommitsDialogOpen}>
-        <DialogContent className="max-w-2xl min-h-[26rem]">
-          <DialogHeader>
-            <DialogTitle>{t('gitView.integrate.title')}</DialogTitle>
-            <DialogDescription>
-              {integrateCommitsProps ? (
-                <span className="font-mono text-foreground">
-                  {integrateCommitsProps.sourceBranch} → {defaultTargetBranch}
-                </span>
-              ) : null}
-            </DialogDescription>
-          </DialogHeader>
-          {integrateCommitsProps ? (
-            <IntegrateCommitsSection
-              key={integrateCommitsProps.worktreeMetadata.path}
-              repoRoot={integrateCommitsProps.repoRoot}
-              sourceBranch={integrateCommitsProps.sourceBranch}
-              worktreeMetadata={integrateCommitsProps.worktreeMetadata}
-              localBranches={localBranches}
-              defaultTargetBranch={defaultTargetBranch}
-              refreshKey={integrateRefreshKey}
-              showHeader={false}
-              onRefresh={() => {
-                if (!gitDirectory) return;
-                fetchStatus(gitDirectory, git);
-                fetchBranches(gitDirectory, git);
-                fetchLog(gitDirectory, git, logMaxCountLocal);
-              }}
-            />
-          ) : null}
-        </DialogContent>
-      </Dialog>
+      <IntegrateCommitsDialog
+        open={isIntegrateCommitsDialogOpen}
+        onOpenChange={setIsIntegrateCommitsDialogOpen}
+        directory={gitDirectory ?? ''}
+        source={integrateCommitsProps}
+        conflicts={integrateConflicts.conflicts}
+        onReloadConflicts={integrateConflicts.reload}
+        localBranches={localBranches}
+        defaultTargetBranch={defaultTargetBranch}
+        refreshKey={integrateRefreshKey}
+        onRefresh={() => {
+          if (!gitDirectory) return;
+          fetchStatus(gitDirectory, git);
+          fetchBranches(gitDirectory, git);
+          fetchLog(gitDirectory, git, logMaxCountLocal);
+        }}
+      />
 
       <Dialog open={gitLogDialogMode !== null} onOpenChange={(open) => { if (!open) setGitLogDialogMode(null); }}>
         <DialogContent className="max-w-5xl h-[90vh] max-h-[90vh] flex flex-col overflow-hidden">

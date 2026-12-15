@@ -1,5 +1,17 @@
 import { z } from 'zod';
-import { GUEST_STORAGE_KEY_MAX, GUEST_STORAGE_VALUE_BYTES, GUEST_STORAGE_KEYS_MAX } from './workspace.ts';
+import { GUEST_STORAGE_KEY_MAX, GUEST_STORAGE_VALUE_BYTES, GUEST_STORAGE_KEYS_MAX, GUEST_PROJECT_ICON_DATA_URL_MAX } from './workspace.ts';
+
+export const guestSessionContextSchema = z.object({
+  tokens: z.number().nonnegative(), limit: z.number().positive().nullable(),
+});
+export const guestSessionTokenTotalsSchema = z.object({
+  prompt: z.number().nonnegative(),
+  output: z.number().nonnegative(),
+  reasoning: z.number().nonnegative(),
+  cacheRead: z.number().nonnegative(),
+  cacheWrite: z.number().nonnegative(),
+  cacheHitPercent: z.number().min(0).max(100).nullable(),
+});
 
 const identity = z.string().trim().min(1).max(1024);
 const state = z.enum(['loading', 'ready', 'error']);
@@ -28,7 +40,8 @@ export const guestWorkspaceSnapshotSchema = z.discriminatedUnion('kind', [
       inWork: z.boolean().optional(),
       unread: z.boolean().optional(),
       tool: z.object({ name: z.string(), target: z.string().nullable() }).nullable().optional(),
-      context: z.object({ tokens: z.number().nonnegative(), limit: z.number().positive().nullable() }).nullable().optional(),
+      context: guestSessionContextSchema.nullable().optional(),
+      tokens: guestSessionTokenTotalsSchema.nullable().optional(),
     })),
   }),
 ]);
@@ -36,6 +49,19 @@ export const guestSessionWorktreeSchema = z.union([
   z.boolean(),
   z.object({ kind: z.literal('existing'), directory: identity }).strict(),
   z.object({ kind: z.literal('new'), name: z.string().trim().min(1).max(200).optional(), baseBranch: z.string().trim().min(1).max(200).optional() }).strict(),
+]);
+export const guestProjectIconSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('image'),
+    mime: z.string().trim().min(1).max(100),
+    dataUrl: z.string().min(1).max(GUEST_PROJECT_ICON_DATA_URL_MAX),
+    background: z.string().trim().min(1).max(64).nullable(),
+  }).strict(),
+  z.object({
+    kind: z.literal('symbol'),
+    symbol: z.string().trim().min(1).max(64),
+    color: z.string().trim().min(1).max(64).nullable(),
+  }).strict(),
 ]);
 const storageKey = z.string().min(1).max(GUEST_STORAGE_KEY_MAX);
 export const guestStorageRequestSchema = z.discriminatedUnion('op', [

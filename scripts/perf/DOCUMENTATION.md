@@ -62,7 +62,15 @@ bun run profile:serve        # isolated server on :4799 with the fixture provide
 type-check and adds nothing to the bundle. `profile:serve` keeps its state,
 project directory and seed under `tmp/perf-serve` (`--root`), refuses a busy
 port, checks that it serves the build's main chunk, and stops the server, its
-OpenCode and the fixture provider on Ctrl-C. Pass `--dir tmp/perf-serve/project`
+OpenCode and the fixture provider on Ctrl-C. `--fresh` (and every seed
+restore in `profile:compare` and `scripts/design/shots.mjs`) resets only `state/home` and
+`state/oc-data`, copying back just those two from the seed. It refuses a
+symlinked `state/`, and a `home` or `oc-data` the tool never marked as its own
+(`state/.openchamber-isolated-state`): the reset deletes recursively, and a
+name alone does not prove the contents are disposable. A root from before the
+marker existed is refused once: pass a new `--root`, or check the `home` and
+`oc-data` the refusal names and move just those aside. Seeds hold only those two
+directories as well. Pass `--dir tmp/perf-serve/project`
 to the session commands. Every command except `profile:animation` and
 `profile:startup` without `--url` needs a running server.
 
@@ -166,6 +174,37 @@ A cold open loads only the tail of the history, so the page holds fewer rows
 than the user who watched the session live; wheel up until the whole history
 is loaded before measuring what scales with rows. Busy-time figures on such a
 session can flip between runs; render-probe counts are the stable proof.
+
+## Scrolling A Long Transcript
+
+No command scripts a scroll yet; a hand-driven probe over CDP has to know
+what follows.
+
+- **Scroll with `Input.synthesizeScrollGesture`, not `mouseWheel` events.**
+  Each `Input.dispatchMouseEvent` wheel is a gesture of its own, so every
+  event starts with a scroll-target hit test on the main thread
+  (`FindScrollTargetOnMainThread`), half the hit-test time of the run. A
+  trackpad or a synthesized gesture pays it once per gesture.
+- **Load the history first.** A cold open holds the last ten turns; press
+  "Load older" at the top until the record count stops growing (a 100-turn
+  agentic seed came to 901 records and 480,000 px).
+- **Headless hides costs a user pays.** It composites in software, so GPU
+  process figures mean nothing there, and it skipped the accessibility pass a
+  macOS accessibility client adds (15 ms/s of main thread while scrolling
+  headed on the maintainer's laptop). Quote process CPU from headed runs.
+- **What a scroll costs splits in two.** Scrolling back and forth over 800 px,
+  where no row mounts, cost 40 to 50 ms/s of main thread headless (0.6 ms a
+  frame); scrolling through the history at 3,000 px/s cost about twice that.
+  The difference is rows mounting: the new row's style recalc, its React
+  render and commit, forced layouts in layout effects, and Markdown parsed
+  again for every remount.
+- **Timings swing twofold between identical runs** on a laptop where other
+  agents work. Ten alternating headed pairs left a 20% main-thread change
+  undecided. Trace counts (`Layerize`, `UpdateLayoutTree` element counts,
+  paints) are stable and say whether a mechanism moved; process CPU says
+  whether it paid, and only with many pairs. Toggling a stylesheet every
+  second inside one page cancels slow drift, but its A/A read 8% lower main
+  thread in the "on" segments, so subtract an A/A run of the same length.
 
 ## OpenCode's Own Web UI Beside Ours
 
@@ -632,7 +671,9 @@ Clicks sidebar session rows with real mouse input and measures, per click:
   `data-timeline-reveal` attribute left the DOM) and `revealStates` (each
   attribute state with its time) are recorded next to it to explain it;
 - layout shift after `visible`, for `--shift-window` ms (default 1500): the
-  messages on screen at reveal are anchors, and `shift.maxPx` is the largest
+  message rows on screen at reveal are anchors (grouped activity splits one
+  message into rows that share its `data-message-id`, so an anchor is re-found
+  by its `data-message-slice` too), and `shift.maxPx` is the largest
   distance any of them moved relative to the chat viewport. That covers late
   code highlighting changing block heights, list re-measurement and scroll
   corrections alike, which is what a user sees as a jump. Also recorded:
@@ -676,6 +717,82 @@ bun run profile:switch -- --url http://127.0.0.1:4599 --title "perf: long 120" -
 
 `--render-probe` counts renders across the switches after the last page load
 (with `--cold-reload`, the last cycle) and prints them per switch.
+
+### A remote server: `--rtt`
+
+On loopback every request answers in a millisecond, so a switch that waits
+for three requests one after another looks as fast as one that waits for
+none. Users on a remote or SSH OpenCode, or behind the relay, pay a round
+trip per request. `--rtt <ms>` emulates that with CDP
+`Network.emulateNetworkConditions` on the page from its first load:
+each HTTP request waits `<ms>` between being sent and its response headers.
+`--down-kbps` / `--up-kbps` cap throughput (fixture sessions compress about
+37×, so a byte cap here understates a real session's payload).
+
+What the emulation covers, checked against a local echo server:
+fetch and XHR, the WebSocket handshake and the EventSource connect each take
+one RTT. WebSocket messages and SSE events after the first are **not**
+delayed, so event-driven updates look instant; a switch that waits on the
+realtime channel reads too fast. It models no TCP or TLS handshake per new
+connection. It does keep Chrome's six connections per host over HTTP/1.1,
+which is what a plain `http://` remote or an SSH tunnel uses, and that queue
+is often where the extra round trips come from.
+
+Per switch the summary records, for every request sent between the click
+and the end of the window and for every request still open at the click
+(`inFlightAtClick`: a hover prefetch the switch waits for, or requests
+holding the host's connections): `startMs`, `responseMs`, `endMs` after the
+click, `queuedMs` (time before it went out: a free connection or the
+renderer's queue), and `beforeVisible`. Two derived fields:
+
+- `contentGate`: the same-origin request that finished last before the new
+  messages rendered, with its queue time. `null` means the switch rendered
+  from memory (a hover or neighbour prefetch already loaded it).
+- `serialChain`: the longest run of requests that did not overlap before
+  `visible`. Non-overlap does not prove the code awaited one before the
+  next; read the code behind each link.
+
+With `--rtt`, each switch's line also prints both. `--hover 0` clicks as
+soon as the pointer arrives, so the hover prefetch (180 ms delay) cannot
+run first; the default 400 ms rest lets it finish before the click when the
+RTT is short, and the switch then measures memory, not the network.
+
+```bash
+bun run profile:switch -- --url http://127.0.0.1:4799 --title "perf: long 120" --title "perf: short A" --title "perf: short B" --cold-reload --repeat 3 --headless --timing --hover 0 --rtt 250
+```
+
+The first input after a reload focuses the window, and the app's `focus`
+handlers send about five requests at once. With the event stream that fills
+all six connections, so the first click after a load queues one RTT
+behind them. A user returning to the window and clicking a session hits the
+same queue; a switch inside a focused window does not.
+
+### While sessions stream: `--stream`
+
+`--stream <ids>` keeps those sessions answering through every switch: before
+each click every idle one gets a prompt for `--stream-model` (a fixture model,
+default `perf/agent-40tools-300cps`; needs `--dir`). Put a streamed session in
+the plan to switch to it and away from it; leave it out to switch between idle
+sessions while it streams in the background. A streaming session moves its row
+up the sidebar, so the press re-reads the row's position, and a switch that
+left another session active prints a warning (`activeAfter` in the summary).
+
+Per switch the summary also records `stale`: the last frame after the click
+in which a message of the previous session was still painted on screen, and
+`foreign`: messages painted after the click that the server says belong to
+another session than the one clicked (a stream rendering into the wrong
+chat). `busyToVisible` is the main-thread time from the click to `visible`.
+`--cpu-throttle <rate>` slows the page to approximate a loaded laptop, and
+`--no-expand` leaves the sidebar's "Show more" lists as they load: expanding a
+seeded list of thousands of sessions virtualizes the planned rows away.
+
+Measured 2026-11-28 on v2.8.1 and HEAD, headless, a stand seeded with the
+maintainer's 5,608-session list and three of their real sessions imported,
+three sessions streaming `stream-1200cps`, `--cpu-throttle 4
+--force-accessibility`: warm switches 239 ms median (218 ms with nothing
+streaming), switching into the streaming session 462 ms (218 ms), no previous
+session painted past the reveal and no foreign messages. Unthrottled every
+switch stayed near 100 ms.
 
 `--sessions a,b,c` picks the rows to click; the default is the first rows in
 the sidebar, so pass explicit ids or titles to compare runs across days. The
@@ -731,7 +848,15 @@ the run.
 per launch, from navigation start, and also records every request made until
 `usable` with its bytes, grouped by endpoint. `--cache cold` (default) uses an
 empty profile per launch, a first visit; `--cache warm` reuses one profile, a
-returning user.
+returning user. `--rtt <ms>` delays every HTTP request as `profile:switch`
+does, which is where what the window paints from its own storage shows up.
+`--warmup-url <url>` loads another URL in the warm-up launches: with
+`?session=<id>` there and `--transcript`, the measured launches restore that
+session the way a returning user's launch does; a measured launch that shows
+no restored session fails. Each web launch ends with CDP `Browser.close`
+before the kill: Chrome commits localStorage about 5 s after a write, so a
+killed browser loses the last-session pointer the launch just saved and the
+next launch has nothing to restore.
 
 ```bash
 bun run profile:startup -- --url http://127.0.0.1:4599 --runs 10 --warmup 1 --cache cold
@@ -808,6 +933,28 @@ OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/chat-quote-popo
 
 It skips without Chrome and fails on an explicit invalid Chrome path, the same as the JSON tree test.
 
+## Chat image preview regression
+
+`chat-image-preview.browser.test.mjs` renders the real `ToolOutputDialog` with the UI stylesheet in an isolated Vite fixture. At 1407×900 it opens a 64×64 image and an 88×24 badge, and checks that each keeps its natural size, that the title, download and close controls stay inside a 240 px column, that clicking the picture keeps the viewer open, that clicking the empty column beside it dismisses it, and that a 2000×1000 image still fits the window. When `OPENCHAMBER_TEST_SCREENSHOT_DIR` is set, it also writes the 64×64 and badge screenshots there. Like the tests around it, it stays on loopback and stops what it started.
+
+```bash
+node --test scripts/perf/chat-image-preview.browser.test.mjs
+OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/chat-image-preview.browser.test.mjs
+```
+
+It skips without Chrome and fails on an explicit invalid Chrome path.
+
+## Paused goal row regression
+
+`session-goal-row.browser.test.mjs` renders the real `SessionGoalRow` with the UI stylesheet in the phone layout (`mobile-pointer`, touch, 360, 375 and 390 px, plus a 768 px row) in an isolated Vite fixture with its own optimizer cache. Only the row's goal hooks and its action are stubbed: a paused goal with a long objective and a token budget. In every locale it checks that the localized paused hint shows whole beside Resume, Resume's localized label shows whole beside its icon, Resume stays inside the row and the row does not overflow; on the narrow widths the token count must be gone (the goal dialog keeps it), on the wide row it must show whole. A longer translation or a layout change that gives the count priority fails it. Like the tests around it, it stays on loopback and stops what it started.
+
+The app draws in the system font, so the fixture pins `--font-sans` to fonts `pdfjs-dist` ships and fails when they do not load or Chrome paints Latin and Cyrillic hints in another face. Each case runs twice: in Liberation Sans Regular (Arial widths) and in Liberation Sans Bold drawn at normal weight, a wide face standing in for DejaVu Sans, which CI's Ubuntu falls back to and which cut the Polish hint at 390 px when the count stayed in the row. Arabic, Hebrew and CJK text still comes from the host's fonts.
+
+```bash
+node --test scripts/perf/session-goal-row.browser.test.mjs
+OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/session-goal-row.browser.test.mjs
+```
+
 ## Rendered page layout regression
 
 `html-render-page-fit.browser.test.mjs` builds the real rendered-page document through `buildHtmlRenderDocument` in an isolated Vite fixture that has its own optimizer cache, and compares the document root's `scrollWidth` with its `clientWidth` inside frames 420, 720 and 960 px wide. A page whose pictures carry a `1px` border at `width: 100%`, and one with a bare embedded frame, must not scroll sideways; a page with a 1200 px block still must, because a page wider than its frame keeps its scrollbar (#4949). Like the two tests above, it stays on loopback and stops what it started.
@@ -818,6 +965,17 @@ OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/html-render-pag
 ```
 
 It skips without Chrome and fails on an explicit invalid Chrome path, the same as the JSON tree test.
+
+## Header tab strip drag regression
+
+`session-tabs-drag-scroll.browser.test.mjs` renders the real `SessionTabsStrip` with the UI stylesheet in an isolated Vite fixture that has its own optimizer cache: eight tabs in a 560 px strip. It presses the first tab, drags it to the right edge, keeps the pointer there until the strip stops moving, and checks that the strip never scrolls past its scroll range, that the range ends with the last tab's right edge at the strip's edge, and that the drop leaves it there. Before the fix the dragged tab's own translate widened the scroll range, so the strip kept scrolling for as long as the pointer stayed at the edge and snapped back on release. Like the tests around it, it stays on loopback and stops what it started.
+
+```bash
+node --test scripts/perf/session-tabs-drag-scroll.browser.test.mjs
+OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/session-tabs-drag-scroll.browser.test.mjs
+```
+
+It skips without Chrome and fails on an explicit invalid Chrome path.
 
 ## profile:heap
 
@@ -1318,7 +1476,7 @@ The measurement rules are in `.agents/skills/performance-engineering/SKILL.md`, 
 | `fixture-conversations.mjs` | Scripted conversations keyed by prompt, with tool steps OpenCode runs for real, and the scratch project files they edit. `scripts/design/shots.mjs` seeds its sessions from them; no perf scenario sends these prompts. |
 | `seed-long-session.mjs` | Builds a long session (default 120 turns) through the `openchamber session` CLI and the fixture provider's seeding models. |
 | `aggregate-runs.mjs` | Median, p95, min and max per metric over repeated single-run captures, excluding runs whose validity flags say they measured nothing. |
-| `network.mjs` | Request and byte accounting over the CDP Network domain, grouped by endpoint pattern. |
+| `network.mjs` | Request and byte accounting over the CDP Network domain, grouped by endpoint pattern, with each request's span (sent, headers, last byte) and queue time on the epoch clock. |
 | `startup-probe.mjs` | Page-side startup recorder: React mounted, splash and overlay gone, composer usable, model picker, and the app's startup trace marks. |
 | `cpu-profile.mjs` | Aggregates `Profiler.stop()` output into self time per function. |
 | `idle-probe.mjs` | Page-side instrumentation installed before application code runs; attributes scheduled work to the call site that scheduled it. Must never change observable behaviour. |
