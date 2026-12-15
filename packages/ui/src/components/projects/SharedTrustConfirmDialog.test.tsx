@@ -3,7 +3,6 @@ import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
-import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { I18nProvider } from '@/lib/i18n';
 import type { ProjectSetup } from '@/lib/openchamberConfig';
 import {
@@ -88,6 +87,7 @@ afterEach(async () => {
 });
 
 test('shared command confirmation layers above an open mobile worktree sheet', async () => {
+  const { MobileOverlayPanel } = await import('@/components/ui/MobileOverlayPanel');
   const { SharedTrustConfirmDialog } = await import('./SharedTrustConfirmDialog');
   const pending = ensureSharedSetupTrusted({ id: 'fixture', path: '/repo' }, setup);
 
