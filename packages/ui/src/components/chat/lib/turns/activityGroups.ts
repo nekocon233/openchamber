@@ -116,8 +116,12 @@ export const isUnshownLiveText = (part: Part, message: ChatMessageEntry): boolea
     && !hasShownStreamedText(part.text)
 );
 
-/** `apart` names parts that stand alone whatever their tool, such as the turn's final plan. */
-export const segmentActivity = (messages: readonly ChatMessageEntry[], showReasoning: boolean, live: boolean, apart?: ReadonlySet<string>): ActivitySegment[] => {
+type SegmentOptions = {
+    apart?: ReadonlySet<string>;
+    groupEveryRun?: boolean;
+};
+
+export const segmentActivity = (messages: readonly ChatMessageEntry[], showReasoning: boolean, live: boolean, { apart, groupEveryRun = false }: SegmentOptions = {}): ActivitySegment[] => {
     const runs: Run[] = [];
     let thoughts: SegmentedPart[] = [];
     const pushAlone = (items: SegmentedPart[]) => {
@@ -160,7 +164,7 @@ export const segmentActivity = (messages: readonly ChatMessageEntry[], showReaso
     return segments.map(({ phase, items }, index) => ({
         key: `group:${items[0].part.id}`,
         phase,
-        grouped: phase !== null && (index === growing || items.filter(({ part }) => isActivityRowDrawn(part, false)).length > 1),
+        grouped: phase !== null && (index === growing || items.filter(({ part }) => isActivityRowDrawn(part, false)).length > (groupEveryRun ? 0 : 1)),
         parts: items.map(({ part }) => part),
         messageIds: [...new Set(items.map(({ messageId }) => messageId))],
     }));

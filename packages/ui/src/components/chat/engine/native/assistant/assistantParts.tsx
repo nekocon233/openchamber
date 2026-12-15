@@ -6,7 +6,7 @@ import { isInvisibleText } from '@/lib/invisibleText';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useMessageSelectionStore } from '@/stores/useMessageSelectionStore';
 import { isToolRowShown } from '../../../lib/turns/activityRows';
-import { isClaudeCodePartShown, type MessageSlice } from '../../../lib/turns/timelineRows';
+import type { MessageSlice } from '../../../lib/turns/timelineRows';
 import type { ChatMessageEntry, TurnGroupingContext } from '../../../lib/turns/types';
 import { readPlanPart } from '../../../message/planPart';
 import { PlanToolPart } from '../../../message/parts/PlanToolPart';
@@ -29,7 +29,6 @@ import { createPartMotions } from './partMotion';
 
 type PartsInput = {
     slice?: MessageSlice | null;
-    latestToolId?: string;
     parts: readonly Part[];
     messageId: string;
     sessionId: string;
@@ -248,11 +247,9 @@ export function createAssistantParts(content: HTMLDivElement, end: Comment, onSh
                     );
                     continue;
                 }
-                const isClaudeCodeStyle = context.settings?.chatTranscriptStyle === 'claude-code';
-                const fileChangesOnly = isClaudeCodeStyle && context.settings?.transcriptFileChangesOnly === true;
-                const hideFileOperations = fileChangesOnly && context.settings?.transcriptHideFileOperations === true;
-                if (isClaudeCodeStyle) {
-                    if (!isClaudeCodePartShown(part, fileChangesOnly, hideFileOperations, input.latestToolId)) continue;
+                if (!isToolRowShown(part)) continue;
+                if (context.settings?.chatTranscriptStyle === 'claude-code') {
+                    const hideFileOperations = context.settings.transcriptFileChangesOnly === true && context.settings.transcriptHideFileOperations === true;
                     if (isShownInPlace(part.tool, part.state)) {
                         island(`shown-tool:${part.id}`, part, () => <ShownToolCard part={part} onShowPopup={onShowPopup} />);
                         continue;
@@ -285,13 +282,11 @@ export function createAssistantParts(content: HTMLDivElement, end: Comment, onSh
                                     animateTailText={false}
                                 />
                             ),
-                            `${fileChangesOnly}:${hideFileOperations}`,
                         );
                     }
                     if (hasMcpAppViews(part)) island(`mcp-app:${part.id}`, part, () => <McpAppViews part={part} />);
                     continue;
                 }
-                if (!isToolRowShown(part)) continue;
                 if (isShownInPlace(part.tool, part.state)) {
                     island(`shown-tool:${part.id}`, part, () => <ShownToolCard part={part} onShowPopup={onShowPopup} />);
                     continue;

@@ -12,7 +12,7 @@ import { readSessionNoticePart, readSessionReportPart } from '@/lib/opencode/ses
 import { StaticToolRow } from '../parts/ProgressiveGroup';
 import { PlanToolPart } from '../parts/PlanToolPart';
 import { findFinalPlan, readPlanPart } from '../planPart';
-import { isExpandableTool, showsWithFileChangesOnly } from '../parts/toolRenderUtils';
+import { isExpandableTool } from '../parts/toolRenderUtils';
 import { ShownToolCard } from '../parts/ShownToolCard';
 import { McpAppViews } from '../parts/McpAppViews';
 import { hasMcpAppViews } from '@/lib/opencode/mcp-apps';
@@ -61,8 +61,6 @@ export const useAssistantRenderedParts = ({
     const collapsibleThinkingBlocks = useUIStore((state) => state.collapsibleThinkingBlocks);
     const slice = React.useContext(MessageSliceContext);
     const activityRowSkip = React.useContext(ActivityRowSkipContext);
-    const fileChangesOnly = useUIStore((state) => state.chatTranscriptStyle === 'claude-code' && state.transcriptFileChangesOnly);
-    const hideFileOperations = useUIStore((state) => state.chatTranscriptStyle === 'claude-code' && state.transcriptFileChangesOnly && state.transcriptHideFileOperations);
 
     return React.useMemo(() => {
         const finalPlanPartID = turnGroupingContext ? turnGroupingContext.finalPlanPartID
@@ -82,7 +80,7 @@ export const useAssistantRenderedParts = ({
                 }
             }
             if (slice?.to && (slice.to.offset === 0 ? part.id === slice.to.partId : visibleParts[i - 1]?.id === slice.to.partId)) break;
-            if (rowsToSkip > 0 && isActivityRowPart(part, fileChangesOnly, hideFileOperations)) {
+            if (rowsToSkip > 0 && isActivityRowPart(part)) {
                 rowsToSkip -= 1;
                 i += 1;
                 continue;
@@ -193,10 +191,6 @@ export const useAssistantRenderedParts = ({
                     continue;
                 }
 
-                if (fileChangesOnly && !showsWithFileChangesOnly(toolPart, { hideFileOperations })) {
-                    i++;
-                    continue;
-                }
                 const metadata = toolPart.state.status === 'pending' ? undefined : toolPart.state.metadata;
                 if (isExpandableTool(toolName, metadata)) {
                     const plan = readPlanPart(toolPart);
@@ -260,8 +254,6 @@ export const useAssistantRenderedParts = ({
     }, [
         activityRowSkip,
         alwaysShowMessageActions,
-        fileChangesOnly,
-        hideFileOperations,
         collapsibleThinkingBlocks,
         expandedTools,
         isMobile,

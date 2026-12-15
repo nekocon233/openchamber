@@ -45,9 +45,6 @@ send preview requests through the message's list overlay.
 - The row draws every part of its slice; which messages and slices get a row
   is the row build's decision (`lib/turns/timelineRows.ts`). The native
   expanded-tools cache restores each tool's own open state.
-- In Claude Code style the row passes its live tool ID to the same filter
-  that cuts the slice and estimates its height. A saved running state alone
-  cannot reveal a hidden command after the session stops.
 - A cached assistant answer keeps the same action availability as a loaded
   assistant answer. The pending-steer and cached history action restrictions
   belong to prompt rows.

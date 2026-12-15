@@ -39,11 +39,17 @@ height estimates.
   lookup skips trailing compaction, synthetic, skill and shell records and
   uses assistant completion, because intermediate summary text is not proof
   that the turn finishes.
-- Claude Code style keeps the latest tool and all pending or running calls
-  visible while the session works. The latest call follows transcript order
-  across assistant steps. A notice or a queued prompt cannot replace it.
-  The row carries the latest call ID so the cut, height estimate and native
-  renderer apply the same filter. Idle and terminal replies clear it.
+- Claude Code style hides no call. With `transcriptFileChangesOnly` off it
+  lists every part in order (`claudeCodeRows`). With it on, the calls it lists
+  are those `isClaudeCodeListed` keeps (file changes, milestones, checklists,
+  MCP calls, pages, notices, plans), and every run of the other calls between
+  them is a group from `groupedRows` with the same phases, keys, live preview
+  and header control as OpenChamber style, a run of one call included
+  (`groupEveryRun`). `transcriptHideFileOperations` moves file operations into
+  the groups too. The turn has no fold header and no six-item window, so its
+  lists and group lines stay where they ran once it settles. Both renderers
+  draw every part of a row's slice; which parts get a row is the row build's
+  decision alone.
 - A busy/retry status or explicit retry notice suppresses only the latest
   same-session assistant error with OpenCode `retry` evidence when its completed
   time, or retry time when completion is absent, is newer than that session's
@@ -229,6 +235,20 @@ shown (`toggleFromShown`) and asks for a close; a group's header is read from
 its row for the same reason. A mode selector with three choices was asked for
 again and declined: the switches change which rows a turn shows, and the view,
 its lines and its scroll rules stay one.
+
+### Why Claude Code style groups routine calls and does not hide them
+
+The routine-call switch once hid reads, searches and routine commands, and
+showed the latest and running calls while the turn worked so the transcript
+did not look stuck. A hidden call could not be opened afterwards, and the
+latest-call exception needed its own ID threaded through the cut, the height
+estimate and both renderers. The maintainer chose OpenChamber's grouped
+activity for it: the runs fold into group lines that sum up what they did and
+open on a click, and the running group's preview of its latest rows replaces
+the exception. A single routine call is grouped too, because a Claude Code row
+with its command preview is taller than the group line. The turn keeps every
+list and group line after it settles, without OpenChamber's fold to one line:
+the maintainer wants to see a turn's changes in place.
 
 ### Why groups split by phase and not only by text
 

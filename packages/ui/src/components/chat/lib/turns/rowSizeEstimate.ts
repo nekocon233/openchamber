@@ -2,9 +2,8 @@ import type { Part } from '@/lib/opencode/model';
 import { isShownInPlace } from '@/lib/opencode/tools';
 import { mcpAppViews } from '@/lib/opencode/mcp-apps';
 import { filterVisibleParts, isEmptyTextPart } from '../../message/partUtils';
-import { AFTER_LAST_PART, isClaudeCodePartShown, type TimelineRow } from './timelineRows';
+import { AFTER_LAST_PART, type TimelineRow } from './timelineRows';
 import type { ChatMessageEntry } from './types';
-import type { ChatTranscriptStyle } from '@/stores/ui/types';
 
 export type RowSizeMetrics = {
     columnWidth: number;
@@ -12,9 +11,6 @@ export type RowSizeMetrics = {
     showReasoningTraces: boolean;
     collapsibleThinkingBlocks: boolean;
     collapsibleUserMessages: boolean;
-    chatTranscriptStyle?: ChatTranscriptStyle;
-    transcriptFileChangesOnly?: boolean;
-    transcriptHideFileOperations?: boolean;
 };
 
 const TEXT_LINE_PX = 26;
@@ -84,13 +80,7 @@ const sliceText = (part: Part & { type: 'text' }, row: Extract<TimelineRow, { ki
 };
 
 const rowParts = (message: ChatMessageEntry, row: Extract<TimelineRow, { kind: 'turn-message' }>, metrics: RowSizeMetrics): Part[] => {
-    const baseParts = filterVisibleParts(message.parts, { includeReasoning: metrics.showReasoningTraces }).filter((part) => !isEmptyTextPart(part));
-    const isClaudeCode = metrics.chatTranscriptStyle === 'claude-code';
-    const fileChangesOnly = isClaudeCode && metrics.transcriptFileChangesOnly === true;
-    const hideFileOperations = fileChangesOnly && metrics.transcriptHideFileOperations === true;
-    const parts = isClaudeCode
-        ? baseParts.filter((part) => isClaudeCodePartShown(part, fileChangesOnly, hideFileOperations, row.latestToolId))
-        : baseParts;
+    const parts = filterVisibleParts(message.parts, { includeReasoning: metrics.showReasoningTraces }).filter((part) => !isEmptyTextPart(part));
     if (row.slice?.from === AFTER_LAST_PART) return [];
     const start = row.slice?.from ? parts.findIndex((part) => part.id === row.slice?.from?.partId) : 0;
     const endCut = row.slice?.to;

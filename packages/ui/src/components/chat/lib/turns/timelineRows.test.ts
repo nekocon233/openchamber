@@ -138,7 +138,7 @@ describe('buildTimelineRows', () => {
         expect(opened[0]).toBe(first[0]);
     });
 
-    test('claude-code style flattens steps chronologically and filters routine calls and file operations', () => {
+    test('claude-code style lists file changes and milestones and groups the routine calls between them', () => {
         const editPart: ToolPart = {
             type: 'tool', tool: 'edit', id: 'edit-1', callID: 'edit-1', sessionID: 'session', messageID: 'step-edit',
             state: { status: 'completed', input: { filePath: '/project/a.ts' }, output: 'ok', metadata: {}, time: { start: 1, end: 2 } },
@@ -167,41 +167,33 @@ describe('buildTimelineRows', () => {
         expect(flatAll.map((row) => row.key)).toEqual(['turn:user', 'step:step-read', 'step:step-edit', 'step:step-skill', 'step:answer']);
         expect(flatAll.every((row) => row.kind !== 'turn-fold' && row.kind !== 'turn-group')).toBe(true);
 
-        const hideRoutine = buildTimelineRows([entry], {
-            ...summary,
-            chatTranscriptStyle: 'claude-code',
-            transcriptFileChangesOnly: true,
-            transcriptHideFileOperations: false,
-        }, []);
-        expect(hideRoutine.map((row) => row.key)).toEqual(['turn:user', 'step:step-edit', 'step:step-skill', 'step:answer']);
+        const routine: TimelineRowsOptions = { ...summary, chatTranscriptStyle: 'claude-code', transcriptFileChangesOnly: true };
+        const groupRoutine = buildTimelineRows([entry], routine, []);
+        expect(groupRoutine.map((row) => row.key)).toEqual(['turn:user', 'group:read', 'step:step-edit', 'step:step-skill', 'step:answer']);
+        expect(groupRoutine.some((row) => row.kind === 'turn-fold')).toBe(false);
+        const opened = buildTimelineRows([entry], { ...routine, expandedTurns: new Map([['group:read', true]]) }, groupRoutine);
+        expect(opened.map((row) => [row.key, row.kind === 'ungrouped' ? 0 : row.depth])).toEqual([
+            ['turn:user', 0], ['group:read', 0], ['step:step-read', 1], ['step:step-edit', 0], ['step:step-skill', 0], ['step:answer', 0],
+        ]);
 
-        const hideFileOps = buildTimelineRows([entry], {
-            ...summary,
-            chatTranscriptStyle: 'claude-code',
-            transcriptFileChangesOnly: true,
-            transcriptHideFileOperations: true,
-        }, []);
-        expect(hideFileOps.map((row) => row.key)).toEqual(['turn:user', 'step:step-skill', 'step:answer']);
+        const groupFileOps = buildTimelineRows([entry], { ...routine, transcriptHideFileOperations: true }, []);
+        expect(groupFileOps.map((row) => row.key)).toEqual(['turn:user', 'group:read', 'step:step-skill', 'step:answer']);
+        const fileGroup = groupFileOps.find((row) => row.kind === 'turn-group');
+        expect(fileGroup?.kind === 'turn-group' && fileGroup.parts.map((part) => part.id)).toEqual(['read', 'edit-1']);
+    });
 
-        const working: TimelineRowsOptions = { ...summary, working: true, chatTranscriptStyle: 'claude-code',
-            transcriptFileChangesOnly: true, transcriptHideFileOperations: true };
-        const parallel = assistant('parallel', [{ ...readPart, id: 'running', state: { status: 'running', input: {}, time: { start: 1 } } }]);
-        const steps = [assistant('old', [readPart], 'tool-calls'), parallel, assistant('latest', [editPart], 'tool-calls')];
-        const live = turnEntry(steps);
-        const shown = buildTimelineRows([live], working, []);
-        expect(shown.map((row) => row.key)).toEqual(['turn:user', 'step:parallel', 'step:latest']);
-        const next = assistant('next', [{ ...readPart, id: 'pending', state: { status: 'pending', input: {}, raw: '' } }]);
-        const pending = buildTimelineRows([turnEntry([...steps, next])], working, shown);
-        expect(pending.map((row) => row.key)).toEqual(['turn:user', 'step:parallel', 'step:next']);
+    test('a running claude-code group previews its latest rows and stays a line once work stops', () => {
+        const working: TimelineRowsOptions = { ...summary, working: true, chatTranscriptStyle: 'claude-code', transcriptFileChangesOnly: true };
+        const running = { ...readPart, id: 'running', state: { status: 'running', input: {}, time: { start: 1 } } } satisfies ToolPart;
+        const steps = [assistant('old', [readPart], 'tool-calls'), assistant('next', [running])];
+        const live = buildTimelineRows([turnEntry(steps)], working, []);
+        expect(live.map((row) => [row.key, row.kind === 'ungrouped' ? 0 : row.depth])).toEqual([['turn:user', 0], ['group:read', 0], ['step:old', 1], ['step:next', 1]]);
+        const group = live.find((row) => row.kind === 'turn-group');
+        expect(group?.kind === 'turn-group' && [group.open, group.preview]).toEqual([true, true]);
+
         const done = assistant('done', [textPart('answer', 'Done')], 'stop');
-        expect(buildTimelineRows([turnEntry([...steps, done])], working, pending).map((row) => row.key)).toEqual(['turn:user', 'step:done']);
-        expect(buildTimelineRows([live], { ...working, working: false }, shown).map((row) => row.key)).toEqual(['turn:user']);
-        const limited = turnEntry([assistant('limited', [readPart], 'length'), assistant('continue', [textPart('note', 'Continuing')])]);
-        expect(buildTimelineRows([limited], working, []).map((row) => row.key)).toContain('step:limited');
-        const interrupted = turnEntry([parallel]);
-        if (interrupted.kind !== 'turn') throw new Error('turn expected');
-        const old = { ...interrupted, key: 'turn:interrupted', isLastTurn: false };
-        expect(buildTimelineRows([old, turnEntry([])], working, []).map((row) => row.key)).not.toContain('step:parallel');
+        expect(buildTimelineRows([turnEntry([...steps, done])], working, live).map((row) => row.key)).toEqual(['turn:user', 'group:read', 'step:done']);
+        expect(buildTimelineRows([turnEntry(steps)], { ...working, working: false }, live).map((row) => row.key)).toEqual(['turn:user', 'group:read']);
     });
 
     test('openchamber style keeps final plan rows pinned outside collapsed turn activity', () => {

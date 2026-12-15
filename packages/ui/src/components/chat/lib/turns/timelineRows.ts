@@ -2,10 +2,10 @@ import { isHiddenUserMessage } from '../../message/hiddenUserMessage';
 import { readPlanPart } from '../../message/planPart';
 import { showsWithFileChangesOnly } from '../../message/parts/toolRenderUtils';
 import { hasMcpAppViews } from '@/lib/opencode/mcp-apps';
-import { isSessionNoticePart, readSessionNoticePart, readSessionReportPart } from '@/lib/opencode/session-notices';
+import { readSessionNoticePart, readSessionReportPart } from '@/lib/opencode/session-notices';
 import { isShownInPlace } from '@/lib/opencode/tools';
 import { isActivityRowDrawn, liveSegmentOf, segmentActivity, visibleMessageParts, type ActivitySegment, isUnshownLiveText } from './activityGroups';
-import { isToolRowShown, isToolRunning } from './activityRows';
+import { isToolRowShown } from './activityRows';
 import { answerChunkCuts } from './answerChunks';
 import { getLiveFinalMessage, getShownPages, hasLiveActivity } from './liveActivity';
 import type { TimelineEntry } from './timelineEntries';
@@ -29,7 +29,7 @@ export type MessageSlice = {
 type GroupRef = { key: string; messageIds: string[] };
 
 export type TimelineRow =
-    | { kind: 'ungrouped'; key: string; entry: UngroupedEntry; latestToolId?: string }
+    | { kind: 'ungrouped'; key: string; entry: UngroupedEntry }
     | ({ kind: 'turn-head'; key: string } & TurnRowFields)
     | ({ kind: 'turn-fold'; key: string; hiddenItems?: number; live: boolean } & TurnRowFields)
     | ({ kind: 'turn-line'; key: string; open: boolean; unread: boolean; wake: boolean; groups: GroupRef[] } & TurnRowFields)
@@ -40,7 +40,6 @@ export type TimelineRow =
         key: string;
         messageId: string;
         slice: MessageSlice | null;
-        latestToolId?: string;
     } & TurnRowFields);
 
 type TurnRowFields = {
@@ -68,15 +67,25 @@ export type TimelineRowsOptions = {
     transcriptHideFileOperations?: boolean;
 };
 
-export const isClaudeCodePartShown = (part: Part, fileChangesOnly: boolean, hideFileOperations: boolean, latestToolId?: string): boolean => {
+const isClaudeCodeListed = (part: Part, groupsRoutine: boolean, hideFileOperations: boolean): boolean => {
     if (part.type !== 'tool') return true;
     if (readSessionNoticePart(part) || readSessionReportPart(part) || readPlanPart(part)) return true;
     if (!isToolRowShown(part)) return false;
-    if (!fileChangesOnly) return true;
-    if (latestToolId !== undefined && (part.id === latestToolId || isToolRunning(part.state.status))) return true;
+    if (!groupsRoutine) return true;
     return isShownInPlace(part.tool, part.state)
         || hasMcpAppViews(part)
         || showsWithFileChangesOnly(part, { hideFileOperations });
+};
+
+const claudeCodeListedIds = (turn: TurnEntry['turn'], options: TimelineRowsOptions): Set<string> => {
+    const hideFileOperations = options.transcriptHideFileOperations === true;
+    const listed = new Set<string>(turn.finalPlan?.sourcePartIDs);
+    for (const message of turn.assistantMessages) {
+        for (const part of visibleMessageParts(message, options.showReasoningTraces)) {
+            if (part.type === 'tool' && isClaudeCodeListed(part, true, hideFileOperations)) listed.add(part.id);
+        }
+    }
+    return listed;
 };
 
 const isMessageCompleted = (message: ChatMessageEntry): boolean => (
@@ -155,12 +164,14 @@ const isWorkInView = (entry: TurnEntry): boolean => entry.isLastTurn || entry.ca
 
 type GroupedRows = { rows: TimelineRow[]; partIdsByRow: Map<TimelineRow, readonly string[]> };
 
-const groupedRows = (entry: TurnEntry, options: TimelineRowsOptions, fields: TurnRowFields): GroupedRows => {
+const groupedRows = (entry: TurnEntry, options: TimelineRowsOptions, fields: TurnRowFields, claudeCodeListed?: ReadonlySet<string>): GroupedRows => {
     const { assistantMessages } = entry.turn;
     const partIdsByRow = new Map<TimelineRow, readonly string[]>();
     const live = isWorkInView(entry) && options.working === true && !getLiveFinalMessage(assistantMessages);
     // The final plan stays out of every group, so `unifiedRows` can pin its row outside the fold.
-    const segments = segmentActivity(assistantMessages, options.showReasoningTraces, live, entry.turn.finalPlan?.sourcePartIDs);
+    const segments = segmentActivity(assistantMessages, options.showReasoningTraces, live, claudeCodeListed
+        ? { apart: claudeCodeListed, groupEveryRun: true }
+        : { apart: entry.turn.finalPlan?.sourcePartIDs });
     const segmentByPart = new Map(segments.flatMap((segment) => segment.parts.map((part) => [part.id, segment] as const)));
     const lastSegment = live ? liveSegmentOf(segments) : undefined;
     const doneMessageIds = new Set(assistantMessages.filter(isMessageCompleted).map((message) => message.info.id));
@@ -174,7 +185,7 @@ const groupedRows = (entry: TurnEntry, options: TimelineRowsOptions, fields: Tur
     assistantMessages.forEach((message, messageIndex) => {
         const messageId = message.info.id;
         const isLast = messageIndex === assistantMessages.length - 1;
-        const pieces = messagePieces(message, segmentByPart, options.showReasoningTraces, options.keepNotes === true, live && isLast);
+        const pieces = messagePieces(message, segmentByPart, options.showReasoningTraces, !claudeCodeListed && options.keepNotes === true, live && isLast);
         const emitted: Array<{ row: Extract<TimelineRow, { kind: 'turn-message' }>; piece: Pick<Piece, 'from' | 'to'>; keyFrom?: TextCut }> = [];
         pieces.forEach((piece, index) => {
             const { segment } = piece;
@@ -276,38 +287,16 @@ const claudeCodeCuts = (parts: readonly Part[], completed: boolean): TextCut[] =
     return cuts;
 };
 
-const latestLiveTool = (entries: readonly TimelineEntry[]) => {
-    for (let i = entries.length - 1; i >= 0; i--) {
-        const entry = entries[i];
-        const messages = entry.kind === 'turn' ? entry.turn.assistantMessages : [entry.message];
-        const last = messages.at(-1)?.info;
-        if (last?.role !== 'assistant') continue;
-        if (entry.kind === 'turn' ? !isWorkInView(entry) : i !== entries.length - 1) return;
-        for (let j = messages.length - 1; j >= 0; j--) {
-            const { info, parts } = messages[j];
-            if (info.role !== 'assistant' || info.error || info.closedLocally) return;
-            if (info.finish && info.finish !== 'tool-calls' && info.finish !== 'length') return;
-            for (let k = parts.length - 1; k >= 0; k--) {
-                const part = parts[k];
-                if (part.type === 'tool' && !isSessionNoticePart(part) && isToolRowShown(part)) return { entry, id: part.id };
-            }
-        }
-        return;
-    }
-};
-
-const claudeCodeRows = (entry: TurnEntry, options: TimelineRowsOptions, fields: TurnRowFields, latestToolId?: string): TimelineRow[] => {
+const claudeCodeRows = (entry: TurnEntry, options: TimelineRowsOptions, fields: TurnRowFields): TimelineRow[] => {
+    if (options.transcriptFileChangesOnly === true) return groupedRows(entry, options, fields, claudeCodeListedIds(entry.turn, options)).rows;
     const { assistantMessages } = entry.turn;
     const live = isWorkInView(entry) && options.working === true && !getLiveFinalMessage(assistantMessages);
-    const fileChangesOnly = options.transcriptFileChangesOnly === true;
-    const hideFileOperations = fileChangesOnly && options.transcriptHideFileOperations === true;
     const rows: TimelineRow[] = [];
     assistantMessages.forEach((message, messageIndex) => {
         const messageId = message.info.id;
         const isLast = messageIndex === assistantMessages.length - 1;
         const parts = visibleMessageParts(message, options.showReasoningTraces).filter((part) => (
-            !(live && isLast && isUnshownLiveText(part, message))
-            && isClaudeCodePartShown(part, fileChangesOnly, hideFileOperations, latestToolId)
+            !(live && isLast && isUnshownLiveText(part, message)) && isClaudeCodeListed(part, false, false)
         ));
         const endsTurn = isLast && (live || message.info.role !== 'assistant' || message.info.error !== undefined || message.info.finish === 'stop');
         if (parts.length === 0) {
@@ -324,7 +313,7 @@ const claudeCodeRows = (entry: TurnEntry, options: TimelineRowsOptions, fields: 
         }
         const cuts = claudeCodeCuts(parts, isMessageCompleted(message));
         if (cuts.length === 0) {
-            rows.push({ kind: 'turn-message', ...fields, depth: 0, key: `step:${messageId}`, messageId, slice: null, latestToolId });
+            rows.push({ kind: 'turn-message', ...fields, depth: 0, key: `step:${messageId}`, messageId, slice: null });
             return;
         }
         const slices: Array<{ from?: TextCut; to?: TextCut }> = [];
@@ -341,7 +330,6 @@ const claudeCodeRows = (entry: TurnEntry, options: TimelineRowsOptions, fields: 
                 depth: 0,
                 key: slice.from ? `step:${messageId}:${sliceKey(slice.from)}` : `step:${messageId}`,
                 messageId,
-                latestToolId,
                 slice: { from: slice.from, to: slice.to, index, count: slices.length },
             });
         });
@@ -349,21 +337,18 @@ const claudeCodeRows = (entry: TurnEntry, options: TimelineRowsOptions, fields: 
     return rows;
 };
 
-const turnRows = (entry: TurnEntry, options: TimelineRowsOptions, heldKeys: readonly string[], latestToolId?: string): TimelineRow[] => {
+const turnRows = (entry: TurnEntry, options: TimelineRowsOptions, heldKeys: readonly string[]): TimelineRow[] => {
     const sessionPrompt = options.superseded?.plan.sessionPrompts.has(entry.turn.turnId) === true;
     const fields = { entry, sessionPrompt, gapBelow: false, depth: 0 };
     const isClaudeCode = options.chatTranscriptStyle === 'claude-code';
-    const bodyRows = isClaudeCode ? claudeCodeRows(entry, options, fields, latestToolId) : unifiedRows(entry, options, fields, heldKeys);
+    const bodyRows = isClaudeCode ? claudeCodeRows(entry, options, fields) : unifiedRows(entry, options, fields, heldKeys);
     const rows: TimelineRow[] = [{ kind: 'turn-head', key: entry.key, ...fields }, ...bodyRows];
     const last = rows[rows.length - 1];
     const next = entry.nextEntryFirstMessage;
     const lastMessage = last.kind === 'turn-message' ? entry.turn.assistantMessages.find((message) => message.info.id === last.messageId) : undefined;
-    const fileChangesOnly = isClaudeCode && options.transcriptFileChangesOnly === true;
-    const hideFileOperations = fileChangesOnly && options.transcriptHideFileOperations === true;
+    const flatClaudeCode = isClaudeCode && options.transcriptFileChangesOnly !== true;
     const lastVisibleParts = lastMessage
-        ? (isClaudeCode
-            ? visibleMessageParts(lastMessage, options.showReasoningTraces).filter((part) => isClaudeCodePartShown(part, fileChangesOnly, hideFileOperations, latestToolId))
-            : visibleMessageParts(lastMessage, options.showReasoningTraces))
+        ? visibleMessageParts(lastMessage, options.showReasoningTraces).filter((part) => !flatClaudeCode || isClaudeCodeListed(part, false, false))
         : [];
     const endsWithLine = last.kind === 'turn-group' || last.kind === 'turn-fold' || (last.kind === 'turn-head' && entry.turn.userMessage.info.role !== 'user')
         || (lastMessage !== undefined && lastMessage.info.role === 'assistant' && lastMessage.info.error === undefined && lastVisibleParts.length === 0);
@@ -384,12 +369,10 @@ const sameItems = <T,>(previous: readonly T[], next: readonly T[]): boolean => (
 
 const isSameRow = (previous: TimelineRow, next: TimelineRow): boolean => {
     if (previous.kind !== next.kind || previous.entry !== next.entry) return false;
-    if (previous.kind === 'ungrouped' || next.kind === 'ungrouped') {
-        return previous.kind === 'ungrouped' && next.kind === 'ungrouped' && previous.latestToolId === next.latestToolId;
-    }
+    if (previous.kind === 'ungrouped' || next.kind === 'ungrouped') return true;
     if (previous.depth !== next.depth || previous.gapBelow !== next.gapBelow || previous.sessionPrompt !== next.sessionPrompt) return false;
     if (previous.kind === 'turn-message' && next.kind === 'turn-message') {
-        return previous.messageId === next.messageId && previous.latestToolId === next.latestToolId && isSameSlice(previous.slice, next.slice);
+        return previous.messageId === next.messageId && isSameSlice(previous.slice, next.slice);
     }
     if (previous.kind === 'turn-line' && next.kind === 'turn-line') {
         return previous.open === next.open && previous.unread === next.unread && previous.wake === next.wake;
@@ -468,12 +451,9 @@ export const buildTimelineRows = (
         if (options.isTurnHeld?.(turnId) !== true) return [];
         return previous.flatMap((row) => (row.kind !== 'ungrouped' && row.kind !== 'turn-head' && row.kind !== 'turn-fold' && row.entry.turn.turnId === turnId ? [row.key] : []));
     };
-    const latest = options.working && options.chatTranscriptStyle === 'claude-code' && options.transcriptFileChangesOnly
-        ? latestLiveTool(entries) : undefined;
     for (const entry of entries) {
-        const latestToolId = entry === latest?.entry ? latest.id : undefined;
-        let built: TimelineRow[] = entry.kind === 'turn' ? turnRows(entry, options, heldKeys(entry), latestToolId)
-            : [{ kind: 'ungrouped', key: entry.key, entry, latestToolId }];
+        let built: TimelineRow[] = entry.kind === 'turn' ? turnRows(entry, options, heldKeys(entry))
+            : [{ kind: 'ungrouped', key: entry.key, entry }];
         if (options.chatTranscriptStyle !== 'claude-code' && superseded && entry.kind === 'turn' && superseded.folded.has(entry.turn.turnId)) {
             built = lineRows(entry, built, options, superseded, hidden, hiddenGroups);
         }
