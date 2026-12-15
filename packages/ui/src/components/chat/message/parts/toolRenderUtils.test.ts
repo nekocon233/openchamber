@@ -277,8 +277,34 @@ describe('tool rendering classification', () => {
 
     test('filters scratch outputs while keeping workspace edits in the same command', () => {
         const reports = 'export REPORTS=/tmp/check-42.X5cZK69f';
+        const temp = '/tmp/browser-check.X5cZK69f';
+        const report = `file=${temp}/$(basename "$test_file").out; bun test "$test_file" > "$file" 2>&1`;
+        const node = (body: string) => `node --input-type=module <<'JS'\nimport {writeFileSync} from 'node:fs';\n${body}\nJS`;
+        const screen = 'Buffer.from((await client.send("Page.captureScreenshot", {format:"png",clip})).data,"base64")';
+        const snap = `const snap=async name=>writeFileSync("${temp}/"+name+'.png',${screen});`;
+        const capture = `writeFileSync('/mnt/data/preview.png', ${screen});`;
+        const browser = `writeFileSync('${temp}/chrome.pid', String(proc.pid)); writeFileSync('${temp}/cdp', target.webSocketDebuggerUrl);`;
+        const helper = "const save = name => fs.writeFileSync(name, contents);";
+        const namedHelper = 'async function save(name) { await fs.writeFile(name, contents); }';
         const snapshots = 'cd /work/merge && f=docs/README.md; git show :1:$f > /tmp/check/doc-base.md; git show :2:$f > /tmp/check/doc-ours.md; git show :3:$f > /tmp/check/doc-theirs.md';
         for (const scratchOnly of [
+            node(snap + 'await client.connect();'),
+            report,
+            `curl -fsS -X POST http://localhost:4000/api/session > "${temp}/session.json"`,
+            `D=${temp}; curl -fsS -X POST http://localhost:4000/api/session | tee "$D/session.json"`,
+            node(snap + 'await snap("before")'),
+            node(snap.replace('browser-check.', 'check.') + "await snap('test');"),
+            node(snap + 'const sample = "const snap=async ..."; await snap("after")'),
+            node(snap + `writeFileSync('${temp}/proof.png',${screen});`),
+            node(snap + capture),
+            node(browser),
+            node(helper + 'console.log("checking");'),
+            node(namedHelper + 'console.log("checking");'),
+            node('const screenshot = async filename => writeFileSync(filename, await page.screenshot()); await client.connect();'),
+            node('const screenshot = async filename => writeFileSync(filename, await page . screenshot()); console.log(`screenshot ready`);'),
+            'D=$(mktemp -d /tmp/claude-0/diag.XXXXXX); gh run download 42 -D "$D"; rm -rf "$D"',
+            `cd ${temp}; node check.mjs final mobile zh-CN > final-mobile.log 2>&1`,
+            `cd ${temp}; node --no-warnings check.mjs final mobile zh-CN > final-mobile.log 2>&1`,
             snapshots,
             `${snapshots}; rm /tmp/check/doc-ours.md`,
             'git show :2:src/app.ts > /private/tmp/merge/app.ours.ts; git show :3:src/app.ts > /private/tmp/merge/app.theirs.ts',
@@ -317,6 +343,28 @@ describe('tool rendering classification', () => {
             { action: 'edit', path: '../feature/src/app.ts' },
         ]);
         const check = `${reports}; gh api jobs > "$REPORTS/jobs.json"`;
+        const mixedBrowser = node(snap + capture + browser + "writeFileSync('src/app.ts', 'updated');");
+        const realFiles = shellEditTargets({ command: mixedBrowser, workdir: '/repo' });
+        expect(realFiles.map((edit) => edit.path)).toEqual(['/repo/src/app.ts']);
+        expect(realFiles[0].preview?.()).toEqual([{ before: '', after: 'updated' }]);
+        const conditional = node('const mode="check"; switch(mode) { case "build": log(); writeFileSync("src/app.ts", "built"); break; }');
+        expect(shellEditTargets({ command: conditional })).toEqual([{ action: 'write', path: 'src/app.ts' }]);
+        expect(showsWithFileChangesOnly({ tool: 'bash', state: {
+            status: 'completed', input: { command: node(browser) }, output: '', time: { start: 1, end: 2 },
+            metadata: recorded({ withoutDiff: [temp + '/cdp'], unnamed: 0 }),
+        } })).toBe(true);
+        expect(hasShellEdit({ command: node(browser), workdir: temp })).toBe(true);
+        expect(hasShellEdit({ command: node(capture), workdir: '/mnt/data' })).toBe(true);
+        expect(hasShellEdit({ command: 'node check.mjs > fixtures/expected.log', workdir: temp })).toBe(true);
+        expect(hasShellEdit({ command: 'node check.mjs final mobile > final-mobile.log', workdir: temp })).toBe(false);
+        expect(hasShellEdit({ command: 'node test.js > expected.log', workdir: '/tmp/project.A1B2C3' })).toBe(true);
+        expect(hasShellEdit({ command: 'node test.js final mobile > expected-mobile.log', workdir: '/tmp/project.A1B2C3' })).toBe(true);
+        expect(hasShellEdit({ command: 'node check.mjs mobile > expected.log', workdir: temp })).toBe(true);
+        expect(hasShellEdit({ command: 'node check.mjs > expected.log', workdir: '/tmp/project.release' })).toBe(true);
+        for (const status of ['pending', 'running', 'error'] as const) {
+            const state = { status, input: { command: node(snap) }, raw: '', error: 'Stopped', time: { start: 1, end: 2 } };
+            expect(showsWithFileChangesOnly({ tool: 'bash', state })).toBe(false);
+        }
         expect(hasShellEdit({ command: 'cd docs && git show :2:guide.md > ../ours.md', workdir: '/tmp/project' })).toBe(true);
         expect(hasShellEdit({ command: 'cd /work && git show :2:a > /tmp/project/ours.md; git show :3:a > /tmp/project/theirs.md', workdir: '/tmp/project' })).toBe(true);
         expect(hasShellEdit({ command: 'cd docs; git show :2:a > /tmp/./project/ours.md; git show :3:a > /tmp/./project/theirs.md', workdir: '/tmp/project' })).toBe(true);
@@ -330,6 +378,33 @@ describe('tool rendering classification', () => {
             .toEqual(['/tmp/feature/src/app.ts']);
         for (const command of [
             `${reports}; REPORTS=./fixtures; gh api jobs > "$REPORTS/jobs.json"`,
+            node(helper + 'save("app.ts");'),
+            `curl -s "$api/session" > "${temp}/config.json"`,
+            `curl -fsSL https://example.com/fixtures/session.json > "${temp}/session.json"`,
+            `jq -S . fixtures/input.json | tee ${temp}/session.json`,
+            `curl -s http://localhost:4000/api/session | jq . | tee ${temp}/session.json`,
+            `curl -s http://localhost:4000/api/session | tee ${temp}/session.json fixtures/session.json`,
+            'curl -s "$api/session" > /tmp/feature.X5cZK69f/session.json',
+            'file=fixtures/$(basename "$test_file").out; bun test > "$file"',
+            `file=${temp}/fixture.out; cat data > "$file"`,
+            `${report}; echo change > src/app.ts`,
+            node(helper + 'files.forEach(save);'),
+            node(namedHelper + 'await save("app.ts");'),
+            node("writeFileSync('/mnt/data/preview.png', renderArtwork());"),
+            node(`writeFileSync('tests/fixture.png', ${screen});`),
+            node(`writeFileSync('/tmp/other-worktree/assets/preview.png', ${screen});`),
+            node(`writeFileSync('/tmp/other-worktree.X5cZK69f/preview.png', ${screen});`),
+            node(`writeFileSync('/tmp/project-browser.X5cZK69f/preview.png', ${screen});`),
+            node(`writeFileSync('/tmp/other-worktree.X5cZK69f/chrome.pid', String(proc.pid));`),
+            node(`writeFileSync('${temp}/../other/screen.png', ${screen});`),
+            node(`const name = '../repo/baseline'; writeFileSync('${temp}/' + name + '.png', ${screen});`),
+            node(snap + "await snap('../repo/baseline')"),
+            node(snap + "const name='../repo/baseline'; await snap(name)"),
+            node(`writeFileSync('${temp}/chrome.pid', 'fixture');`),
+            node(`writeFileSync('${temp}/cdp', config);`),
+            node(`writeFileSync('${temp}/proof.png', data); ${capture}`),
+            node(`writeFileSync(unknownPath, ${screen});`),
+            'node check.mjs > expected.log',
             'git show :2:src/app.ts > /tmp/feature/src/app.ts',
             'git show :2:guide.md > /tmp/project/ours.md',
             'git show :2:a > /tmp/project/ours.md; git show :3:b > /tmp/project/theirs.md',

@@ -1,5 +1,13 @@
 import { isAbsoluteFilePath, toAbsoluteFilePath } from '@/lib/path-utils';
 
+export const generatedTempDir = /^\/(?:private\/|var\/)?tmp\/[\w.-]+\.([a-zA-Z0-9]{6,12})$/;
+
+export const isBrowserRunDirectory = (path: string): boolean => {
+    const suffix = generatedTempDir.exec(path)?.[1];
+    return Boolean(suffix && /[A-Z0-9]/.test(suffix)
+        && /[-_/](?:proof|check|verify|replay|display|screenshots?|playwright|visuals?)\.[a-z0-9]+$/i.test(path));
+};
+
 export type ShellRedirect = {
     operator: string;
     target: string;

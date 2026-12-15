@@ -1049,6 +1049,18 @@ subshell reuses its variable name. Only standalone assignments and exports
 carry over. A command's prefix assignment leaves its own redirections using
 the previous value.
 
+### Why browser checks can write files without an edit row
+
+A browser driver can declare a screenshot helper on every call. A direct
+write inside an unreferenced local helper is insufficient evidence of an
+edit. For browser artifacts check both the destination and the value being
+written. In generated verification directories, exclude browser screenshots,
+PID and debugger records, local session API captures, Bun test output and Node
+check logs matching the device being tested. Screen captures exported to
+`/mnt/data` remain available through the reply. A project screenshot, an ordinary
+image export and a source edit in the same script keep their file rows.
+The full transcript retains the command and its result.
+
 ### Why expanded-on-mount content renders synchronously and not deferred
 
 A virtualized row already open at mount must measure its full height immediately.
