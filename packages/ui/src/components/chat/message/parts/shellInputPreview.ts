@@ -152,19 +152,196 @@ export type ReplacementHelperKind = 'pairs' | 'single';
 
 const UNSAFE_HELPER_BODY = /(?:^|;)[ \t]*(?:if|elif|else|while|try|except|finally)\b|\b(?:re\.(?:sub|compile|search|match)|json\.)/m;
 
+const MUTATING_GUARD_CALL = /\b(?:open|write|write_text|write_bytes|writeFile(?:Sync)?|appendFile(?:Sync)?|unlink(?:Sync)?|remove|rmSync|replace)\s*\(/;
+const FAIL_FAST_EXCEPTION = /^raise[ \t]+(?:ValueError|RuntimeError|AssertionError|Exception|KeyError|LookupError|IndexError|TypeError|FileNotFoundError)\b/;
+const SYSTEM_EXIT_CALL = /^(?:raise[ \t]+SystemExit|sys\.exit)\s*\(/;
+
+const scanPythonQuote = (source: string, start: number): number => {
+    const quote = source.startsWith("'''", start) || source.startsWith('"""', start)
+        ? source.slice(start, start + 3)
+        : source[start];
+    if (quote !== "'" && quote !== '"' && quote !== "'''" && quote !== '"""') return -1;
+    for (let index = start + quote.length; index < source.length; index++) {
+        if (source.startsWith(quote, index)) return index + quote.length;
+        if (source[index] === '\\') {
+            index++;
+            if (index >= source.length) return -1;
+            continue;
+        }
+        if (quote.length === 1 && source[index] === '\n') return -1;
+    }
+    return -1;
+};
+
+const scanBalancedCall = (source: string, openIndex: number): { end: number; unquoted: string } | null => {
+    let depth = 0;
+    let unquoted = '';
+    for (let index = openIndex; index < source.length; index++) {
+        const ch = source[index];
+        if (ch === "'" || ch === '"') {
+            const afterQuote = scanPythonQuote(source, index);
+            if (afterQuote < 0) return null;
+            index = afterQuote - 1;
+            continue;
+        }
+        if (ch === '#') return null;
+        unquoted += ch;
+        if (ch === '(' || ch === '[' || ch === '{') depth++;
+        else if (ch === ')' || ch === ']' || ch === '}') {
+            depth--;
+            if (depth === 0) return ch === ')' ? { end: index + 1, unquoted } : null;
+            if (depth < 0) return null;
+        }
+    }
+    return null;
+};
+
+const isCleanTrailing = (rest: string): boolean => /^[ \t]*(?:#[^\n]*)?$/.test(rest);
+
+const isNonZeroExitArg = (inner: string): boolean => {
+    const trimmed = inner.trim();
+    if (!trimmed) return false;
+    if (/^-?[1-9]\d*$/.test(trimmed)) return true;
+    const prefix = /^[fFrRuUbB]{0,2}/.exec(trimmed)?.[0] ?? '';
+    const quoteStart = prefix.length;
+    const quoteChar = trimmed[quoteStart];
+    if (quoteChar !== "'" && quoteChar !== '"') return false;
+    const quoteEnd = scanPythonQuote(trimmed, quoteStart);
+    if (quoteEnd < 0 || trimmed.slice(quoteEnd).trim().length > 0) return false;
+    const quoteLen = trimmed.startsWith("'''", quoteStart) || trimmed.startsWith('"""', quoteStart) ? 3 : 1;
+    return quoteEnd - quoteStart > quoteLen * 2;
+};
+
+const isFailFastAbort = (stmt: string): boolean => {
+    const exitMatch = SYSTEM_EXIT_CALL.exec(stmt);
+    if (exitMatch) {
+        const openIndex = exitMatch[0].length - 1;
+        const call = scanBalancedCall(stmt, openIndex);
+        if (!call || !isCleanTrailing(stmt.slice(call.end))) return false;
+        return isNonZeroExitArg(stmt.slice(openIndex + 1, call.end - 1));
+    }
+    const excMatch = FAIL_FAST_EXCEPTION.exec(stmt);
+    if (!excMatch) return false;
+    const afterName = stmt.slice(excMatch[0].length);
+    if (isCleanTrailing(afterName)) return true;
+    const openOffset = afterName.search(/\S/);
+    if (openOffset < 0 || afterName[openOffset] !== '(') return false;
+    const call = scanBalancedCall(afterName, openOffset);
+    return Boolean(call && isCleanTrailing(afterName.slice(call.end)) && !/[;]|:=/.test(call.unquoted));
+};
+
+const isSafeGuardLog = (stmt: string): boolean => {
+    const match = /^print\s*\(/.exec(stmt);
+    if (!match) return false;
+    const call = scanBalancedCall(stmt, match[0].length - 1);
+    if (!call || !isCleanTrailing(stmt.slice(call.end))) return false;
+    return !/[;]|:=/.test(call.unquoted) && !MUTATING_GUARD_CALL.test(call.unquoted);
+};
+
+const splitIfHeader = (line: string): { inlineTail: string } | null => {
+    const prefix = /^if[ \t]+/.exec(line);
+    if (!prefix) return null;
+    let depth = 0;
+    let unquoted = '';
+    for (let index = prefix[0].length; index < line.length; index++) {
+        const ch = line[index];
+        if (ch === "'" || ch === '"') {
+            if (/(?:^|[^\w])(?:[fF][rR]?|[rR][fF])$/.test(unquoted)) return null;
+            const afterQuote = scanPythonQuote(line, index);
+            if (afterQuote < 0) return null;
+            index = afterQuote - 1;
+            continue;
+        }
+        if (ch === '#') return null;
+        if (ch === '(' || ch === '[' || ch === '{') {
+            depth++;
+            unquoted += ch;
+            continue;
+        }
+        if (ch === ')' || ch === ']' || ch === '}') {
+            depth--;
+            if (depth < 0) return null;
+            unquoted += ch;
+            continue;
+        }
+        if (ch === ':' && depth === 0) {
+            if (line[index + 1] === '=') {
+                return null;
+            }
+            if (!line.slice(prefix[0].length, index).trim()) return null;
+            if (/[;]|:=/.test(unquoted) || MUTATING_GUARD_CALL.test(unquoted)) return null;
+            const rawTail = line.slice(index + 1).trim();
+            return { inlineTail: rawTail.startsWith('#') ? '' : rawTail };
+        }
+        unquoted += ch;
+    }
+    return null;
+};
+
+export type IndentedScriptLine = { indent: number; trimmed: string };
+
+export const consumeFailFastIfGuard = (lines: ReadonlyArray<IndentedScriptLine>, index: number): number => {
+    const entry = lines[index];
+    if (!entry) return -1;
+    const header = splitIfHeader(entry.trimmed);
+    if (!header) return -1;
+    if (header.inlineTail) {
+        if (!isFailFastAbort(header.inlineTail)) return -1;
+        const next = lines[index + 1];
+        if (next && next.indent > entry.indent) return -1;
+        if (next && next.indent === entry.indent && /^(?:elif|else)\b/.test(next.trimmed)) return -1;
+        return index + 1;
+    }
+    let end = index + 1;
+    let guardIndent = -1;
+    while (end < lines.length && lines[end].indent > entry.indent) {
+        if (guardIndent < 0) guardIndent = lines[end].indent;
+        else if (lines[end].indent !== guardIndent) return -1;
+        end++;
+    }
+    if (end === index + 1) return -1;
+    const next = lines[end];
+    if (next && next.indent === entry.indent && /^(?:elif|else)\b/.test(next.trimmed)) return -1;
+    for (let bodyIndex = index + 1; bodyIndex < end - 1; bodyIndex++) {
+        if (!isSafeGuardLog(lines[bodyIndex].trimmed)) return -1;
+    }
+    return isFailFastAbort(lines[end - 1].trimmed) ? end : -1;
+};
+
+const stripFailFastIfGuards = (body: string): string => {
+    const lines: IndentedScriptLine[] = [];
+    for (const raw of body.split('\n')) {
+        const trimmed = raw.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        lines.push({ indent: raw.length - raw.trimStart().length, trimmed });
+    }
+    const kept: string[] = [];
+    for (let index = 0; index < lines.length; ) {
+        const afterGuard = lines[index].indent > 0 ? consumeFailFastIfGuard(lines, index) : -1;
+        if (afterGuard > 0) {
+            index = afterGuard;
+            continue;
+        }
+        kept.push(' '.repeat(lines[index].indent) + lines[index].trimmed);
+        index++;
+    }
+    return kept.join('\n');
+};
+
 export const classifyReplacementHelper = (body: string): ReplacementHelperKind | null => {
-    if (UNSAFE_HELPER_BODY.test(body)) return null;
-    const pairsParam = /^\s*,\s*(\w+)\s*(?:,[^)\n]*)?\)\s*:/.exec(body);
+    const sanitized = stripFailFastIfGuards(body);
+    if (UNSAFE_HELPER_BODY.test(sanitized)) return null;
+    const pairsParam = /^\s*,\s*(\w+)\s*(?:,[^)\n]*)?\)\s*:/.exec(sanitized);
     if (pairsParam) {
-        const loop = /\bfor\s+(\w+)\s*,\s*(\w+)(?:\s*,\s*\*?\w+)?\s+in\s+(\w+)\s*:/.exec(body);
-        const replace = /\.replace\(\s*(\w+)\s*,\s*(\w+)\s*[,)]/.exec(body);
+        const loop = /\bfor\s+(\w+)\s*,\s*(\w+)(?:\s*,\s*\*?\w+)?\s+in\s+(\w+)\s*:/.exec(sanitized);
+        const replace = /\.replace\(\s*(\w+)\s*,\s*(\w+)\s*[,)]/.exec(sanitized);
         if (loop && replace && pairsParam[1] === loop[3] && loop[1] === replace[1] && loop[2] === replace[2]) {
             return 'pairs';
         }
     }
-    const singleParams = /^\s*,\s*(\w+)\s*,\s*(\w+)(?:\s*,[^)\n]*)?\)\s*:/.exec(body);
-    if (singleParams && !/\bfor\b/.test(body)) {
-        const replace = /\.replace\(\s*(\w+)\s*,\s*(\w+)\s*(?:,\s*(?:\w+|[1-9]\d*)\s*)?\)/.exec(body);
+    const singleParams = /^\s*,\s*(\w+)\s*,\s*(\w+)(?:\s*,[^)\n]*)?\)\s*:/.exec(sanitized);
+    if (singleParams && !/\bfor\b/.test(sanitized)) {
+        const replace = /\.replace\(\s*(\w+)\s*,\s*(\w+)\s*(?:,\s*(?:\w+|[1-9]\d*)\s*)?\)/.exec(sanitized);
         if (replace && singleParams[1] === replace[1] && singleParams[2] === replace[2]) {
             return 'single';
         }

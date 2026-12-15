@@ -147,6 +147,8 @@ describe('tool rendering classification', () => {
             "cat <<'EOF'\nsed -i 's/a/b/' src/app.ts\nEOF",
             "python3 - <<'PY'\nprint(open('app.py').read())\nPY",
             "python3 - <<'PY'\n# open(p, 'w')\nprint(Path('app.py').read_text().count('write_text('))\nPY",
+            "python3 -c \"reader.open('data.tsv', 'r', 'tab')\"",
+            "python3 -c \"client.open('doc.txt', 'v1', 'raw')\"",
             "sed -n '1,20p' ../feature/src/app.ts",
             "git -C ../feature diff --stat && git status --short",
             'git apply --check change.patch',

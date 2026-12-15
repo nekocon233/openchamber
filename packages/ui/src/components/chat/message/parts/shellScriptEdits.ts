@@ -1,5 +1,6 @@
 import {
     classifyReplacementHelper,
+    consumeFailFastIfGuard,
     literalStringExpr,
     literalWrite,
     parseLiteralReplaceChain,
@@ -7,6 +8,7 @@ import {
     parseReplacementPairList,
     replacementPairs,
     singleReplacementArgs,
+    type IndentedScriptLine,
     type ReplacementHelperKind,
     type ShellInputChange,
 } from './shellInputPreview';
@@ -20,12 +22,9 @@ export type ShellEdit = {
     preview?: () => ShellInputChange[];
 };
 
-export type ParsedShellEdit = ShellEdit & {
-    inPlace?: boolean;
-};
-
 const scriptTokens = /#[^\n]*|\/\/[^\n]*|'''(?:\\[\s\S]|[^'\\]|'(?!''))*'''|"""(?:\\[\s\S]|[^"\\]|"(?!""))*"""|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|\b(?:((?:pathlib\.)?Path\(\s*(?:'[^'\n]+'|"[^"\n]+"|[a-zA-Z_]\w*)\s*\)|\w+)\.)?(open|write_text|write_bytes|writeFile(?:Sync)?|appendFile(?:Sync)?|createWriteStream|writeTextFile(?:Sync)?|Bun\.write|unlink(?:Sync)?|os\.remove|rmSync)\s*\(|\b([a-zA-Z_]\w*)[ \t]*([+\-*/%&|^]?=)(?!=)|^def[ \t]+(\w+)\([ \t]*(\w*)|^for[ \t]+([a-zA-Z_]\w*)[ \t]*,[ \t]*([a-zA-Z_]\w*)(?:[ \t]*,[ \t]*\*?[a-zA-Z_]\w*)?[ \t]+in[ \t]+([a-zA-Z_]\w*)[ \t]*:|\b([a-zA-Z_]\w*)\(|[(),]/gm;
 const writeMode = /^\s*(?:mode\s*=\s*)?['"]([rbt]*[wax+][rwbta+x]*)['"]/;
+const keywordWriteMode = /^\s*mode\s*=\s*['"]([rbt]*[wax+][rwbta+x]*)['"]/;
 const literalPath = /^\s*(?:(?:pathlib\.)?Path\(\s*)?(?:'([^'\\\n]+)'|"([^"\\\n]+)")\s*\)?[ \t]*(?=[,);\n#]|$)/;
 
 type ScriptFileBuffer = {
@@ -141,22 +140,31 @@ const detectBufferReplaceHelper = (signatureAndBody: string, firstParam: string)
     const sig = /^\s*,\s*([a-zA-Z_]\w*)(?:\s*,[^)\n]*)?\)\s*:\s*\r?\n/.exec(signatureAndBody);
     if (!sig) return null;
     const secondParam = sig[1];
-    const bodyLines: string[] = [];
+    const bodyLines: IndentedScriptLine[] = [];
     for (const line of signatureAndBody.slice(sig[0].length).split('\n')) {
         const trimmed = line.trim();
         if (!trimmed || trimmed.startsWith('#')) continue;
         if (!/^[ \t]/.test(line)) break;
-        bodyLines.push(trimmed);
+        bodyLines.push({ indent: line.length - line.trimStart().length, trimmed });
     }
     if (!bodyLines.length) return null;
+    const bodyIndent = bodyLines[0].indent;
     let bufferVar: string | null = null;
     let replaceCount = 0;
-    for (const line of bodyLines) {
+    for (let index = 0; index < bodyLines.length; ) {
+        const { indent, trimmed: line } = bodyLines[index];
+        if (indent !== bodyIndent) return null;
+        const afterGuard = consumeFailFastIfGuard(bodyLines, index);
+        if (afterGuard > 0) {
+            index = afterGuard;
+            continue;
+        }
         if (/^(?:if|elif|else|for|while|try|except|finally|with|return|def|class)\b/.test(line)) return null;
         const globalMatch = /^global\s+([a-zA-Z_]\w*)[ \t]*(?:#.*)?$/.exec(line);
         if (globalMatch) {
             if (bufferVar && bufferVar !== globalMatch[1]) return null;
             bufferVar = globalMatch[1];
+            index++;
             continue;
         }
         if (!bufferVar) return null;
@@ -165,9 +173,13 @@ const detectBufferReplaceHelper = (signatureAndBody: string, firstParam: string)
         );
         if (replaceRe.test(line)) {
             replaceCount++;
+            index++;
             continue;
         }
-        if (/^assert\b/.test(line) && !line.includes(';')) continue;
+        if (/^assert\b/.test(line) && !line.includes(';')) {
+            index++;
+            continue;
+        }
         return null;
     }
     return bufferVar && replaceCount === 1 ? bufferVar : null;
@@ -220,7 +232,7 @@ const parsePairLoopBody = (
     const firstNl = rest.indexOf('\n');
     const afterColon = firstNl < 0 ? rest : rest.slice(0, firstNl);
     if (afterColon.replace(/#.*$/, '').trim().length > 0 || firstNl < 0) return null;
-    const bodyLines: string[] = [];
+    const bodyLines: IndentedScriptLine[] = [];
     let pos = firstNl + 1;
     let bodyEndOffset = pos;
     while (pos < rest.length) {
@@ -233,17 +245,25 @@ const parsePairLoopBody = (
             continue;
         }
         if (!/^[ \t]/.test(line)) break;
-        bodyLines.push(trimmed);
+        bodyLines.push({ indent: line.length - line.trimStart().length, trimmed });
         pos = nextNl < 0 ? rest.length : nextNl + 1;
         bodyEndOffset = pos;
     }
     if (!bodyLines.length) return null;
+    const bodyIndent = bodyLines[0].indent;
     let bufferVar: string | null = null;
     let replaceCount = 0;
     const replaceRe = new RegExp(
         `^([a-zA-Z_]\\w*)[ \\t]*=[ \\t]*\\1\\.replace\\([ \\t]*${firstVar}[ \\t]*,[ \\t]*${secondVar}[ \\t]*(?:,[ \\t]*(?:[a-zA-Z_]\\w*|[1-9]\\d*)[ \\t]*)?\\)[ \\t]*(?:#.*)?$`,
     );
-    for (const line of bodyLines) {
+    for (let index = 0; index < bodyLines.length; ) {
+        const { indent, trimmed: line } = bodyLines[index];
+        if (indent !== bodyIndent) return null;
+        const afterGuard = consumeFailFastIfGuard(bodyLines, index);
+        if (afterGuard > 0) {
+            index = afterGuard;
+            continue;
+        }
         if (/^(?:if|elif|else|for|while|try|except|finally|with|break|continue|return|def|class)\b/.test(line)) return null;
         if (line.includes(';')) return null;
         const replaceMatch = replaceRe.exec(line);
@@ -251,11 +271,18 @@ const parsePairLoopBody = (
             if (bufferVar && bufferVar !== replaceMatch[1]) return null;
             bufferVar = replaceMatch[1];
             replaceCount++;
+            index++;
             continue;
         }
-        if (/^assert\b/.test(line)) continue;
+        if (/^assert\b/.test(line)) {
+            index++;
+            continue;
+        }
         const localCountAssign = /^([a-zA-Z_]\w*)[ \t]*=[ \t]*(?:[a-zA-Z_]\w*\.count\([^)\n]*\)|[a-zA-Z_]\w*\[\d+\][ \t]+if[ \t]+[a-zA-Z_]\w*[ \t]+else[ \t]+\d+)[ \t]*(?:#.*)?$/.exec(line);
-        if (localCountAssign && !fileBuffers.has(localCountAssign[1])) continue;
+        if (localCountAssign && !fileBuffers.has(localCountAssign[1])) {
+            index++;
+            continue;
+        }
         return null;
     }
     return bufferVar && replaceCount === 1 ? { bufferVar, bodyEndOffset } : null;
@@ -284,7 +311,7 @@ const withBlockWriteArg = (rest: string, withIndent: number): string | null => {
     return joined.slice(firstWriteIdx).replace(startRe, '');
 };
 
-export function* scriptEdits(code: string): Generator<ParsedShellEdit> {
+export function* scriptEdits(code: string): Generator<ShellEdit> {
     const bindings = new Map<string, string>();
     const stringLiterals = new Map<string, string>();
     const pairLists = new Map<string, { changes: ShellInputChange[]; assignedEnd: number }>();
@@ -310,6 +337,7 @@ export function* scriptEdits(code: string): Generator<ParsedShellEdit> {
     let openIndent = 0;
     let openDirectTopLevel = false;
     let openWithTopLevel = false;
+    let openCommaCount = 0;
     for (const match of code.matchAll(scriptTokens)) {
         const [token, receiver, call, assignment, assignOp, definition, parameter, forVar1, forVar2, forList, invocation] = match;
         if (match.index < skipUntil) continue;
@@ -466,6 +494,7 @@ export function* scriptEdits(code: string): Generator<ParsedShellEdit> {
             openWithTopLevel = isTopLevelWithOpen(code, match.index, depthBefore);
             const openTargetVar = /^\s*(\w+)\s*,/.exec(rest)?.[1];
             openHelper = helper && openTargetVar && helper.pathAliases.has(openTargetVar) ? helper.name : undefined;
+            openCommaCount = 0;
         } else if (call) {
             if (helper && call === 'write_text' && receiver) {
                 const inner = /^(?:pathlib\.)?Path\(\s*(\w+)\s*\)$/.exec(receiver)?.[1] ?? receiver;
@@ -479,7 +508,7 @@ export function* scriptEdits(code: string): Generator<ParsedShellEdit> {
             }
             const method = call === 'write_text' || call === 'write_bytes' || (call === 'unlink' && receiver !== 'os' && receiver !== 'fs');
             const path = readPath(method ? receiver ?? '' : rest);
-            const action = /^(?:unlink|os\.remove|rmSync)/.test(call) ? 'delete' : 'write';
+            const baseAction: ShellEdit['action'] = /^(?:unlink|os\.remove|rmSync)/.test(call) ? 'delete' : 'write';
             let snapshot: ShellInputChange[] = [];
             if (isUnconditionalTopLevel(code, match.index, depthBefore)) {
                 if (call === 'write_text') {
@@ -492,18 +521,29 @@ export function* scriptEdits(code: string): Generator<ParsedShellEdit> {
                     }
                 }
             }
-            const inPlace = action === 'write' && Boolean(path && readPaths.has(path));
-            yield { action, path, preview: snapshot.length > 0 ? () => snapshot : undefined, inPlace };
+            const isWholeFileOverwrite = snapshot.length > 0 && snapshot.every((change) => change.before === '');
+            const action: ShellEdit['action'] = baseAction === 'write' && !isWholeFileOverwrite && Boolean(path && readPaths.has(path))
+                ? 'edit'
+                : baseAction;
+            yield { action, path, preview: snapshot.length > 0 ? () => snapshot : undefined };
         } else if (openDepth && token === '(') openDepth++;
-        else if (openDepth && token === ')') openDepth--;
-        else if (openDepth === 1 && token === ',') {
-            const mode = writeMode.exec(rest)?.[1];
+        else if (openDepth && token === ')') {
+            openDepth--;
+            if (openDepth === 0 && !helper && openPath) {
+                readPaths.add(openPath);
+            }
+        } else if (openDepth === 1 && token === ',') {
+            openCommaCount++;
+            const mode = (openCommaCount === 1 ? writeMode : keywordWriteMode).exec(rest)?.[1];
             if (mode && openHelper && helper) {
                 helperActions.set(openHelper, {
                     action: mode.includes('x') ? 'create' : 'edit',
                     replaceKind: classifyReplacementHelper(code.slice(helper.start, helper.bodyEnd)),
                 });
             } else if (mode) {
+                if (mode.includes('r') && !helper && openPath) {
+                    readPaths.add(openPath);
+                }
                 const directWrite = /^[^)\n]*\)\s*\.write\s*\(/.exec(rest);
                 const argRest = directWrite
                     ? (openDirectTopLevel ? rest.slice(directWrite[0].length) : null)
@@ -511,16 +551,19 @@ export function* scriptEdits(code: string): Generator<ParsedShellEdit> {
                 const snapshot = argRest
                     ? scriptWriteArgPreview(argRest, openPath, stringLiterals, fileBuffers, !directWrite)
                     : [];
-                const action = mode.includes('x') ? 'create' : 'write';
-                const inPlace = action === 'write' && Boolean(openPath && readPaths.has(openPath));
+                const baseAction: ShellEdit['action'] = mode.includes('x') ? 'create'
+                    : mode.includes('r') && mode.includes('+') ? 'edit' : 'write';
+                const isWholeFileOverwrite = snapshot.length > 0 && snapshot.every((change) => change.before === '');
+                const action: ShellEdit['action'] = baseAction === 'write' && !isWholeFileOverwrite && Boolean(openPath && readPaths.has(openPath))
+                    ? 'edit'
+                    : baseAction;
                 yield {
                     action,
                     path: openPath,
                     preview: snapshot.length > 0 ? () => snapshot : undefined,
-                    inPlace,
                 };
             }
-            openDepth = 0;
+            if (mode) openDepth = 0;
         }
     }
 }
