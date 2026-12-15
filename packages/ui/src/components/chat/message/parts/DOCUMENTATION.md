@@ -286,32 +286,17 @@ desktop `openchamber:copy` event follows the same selection policy.
 ### How a saved image reaches the user
 
 `saveMessageImageExport` (`message/imageExport.ts`) draws a source on the chat
-background and hands the PNG to the runtime: the VS Code save dialog, or
-`saveFile.ts` everywhere else, which opens the native share sheet in the
-Capacitor app and downloads the file in other runtimes. One answer's "Save as
-image" and a selection of several messages (`messageSelection/`) both go
-through it. The exporter chunk loads before the temporary clone is attached,
-and the clone leaves the page as soon as the PNG is drawn, so neither a slow
-chunk nor an open save dialog leaves export-only content in the page.
-A repeated request from the same message while its export runs is ignored.
-
-The PNG comes from `toBlob`. `toPng` encodes synchronously, and the data URL
-it returns had to be decoded back into bytes: on a 960x16370 canvas in
-headless Chrome that was one 216 to 265 ms main-thread task per export, which
-`toBlob` removes. Only VS Code reads the PNG back as a data URL, because its
-bridge carries JSON. A drawing that comes out empty, as when the browser
-cannot allocate a canvas that large, fails the export: the user sees the
-failure toast and no empty file is saved.
-
-The download goes through a blob URL, because the desktop app titles its save
-dialog with the download URL and a data URL would put the whole image there.
-`saveFile` revokes that URL 40 seconds after the click: WebKit reports iOS
-downloads failing with "WebKitBlobResource error 1" when the URL is revoked
-right after the click, before the user has confirmed the download. A
-dismissed save dialog or share sheet resolves as `canceled`: the caller shows
-nothing and keeps its state, where it used to report a failed image. The VS
-Code bridge waits on its file dialogs without a timeout, since the user can
-take longer than a request normally may.
+background and hands the PNG to the runtime: the VS Code save dialog, the
+native share sheet in the Capacitor app, or a download everywhere else. One
+answer's "Save as image" and a selection of several messages
+(`messageSelection/`) both go through it. The exporter chunk loads before the
+temporary clone is attached, so a slow chunk cannot leave export-only content
+in the page. The download goes through a blob URL, because the desktop app
+titles its save dialog with the download URL and a data URL would put the
+whole image there. A dismissed save dialog or share sheet resolves as
+`canceled`: the caller shows nothing and keeps its state, where it used to
+report a failed image. The VS Code bridge waits on its file dialogs without a
+timeout, since the user can take longer than a request normally may.
 
 ### Why image exports keep prose at the visible column width
 

@@ -56,7 +56,7 @@ turn projection and scroll-follow policy.
 - Image downloads read an owner-supplied loader or an inline data/object URL.
   The viewer does not fetch arbitrary remote or runtime asset URLs, and VS Code
   offers no download. Export geometry and runtime save contracts are documented
-  in [message parts](parts/DOCUMENTATION.md#how-a-saved-image-reaches-the-user).
+  in [message parts](parts/DOCUMENTATION.md#turn-footer-copy-and-image).
 
 ## Decisions
 
@@ -119,15 +119,11 @@ subtree mounted through that replacement, avoiding a blank frame and height jump
 The transcript scroller already has a compositor layer. Giving each message its
 own layer with `translateZ(0)` adds GPU tiles without improving containment.
 
-### Why message images render source and not the visible row
+### Why full-answer images render source and not the visible row
 
 A long answer can span several virtualized rows, and earlier text can be folded
 or unmounted. Export renders every text part afresh so it includes the whole
-reply and settled highlighting. An earlier step's own "Save as image" renders
-that message's text parts the same way, the text its copy button copies.
-Cloning the first rendered block under the button drew only the first text
-part, or the thinking above it once that was expanded. Only a message without
-text parts, such as an error-only reply, clones its row.
+reply and settled highlighting.
 
 ### Why plan dialogs mount lazily and not on every streaming message
 

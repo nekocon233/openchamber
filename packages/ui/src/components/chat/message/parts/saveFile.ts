@@ -1,6 +1,5 @@
 import { isCapacitorMobileApp } from '@/apps/mobileNativeChrome';
 import { shareFileFromNativeApp } from '@/lib/nativeFileShare';
-import { revokeDownloadUrlLater } from '@/lib/timing/downloadUrl';
 
 export const saveFile = async (file: File): Promise<void> => {
     if (isCapacitorMobileApp()) {
@@ -14,5 +13,5 @@ export const saveFile = async (file: File): Promise<void> => {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    revokeDownloadUrlLater(url);
+    URL.revokeObjectURL(url);
 };
