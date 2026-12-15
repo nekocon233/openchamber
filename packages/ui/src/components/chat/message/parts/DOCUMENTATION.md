@@ -766,7 +766,7 @@ The `chatTranscriptStyle` UI setting (Settings > Chat > Display, `'openchamber'`
 - `shellCommands.ts` (sharing `shellLexer.ts` with `shellEdits.ts`) classifies non-file shell commands into Git milestones, GitHub/GitLab actions, verification summaries, native memory CLI calls, remote/service/container/DB writes (excluding ephemeral foreground `docker run --rm` sandbox/test runs unless they execute a SQL write) and Lark CLI calls (`toolRow/ShellInsightViews.tsx`). Secret/variable values (`gh secret set`, `gh variable set`) are never surfaced in summaries or structured fields. PR, Issue and Actions URLs render through `ChatExternalLink` so clicking routes into the workspace PR/Issue/CI panels. When a compound command both edits files and performs a Git/Forge/service milestone, the file row stays primary and carries a secondary milestone tag unless `transcriptHideFileOperations` is active, in which case the milestone becomes primary and file previews are suppressed.
 - `toolRow/TaskAndChecklistViews.tsx` and `toolRow/CoordinationToolViews.tsx` render unified structured views for `update_checklist`, `update_steps` (including `done`, `skipped`, `failed`), `todowrite`, `TaskCreate`, `TaskUpdate` (resolving subjects from earlier session messages or passively cached native checklist state without calling runtime APIs), `TaskStop`, `manage_task`, `Monitor`, `schedule`, `SendMessage`/`send_message` (Markdown body on expand) and `PushNotification`.
 - Native media: Antigravity `generate_image` output paths (`Generated image is saved at <path>`) feed `generatedImagePaths` and `ShownToolCard`/`GeneratedImages` via native session image grants. Codex `imageView` keeps `tool: 'read'` with `metadata.nativeImageView: true`, opts out of `isStaticTool`, and renders `<GeneratedImages>` when expanded.
-- Ignore inferred writes to Claude's per-user temporary directory (`/tmp/claude-<uid>/...`, including session scratchpads). Log queries, probes and temporary backups redirect output there or prepare a throwaway script. Moving a real workspace file into `/tmp/claude-<uid>/...` records the removal of the workspace source without leaking the temp path. Check individual targets after resolving the command's directory and literal scratchpad assignments. A compound call may also edit a real worktree, including one under `/tmp`. Explicit CLI change records still take precedence.
+- Apply scratch filtering per inferred target. Ignore Claude's per-user scratch space and simple `mktemp` targets. A move from the workspace into scratch space still removes its source. A temporary script can still edit workspace files. Explicit CLI change records take precedence.
 - Claude's `claude/tools.js` establishes MCP provenance only when the original name matches `/^mcp__(.+?)__(.+)$/`, before mapping it to `<server>_<tool>`. The shared history/live projector puts `openchamberToolSource: 'mcp'` in `state.metadata` when creating the call and preserves it on success, failure and interruption. Row classification checks this marker before built-in names, keeping MCP calls on the existing expandable `ToolPart` input/output path. Skills still use `StaticToolRow` and its existing navigation. Neither normalized underscores nor a tool catalog prove MCP provenance; an older cached record without the marker gets no inferred exception.
 
 ### Why row icon buttons stay 16px on touch
@@ -1130,6 +1130,21 @@ back a preview the extension asked to hide.
 
 The terminal highlighter's ANSI mode drops escape sequences. An input preview
 keeps the selected text available for copying, including those characters.
+
+### Why a temporary directory alone cannot identify a report
+
+Worktrees also live under `/tmp`. Ignore direct report outputs outside the
+working directory when the command uses `mktemp -d` or a report or log variable
+bound to a generated directory under a system temp root. GitHub and GitLab CLI
+captures can name the generated path directly. Filter each redirect, `tee`
+target, temporary report copy and its cleanup independently. The activity
+preview, file summary and transcript keep the other edits. Turning off the
+filter exposes the original calls.
+
+Each `mktemp` assignment identifies a distinct temporary script, even when a
+subshell reuses its variable name. Only standalone assignments and exports
+carry over. A command's prefix assignment leaves its own redirections using
+the previous value.
 
 ### Why expanded-on-mount content renders synchronously and not deferred
 

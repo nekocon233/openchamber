@@ -245,6 +245,7 @@ const GH_PR_ACTIONS = new Map<string, ForgeMilestone['action']>([
     ['create', 'prCreate'],
     ['merge', 'prMerge'],
     ['edit', 'prEdit'],
+    ['ready', 'prEdit'],
     ['close', 'prClose'],
     ['review', 'prReview'],
 ]);
@@ -266,6 +267,14 @@ function classifyForge(stmt: ShellStatement, output?: string): ForgeMilestone | 
         const rest = args.slice(2);
         const repo = flagValue(rest, ['-R', '--repo']);
         const outUrl = output ? GITHUB_URL_RE.exec(output)?.[0] : undefined;
+
+        if (group === 'api' && (flagValue(args, ['--method', '-X'])?.toUpperCase() === 'PATCH' || args.includes('-XPATCH'))) {
+            const [endpoint] = positionalArgs(args.slice(1), ['--method', '-X', '--hostname', '-F', '-f', '--field', '--raw-field', '--input', '--jq', '-q', '-H', '--header']);
+            const pull = /^\/?repos\/([^/\s]+\/[^/\s]+)\/pulls\/(\d+)$/.exec(endpoint ?? '');
+            if (pull) {
+                return { category: 'forge', mutatesState: true, provider: 'github', action: 'prEdit', repo: pull[1], target: `#${pull[2]}`, url: outUrl };
+            }
+        }
 
         if (group === 'pr') {
             const action = sub ? GH_PR_ACTIONS.get(sub) : undefined;
@@ -398,11 +407,12 @@ const memoryCliJsonSchema = z.object({
 });
 
 function classifyMemoryCli(stmt: ShellStatement, output?: string): MemoryCliInsight | null {
-    const cliIndex = stmt.words.findIndex((w) => w.endsWith('native-cli.mjs'));
+    const cliIndex = programBase(stmt.words[0]) === 'openchamber' ? 0 : stmt.words.findIndex((w) => w.endsWith('native-cli.mjs'));
     if (cliIndex < 0 || stmt.words[cliIndex + 1] !== 'memory') return null;
     const rest = stmt.words.slice(cliIndex + 2);
-    const sub = rest.find((w) => w === 'save' || w === 'read' || w === 'delete' || w === 'list');
-    if (!sub) return null;
+    if (rest.includes('--help') || rest.includes('-h')) return null;
+    const [sub] = positionalArgs(rest, ['--directory', '--scope', '--title', '--memory-id', '--body-file', '--backend', '--port', '-p']);
+    if (sub !== 'save' && sub !== 'read' && sub !== 'delete' && sub !== 'list') return null;
 
     const scopeArg = flagValue(rest, ['--scope']);
     const titleArg = flagValue(rest, ['--title']);

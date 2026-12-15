@@ -13,8 +13,39 @@ const writers = new Set(['cp', 'mv', 'rm', 'unlink', 'touch', 'truncate', 'ln', 
 const interpreter = /^(?:python(?:\d+(?:\.\d+)?)?|node|nodejs|bun|deno)$/;
 const streamTarget = /^(?:\/dev\/(?:null|stdout|stderr|tty|fd\/\d+)|nul|&\d+|\/(?:private\/|var\/)?tmp\/.*\.log)$/i;
 const scratchpad = /^\/(?:private\/|var\/)?tmp\/claude-\d+(?:\/|$)/;
+const tempPath = /^\/(?:private\/|var\/)?tmp\//;
+const generatedTempDir = /^\/(?:private\/|var\/)?tmp\/[\w.-]+\.([a-zA-Z0-9]{6,12})$/;
+const reportVariable = /^(?:reports?|logs?)(?:_?dir)?$/i;
+const reportFile = /\.(?:jsonl?|log|txt|out|err)$/i;
+const mktemp = /^\$\(mktemp( -d)?(?: \/(?:private\/|var\/)?tmp\/[\w.-]*XXX)?\)$/;
 const tempRootLog = /^\/(?:private\/|var\/)?tmp\/[^/]+\.log$/i;
 const xargsOptions = new Set(['-I', '-n', '-P', '-L', '-d', '-s', '-E', '--replace', '--max-args', '--max-procs']);
+
+type TempBinding = { path: string; generated?: 'file' | 'directory' };
+type ShellScope = {
+    directory: string;
+    previous: string;
+    tempPaths: Map<string, TempBinding>;
+};
+
+const isTempReport = (path: string, scope: ShellScope, redirectProgram?: string): boolean => {
+    if (!tempPath.test(path) && !path.startsWith('$')) return false;
+    if (!reportFile.test(path) && !(redirectProgram && /\.(?:md|baseline|current)$|\/[^/.]+$/i.test(path))) return false;
+    const slash = path.lastIndexOf('/');
+    if (slash < 0) return false;
+    const parent = path.slice(0, slash);
+    if (parent === scope.directory || scope.directory.startsWith(parent + '/')) return false;
+    if (parent.startsWith('$')) return scope.tempPaths.get(parent.slice(1))?.generated === 'directory';
+    const suffix = generatedTempDir.exec(parent)?.[1];
+    if (!suffix) return false;
+    if ((redirectProgram === 'gh' || redirectProgram === 'glab') && /[A-Z0-9]/.test(suffix)) return true;
+    for (const [name, binding] of scope.tempPaths) {
+        if (binding.path === parent && reportVariable.test(name)) return true;
+    }
+    return false;
+};
+
+const scriptKey = (path: string, scope: ShellScope) => path.startsWith('$') ? scope.tempPaths.get(path.slice(1)) ?? path : path;
 
 const operandEntries = (args: string[], takesValue: string[] = []): { value: string; index: number }[] => {
     const entries: { value: string; index: number }[] = [];
@@ -92,8 +123,8 @@ function* transferEdits(action: 'move' | 'copy', args: string[], paths: string[]
 function* commandEdits(
     words: string[],
     singleQuoted: readonly boolean[],
-    directory: string,
-    scripts: ReadonlyMap<string, string>,
+    scope: ShellScope,
+    scripts: ReadonlyMap<string | TempBinding, string>,
 ): Generator<ShellEdit> {
     const [program, ...args] = words;
     const argSingleQuoted = singleQuoted.slice(1);
@@ -178,7 +209,7 @@ function* commandEdits(
         if (flag >= 0) yield* scriptEdits(args[flag + 1] ?? '');
         else if (scripts.size) {
             const script = args.find((arg) => !arg.startsWith('-'));
-            const source = script && scripts.get(resolvePath(script, directory));
+            const source = script && scripts.get(scriptKey(resolvePath(script, scope.directory), scope));
             if (source) yield* scriptEdits(source);
         }
     }
@@ -217,27 +248,33 @@ function* patchEdits(lines: string[]): Generator<ShellEdit> {
 
 const unquote = (word: string) => word.replace(/^(['"])([\s\S]*)\1$/, '$2').replace(/\\([ \t])/g, '$1');
 
-const normalizeScratchPath = (path: string) => scratchpad.test(path) && path.includes('/..')
+const normalizeTempPath = (path: string) => tempPath.test(path) && path.includes('/..')
     ? toAbsoluteFilePath('/', path.slice(1)) : path;
 
-const shellWord = (token: string, scratchDirectories: ReadonlyMap<string, string>) => {
+const isScratchPath = (path: string, scope: ShellScope) => scratchpad.test(normalizeTempPath(path))
+    || (path.startsWith('$') && scope.tempPaths.get(path.slice(1))?.generated !== undefined);
+
+const shellWord = (token: string, tempPaths: ReadonlyMap<string, TempBinding>) => {
     const word = unquote(token);
-    if (!scratchDirectories.size || token.startsWith("'")) return normalizeScratchPath(word);
+    if (!tempPaths.size) return normalizeTempPath(word);
+    if (token.startsWith("'")) return word.startsWith('$') ? token : normalizeTempPath(word);
     const variable = /^"?\$(?:\{(\w+)\}|(\w+))"?(?=[/.-]|$)/.exec(word);
-    const base = variable && scratchDirectories.get(variable[1] ?? variable[2]);
-    return normalizeScratchPath(base && variable ? base + word.slice(variable[0].length) : word);
+    if (!variable) return normalizeTempPath(word);
+    const name = variable[1] ?? variable[2];
+    const base = tempPaths.get(name);
+    if (!base) return normalizeTempPath(word);
+    return normalizeTempPath(base.path + word.slice(variable[0].length));
 };
 
-function* requestedEdits(input: ToolInput): Generator<ShellEdit> {
+function* requestedEdits(input: ToolInput, scope: ShellScope): Generator<ShellEdit> {
     const command = commandText.parse(input.command) + '\n';
-    const tokens = /#[^\n]*|<<-?[ \t]*['"]?([\w-]+)['"]?|\d*>>?&\d+|\d*>>?|[\n;|&()]|(?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\\r?\n|\\.|[^\s'"\\<>;|&()])+/g;
+    const tokens = /#[^\n]*|<<-?[ \t]*['"]?([\w-]+)['"]?|\d*>>?&\d+|\d*>>?|[\n;|&()]|(?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\$\(mktemp(?: [\w./-]+)*\)|\\\r?\n|\\.|[^\s'"\\<>;|&()])+/g;
     const words: string[] = [];
     const singleQuoted: boolean[] = [];
-    const scopes: { directory: string; previous: string; scratchDirectories: Map<string, string> }[] = [];
-    let scratchDirectories = new Map<string, string>();
-    const scripts = new Map<string, string>();
-    let directory = commandText.parse(input.workdir ?? '');
-    let previous = '';
+    const scopes: ShellScope[] = [];
+    const assignments: RegExpExecArray[] = [];
+    const captures = new Set<string>();
+    const scripts = new Map<string | TempBinding, string>();
     let outputPath = '';
     let hereDoc: { end: string; program: string; quoted: boolean; stripTabs: boolean; target?: string } | undefined;
     let redirect = '';
@@ -260,28 +297,46 @@ function* requestedEdits(input: ToolInput): Generator<ShellEdit> {
         }
         if (/^[\n;|&()]$/.test(token)) {
             const [program] = words;
+            if (!program || program === 'export') {
+                for (const [, name, value] of assignments) {
+                    const path = shellWord(value, scope.tempPaths);
+                    const generated = !value.startsWith("'") && mktemp.exec(path);
+                    if (generated) scope.tempPaths.set(name, { path: '$' + name, generated: generated[1] ? 'directory' : 'file' });
+                    else if (tempPath.test(path)) scope.tempPaths.set(name, { path });
+                    else scope.tempPaths.delete(name);
+                }
+            }
+            assignments.length = 0;
             if (hereDoc?.program === 'cat' && hereDoc.target === undefined) {
-                hereDoc.target = scratchpad.test(outputPath) || words.slice(1).every((arg) => arg === '-') ? outputPath : '';
+                hereDoc.target = isScratchPath(outputPath, scope) || words.slice(1).every((arg) => arg === '-') ? outputPath : '';
             }
             if (program === 'cd') {
                 const target = words.length > 1 ? words[words.length - 1] : '';
-                const next = target === '-' ? previous : target && resolvePath(target, directory);
-                previous = directory;
-                directory = next;
+                const next = target === '-' ? scope.previous : target && resolvePath(target, scope.directory);
+                scope.previous = scope.directory;
+                scope.directory = next;
             } else if (!(hereDoc && program === 'apply_patch')) {
-                for (const edit of commandEdits(words, singleQuoted, directory, scripts)) yield inDirectory(edit, directory);
+                for (const edit of commandEdits(words, singleQuoted, scope, scripts)) {
+                    const resolved = inDirectory(edit, scope.directory);
+                    const copiesReport = resolved.action === 'copy' && resolved.from && isTempReport(resolved.from, scope);
+                    if ((program === 'tee' || copiesReport) && resolved.path && isTempReport(resolved.path, scope)) {
+                        captures.add(resolved.path);
+                        continue;
+                    }
+                    if (resolved.action === 'delete' && resolved.path && captures.has(resolved.path) && isTempReport(resolved.path, scope, program)) continue;
+                    yield resolved;
+                }
                 if (outputPath && (program === 'echo' || program === 'printf')) {
                     const after = literalOutput(words);
                     if (after) yield { action: 'write', path: outputPath, preview: () => [{ before: '', after }] };
                 }
             }
             if (token === '(') {
-                scopes.push({ directory, previous, scratchDirectories });
-                scratchDirectories = new Map(scratchDirectories);
+                scopes.push({ ...scope, tempPaths: new Map(scope.tempPaths) });
             }
             if (token === ')') {
                 const parent = scopes.pop();
-                if (parent) ({ directory, previous, scratchDirectories } = parent);
+                if (parent) Object.assign(scope, parent);
             }
             if (token === '\n' && hereDoc) {
                 const start = tokens.lastIndex;
@@ -303,10 +358,10 @@ function* requestedEdits(input: ToolInput): Generator<ShellEdit> {
                     const edits = hereDoc.program === 'apply_patch' ? patchEdits(body.split(/\r?\n/)) : scriptEdits(body);
                     for (const edit of edits) {
                         if (!literal) delete edit.preview;
-                        yield inDirectory(edit, directory);
+                        yield inDirectory(edit, scope.directory);
                     }
                 } else if (closed && hereDoc.target) {
-                    if (scratchpad.test(hereDoc.target)) scripts.set(hereDoc.target, body);
+                    if (isScratchPath(hereDoc.target, scope)) scripts.set(scriptKey(hereDoc.target, scope), body);
                     else if (literal) {
                         yield { action: 'write', path: hereDoc.target, preview: () => [{ before: '', after: body }] };
                     }
@@ -322,14 +377,15 @@ function* requestedEdits(input: ToolInput): Generator<ShellEdit> {
         }
         const assignment = !redirect && (!words.length || words[0] === 'export') && /^([A-Za-z_]\w*)=([\s\S]*)$/.exec(token);
         if (assignment) {
-            const path = shellWord(assignment[2], scratchDirectories);
-            if (scratchpad.test(path)) scratchDirectories.set(assignment[1], path);
-            else scratchDirectories.delete(assignment[1]);
+            assignments.push(assignment);
             continue;
         }
-        const word = shellWord(token, scratchDirectories);
+        const word = shellWord(token, scope.tempPaths);
         if (redirect) {
-            const path = streamTarget.test(word) ? '' : resolvePath(word, directory);
+            const target = resolvePath(word, scope.directory);
+            const capture = isTempReport(target, scope, words[0]);
+            if (capture) captures.add(target);
+            const path = streamTarget.test(word) || capture ? '' : target;
             if (/^1?>/.test(redirect)) outputPath = path;
             if (path) yield { action: 'write', path };
             redirect = '';
@@ -355,10 +411,11 @@ function* requestedEdits(input: ToolInput): Generator<ShellEdit> {
 }
 
 function* shellEdits(input: ToolInput): Generator<ShellEdit> {
-    for (const edit of requestedEdits(input)) {
+    const scope: ShellScope = { directory: commandText.parse(input.workdir ?? ''), previous: '', tempPaths: new Map() };
+    for (const edit of requestedEdits(input, scope)) {
         const { path } = edit;
-        if (path && scratchpad.test(normalizeScratchPath(path))) {
-            if (edit.action === 'move' && edit.from && !scratchpad.test(normalizeScratchPath(edit.from))) {
+        if (path && isScratchPath(path, scope)) {
+            if (edit.action === 'move' && edit.from && !isScratchPath(edit.from, scope)) {
                 yield { action: 'delete', path: edit.from };
             }
             continue;
