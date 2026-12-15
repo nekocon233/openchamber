@@ -22,7 +22,7 @@ interface AssistantMessageActionButtonsProps {
         tooltip: string;
         onClick: () => void | Promise<void>;
     };
-    onShareImage: (sourceElement?: HTMLElement | null) => Promise<void>;
+    onShareImage: () => Promise<void>;
     ttsText: string;
     ttsReadingKey?: string;
     extraActions?: MessageExtraAction[];
@@ -58,9 +58,7 @@ export const AssistantMessageActionButtons = React.memo(({
 
             setIsSharing(true);
             try {
-            const root = event.currentTarget.closest('[data-message-text-export-root]');
-            const sourceElement = root?.querySelector<HTMLElement>('[data-message-text-export-source]') ?? null;
-            await onShareImage(sourceElement);
+                await onShareImage();
             } finally {
                 setIsSharing(false);
             }
@@ -159,6 +157,7 @@ export const AssistantMessageActionButtons = React.memo(({
                             'h-6 w-6 text-muted-foreground bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring',
                             (!hasCopyableText || isSharing) && 'opacity-50'
                         )}
+                        aria-label={t('chat.messageBody.actions.saveAsImage')}
                         onPointerDown={(event) => event.stopPropagation()}
                         onClick={(event) => {
                             void handleShareImageClick(event);

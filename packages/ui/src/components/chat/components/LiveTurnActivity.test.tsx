@@ -342,6 +342,35 @@ describe('live Activity with the real message body', () => {
         expect(copiedMessages).toEqual(['progress']);
     });
 
+    test('an earlier step saves all of its own text as an image, without its thinking', async () => {
+        useUIStore.setState({ showSplitAssistantMessageActions: true, collapsibleThinkingBlocks: true });
+        const thinking: Part = { type: 'reasoning', id: 'progress-thinking', messageID: 'progress', sessionID: 'session', text: 'Private reasoning content', time: { start: 1, end: 2 } };
+        const progress = assistant('progress', [thinking, text('progress-a', 'First finding'), readPart, text('progress-b', 'Second finding')], 'tool-calls');
+        const final = assistant('final', [text('final-text', 'The final answer')], 'stop');
+        await act(async () => root.render(<Harness record={turn([progress, final])} allActivityExpanded />));
+        await act(async () => container.querySelector<HTMLElement>('[data-fixture-message="progress"] [data-reasoning-block-id] [role="button"]')?.click());
+        expect(container.textContent).toContain('Private reasoning content');
+
+        // The export attaches what it draws to the page while the rasterizer
+        // runs; happy-dom has no canvas, so that node is the image's content.
+        const drawn = new Promise<string>((resolve) => {
+            const observer = new MutationObserver((records) => {
+                for (const node of records.flatMap((record) => [...record.addedNodes])) {
+                    if (!(node instanceof HTMLElement) || !node.hasAttribute('data-message-image-export')) continue;
+                    observer.disconnect();
+                    resolve(node.textContent ?? '');
+                    return;
+                }
+            });
+            observer.observe(document.body, { childList: true });
+        });
+        await act(async () => container.querySelector<HTMLButtonElement>('[data-fixture-message="progress"] button[aria-label="Save as image"]')?.click());
+        const image = await drawn;
+        expect(image).toContain('First finding');
+        expect(image).toContain('Second finding');
+        expect(image).not.toContain('Private reasoning content');
+    });
+
     test('keeps file statistics visible when expanded and uses an ASCII minus', async () => {
         const edit: Part = {
             type: 'tool', tool: 'edit', id: 'edit', callID: 'edit', sessionID: 'session', messageID: 'progress',
