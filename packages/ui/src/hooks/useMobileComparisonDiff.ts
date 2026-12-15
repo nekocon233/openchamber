@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { parseDiffFromFile } from '@pierre/diffs';
-import type { MobileDiffData } from '@/apps/MobileDiffDetail';
+import type { ComparisonDiff, MobileDiffData } from '@/apps/MobileDiffDetail';
 import { toast } from '@/components/ui';
 import { branchPathRevisions, useRangeKeyedCache } from '@/components/views/branchDiffScope';
 import { isDocumentVersions } from '@/components/views/files/documentVersions';
@@ -9,11 +9,6 @@ import { fileDiffFromPatch, isBinaryPatch } from '@/lib/diff/patchFileDiff';
 import { useI18n } from '@/lib/i18n';
 import { isOfficePreviewFile } from '@/lib/toolHelpers';
 import type { useGitComparison } from './useGitComparison';
-
-type ComparisonDiff =
-  | { status: 'loading' }
-  | { status: 'ready'; diff: MobileDiffData }
-  | { status: 'error'; message: string };
 
 const LOADING_COMPARISON_DIFF: ComparisonDiff = { status: 'loading' };
 const FULL_CONTEXT_DIFF_LINES = 1_000_000;

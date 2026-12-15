@@ -91,6 +91,7 @@ import { mcpGridI18n } from './mcp-grid.i18n';
 import { pluginsGridI18n } from './plugins-grid.i18n';
 import { integrationsCatalogI18n } from './integrations-catalog.i18n';
 import { diffFindI18n } from './diff-find.i18n';
+import { diffScrollbarCommentsI18n } from './diff-scrollbar-comments.i18n';
 import { diffReviewedI18n } from './diff-reviewed.i18n';
 import { gitRepositoriesI18n } from './git-repositories.i18n';
 import { contextWindowI18n } from './context-window.i18n';
@@ -346,6 +347,7 @@ export const dict: LocaleDictionary = {
   ...integrationsCatalogI18n['gl'],
   ...unifiedConversationsI18n['gl'],
   ...diffFindI18n['gl'],
+  ...diffScrollbarCommentsI18n['gl'],
   ...diffReviewedI18n['gl'],
   ...gitRepositoriesI18n['gl'],
   ...contextWindowI18n['gl'],

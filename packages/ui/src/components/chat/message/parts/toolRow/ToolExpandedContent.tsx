@@ -56,7 +56,7 @@ import { getRelativePath } from './toolPaths';
 import { buildWritePreviewPatch } from './toolChangeSummary';
 import { getToolDiagnosticSection } from './toolDiagnostics';
 import { questionAnswersForCall } from './questionOutput';
-import { ToolScrollableSection } from './ToolScrollableSection';
+import { renderScrollableBlock } from './toolScrollableBlock';
 import { CommandOutput } from './CommandOutput';
 import { ToolScrollableTextOutput } from './ToolScrollableTextOutput';
 import { renderPathLikeGitChanges } from './toolPathRendering';
@@ -205,21 +205,6 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
     React.useEffect(() => {
         setDiffViewMode(defaultDiffViewMode);
     }, [defaultDiffViewMode, part.id]);
-
-    const renderScrollableBlock = (
-        content: React.ReactNode,
-        options?: { maxHeightClass?: string; className?: string; disableHorizontal?: boolean; outerClassName?: string; followKey?: string }
-    ) => (
-        <ToolScrollableSection
-            maxHeightClass={options?.maxHeightClass}
-            className={options?.className}
-            disableHorizontal={options?.disableHorizontal}
-            outerClassName={options?.outerClassName}
-            followKey={options?.followKey}
-        >
-            {content}
-        </ToolScrollableSection>
-    );
 
     const getEntryAbsolutePath = (entry: DiffPatchEntry) => toAbsoluteFilePath(currentDirectory, entry.filePath ?? entry.title);
     const openEntryFile = (entry: DiffPatchEntry, event: React.MouseEvent<HTMLButtonElement>) => {

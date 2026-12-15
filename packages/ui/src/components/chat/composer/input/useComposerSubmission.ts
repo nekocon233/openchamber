@@ -3,30 +3,6 @@ import { isChatActionUnavailable } from '@/components/connection/connectionRecov
 import { isNativeSessionId, isUnifiedNativeSessionId, nativeBackendOfProviderId, nativeBackendOfSessionId, unifiedNativeSessionState } from '@/lib/native-agents/ids';
 import { isNativeLocalCommand } from '@/sync/native-send';
 import { resolveNativeFollowUpDelivery } from '../../lib/followUpDrafts';
-import type { useI18n } from '@/lib/i18n';
-import type { useComposerSessionScope } from './useComposerSessionScope';
-import type { useComposerSessionLifecycle } from './useComposerSessionLifecycle';
-import type { useComposerSendAvailability } from './useComposerSendAvailability';
-import type { useComposerSelection } from './useComposerSelection';
-import type { useComposerRuntime } from './useComposerRuntime';
-import type { useComposerReferenceDrafts } from './useComposerReferenceDrafts';
-import type { useComposerQueueState } from './useComposerQueueState';
-import type { useComposerPreferences } from './useComposerPreferences';
-import type { useComposerPermissionSettings } from './useComposerPermissionSettings';
-import type { useComposerParallelRun } from './useComposerParallelRun';
-import type { useComposerMentionAttachments } from './useComposerMentionAttachments';
-import type { useComposerLanguage } from './useComposerLanguage';
-import type { useComposerInlineContext } from './useComposerInlineContext';
-import type { useComposerHistorySearchState } from './useComposerHistorySearchState';
-import type { useComposerExpansion } from './useComposerExpansion';
-import type { useComposerEditorState } from './useComposerEditorState';
-import type { useComposerDraftText } from './useComposerDraftText';
-import type { useComposerDraftHistory } from './useComposerDraftHistory';
-import type { useComposerColumn } from './useComposerColumn';
-import type { useComposerAttachmentWork } from './useComposerAttachmentWork';
-import type { useComposerLargePasteState } from './useComposerLargePasteState';
-import type { useComposerQueueActions } from './useComposerQueueActions';
-import type { ComposerSendHandlers } from './composerSendHandlers';
 import { isServerOwnedMessageQueue, type QueuedMessage } from '@/stores/messageQueueStore';
 import { holdForDraft, takeOwnPendingParts } from '@/stores/useHeldQueuedSendStore';
 import { readEffortRevision } from '@/lib/modelEfforts';
@@ -71,44 +47,14 @@ import { settleShownSpaceModel, toSendModel, type PendingSpaceSend } from '@/lib
 import { useSendWhenSpaceReady } from '@/hooks/useSendWhenSpaceReady';
 import { withRegisteredSharedPages } from '../../sharePages/received/takeShareLink';
 import { buildChatInputHistorySubmissions } from '../../inputHistory';
-import type { ChatInputProps, SubmitOptions } from './chatInputProps';
+import type { SubmitOptions } from './chatInputProps';
 import { runComposerActionCommand } from './runComposerActionCommand';
 import { collectInlineSkillMentions } from './composerMentionTokens';
 import { recordLinkedReferences } from './recordLinkedReferences';
 import { handleComposerSendFailure } from './handleComposerSendFailure';
 import { createComposerSubmitErrorMessage } from './createComposerSubmitErrorMessage';
-import type { useNativeComposerCommand } from './useNativeComposerCommand';
+import type { Dependencies } from './composerSubmissionDependencies';
 import { saveAttachmentsHeldForSend } from './saveAttachmentsHeldForSend';
-
-type Dependencies = {
-    nativeCommand?: Pick<ReturnType<typeof useNativeComposerCommand>, 'available' | 'run'>;
-    i18n: Pick<ReturnType<typeof useI18n>, 't'>;
-    attachmentWork: Pick<ReturnType<typeof useComposerAttachmentWork>, 'waitForPendingAttachments'>;
-    largePasteState: Pick<ReturnType<typeof useComposerLargePasteState>, 'largeTextPasteOffer'>;
-    draftText: Pick<ReturnType<typeof useComposerDraftText>, 'confirmedMentionsRef' | 'setMessage' | 'currentChatDraftIdentityRef' | 'composerText'>;
-    historySearchState: Pick<ReturnType<typeof useComposerHistorySearchState>, 'setPromptHistorySearch'>;
-    editorState: Pick<ReturnType<typeof useComposerEditorState>, 'composerRef'>;
-    column: Pick<ReturnType<typeof useComposerColumn>, 'openTimelineDialog'>;
-    sending: Pick<ReturnType<typeof useSessionUIStore.getState>, 'sendMessage'>;
-    inlineContext: Pick<ReturnType<typeof useComposerInlineContext>, 'isMobileCommentOpen' | 'hasDrafts' | 'attachmentsToSend' | 'inlineDraftTarget' | 'consumeDrafts'>;
-    sendHandlers: Pick<ComposerSendHandlers, 'handleSubmitRef' | 'handleQueueMessageRef'>;
-    sendAvailability: Pick<ReturnType<typeof useComposerSendAvailability>, 'pendingFirstSend' | 'composerQueuedMessages' | 'getCurrentInputSnapshot' | 'hasQueuedMessages'>;
-    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'isBtwActive' | 'currentSessionId' | 'btwPanel' | 'newSessionDraftOpen' | 'newSessionDraft' | 'btwDirectory' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'attachedFiles' | 'inputMode' | 'btwSessionId' | 'activeRuntimeKey' | 'chatDraftIdentity' | 'immediateBtwSubmitRef' | 'sendHeldByMissingFolder' | 'setReviewDialogOpen' | 'consumePendingSyntheticParts' | 'isPromotedBtwSession' | 'projectActionsRef' | 'clearAttachedFiles' | 'btwComposerSessionId' | 'sessionFolder' | 'spaceTarget'>;
-    parallelRun: Pick<ReturnType<typeof useComposerParallelRun>, 'parallel'>;
-    sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'sessionPhase' | 'autoReviewRunning'>;
-    queueState: Pick<ReturnType<typeof useComposerQueueState>, 'messageQueueTarget' | 'takeForSend'> & Partial<Pick<ReturnType<typeof useComposerQueueState>, 'followUpBehavior'>>;
-    selection: Pick<ReturnType<typeof useComposerSelection>, 'effectiveBtwSelection' | 'currentProviderId' | 'currentModelId' | 'currentAgentName' | 'currentVariant' | 'mailboxTarget'>;
-    language: Pick<ReturnType<typeof useComposerLanguage>, 'readSessionMentionsBeforeSend' | 'guestCommands' | 'availableSkills' | 'linkedReferences' | 'referenceLinksIn' | 'sessionMentionsIn'>;
-    preferences: Pick<ReturnType<typeof useComposerPreferences>, 'isMobile'>;
-    expansion: Pick<ReturnType<typeof useComposerExpansion>, 'setExpandedInput'>;
-    permissionSettings: Pick<ReturnType<typeof useComposerPermissionSettings>, 'pendingBtwPermissionMode'>;
-    runtime: Pick<ReturnType<typeof useComposerRuntime>, 'runtimeTrackers'> & Partial<Pick<ReturnType<typeof useComposerRuntime>, 'nativeAgents'>>;
-    draftHistory: Pick<ReturnType<typeof useComposerDraftHistory>, 'handoffDraft' | 'restoreDraft' | 'persistDraftImmediately' | 'clearDraft' | 'messageHistory' | 'migrateDraft'>;
-    props: Pick<ChatInputProps, 'scrollToBottom'>;
-    mentionAttachments: Pick<ReturnType<typeof useComposerMentionAttachments>, 'prepareReadOnSendMentions' | 'mentionableAgents' | 'extractInlineFileMentions' | 'sanitizeAttachmentsForSend'>;
-    referenceDrafts: Pick<ReturnType<typeof useComposerReferenceDrafts>, 'updateLinkedReferencesFor'>;
-    queueActions: Pick<ReturnType<typeof useComposerQueueActions>, 'restoreQueuedToDraft'> & Partial<Pick<ReturnType<typeof useComposerQueueActions>, 'handleQueueMessage'>>;
-};
 
 export function useComposerSubmission({
     i18n, attachmentWork, largePasteState, draftText, historySearchState, editorState, column, sending, inlineContext,

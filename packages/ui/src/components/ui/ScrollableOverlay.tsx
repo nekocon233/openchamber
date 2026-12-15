@@ -1,6 +1,8 @@
 import React from "react";
 import { cn } from "@/lib/utils";
 import { OverlayScrollbar } from "./OverlayScrollbar";
+import { OverlayScrollbarMarkers } from "./OverlayScrollbarMarkers";
+import type { ScrollbarMarkersSource } from "./scrollbarMarkers";
 import { ScrollShadow, ScrollShadowBands } from "./ScrollShadow";
 import { useListScrollMemory } from "@/hooks/useListScrollMemory";
 
@@ -22,6 +24,7 @@ type ScrollableOverlayProps = React.HTMLAttributes<HTMLElement> & {
   hideBottomScrollShadow?: boolean;
   userIntentOnly?: boolean;
   verticalTrackStart?: number;
+  verticalMarkers?: ScrollbarMarkersSource;
   disabled?: boolean;
   memoryKey?: string | null;
   memoryReady?: boolean;
@@ -51,6 +54,7 @@ export const ScrollableOverlay = React.forwardRef<HTMLElement, ScrollableOverlay
     verticalTrackStart,
     memoryKey,
     memoryReady = true,
+    verticalMarkers,
     ...rest
   }, ref) => {
     const containerRef = React.useRef<HTMLElement | null>(null);
@@ -58,9 +62,13 @@ export const ScrollableOverlay = React.forwardRef<HTMLElement, ScrollableOverlay
     const attach = React.useCallback((node: HTMLElement | null) => {
       containerRef.current = node;
       memoryBind(node);
-    }, [memoryBind]);
-
-    React.useImperativeHandle(ref, () => containerRef.current as HTMLElement, []);
+      if (!ref) return;
+      if ("current" in ref) {
+        ref.current = node;
+      } else {
+        ref(node);
+      }
+    }, [memoryBind, ref]);
 
     return (
       <div
@@ -121,6 +129,13 @@ export const ScrollableOverlay = React.forwardRef<HTMLElement, ScrollableOverlay
           userIntentOnly={userIntentOnly}
           verticalTrackStart={verticalTrackStart}
         />
+        {verticalMarkers ? (
+          <OverlayScrollbarMarkers
+            containerRef={containerRef}
+            source={verticalMarkers}
+            verticalTrackStart={verticalTrackStart}
+          />
+        ) : null}
       </div>
     );
   }

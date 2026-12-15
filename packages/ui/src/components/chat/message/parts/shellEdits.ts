@@ -4,7 +4,7 @@ import { isAbsoluteFilePath, toAbsoluteFilePath } from '@/lib/path-utils';
 import { advanceShellWrapper, type ShellWrapperState } from './shellLexer';
 import { isToolDiffPreviewOversized } from './toolDiffPreview';
 import { literalOutput, patchInput, sedReplacement } from './shellInputPreview';
-import { scriptEdits, type ParsedShellEdit, type ShellEdit } from './shellScriptEdits';
+import { scriptEdits, type ShellEdit } from './shellScriptEdits';
 
 export type { ShellEdit };
 
@@ -34,7 +34,7 @@ const operands = (args: string[], takesValue: string[] = []): string[] => (
     operandEntries(args, takesValue).map((entry) => entry.value)
 );
 
-function* targets(action: ShellEdit['action'], paths: string[]): Generator<ParsedShellEdit> {
+function* targets(action: ShellEdit['action'], paths: string[]): Generator<ShellEdit> {
     if (!paths.length) yield { action };
     for (const path of paths) yield { action, path };
 }
@@ -67,7 +67,7 @@ const joinDirectoryTarget = (directory: string, name: string): string => {
     return directory.endsWith('/') || directory.endsWith('\\') ? `${directory}${name}` : `${directory}/${name}`;
 };
 
-function* transferEdits(action: 'move' | 'copy', args: string[], paths: string[]): Generator<ParsedShellEdit> {
+function* transferEdits(action: 'move' | 'copy', args: string[], paths: string[]): Generator<ShellEdit> {
     if (hasTargetDirectoryFlag(args) || paths.length < 2) {
         yield { action };
         return;
@@ -94,7 +94,7 @@ function* commandEdits(
     singleQuoted: readonly boolean[],
     directory: string,
     scripts: ReadonlyMap<string, string>,
-): Generator<ParsedShellEdit> {
+): Generator<ShellEdit> {
     const [program, ...args] = words;
     const argSingleQuoted = singleQuoted.slice(1);
     if (!program || args.includes('--help') || args.includes('--version')) return;
@@ -191,7 +191,7 @@ const resolvePath = (path: string, directory: string): string => {
     return directory.replace(/\/$/, '') + '/' + path.replace(/^\.\//, '');
 };
 
-const inDirectory = (edit: ParsedShellEdit, directory: string): ParsedShellEdit => {
+const inDirectory = (edit: ShellEdit, directory: string): ShellEdit => {
     if (!directory) return edit;
     const nextPath = edit.path ? resolvePath(edit.path, directory) : edit.path;
     const nextFrom = edit.from ? resolvePath(edit.from, directory) : edit.from;
@@ -200,7 +200,7 @@ const inDirectory = (edit: ParsedShellEdit, directory: string): ParsedShellEdit 
         : edit;
 };
 
-function* patchEdits(lines: string[]): Generator<ParsedShellEdit> {
+function* patchEdits(lines: string[]): Generator<ShellEdit> {
     let found = false;
     for (const [index, line] of lines.entries()) {
         const match = /^\*\*\* (Add|Update|Delete) File: (.+)$/.exec(line);
@@ -228,7 +228,7 @@ const shellWord = (token: string, scratchDirectories: ReadonlyMap<string, string
     return normalizeScratchPath(base && variable ? base + word.slice(variable[0].length) : word);
 };
 
-function* requestedEdits(input: ToolInput): Generator<ParsedShellEdit> {
+function* requestedEdits(input: ToolInput): Generator<ShellEdit> {
     const command = commandText.parse(input.command) + '\n';
     const tokens = /#[^\n]*|<<-?[ \t]*['"]?([\w-]+)['"]?|\d*>>?&\d+|\d*>>?|[\n;|&()]|(?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\\r?\n|\\.|[^\s'"\\<>;|&()])+/g;
     const words: string[] = [];
@@ -354,7 +354,7 @@ function* requestedEdits(input: ToolInput): Generator<ParsedShellEdit> {
     }
 }
 
-function* shellEdits(input: ToolInput): Generator<ParsedShellEdit> {
+function* shellEdits(input: ToolInput): Generator<ShellEdit> {
     for (const edit of requestedEdits(input)) {
         const { path } = edit;
         if (path && scratchpad.test(normalizeScratchPath(path))) {
@@ -370,14 +370,14 @@ function* shellEdits(input: ToolInput): Generator<ParsedShellEdit> {
 
 export const hasShellEdit = (input: ToolInput): boolean => !shellEdits(input).next().done;
 
-const mergeShellEdit = (previous: ParsedShellEdit, next: ParsedShellEdit): ParsedShellEdit => {
+const mergeShellEdit = (previous: ShellEdit, next: ShellEdit): ShellEdit => {
     if (next.action === 'delete' || next.action === 'move' || next.action === 'copy') return next;
     const prevPreview = previous.preview;
     const nextPreview = next.preview;
     if (!prevPreview) return next;
     const mergedAction = previous.action === 'edit' || next.action === 'edit' ? 'edit' : next.action;
     if (!nextPreview) {
-        if (next.action === 'edit' || next.inPlace) {
+        if (next.action === 'edit') {
             return { ...next, action: mergedAction, preview: prevPreview };
         }
         return next;
@@ -393,10 +393,8 @@ const mergeShellEdit = (previous: ParsedShellEdit, next: ParsedShellEdit): Parse
     };
 };
 
-const toPublicEdit = ({ inPlace: _inPlace, ...edit }: ParsedShellEdit): ShellEdit => edit;
-
 export const shellEditTargets = (input: ToolInput): ShellEdit[] => {
-    const targets = new Map<string, ParsedShellEdit>();
+    const targets = new Map<string, ShellEdit>();
     for (const edit of shellEdits(input)) {
         if (!edit.path || /[$*?{}]/.test(edit.path)) {
             targets.set('', { action: edit.action });
@@ -405,7 +403,7 @@ export const shellEditTargets = (input: ToolInput): ShellEdit[] => {
             targets.set(edit.path, existing ? mergeShellEdit(existing, edit) : edit);
         }
     }
-    const edits = [...targets.values()].map(toPublicEdit);
+    const edits = [...targets.values()];
     if (edits.some((edit) => edit.preview) && isToolDiffPreviewOversized(commandText.parse(input.command))) {
         for (const edit of edits) delete edit.preview;
     }

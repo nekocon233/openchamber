@@ -315,7 +315,7 @@ test('the concise transcript shows a call as Name(argument) over one result line
       'EOF',
     ].join('\n');
     await render(toolPart('shell-py-rep-helper', 'bash', { ...completed, input: { command: pyGlobalRep } }));
-    expect(row()?.textContent).toBe('Write(src/app.ts)');
+    expect(row()?.textContent).toBe('Edit(src/app.ts)');
     expect(container.textContent).toContain('-beforeVal+afterVal');
     const pyInlineAndPath = [
       "python3 - <<'EOF'",
@@ -327,7 +327,7 @@ test('the concise transcript shows a call as Name(argument) over one result line
       'EOF',
     ].join('\n');
     await render(toolPart('shell-py-inline-replace', 'bash', { ...completed, input: { command: pyInlineAndPath } }));
-    expect(row()?.textContent).toBe('Write(src/cfg.ts)');
+    expect(row()?.textContent).toBe('Edit(src/cfg.ts)');
     expect(container.textContent).toContain('-foo\\bar+baz');
     const pyWithBlock = [
       "python3 - <<'EOF'",
@@ -339,7 +339,7 @@ test('the concise transcript shows a call as Name(argument) over one result line
       'EOF',
     ].join('\n');
     await render(toolPart('shell-py-with', 'bash', { ...completed, input: { command: pyWithBlock } }));
-    expect(row()?.textContent).toBe('Write(src/with.ts)');
+    expect(row()?.textContent).toBe('Edit(src/with.ts)');
     expect(container.textContent).toContain('-oldW+newW');
     const pyEdgePositives = [
       "python3 - <<'EOF'",
@@ -356,7 +356,7 @@ test('the concise transcript shows a call as Name(argument) over one result line
       'EOF',
     ].join('\n');
     await render(toolPart('shell-py-edge-positives', 'bash', { ...completed, input: { command: pyEdgePositives } }));
-    expect(row()?.textContent).toBe('Write(src/edge.ts)');
+    expect(row()?.textContent).toBe('Edit(src/edge.ts)');
     expect(container.textContent).toContain('-foo\\\\+bar');
     expect(container.textContent).toContain('-w1+w2');
     const pyHelperGaps = [
@@ -413,9 +413,89 @@ test('the concise transcript shows a call as Name(argument) over one result line
       'EOF',
     ].join('\n');
     await render(toolPart('shell-py-pairs-loop', 'bash', { ...completed, input: { command: pyTopLevelPairs } }));
-    expect(row()?.textContent).toBe('Write(src/pairs.ts)');
+    expect(row()?.textContent).toBe('Edit(src/pairs.ts)');
     expect(container.textContent).toContain('-firstOld+firstNew');
     expect(container.textContent).toContain('-secondOld+secondNew');
+    const pyGuardedPairs = [
+      "cd /opt/proj/scripts && python3 -I - <<'EOF'",
+      'from pathlib import Path',
+      "p = Path('metrics.py'); s = p.read_text()",
+      'rep = [',
+      "    ('''line_a''', '''line_b'''),",
+      "    ('''line_c''', '''line_d'''),",
+      ']',
+      'for old, new in rep:',
+      '    n = s.count(old)',
+      '    if n != 1:',
+      "        raise SystemExit(f'pattern count {n}: {old[:80]}')",
+      '    s = s.replace(old, new)',
+      "p.write_text(s); print('patched', len(rep))",
+      'EOF',
+    ].join('\n');
+    await render(toolPart('shell-py-guarded-pairs', 'bash', { ...completed, input: { command: pyGuardedPairs } }));
+    expect(row()?.textContent).toBe('Edit(/opt/proj/scripts/metrics.py)');
+    expect(container.textContent).toContain('-line_a+line_b');
+    expect(container.textContent).toContain('-line_c+line_d');
+    const pyGuardedHelper = [
+      "python3 - <<'EOF'",
+      'import sys',
+      'def edit(path, pairs):',
+      '    s = open(path).read()',
+      '    for old, new in pairs:',
+      '        if old not in s:',
+      '            print(old)',
+      '            sys.exit(1)',
+      '        s = s.replace(old, new)',
+      "    open(path, 'w').write(s)",
+      "edit('src/guarded.ts', [('guardBefore', 'guardAfter')])",
+      'EOF',
+    ].join('\n');
+    await render(toolPart('shell-py-guarded-helper', 'bash', { ...completed, input: { command: pyGuardedHelper } }));
+    expect(row()?.textContent).toBe('Edit(src/guarded.ts)');
+    expect(container.textContent).toContain('-guardBefore+guardAfter');
+    const pyGuardedGlobalRep = [
+      "python3 - <<'EOF'",
+      "p = 'src/rep-guard.ts'",
+      's = open(p).read()',
+      'def rep(a, b):',
+      '    global s',
+      "    if a not in s: raise ValueError(f'missing: {a}')",
+      '    s = s.replace(a, b)',
+      "rep('oldRep', 'newRep')",
+      "open(p, 'w').write(s)",
+      'EOF',
+    ].join('\n');
+    await render(toolPart('shell-py-guarded-global', 'bash', { ...completed, input: { command: pyGuardedGlobalRep } }));
+    expect(row()?.textContent).toBe('Edit(src/rep-guard.ts)');
+    expect(container.textContent).toContain('-oldRep+newRep');
+    const pyReadWithThenWrite = [
+      "python3 - <<'EOF'",
+      "with open('src/with-rw.ts', encoding='utf-8') as f:",
+      '    s = f.read()',
+      "with open('src/with-rw.ts', 'w', encoding='utf-8') as f:",
+      '    f.write(s.upper())',
+      'EOF',
+    ].join('\n');
+    await render(toolPart('shell-py-with-rw', 'bash', { ...completed, input: { command: pyReadWithThenWrite } }));
+    expect(row()?.textContent).toBe('Edit(src/with-rw.ts)');
+    const pyReadPlusThenWrite = [
+      "python3 - <<'EOF'",
+      "with open('src/rplus.ts', 'r+') as f:",
+      '    s = f.read()',
+      "open('src/rplus.ts', 'w').write(s.upper())",
+      'EOF',
+    ].join('\n');
+    await render(toolPart('shell-py-rplus', 'bash', { ...completed, input: { command: pyReadPlusThenWrite } }));
+    expect(row()?.textContent).toBe('Edit(src/rplus.ts)');
+    const pyReadThenOverwriteLiteral = [
+      "python3 - <<'EOF'",
+      "s = open('src/overwrite.ts').read()",
+      "open('src/overwrite.ts', 'w').write('fresh literal')",
+      'EOF',
+    ].join('\n');
+    await render(toolPart('shell-py-read-overwrite', 'bash', { ...completed, input: { command: pyReadThenOverwriteLiteral } }));
+    expect(row()?.textContent).toBe('Write(src/overwrite.ts)');
+    expect(container.textContent).toContain('+fresh literal');
     const pyMergeSameFile = [
       "python3 - <<'EOF'",
       'def edit(path, pairs):',
@@ -489,6 +569,14 @@ test('the concise transcript shows a call as Name(argument) over one result line
       "python3 - <<'PY'\ndef edit(path, old, new):\n    s = open(path).read()\n    if old not in s:\n        return\n    open(path, 'w').write(s.replace(old, new))\nedit('a.ts', 'x', 'y')\nPY",
       "python3 - <<'PY'\np='a.ts'\ns=open(p).read()\npairs=[('a','b')]\npairs.append(('c','d'))\nfor old, new in pairs:\n    s=s.replace(old,new)\nopen(p,'w').write(s)\nPY",
       "python3 - <<'PY'\np='a.ts'\ns=open(p).read()\npairs=[('a','b')]\nfor old, new in pairs:\n    if flag:\n        s=s.replace(old,new)\nopen(p,'w').write(s)\nPY",
+      "python3 - <<'PY'\np='a.ts'\ns=open(p).read()\npairs=[('a','b')]\nfor old, new in pairs:\n    if s.count(old) != 1:\n        raise SystemExit(0)\n    s=s.replace(old,new)\nopen(p,'w').write(s)\nPY",
+      "python3 - <<'PY'\nimport sys\np='a.ts'\ns=open(p).read()\npairs=[('a','b')]\nfor old, new in pairs:\n    if old not in s:\n        sys.exit()\n    s=s.replace(old,new)\nopen(p,'w').write(s)\nPY",
+      "python3 - <<'PY'\np='a.ts'\ns=open(p).read()\npairs=[('a','b')]\nfor old, new in pairs:\n    if old not in s:\n        raise SystemExit(1 if flag else 0)\n    s=s.replace(old,new)\nopen(p,'w').write(s)\nPY",
+      "python3 - <<'PY'\np='a.ts'\ns=open(p).read()\npairs=[('a','b')]\nfor old, new in pairs:\n    if old not in s:\n        raise SystemExit(1)\n    else:\n        s=s.replace(old,new)\nopen(p,'w').write(s)\nPY",
+      "python3 - <<'PY'\np='a.ts'\ns=open(p).read()\npairs=[('a','b')]\nfor old, new in pairs:\n    if (s := s.replace(old, new)) == '':\n        raise SystemExit(1)\n    s=s.replace(old,new)\nopen(p,'w').write(s)\nPY",
+      "python3 - <<'PY'\np='a.ts'\ns=open(p).read()\npairs=[('a','b')]\nfor old, new in pairs:\n    if f\"{(s := s.replace(old, 'other'))}\" == '':\n        raise SystemExit(1)\n    s=s.replace(old,new)\nopen(p,'w').write(s)\nPY",
+      "python3 - <<'PY'\np='a.ts'\ns=open(p).read()\npairs=[('a','b')]\nfor old, new in pairs:\n    if old not in s:\n        if strict:\n            raise SystemExit(1)\n    s=s.replace(old,new)\nopen(p,'w').write(s)\nPY",
+      "python3 - <<'PY'\ndef edit(path, pairs):\n    s = open(path).read()\n    try:\n        for old, new in pairs:\n            if old not in s: raise SystemExit(1)\n            s = s.replace(old, new)\n    except SystemExit:\n        pass\n    open(path, 'w').write(s)\nedit('a.ts', [('x', 'y')])\nPY",
       "python3 - <<'PY'\ns=open('other.ts').read()\ns=s.replace('a','b')\nopen('target.ts','w').write(s)\nPY",
       "apply_patch <<PATCH\n*** Begin Patch\n*** Add File: demo.ts\n+$VALUE\n*** End Patch\nPATCH",
       "sed -i 's/^start.*/end/' dynamic", "sed -Ei 's/a+b/c/g' file", "sed -i -e s/a/b/ -e s/c/d/ file",

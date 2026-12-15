@@ -25,6 +25,8 @@ import {
   replaceMessageInEventOrder,
   findSettledCompactionTwin,
 } from "./message-ordering"
+import { backfillSessionSelectionFromMessage } from "./session-selection-backfill"
+export { backfillSessionSelectionFromMessage }
 
 const metadataFields = z.record(z.string(), z.json()).catch({})
 
@@ -178,21 +180,6 @@ export function reduceGlobalEvent(event: SyncEvent): GlobalEventResult {
   return null
 }
 
-
-export function backfillSessionSelectionFromMessage(session: Session, info: Message): Session {
-  if (info.role !== "assistant") return session
-  const needsAgent = !session.agent && Boolean(info.agent)
-  const needsModel = !session.model && Boolean(info.providerID && info.modelID)
-  if (!needsAgent && !needsModel) return session
-  const next: Session = { ...session }
-  if (needsAgent) next.agent = info.agent
-  if (needsModel) {
-    next.model = info.variant
-      ? { providerID: info.providerID, id: info.modelID, variant: info.variant }
-      : { providerID: info.providerID, id: info.modelID }
-  }
-  return next
-}
 
 export function applySessionPatch(session: Session, patch: SessionPatch): Session {
   const next: Session = patch.metadata === undefined ? { ...session } : withSessionMetadata(session, patch.metadata)

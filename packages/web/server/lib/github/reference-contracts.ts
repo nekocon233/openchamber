@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { checkContextSchema } from './pr-summaries.js';
 
 export const REFERENCE_PAGE_SIZE = 30;
 const REPOSITORY_FIELDS = 'name owner { login }';
@@ -50,18 +49,6 @@ fragment PullReference on PullRequest {
 }
 `;
 
-export const DISCUSSION_FRAGMENT = `
-fragment DiscussionReference on Discussion {
-  ${COMMON_FIELDS}
-  closed
-  stateReason
-  isAnswered
-  locked
-  upvoteCount
-  category { name emojiHTML isAnswerable }
-}
-`;
-
 const ISSUE_REFERENCE_FRAGMENT = `
 fragment IssueReference on Issue {
   ${COMMON_FIELDS}
@@ -70,134 +57,14 @@ fragment IssueReference on Issue {
 }
 `;
 
-export const REFERENCE_FRAGMENTS = `${ISSUE_REFERENCE_FRAGMENT}${PULL_REFERENCE_FRAGMENT}`;
+const REFERENCE_FRAGMENTS = `${ISSUE_REFERENCE_FRAGMENT}${PULL_REFERENCE_FRAGMENT}`;
 
 export const ISSUE_VIEWER_FIELDS = 'viewerDidAuthor assignees(first: 10) { nodes { isViewer } }';
-
-const DETAIL_COMMENT_LIMIT = 50;
-
-const DETAIL_COMMIT_LIMIT = 50;
-
-const DETAIL_THREAD_LIMIT = 50;
-
-const DETAIL_THREAD_COMMENT_LIMIT = 50;
-
-export const DETAIL_QUERY = `
-query ReferenceDetail($owner: String!, $repo: String!, $number: Int!) {
-  repository(owner: $owner, name: $repo) {
-    issueOrPullRequest(number: $number) {
-      __typename
-      ... on Issue {
-        number
-        body
-        viewerCanUpdate
-        comments(last: ${DETAIL_COMMENT_LIMIT}) { totalCount nodes { ...DetailComment } }
-      }
-      ... on PullRequest {
-        number
-        body
-        viewerCanUpdate
-        state
-        reviewDecision
-        headCommit: commits(last: 1) {
-          nodes {
-            commit {
-              statusCheckRollup {
-                contexts(first: 100) {
-                  nodes {
-                    __typename
-                    ... on CheckRun { databaseId name status conclusion startedAt checkSuite { app { databaseId } } }
-                    ... on StatusContext { context state }
-                  }
-                }
-              }
-            }
-          }
-        }
-        reviewRequests(first: 30) { nodes { requestedReviewer { __typename ... on User { login avatarUrl } } } }
-        additions
-        deletions
-        changedFiles
-        comments(last: ${DETAIL_COMMENT_LIMIT}) { totalCount nodes { ...DetailComment } }
-        commits(last: ${DETAIL_COMMIT_LIMIT}) {
-          totalCount
-          nodes { commit { oid messageHeadline committedDate url author { name user { login avatarUrl } } } }
-        }
-        reviews(last: 30) {
-          nodes { author { login avatarUrl } body state createdAt url }
-        }
-        reviewThreads(last: ${DETAIL_THREAD_LIMIT}) {
-          nodes {
-            id
-            isResolved
-            viewerCanResolve
-            viewerCanUnresolve
-            viewerCanReply
-            comments(first: ${DETAIL_THREAD_COMMENT_LIMIT}) {
-              nodes { author { login avatarUrl } body createdAt url path line originalLine startLine originalStartLine diffHunk }
-            }
-          }
-        }
-      }
-    }
-  }
-}
-fragment DetailComment on IssueComment { databaseId author { login avatarUrl } body createdAt url viewerCanUpdate viewerCanDelete }
-`;
-
-export const DISCUSSION_DETAIL_QUERY = `
-query DiscussionDetail($owner: String!, $repo: String!, $number: Int!) {
-  repository(owner: $owner, name: $repo) {
-    discussion(number: $number) {
-      number
-      body
-      locked
-      viewerCanUpdate
-      viewerCanClose
-      viewerCanReopen
-      category { isAnswerable }
-      comments(last: ${DETAIL_COMMENT_LIMIT}) {
-        totalCount
-        nodes {
-          id
-          author { login avatarUrl }
-          body
-          createdAt
-          url
-          isAnswer
-          viewerCanMarkAsAnswer
-          viewerCanUnmarkAsAnswer
-          viewerCanUpdate
-          viewerCanDelete
-          replies(first: ${DETAIL_THREAD_COMMENT_LIMIT}) {
-            nodes { id author { login avatarUrl } body createdAt url viewerCanUpdate viewerCanDelete }
-          }
-        }
-      }
-    }
-  }
-}
-`;
 
 export const referenceSearchPageSchema = z.object({
   pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }),
   nodes: z.array(z.unknown()),
 });
-
-export const SEARCH_QUERY = `
-query ReferenceSearch($q: String!, $first: Int!, $after: String, $withReviewRequests: Boolean!) {
-  search(type: ISSUE, query: $q, first: $first, after: $after) {
-    issueCount
-    pageInfo { hasNextPage endCursor }
-    nodes {
-      __typename
-      ...IssueReference
-      ...PullReference
-    }
-  }
-}
-${REFERENCE_FRAGMENTS}
-`;
 
 export const MINE_REFERENCE_SEARCH_QUERY = `
 query MineReferenceSearch(
@@ -233,20 +100,6 @@ query MineReferenceSearch(
   }
 }
 ${REFERENCE_FRAGMENTS}
-`;
-
-export const DISCUSSION_SEARCH_QUERY = `
-query DiscussionSearch($q: String!, $first: Int!, $after: String) {
-  search(type: DISCUSSION, query: $q, first: $first, after: $after) {
-    discussionCount
-    pageInfo { hasNextPage endCursor }
-    nodes {
-      __typename
-      ...DiscussionReference
-    }
-  }
-}
-${DISCUSSION_FRAGMENT}
 `;
 
 export const REPOSITORY_PULLS_QUERY = `
@@ -365,87 +218,5 @@ export const discussionDetailSchema = z.object({
         })),
       }),
     }).nullable(),
-  }).nullable(),
-});
-
-export const detailSchema = z.object({
-  repository: z.object({
-    issueOrPullRequest: z.discriminatedUnion('__typename', [
-      z.object({
-        __typename: z.literal('Issue'),
-        number: z.number().int(),
-        body: z.string().optional(),
-        viewerCanUpdate: z.boolean().optional(),
-        comments: z.object({ totalCount: z.number().int(), nodes: z.array(detailCommentSchema) }),
-      }),
-      z.object({
-        __typename: z.literal('PullRequest'),
-        number: z.number().int(),
-        body: z.string().optional(),
-        viewerCanUpdate: z.boolean().optional(),
-        state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
-        reviewDecision: z.enum(['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED']).nullable(),
-        headCommit: z.object({
-          nodes: z.array(z.object({
-            commit: z.object({
-              statusCheckRollup: z.object({ contexts: z.object({ nodes: z.array(checkContextSchema) }) }).nullable(),
-            }),
-          })),
-        }),
-        reviewRequests: z.object({
-          nodes: z.array(z.object({
-            requestedReviewer: z.object({
-              __typename: z.string(),
-              login: z.string().optional(),
-              avatarUrl: z.string().nullable().optional(),
-            }).nullable(),
-          })),
-        }),
-        additions: z.number().int(),
-        deletions: z.number().int(),
-        changedFiles: z.number().int(),
-        comments: z.object({ totalCount: z.number().int(), nodes: z.array(detailCommentSchema) }),
-        commits: z.object({
-          totalCount: z.number().int(),
-          nodes: z.array(z.object({
-            commit: z.object({
-              oid: z.string(),
-              messageHeadline: z.string(),
-              committedDate: z.string().nullable(),
-              url: z.string().nullable(),
-              author: z.object({ name: z.string().nullable(), user: userSchema }).nullable(),
-            }),
-          })),
-        }),
-        reviews: z.object({
-          nodes: z.array(z.object({
-            author: userSchema,
-            body: z.string(),
-            state: z.string(),
-            createdAt: z.string().nullable(),
-            url: z.string(),
-          })),
-        }),
-        reviewThreads: z.object({
-          nodes: z.array(z.object({
-            id: z.string().min(1),
-            isResolved: z.boolean(),
-            viewerCanResolve: z.boolean(),
-            viewerCanUnresolve: z.boolean(),
-            viewerCanReply: z.boolean(),
-            comments: z.object({
-              nodes: z.array(detailCommentSchema.extend({
-                path: z.string().nullable(),
-                line: z.number().int().nullable(),
-                originalLine: z.number().int().nullable(),
-                startLine: z.number().int().nullable().optional(),
-                originalStartLine: z.number().int().nullable().optional(),
-                diffHunk: z.string().nullable().optional(),
-              })),
-            }),
-          })),
-        }),
-      }),
-    ]).nullable(),
   }).nullable(),
 });

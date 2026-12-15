@@ -91,6 +91,7 @@ import { mcpGridI18n } from './mcp-grid.i18n';
 import { pluginsGridI18n } from './plugins-grid.i18n';
 import { integrationsCatalogI18n } from './integrations-catalog.i18n';
 import { diffFindI18n } from './diff-find.i18n';
+import { diffScrollbarCommentsI18n } from './diff-scrollbar-comments.i18n';
 import { diffReviewedI18n } from './diff-reviewed.i18n';
 import { gitRepositoriesI18n } from './git-repositories.i18n';
 import { contextWindowI18n } from './context-window.i18n';
@@ -497,6 +498,7 @@ export const dict: Record<I18nKey, string> = {
   ...integrationsCatalogI18n['zh-TW'],
   ...unifiedConversationsI18n['zh-TW'],
   ...diffFindI18n['zh-TW'],
+  ...diffScrollbarCommentsI18n['zh-TW'],
   ...diffReviewedI18n['zh-TW'],
   ...gitRepositoriesI18n['zh-TW'],
   ...contextWindowI18n['zh-TW'],

@@ -57,7 +57,7 @@ import { IntegrateCommitsDialog } from './git/IntegrateCommitsDialog';
 import { useIntegrateConflicts } from './git/useIntegrateConflicts';
 
 import { GitHeader } from './git/GitHeader';
-import { gitRequestErrorMessage } from './git/gitRequestErrorMessage';
+import { formatGitMutationBlockingReason, gitRequestErrorMessage } from './git/gitRequestErrorMessage';
 import { ButtonTooltip } from '@/components/ui/action-toolbar';
 import { StashesDialog } from './git/StashesDialog';
 import { ChangesPanel, type ChangesGroupConfig } from './git/ChangesPanel';
@@ -105,6 +105,7 @@ import { applyIdentityToRepository, identityApplicability, type IdentityApplicab
 import { instanceSshHostsFrom, remoteTraits, identityDisplayName } from '@/lib/source-control/identity';
 import { activeAuthor, offeredAuthors } from './git/gitAuthors';
 import { dirtySwitchPushTarget } from './git/dirtySwitchPushTarget';
+import { createRetryStash, type RetryStash } from './git/retryStash';
 import { mapWithConcurrency } from '@/lib/concurrency';
 
 type SyncAction = 'fetch' | 'pull' | 'sync' | 'publish' | null;
@@ -1355,22 +1356,12 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
     }
   }, [gitDirectory, stagedChangeEntries, settingsGitmojiEnabled, gitmojiEmojis, scrollActionPanelToBottom, t]);
 
-  const formatBlockingReason = (reason: ReturnType<typeof getMutationBlockingReasons>[number]): string => {
-    if (reason.reason === 'attention') {
-      return `${reason.attentionReason} in progress`;
-    }
-    if (reason.reason === 'missing') {
-      return 'worktree is missing';
-    }
-    return 'worktree is invalid';
-  };
-
   const handleCreateBranch = async (branchName: string) => {
     if (!gitDirectory || !status) return;
 
     const blockingReasons = getMutationBlockingReasons(worktreeAttachment);
     if (blockingReasons.length > 0) {
-      toast.error(t('gitView.toast.cannotCreateBranch', { reason: formatBlockingReason(blockingReasons[0]) }));
+      toast.error(t('gitView.toast.cannotCreateBranch', { reason: formatGitMutationBlockingReason(blockingReasons[0]) }));
       return;
     }
 
@@ -1398,7 +1389,7 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
 
     const blockingReasons = getMutationBlockingReasons(worktreeAttachment);
     if (blockingReasons.length > 0) {
-      toast.error(t('gitView.toast.cannotRenameBranch', { reason: formatBlockingReason(blockingReasons[0]) }));
+      toast.error(t('gitView.toast.cannotRenameBranch', { reason: formatGitMutationBlockingReason(blockingReasons[0]) }));
       return;
     }
 
@@ -1419,7 +1410,7 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
 
     const blockingReasons = getMutationBlockingReasons(worktreeAttachment);
     if (blockingReasons.length > 0) {
-      toast.error(t('gitView.toast.cannotCheckout', { reason: formatBlockingReason(blockingReasons[0]) }));
+      toast.error(t('gitView.toast.cannotCheckout', { reason: formatGitMutationBlockingReason(blockingReasons[0]) }));
       return;
     }
 
@@ -2144,28 +2135,27 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
       const branchLabel = stashDialogBranchLabel || branch;
       const hadStagedChanges = (status?.files ?? []).some(isStagedStatusFile);
 
+      const retry = createRetryStash(git, gitDirectory, operation, branchLabel);
+      let stash: RetryStash;
       try {
-        await git.stashGitChanges(gitDirectory, {
-          message: `Auto-stash before ${operation} with ${branchLabel}`,
-        });
+        stash = await retry.push(restoreAfter);
         if (hadStagedChanges) {
           bumpIndexRevision(gitDirectory);
         }
       } catch (stashErr) {
         const msg = stashErr instanceof Error ? stashErr.message : 'Failed to stash changes';
         toast.error(msg);
+        if (await retry.mayHaveStashed()) toast.info(t('gitView.toast.restoreStashManually'));
         return;
       }
 
       let operationSucceeded = false;
-      let hasConflict = false;
 
       try {
         if (operation === 'merge') {
           if (!git.merge) throw new Error('Git merge is unavailable on this runtime');
           const result = await git.merge(gitDirectory, { branch });
           if (result.conflict) {
-            hasConflict = true;
             setConflictFiles(result.conflictFiles ?? []);
             setConflictOperation('merge');
             setConflictDialogOpen(true);
@@ -2177,7 +2167,6 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
           if (!git.rebase) throw new Error('Git rebase is unavailable on this runtime');
           const result = await git.rebase(gitDirectory, { onto: branch });
           if (result.conflict) {
-            hasConflict = true;
             setConflictFiles(result.conflictFiles ?? []);
             setConflictOperation('rebase');
             setConflictDialogOpen(true);
@@ -2187,31 +2176,33 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
           }
         }
 
-        if (restoreAfter && operationSucceeded) {
+        if (restoreAfter && operationSucceeded && stash.pending && stash.hash) {
           try {
-            await git.popGitStash(gitDirectory, { ref: 'stash@{0}' });
+            await git.popGitStash(gitDirectory, { ref: stash.hash });
             bumpIndexRevision(gitDirectory);
+            stash.pending = false;
             toast.success(t('gitView.toast.stashedRestored'));
           } catch (popErr) {
             const popMessage = popErr instanceof Error ? popErr.message : t('gitView.toast.restoreStashFailed');
             toast.error(popMessage);
           }
-        } else if (restoreAfter && hasConflict) {
-          toast.info(t('gitView.toast.restoreStashManually'));
         }
 
         await refreshStatusAndBranches();
         await refreshLog();
       } catch (err) {
-        if (restoreAfter) {
+        if (restoreAfter && stash.pending && stash.hash) {
           try {
-            await git.popGitStash(gitDirectory, { ref: 'stash@{0}' });
+            await git.popGitStash(gitDirectory, { ref: stash.hash });
             bumpIndexRevision(gitDirectory);
+            stash.pending = false;
           } catch {
             // Ignore stash pop errors in this case
           }
         }
         throw err;
+      } finally {
+        if (restoreAfter && stash.pending) toast.info(t('gitView.toast.restoreStashManually'));
       }
     },
     [bumpIndexRevision, gitDirectory, git, status, stashDialogOperation, stashDialogBranch, stashDialogBranchLabel, refreshStatusAndBranches, refreshLog, t]

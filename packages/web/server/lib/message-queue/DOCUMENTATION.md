@@ -39,7 +39,7 @@ UI-side queue and foreground auto-send hook.
 
 ## TypeScript boundaries
 
-`runtime.ts` (together with `attachments.ts`, `send-config.ts`, and `skills.ts`) owns the parsed, persisted, and public forms of a queue item.
+`queued-item.ts` (together with `attachments.ts`, `send-config.ts`, and `skills.ts`) owns the parsed, persisted, and public forms of a queue item.
 Its input types come from boundary schemas, which retain the defaults and
 TypeError refusals. Context metadata is checked only as a non-array object and
 passed through by reference; its properties remain unchecked until read.
@@ -110,6 +110,9 @@ reads enforce these invariants without casts or non-null assertions.
 
 - `runtime.ts` — `createMessageQueueRuntime(...)` (state, persistence,
   dispatch loop, event handling).
+- `queued-item.ts` — the queue item types and their boundary schemas:
+  `parseQueuedItemInput` for an enqueue, `parseStoredItem` for a persisted
+  item, and `toPublicItem` for what the routes answer.
 - `routes.ts` — `registerMessageQueueRoutes(app, runtime)`, the HTTP boundary.
 - `enqueue-cancels.ts` — cancels by client key: the cancels that overtook their
   enqueue and the keys already delivered.

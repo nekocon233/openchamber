@@ -4,7 +4,6 @@ import { isPendingInboxMessage } from "./optimistic"
 
 export const INITIAL_USER_TURNS = 10
 export const MAX_MESSAGE_PAGE_SIZE = 200
-const EXTENSION_ESTIMATE_HEADROOM = 1.2
 
 export type FetchedPage = {
   session: Message[]
@@ -43,40 +42,6 @@ export const findHistoryTrimIndex = (messages: Message[], maxRecords: number): n
 type WindowGoal = {
   isSatisfied: (window: FetchedPage) => boolean
   targetTurns: number
-}
-
-export async function extendWindow(
-  firstPage: FetchedPage,
-  goal: WindowGoal,
-  maxRecords: number,
-  fetchOlder: (limit: number, cursor: string) => Promise<FetchedPage>,
-  isCurrent: () => boolean,
-): Promise<FetchedPage | null> {
-  let window = firstPage
-  const visited = new Set<string>()
-  while (!window.complete && !goal.isSatisfied(window)) {
-    const held = window.session.length
-    const turns = countUserMessages(window.session)
-    const remaining = maxRecords - held
-    if (turns > 0 && remaining <= 0) break
-    const cursor = window.cursor
-    if (!cursor || visited.has(cursor)) break
-    visited.add(cursor)
-    const estimate = turns > 0
-      ? Math.ceil((held * goal.targetTurns * EXTENSION_ESTIMATE_HEADROOM) / turns) - held
-      : MAX_MESSAGE_PAGE_SIZE
-    const limit = turns > 0 ? Math.max(1, Math.min(estimate, remaining)) : estimate
-    const older = await fetchOlder(limit, cursor)
-    if (!isCurrent()) return null
-    if (older.session.length === 0 && !older.complete) break
-    window = {
-      session: [...older.session, ...window.session],
-      partsByMessageID: new Map([...window.partsByMessageID, ...older.partsByMessageID]),
-      cursor: older.cursor,
-      complete: older.complete,
-    }
-  }
-  return window
 }
 
 export const refreshWindowGoal = (

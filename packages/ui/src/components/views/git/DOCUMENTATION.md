@@ -229,7 +229,7 @@ operation contracts belong to the runtime APIs and source-control modules.
   while open, since a repository's remote branches made every header render
   slow. A changed-file row mounts its hover actions on first hover or focus,
   and its stage button uses the list's delegated tooltip.
-- A narrow-layout changed-file row (`WorkingChangeRow`) re-renders only when its
+- A narrow-layout changed-file row re-renders only when its
   own data changes. It takes values and one stable `actions` object that reads
   the body's latest handlers, and keeps its `FileEntry` object while a status
   refresh rebuilds an equal one. Each cached entry remembers the status record
@@ -248,9 +248,8 @@ operation contracts belong to the runtime APIs and source-control modules.
   `useIntersectionRows` ignores observer entries while its scroller is not
   rendered, so a pane hidden behind another surface keeps each row as it was.
 - `GitHeader` is memoized and `GitViewBody` hands it only stable props: handlers
-  through `useGitHeaderActions` (stable identities that call the latest
-  handler), the scope selector and diff options menu as memoized nodes from
-  `useWorkingHeaderControls`, and a memoized `remotes` list. An optional action
+  with stable identities that call the latest handler, the scope selector and
+  diff options menu as memoized nodes, and a memoized `remotes` list. An optional action
   is still `undefined` exactly when the action is unavailable. A new inline
   handler or JSX prop on `GitHeader` brings back the header's re-render (about
   100 components) on every body render.
@@ -269,7 +268,7 @@ operation contracts belong to the runtime APIs and source-control modules.
   `maxCount`), the same source the list and its loading state read.
 - Find in changes and Alt+Up/Down file stepping run on the standalone diff
   view's hooks (`useDiffViewFind`, `useDiffFindSurface`, `useChangedFileStepping`)
-  in both bodies: working changes (`useWorkingDiffNavigation`) and the review
+  in both bodies: working changes and the review
   scopes. Each body's root is its own `[data-find-surface]` and hosts the
   `DiffFindBar`. A step lands where a chat reveal does: working changes through
   `useWorkingFocus`'s `focus` (open the group, expand, select, scroll), review
@@ -297,8 +296,7 @@ operation contracts belong to the runtime APIs and source-control modules.
 - **Repositories of a project.** The desktop panel shows every repository
   `useProjectRepositories` lists, each as one row (icon, name, branch, ahead
   and behind, changed-file count, and a hover stage-all button when it has
-  unstaged files) over its indented tree (`RepositoryRows.tsx`,
-  `useGitPanelRepositories`). When a listed repository has only unstaged files,
+  unstaged files) over its indented tree (`useGitPanelRepositories`). When a listed repository has only unstaged files,
   the redundant `Changes` header is omitted and files sit directly under the
   repository row; once a repository has staged files, quiet non-sticky
   indented `Staged` and `Changes` sub-headers appear. Nested repositories
@@ -411,8 +409,8 @@ operation contracts belong to the runtime APIs and source-control modules.
   Unreviewed files only filter, the step to the next unreviewed file and the
   focused file's review shortcut need: each of them walks the whole list and
   moves on into the next repository. Mobile Changes uses the same hook
-  (`apps/useMobileChangesReview.ts`). A narrow row is a `WorkingChangeRow`
-  addressed by its section's id, which names the repository too.
+  (`apps/useMobileChangesReview.ts`). A narrow row is addressed by its
+  section's id, which names the repository too.
 - A repository's marks are shown, pruned and changed only once its status
   came from a full read (`useLinesOwed`, the store's `linesOwed`). A
   repository that is not active is read light first, a light status lists its
@@ -431,8 +429,8 @@ operation contracts belong to the runtime APIs and source-control modules.
   all-reviewed note under the rows; a project that is one repository shows
   the note alone. A file asked for from outside unfolds its repository even
   when the filter had emptied that repository's section.
-- Moving, reverting and reverting-everything markers are kept per repository
-  (`useWorkingChangeActions`), and a section carries its repository's markers
+- Moving, reverting and reverting-everything markers are kept per repository,
+  and a section carries its repository's markers
   to its rows. Stage, unstage, discard and the status reconcile after an index
   change take the repository they act on; each repository has its own
   reconcile, so a second repository's change does not cancel the first one's.
@@ -499,7 +497,7 @@ old folder reaches the new server.
 
 ### Why one unified Git & Changes surface and not two rail icons
 
-Git operations and inline diffs share the same working-tree loop: staging files or hunks, reviewing edits, and committing. Merging them into the retained `git` surface removes the tab-switch ping-pong, adapts automatically between narrow inline accordions and wide master-detail without a manual tree toggle, and keeps `DiffViewOptionsMenu` (`equalizer-2`) separate from repository operations in `···`.
+Git operations and inline diffs share the same working-tree loop: staging files or hunks, reviewing edits, and committing. Merging them into the retained `git` surface removes the tab-switch ping-pong, adapts automatically between narrow inline accordions and wide master-detail without a manual tree toggle, and keeps the diff options menu (`equalizer-2`) separate from repository operations in `···`.
 
 ### Why inline Commits scope with right-click actions and not History/Graph dialogs
 

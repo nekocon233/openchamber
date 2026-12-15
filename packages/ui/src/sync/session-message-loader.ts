@@ -1,5 +1,5 @@
 import type { Message, Part, Session } from '@/lib/opencode/model';
-import { OpencodeApiError, type MessagePage, type OpenCodeClient, type PendingInboxMessage } from '@/lib/opencode/client';
+import { type OpenCodeClient, type PendingInboxMessage } from '@/lib/opencode/client';
 import { findCompletedReplyIds } from '@/lib/messages/latestReply';
 import { olderMessagesCursor } from '@/lib/opencode/messageCursor';
 import type { ChildStoreManager, DirectoryStore } from "./child-store"
@@ -14,7 +14,6 @@ import {
   withoutEchoedOptimisticRecords,
   withoutHistoryOutsideWindow,
   withoutUndeliveredOutsidePage,
-  type OptimisticItem,
 } from "./optimistic"
 import { findMessageIndex, insertMessageInEventOrder, sortMessagesChronologically } from "./message-ordering"
 import { getSessionMaterializationStatus, materializeFetchedSessionPage } from "./materialization"
@@ -25,14 +24,13 @@ import {
   getSessionPrefetch,
   setSessionPrefetch,
 } from "./session-prefetch-cache"
-import { isVSCodeRuntime } from "@/lib/desktop"
-import { isMobileSurfaceRuntime } from "@/lib/runtimeSurface"
+import { computeStaleRefreshRetryDelayMs, getInitialPageSize, getInitialWindowMaxRecords, isConstrainedRuntime } from "./session-message-loader-policy"
 import { normalizePath } from "@/lib/pathNormalization"
 import { nodeIdOfLocation } from "@/lib/locations/location"
 import { startSessionLoadPerformanceEvent } from "./session-load-performance"
 import { dropSessionCaches } from "./session-cache"
 import { SessionCacheRetention } from "./session-cache-retention"
-import { readOpeningInbox, type OpeningInboxRead } from "./session-opening-inbox"
+import { readOpeningInbox } from "./session-opening-inbox"
 import { SESSION_CACHE_LIMIT } from "./types"
 import { fitPageToCachedWindow, isCachedTranscriptRecord } from "./transcript-cache"
 import {
@@ -47,127 +45,23 @@ import {
 } from "./session-cold-window"
 import { getRuntimeKey, RuntimeContextChangedError } from "@/lib/runtime-switch"
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry"
-import type { NativeMessagePage } from "@/lib/api/types"
 import { NativeAgentsRequestError, NativeAgentsUnsupportedError } from "@/lib/native-agents/errors"
 import { isNativeSessionId } from "@/lib/native-agents/ids"
 import type { FetchedPage } from "./session-message-window"
+import type { DirectoryStoreSetter, LoaderConfiguration, LoaderEntry, LoadNativeMessages, LoadPerformanceDetails, OpenCodeStartupSignal, SessionMessageEnsureOptions, SessionMessageLoadKind, SessionMessageLoadState, SessionMessagePageSource, SessionMessageTarget } from "./session-message-loader-types"
+export type { SessionMessageLoadState, SessionMessagePageSource, SessionMessageTarget } from "./session-message-loader-types"
+export { getInitialPageSize }
 
-// One agent turn can span well over a hundred tool steps, so the first
-// request is sized to hold a long last turn without a follow-up read.
-const INITIAL_MESSAGE_PAGE_SIZE = 100
-const CONSTRAINED_INITIAL_MESSAGE_PAGE_SIZE = 50
 const HISTORY_MESSAGE_PAGE_SIZE = 100
 // Extra pages one interactive history action may read to reach a user prompt.
 const HISTORY_TURN_ALIGNMENT_EXTRA_PAGES = 2
 const CONSTRAINED_SESSION_CACHE_LIMIT = 6
-// Cold navigation extends the first page backward through the cursor until
-// INITIAL_USER_TURNS prompts are present or this many records are held. The
-// ceiling never stops it before the newest prompt. Nothing already downloaded
-// is requested again.
-const INITIAL_WINDOW_MAX_RECORDS = 300
-const CONSTRAINED_INITIAL_WINDOW_MAX_RECORDS = 200
 // An extension page is sized from the turn density already fetched, with this
 // headroom so uneven turns rarely need one more round trip.
 const EXTENSION_ESTIMATE_HEADROOM = 1.2
 // Tail read that confirms a cached transcript after a stream gap. It usually
 // overlaps the cache; when it does not, the window is read back further.
 const STALE_HISTORY_TAIL_LIMIT = 30
-const STALE_HISTORY_RETRY_BASE_MS = 2_000
-const STALE_HISTORY_RETRY_MAX_MS = 30_000
-const STALE_HISTORY_RETRY_PERMANENT_MS = 60_000
-export type SessionMessageTarget = {
-  directory: string
-  sessionID: string
-}
-
-export type SessionMessageLoadKind = "initial" | "older" | "refresh" | "prefetch"
-export type SessionMessageLoadStatus = "idle" | "loading" | "ready" | "error"
-type SessionMessageEnsureOptions = {
-  force?: boolean
-  reason?: "navigation" | "reactive" | "prefetch"
-  opening?: boolean
-}
-
-export type SessionMessageLoadState = {
-  status: SessionMessageLoadStatus
-  loadingKind: SessionMessageLoadKind | null
-  error: Error | null
-  resolved: boolean
-  limit: number
-  cursor: string | undefined
-  complete: boolean
-  generation: number
-  updatedAt: number | undefined
-  olderCompletedReplyIds: ReadonlySet<string>
-}
-
-type LoaderEntry = {
-  target: SessionMessageTarget
-  snapshot: SessionMessageLoadState
-  listeners: Set<() => void>
-  inflight: Promise<void> | null
-  queuedForce: Promise<void> | null
-  queuedForceReason: SessionMessageEnsureOptions["reason"]
-  queuedRefresh: Promise<void> | null
-  queuedRefreshLimit: number
-  needsFreshInbox?: boolean
-  fillingWindow?: symbol
-  optimistic: Map<string, OptimisticItem>
-  /** History was dropped by retention; events since then are not coverage. */
-  evicted: boolean
-  /**
-   * The loader's history epoch at the start of the last authoritative read
-   * that confirmed this transcript. Older than the current epoch means a
-   * stream gap may have hidden changes from it.
-   */
-  verifiedEpoch: number
-  /**
-   * The newest cached record when the first stream gap after the last
-   * confirmation happened. Records before it are known contiguous; records
-   * after it may have arrived by live events with a hole behind them, so a
-   * stale tail refresh joins the cache only through this record.
-   */
-  historyEpoch: number
-  gapAnchorID: string | null
-  inboxSeeded: boolean
-  openingInbox?: OpeningInboxRead
-  nativeHistoryRevision: number | null
-  staleRetryFailures: number
-  staleRetryAfter: number
-}
-
-type LoadPerformanceDetails = {
-  retryCount: number
-  recordCount: number
-}
-
-/**
- * The loader only needs one page call. Narrowing the dependency to that call
- * keeps the adapter (`opencodeClient`) the single place that knows how the
- * server encodes messages, and keeps tests free of a whole SDK double.
- */
-export type SessionMessagePageSource = {
-  getSessionMessages(
-    id: string,
-    options?: { limit?: number; cursor?: string; order?: "asc" | "desc"; partShells?: boolean; coldWindow?: boolean },
-    directory?: string | null,
-  ): Promise<MessagePage>
-  getSessionInbox?(id: string, directory?: string | null): Promise<readonly PendingInboxMessage[]>
-}
-
-type LoaderConfiguration = {
-  sdk: SessionMessagePageSource
-  runtimeKey: string
-  authority?: OpenCodeClient
-}
-
-type LoadNativeMessages = (params: {
-  sessionID: string
-  directory: string
-  limit: number
-  before?: string
-  expectedRuntimeKey: string
-}) => Promise<NativeMessagePage>
 
 // Native CLI sessions read their history from the OpenChamber server, which
 // projects the CLI's own transcript; OpenCode has never heard of them.
@@ -178,25 +72,10 @@ const loadNativeMessagesFromRuntime: LoadNativeMessages = (params) => {
   return nativeAgents.loadMessages(params.sessionID, params.directory, { limit: params.limit, before: params.before })
 }
 
-/** OpenCode's first connection of the page (`openCodeStartupSignal`). */
-type OpenCodeStartupSignal = {
-  isStarting(): boolean
-  /** Resolves on the first connection; rejects when OpenCode does not come up. */
-  waitForConnection(): Promise<void>
-}
-
 const NO_OPENCODE_STARTUP: OpenCodeStartupSignal = {
   isStarting: () => false,
   waitForConnection: () => Promise.resolve(),
 }
-
-const isConstrainedRuntime = () => isVSCodeRuntime() || isMobileSurfaceRuntime()
-export const getInitialPageSize = () => isConstrainedRuntime()
-  ? CONSTRAINED_INITIAL_MESSAGE_PAGE_SIZE
-  : INITIAL_MESSAGE_PAGE_SIZE
-const getInitialWindowMaxRecords = () => isConstrainedRuntime()
-  ? CONSTRAINED_INITIAL_WINDOW_MAX_RECORDS
-  : INITIAL_WINDOW_MAX_RECORDS
 
 const countUserMessages = (messages: Message[]): number => {
   let turns = 0
@@ -207,19 +86,6 @@ const toLoadError = (error: unknown): Error =>
   error instanceof Error ? error : new Error("Session messages could not be loaded")
 
 const entryCoversHistory = (entry: LoaderEntry): boolean => entry.snapshot.resolved && !entry.evicted
-
-const computeStaleRefreshRetryDelayMs = (error: Error, failures: number): number => {
-  const status = error instanceof NativeAgentsRequestError
-    ? error.status
-    : error instanceof OpencodeApiError
-      ? error.status
-      : undefined
-  if (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429) {
-    return STALE_HISTORY_RETRY_PERMANENT_MS
-  }
-  const exponent = Math.min(Math.max(0, failures - 1), 4)
-  return Math.min(STALE_HISTORY_RETRY_MAX_MS, STALE_HISTORY_RETRY_BASE_MS * 2 ** exponent)
-}
 
 const filterIdentifiedParts = (parts: Part[]): Part[] => parts
   .filter((part) => Boolean(part?.id))
@@ -1440,10 +1306,6 @@ export class SessionMessageLoader {
     })
   }
 }
-
-type DirectoryStoreSetter = (
-  partial: Partial<DirectoryStore> | ((state: DirectoryStore) => Partial<DirectoryStore> | DirectoryStore),
-) => void
 
 let imperativeLoader: SessionMessageLoader | null = null
 

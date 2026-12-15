@@ -62,7 +62,7 @@ const skippingAdoptions = <S>(storage: DeferredPersistStorage<S> | undefined): D
   }
 );
 
-export const uiStorePersistOptions = {
+const uiStorePersistOptions = {
   merge: (persistedState: unknown, currentState: UIStore): UIStore => {
     const layout = persistedWorkspaceLayoutSchema.parse(persistedState);
     const review = layout.pullRequestReviewLayout;

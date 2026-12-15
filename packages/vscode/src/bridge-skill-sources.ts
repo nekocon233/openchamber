@@ -2,12 +2,14 @@ import { discoverSkills, mergeDiscoveredSkills, type DiscoveredSkill } from './o
 import { type SkillsCatalogSourceConfig } from './skillsCatalog';
 import { type MagicPromptHttpResponse, type MagicPromptRequest } from './magic-prompts';
 import type { BridgeContext } from './bridge';
+import type { readSettingsForBridge } from './bridge-settings-runtime';
 
 export type ConfigRuntimeDeps = {
-  readSettings: (ctx?: BridgeContext) => Record<string, unknown>;
+  readSettings: typeof readSettingsForBridge;
   persistSettings: (changes: Record<string, unknown>, ctx?: BridgeContext) => Promise<Record<string, unknown>>;
   handleMagicPromptRequest: (request: MagicPromptRequest) => Promise<MagicPromptHttpResponse>;
   fetchOpenCodeSkillsFromApi: (ctx: BridgeContext | undefined, workingDirectory?: string) => Promise<DiscoveredSkill[] | null>;
+  loadSkillBody: (ctx: BridgeContext | undefined, skill: DiscoveredSkill, workingDirectory?: string) => Promise<DiscoveredSkill>;
   homedir: () => string;
   clientReloadDelayMs: number;
 };
@@ -40,7 +42,7 @@ export const parseSkillsCatalogSources = (settings: Record<string, unknown>): Sk
 };
 
 export const resolveDiscoveredSkills = async (
-  deps: ConfigRuntimeDeps,
+  deps: Pick<ConfigRuntimeDeps, 'fetchOpenCodeSkillsFromApi'>,
   ctx: BridgeContext | undefined,
   workingDirectory?: string,
 ): Promise<DiscoveredSkill[]> => mergeDiscoveredSkills(

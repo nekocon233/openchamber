@@ -1,5 +1,4 @@
 import type { SourceControlProviderId } from './providers/descriptor.js';
-import type { ReviewCommentSide } from './review-state.js';
 import type { RepositoryReferenceReview } from './reviewSummary.js';
 import type {
   ChangeRequestReviewState as BaseChangeRequestReviewState,
@@ -18,6 +17,7 @@ export type {
   ReviewerStateValue,
 } from './review-types';
 export type { SourceControlReferenceLink } from './references.js';
+export type * from './review-writes';
 
 export interface ChangeRequestReviewState extends BaseChangeRequestReviewState {
   viewerCommentedPaths?: string[] | undefined;
@@ -775,53 +775,10 @@ export interface ThreadResolveInput extends SourceControlMutationContext<SourceC
   resolved: boolean;
 }
 
-export type ReviewVerdict = 'approve' | 'request-changes' | 'comment';
-
-export type ReviewCommentPosition =
-  | { path: string; side: ReviewCommentSide; line: number; startLine?: number }
-  | { path: string; side?: never; line?: never; startLine?: never };
-
-export type ReviewCommentInput = SourceControlMutationContext<SourceControlExistingMutationTarget> & ReviewCommentPosition & {
-  body: string;
-};
-
-export interface ReviewCommentUpdateInput extends SourceControlMutationContext<SourceControlExistingMutationTarget> {
-  commentId: string;
-  body: string;
-}
-
-export interface ReviewCommentDeleteInput extends SourceControlMutationContext<SourceControlExistingMutationTarget> {
-  commentId: string;
-}
-
-export type ReviewDiscardInput = SourceControlMutationContext<SourceControlExistingMutationTarget>;
-
-export interface ReviewDismissInput extends SourceControlMutationContext<SourceControlExistingMutationTarget> {
-  reviewId?: string;
-  message?: string;
-  dismissed?: boolean;
-}
-
-export interface SourceControlReviewWrites {
-  changeRequestReviewComment(payload: ReviewCommentInput): Promise<SourceControlMutationReceipt<SourceControlEmptyMutationResult>>;
-  changeRequestReviewCommentUpdate(payload: ReviewCommentUpdateInput): Promise<SourceControlMutationReceipt<SourceControlEmptyMutationResult>>;
-  changeRequestReviewCommentDelete(payload: ReviewCommentDeleteInput): Promise<SourceControlMutationReceipt<SourceControlEmptyMutationResult>>;
-  changeRequestReviewDiscard(payload: ReviewDiscardInput): Promise<SourceControlMutationReceipt<SourceControlEmptyMutationResult>>;
-  changeRequestDismissReview(payload: ReviewDismissInput): Promise<SourceControlMutationReceipt<SourceControlEmptyMutationResult>>;
-}
-
-export type ChangeRequestReviewStateResult =
-  | { connected: false }
-  | ({ connected: true } & ChangeRequestReviewState);
-
 export interface SetLabelsInput extends SourceControlMutationContext<SourceControlExistingMutationTarget> {
   labels: string[];
   add: string[];
   remove: string[];
-}
-
-export interface SetReviewersInput extends SourceControlMutationContext<SourceControlExistingMutationTarget> {
-  reviewers: string[];
 }
 
 export interface SetStateInput extends SourceControlMutationContext<SourceControlExistingMutationTarget> {
@@ -843,10 +800,3 @@ export interface SetDiscussionAnswerInput extends SourceControlMutationContext<S
   commentId: string;
   answer: boolean;
 }
-
-export type ReviewChangeRequestInput = SourceControlMutationContext<SourceControlExistingMutationTarget> & {
-  body?: string;
-} & (
-  | { verdict: ReviewVerdict; votes?: never }
-  | { votes: Record<string, number>; verdict?: never; publishDrafts?: boolean }
-);

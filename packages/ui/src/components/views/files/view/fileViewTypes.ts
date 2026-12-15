@@ -28,4 +28,3 @@ export interface FilesViewProps {
 
 export type TextViewMode = 'view' | 'edit';
 export type PreviewViewMode = 'preview' | 'edit';
-export type FilesViewOptions = Required<Pick<FilesViewProps, 'visible'>> & Pick<FilesViewProps, 'mode' | 'onCloseFile' | 'editorRef'>;

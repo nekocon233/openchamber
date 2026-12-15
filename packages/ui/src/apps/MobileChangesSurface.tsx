@@ -955,7 +955,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         isReviewed={isWorkingReviewed(detailEntry)}
         onToggleReviewed={() => toggleWorkingReview(detailEntry)}
         onBack={() => setRoute({ type: 'list' })}
-        onRetry={() => setDiffRetryNonce((value) => value + 1)}
+        onRetry={() => setDiffRetryNonce((value) => value + 1)} visible={visible}
       />
     );
   }
@@ -970,7 +970,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         fileExists={turnFiles.some((file) => file.path === route.path)}
         isReviewed={comparisonReviewedPaths.has(route.path)}
         onToggleReviewed={() => toggleComparisonReview(route.path)}
-        onBack={() => setRoute(LIST_ROUTE)}
+        onBack={() => setRoute(LIST_ROUTE)} visible={visible}
       />
     );
   }
@@ -1007,7 +1007,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         ? { line: commentTarget.line, side: commentTarget.side, nonce: commentTarget.nonce }
         : null}
       onTargetReached={onCommentTargetDone}
-      onBack={reviewContext ? undefined : () => { clearCommentTargets(); setRoute(LIST_ROUTE); }}
+      onBack={reviewContext ? undefined : () => { clearCommentTargets(); setRoute(LIST_ROUTE); }} visible={visible}
       {...comparisonDiff}
     />
   ) : null;

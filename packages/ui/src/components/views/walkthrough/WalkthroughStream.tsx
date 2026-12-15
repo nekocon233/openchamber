@@ -18,6 +18,7 @@ import { findRunKey, UNCOVERED_STOP_ID } from './walkthroughFind';
 import { stopElementId } from './stopElementId';
 import type { WalkthroughFindRevealRequest } from './useWalkthroughFind';
 import type { DiffFindWordRequest, PierreDiffViewerHandle } from '@/components/views/PierreDiffViewer';
+import { DiffScrollbarMarkersContext, useDiffScrollbarMarkers } from '@/hooks/useDiffScrollbarMarkers';
 
 interface WalkthroughStreamProps {
   view: WalkthroughView;
@@ -39,6 +40,7 @@ interface WalkthroughStreamProps {
   onExpandStop?: (stopId: string) => void;
   registerFindViewerRef?: (runKey: string, handle: PierreDiffViewerHandle | null) => void;
   onFindWordRequest?: (runKey: string, request: DiffFindWordRequest) => void;
+  visible?: boolean;
 }
 
 const JUMP_SETTLE_MS = 1200;
@@ -332,6 +334,7 @@ export const WalkthroughStream = memo(function WalkthroughStream({
   onExpandStop,
   registerFindViewerRef,
   onFindWordRequest,
+  visible = true,
 }: WalkthroughStreamProps) {
   const { t } = useI18n();
   const scrollRef = useRef<HTMLElement | null>(null);
@@ -512,15 +515,21 @@ export const WalkthroughStream = memo(function WalkthroughStream({
     () => new Map((view.walkthrough.routine ?? []).map((entry) => [entry.path, entry.note])),
     [view.walkthrough.routine],
   );
+  const { registry: scrollbarMarkersRegistry, source: scrollbarMarkersSource } = useDiffScrollbarMarkers(scrollRef, {
+    enabled: visible,
+    includeFilePath: true,
+  });
 
   return (
     <ScrollableOverlay
       ref={scrollRef}
       outerClassName="min-h-0 flex-1"
+      verticalMarkers={scrollbarMarkersSource}
       data-diff-virtual-root
       data-diff-virtual-content
       disableHorizontal
     >
+      <DiffScrollbarMarkersContext.Provider value={scrollbarMarkersRegistry}>
       {summary && (
         <p className="typography-ui-label px-4 pt-4 text-muted-foreground">{summary}</p>
       )}
@@ -633,6 +642,7 @@ export const WalkthroughStream = memo(function WalkthroughStream({
             })}
         </section>
       )}
+      </DiffScrollbarMarkersContext.Provider>
     </ScrollableOverlay>
   );
 });

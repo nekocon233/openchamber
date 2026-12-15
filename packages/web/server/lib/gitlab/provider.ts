@@ -7,6 +7,7 @@ import { reviewDraftEntries } from '../source-control/review-position.js';
 import { reviewDismissalEntries } from './review-dismiss-mutation.js';
 import { verifyGitLabToken } from './verify.js';
 import { isString } from './validation.js';
+import { includes, validNames } from './input-guards.js';
 import { gitlabDescriptor } from './descriptor.js';
 import { digestMutationInput } from '../source-control/mutation-executor.js';
 import { changeRequestWriteEntries } from './change-request-writes.js';
@@ -111,12 +112,6 @@ type Failure = { status?: number; kind?: string; message?: unknown };
 
 const hasFailureFields = (value: unknown): value is Failure => value != null;
 const isCreate = (step: ResolveInput): step is Extract<ResolveInput, { kind: 'change-request-create' }> => step.kind === 'change-request-create';
-const includes = <T extends SourceControlJson>(items: readonly T[], value: SourceControlJson | undefined): value is T => {
-  const candidates: readonly (SourceControlJson | undefined)[] = items;
-  return candidates.includes(value);
-};
-const validNames = (value: SourceControlJson | undefined, limit: number): value is string[] =>
-  !(!Array.isArray(value) || value.length > limit || value.some((entry) => !isString(entry) || !entry.trim() || entry.length > 256));
 
 const responseError = (status: number, body: { error: string; status?: string }) => Object.assign(new Error(body.error), { sourceControlResponse: { status, body } });
 

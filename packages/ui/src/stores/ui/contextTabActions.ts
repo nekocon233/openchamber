@@ -11,11 +11,11 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import { directoryMayHaveActiveProjectAction, useTerminalStore } from '@/stores/useTerminalStore';
 import { useFilesViewTabsStore } from '../useFilesViewTabsStore';
 import { isVSCodeRuntime } from '@/lib/desktop';
-import { discardFileDrafts, readFileDraft } from '@/lib/fileDrafts';
+import { discardFileDrafts } from '@/lib/fileDrafts';
 import { commentComparisonScope } from '@/lib/commentLocation';
 import { forgetBrowserTabOpenedWithAddress, noteBrowserTabOpenedWithAddress, requestBrowserTabLoad } from '@/lib/browser/devServerWait';
 import { CONTEXT_ZONES, getZoneView, resolveZoneActiveTab, resolveZoneActiveTabId, withZoneView, zoneOfMode, getDefaultContextZone, type ContextZone } from '@/lib/workspace/zones';
-import type { ContextPanelTab, ContextPanelDirectoryState, UIStore, UIStoreSlice } from './types';
+import type { ContextPanelTab, ContextPanelDirectoryState, UIStoreSlice } from './types';
 import {
   normalizeDirectoryPath,
   normalizeContextTargetPath,
@@ -41,6 +41,7 @@ import {
   clearContextZoneReturnStack,
   pruneContextZoneReturnStacks,
 } from './contextPanelState';
+import { createContextFileTabActions } from './contextFileTabActions';
 
 let remoteDesktopRequestCounter = 0;
 
@@ -58,20 +59,6 @@ const noteBrowserTabAddressRequested = (
     return;
   }
   noteBrowserTabOpenedWithAddress(directory, tabID);
-};
-
-const openFileTab = (state: UIStore, directory: string, filePath: string, preview: boolean) => {
-  const tabs = state.contextPanelByDirectory[directory]?.tabs ?? [];
-  const previewTab = preview ? tabs.find((tab) => tab.preview && tab.targetPath !== filePath) : undefined;
-  if (previewTab?.targetPath && readFileDraft(previewTab.targetPath)) {
-    state.pinContextPanelTab(directory, previewTab.id);
-  }
-  const replacedPreviewPath = previewTab?.targetPath && !readFileDraft(previewTab.targetPath) ? previewTab.targetPath : null;
-  const alreadyOpen = tabs.some((tab) => tab.mode === 'file' && tab.targetPath === filePath);
-  state.openContextPanelTab(directory, { mode: 'file', targetPath: filePath, preview });
-  if (replacedPreviewPath && !alreadyOpen) {
-    useFilesViewTabsStore.getState().removeOpenPath(directory, replacedPreviewPath);
-  }
 };
 
 export const createContextTabActions: UIStoreSlice<
@@ -99,7 +86,7 @@ export const createContextTabActions: UIStoreSlice<
   | 'closeContextPanelTab'
   | 'closeContextFile'
   | 'closeContextPanelTabs'
-> = (set, get) => ({
+> = (set, get, store) => ({
   setEditorDiffTabState: (directory, value) => {
     const key = normalizeContextPanelDirectoryKey(directory);
     set((state) => {
@@ -481,43 +468,7 @@ export const createContextTabActions: UIStoreSlice<
     get().openContextDiff(request.directory, request.filePath, false, commentComparisonScope(request.origin));
   },
 
-  openContextFile: (directory, filePath, options) => {
-    const normalizedDirectory = normalizeDirectoryPath((directory || '').trim());
-    const normalizedFilePath = normalizeContextTargetPath(filePath);
-    if (!normalizedDirectory || !normalizedFilePath) {
-      return;
-    }
-
-    openFileTab(get(), normalizedDirectory, normalizedFilePath, options?.preview === true);
-    get().setPendingFileFocusPath(normalizedFilePath);
-    get().setPendingFileNavigation(null);
-    const state = get();
-    if (options?.expanded && !usesResidentEditor(state)) {
-      const zone = zoneOfMode(state.contextSurfaceZones, 'file', getDefaultContextZone(state.workspaceLayout));
-      const panel = state.contextPanelByDirectory[normalizedDirectory];
-      if (panel && !getZoneView(panel, zone).expanded) {
-        state.toggleContextPanelExpanded(normalizedDirectory, zone);
-      }
-    }
-  },
-
-  openContextFileAtLine: (directory, filePath, line, column, options) => {
-    const normalizedDirectory = normalizeDirectoryPath((directory || '').trim());
-    const normalizedFilePath = normalizeContextTargetPath(filePath);
-    const normalizedLine = Number.isFinite(line) ? Math.max(1, Math.trunc(line)) : 1;
-    const normalizedColumn = Number.isFinite(column) ? Math.max(1, Math.trunc(column as number)) : 1;
-    if (!normalizedDirectory || !normalizedFilePath) {
-      return;
-    }
-
-    openFileTab(get(), normalizedDirectory, normalizedFilePath, options?.preview === true);
-    get().setPendingFileFocusPath(null);
-    get().setPendingFileNavigation({
-      path: normalizedFilePath,
-      line: normalizedLine,
-      column: normalizedColumn,
-    });
-  },
+  ...createContextFileTabActions(set, get, store),
 
   openContextOverview: (directory) => {
     const normalizedDirectory = normalizeDirectoryPath((directory || '').trim());

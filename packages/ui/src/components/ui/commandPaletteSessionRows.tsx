@@ -1,7 +1,6 @@
 import React from 'react';
 import { CommandItem } from '@/components/ui/command';
 import type { Session } from '@/lib/opencode/model';
-import { type ShortcutActionId } from '@/lib/shortcuts';
 import { Icon } from "@/components/icon/Icon";
 import { SessionRunningIndicator } from '@/components/session/SessionRunningIndicator';
 import { matchSegments, type MatchRange } from '@/lib/search/matchSegments';
@@ -9,18 +8,6 @@ import { MatchHighlight } from './MatchHighlight';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { useResolvedSessionStatusType } from '@/sync/sync-context';
-
-export type CommandEntry = {
-  id: string;
-  title: string;
-  icon: React.ReactNode;
-  shortcutId?: ShortcutActionId;
-  searchText: string;
-  detail?: string;
-  keywords?: string;
-  secondary?: boolean;
-  onSelect: () => void;
-};
 
 const LRM = '\u200E';
 

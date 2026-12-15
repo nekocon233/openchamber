@@ -153,31 +153,6 @@ export const parseScheduledCommandPrompt = (prompt: string | undefined) => {
   };
 };
 
-export const expandCommandGoalObjective = (template: string | undefined, argumentsText: string | undefined) => {
-  if (!isString(template) || !template.trim()) {
-    return null;
-  }
-
-  const rawArguments = String(argumentsText ?? '');
-  if (template.includes('$ARGUMENTS')) {
-    return template.replaceAll('$ARGUMENTS', rawArguments);
-  }
-
-  const positions = [...template.matchAll(/\$(\d+)/g)].map((match) => Number(match[1]));
-  if (positions.length > 0) {
-    const parsedArguments = [...rawArguments.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)]
-      .map((match) => match[1] ?? match[2] ?? match[3] ?? '');
-    const lastPosition = Math.max(...positions);
-    return template.replace(/\$(\d+)/g, (_match, value) => {
-      const position = Number(value);
-      return position === lastPosition
-        ? parsedArguments.slice(position - 1).join(' ')
-        : (parsedArguments[position - 1] ?? '');
-    });
-  }
-
-  return rawArguments ? `${template}\n\n${rawArguments}` : template;
-};
 export const formatScheduledSessionTitle = (task: { name?: string; schedule?: { timezone?: string } } | null | undefined, nowMs = Date.now()) => {
   const timezone = isString(task?.schedule?.timezone) && task.schedule.timezone.trim().length > 0
     ? task.schedule.timezone.trim()
@@ -1431,3 +1406,4 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
 };
 
 export { computeNextRunAt, type ScheduleInput } from './next-run.js';
+export { expandCommandGoalObjective } from './command-goal.js';

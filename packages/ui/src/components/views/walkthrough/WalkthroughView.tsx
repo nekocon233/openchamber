@@ -697,6 +697,7 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
                 onExpandStop={walkthroughState.expandStop}
                 registerFindViewerRef={findInWalkthrough.registerViewer}
                 onFindWordRequest={findInWalkthrough.openOnWord}
+                visible={visible}
               />
             </div>
           </>

@@ -90,6 +90,7 @@ import { mcpGridI18n } from './mcp-grid.i18n';
 import { pluginsGridI18n } from './plugins-grid.i18n';
 import { integrationsCatalogI18n } from './integrations-catalog.i18n';
 import { diffFindI18n } from './diff-find.i18n';
+import { diffScrollbarCommentsI18n } from './diff-scrollbar-comments.i18n';
 import { diffReviewedI18n } from './diff-reviewed.i18n';
 import { gitRepositoriesI18n } from './git-repositories.i18n';
 import { contextWindowI18n } from './context-window.i18n';
@@ -435,6 +436,7 @@ export const dict = {
   ...integrationsCatalogI18n['tr'],
   ...unifiedConversationsI18n['tr'],
   ...diffFindI18n['tr'],
+  ...diffScrollbarCommentsI18n['tr'],
   ...diffReviewedI18n['tr'],
   ...gitRepositoriesI18n['tr'],
   ...contextWindowI18n['tr'],

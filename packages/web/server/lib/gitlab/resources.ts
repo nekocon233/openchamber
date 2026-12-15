@@ -13,6 +13,7 @@ import { systemReferences, withIssueReferences, withReferences } from './referen
 import { isPresent, isString } from './validation.js';
 import { gitlabBranchFlags, gitlabItemFlags, gitlabItemWrites } from './item-writes.js';
 import { liveIssueSummary, liveMergeRequestSummary } from './live-summaries.js';
+import { array, LIVE_SUMMARY_CONCURRENCY, mapLimited, readCollection, readPage } from './collection-reads.js';
 import type { SourceControlMutationTarget, SourceControlProjectRef } from '@openchamber/sdk';
 import type { ProviderReadContext } from '../source-control/provider-contract.js';
 import type { reviewCommentPosition } from '../source-control/review-position.js';
@@ -33,7 +34,6 @@ type ListOptions = { labels?: string[] | undefined; state?: string | undefined; 
 type ListFilter = { state: string; scope: string; reviewerUsername?: string; labels?: string };
 type MRListOptions = { state: string; scope?: string; reviewerUsername?: string; perPage?: number; page?: number;
   sourceBranch?: string | undefined; search?: string | undefined; showExpanded?: boolean; labels?: string };
-type ListPage = { maxPages: number; perPage: number; showExpanded: true };
 type Context = Pick<ProviderReadContext, 'directory' | 'repositoryId' | 'bindingRevision' | 'primaryRemote'>;
 type Coordinates = { [K in 'number' | 'head' | 'base' | 'headSha']?: SourceControlMutationTarget[K] | undefined };
 type Expected = Coordinates & { project: NonNullable<Selector> };
@@ -68,7 +68,6 @@ const record = (value: Reply | undefined): JsonObject => {
   if (!hasFields(value)) throw new TypeError('Missing response object');
   return value;
 };
-const array = (value: Reply | undefined): value is JsonValue[] => Array.isArray(value);
 const hasId = (value: Reply): value is JsonObject & { id: number } => isPlainObject(value) && integer(value.id);
 const last = (values: Projects): Project => values.at(-1) ?? values[0];
 
@@ -77,7 +76,6 @@ const asDraftTitle = (title: string) => (DRAFT_TITLE_PREFIX.test(title) ? title 
 const asReadyTitle = (title: string) => title.replace(DRAFT_TITLE_PREFIX, '');
 
 const PER_PAGE = 20;
-const COLLECTION_PER_PAGE = 100;
 interface ListValues { [key: string]: string | undefined }
 const LIST_STATES: ListValues = { open: 'opened', closed: 'closed', merged: 'merged', all: 'all' };
 const LIST_SCOPES: ListValues = { any: 'all', assigned: 'assigned_to_me', created: 'created_by_me' };
@@ -92,7 +90,6 @@ const labelFilter = (labels: ListOptions['labels']) => {
   return labels.join(',');
 };
 const TIMELINE_COMMIT_LIMIT = 50;
-const COLLECTION_MAX_PAGES = 20;
 // external: https://gitlab.com/gitlab-org/gitlab/-/issues/427168 GitLab before 18.0 answers a merge request's diff list with 500 for any page larger than 30, and self-managed instances still run those versions.
 const DIFF_PER_PAGE = 30;
 function requireMapped<T>(value: T | null, message: string): T {
@@ -111,36 +108,8 @@ function requestStatus(cause: unknown) {
   return error?.cause?.response?.status ?? error?.response?.status ?? error?.status;
 }
 
-function readPage(payload: Reply) {
-  if (!isPlainObject(payload) || !array(payload.data)) return { items: null, hasMore: false };
-  return { items: payload.data, hasMore: Boolean(obj(payload.paginationInfo)?.next) };
-}
-
-async function readCollection(load: (options: ListPage) => Promise<Reply>, message: string, perPage = COLLECTION_PER_PAGE) {
-  const maxPages = Math.ceil((COLLECTION_MAX_PAGES * COLLECTION_PER_PAGE) / perPage);
-  const page = readPage(await load({ maxPages, perPage, showExpanded: true }));
-  if (page.hasMore) throw new Error(message);
-  return page.items;
-}
-
 function projectPath(owner: string, name: string) {
   return `${owner}/${name}`;
-}
-
-const LIVE_SUMMARY_CONCURRENCY = 4;
-
-async function mapLimited<Item, Result>(items: Item[], limit: number, task: (item: Item | undefined) => Promise<Result>) {
-  const results = new Array<Result>(items.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const index = next;
-      next += 1;
-      results[index] = await task(items[index]);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return results;
 }
 
 const MAX_FULL_FILE_BYTES = 5 * 1024 * 1024;

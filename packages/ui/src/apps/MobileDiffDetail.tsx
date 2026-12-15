@@ -9,6 +9,7 @@ import { OfficeDocumentDiff } from '@/components/views/files/OfficeDocumentDiff'
 import { isDocumentVersions } from '@/components/views/files/documentVersions';
 import { PierreDiffViewer, type ContextExpansionRequest, type PierreDiffViewerHandle } from '@/components/views/PierreDiffViewer';
 import { SubmoduleDiffSummary } from '@/components/views/SubmoduleDiffSummary';
+import { DiffScrollbarMarkersContext, useDiffScrollbarMarkers } from '@/hooks/useDiffScrollbarMarkers';
 import { useI18n } from '@/lib/i18n';
 import { useGitCleanLine } from '@/components/views/git/useGitCleanLine';
 import type { DiffCommentOrigin } from '@/lib/diffCommentOrigin';
@@ -74,11 +75,17 @@ export const MobileDiffDetail: React.FC<{
   onTargetReached?: () => void;
   isReviewed?: boolean;
   onToggleReviewed?: () => void;
-}> = ({ path, previousPath, subtitle, diff, staged = false, fileExists, unavailableReason = null, error = null, onBack, onRetry, onExpandContextRequest, pendingContextExpansion, contextLoading, commentOrigin, commentLabel, targetLine = null, onTargetReached, isReviewed = false, onToggleReviewed }) => {
+  visible?: boolean;
+}> = ({ path, previousPath, subtitle, diff, staged = false, fileExists, unavailableReason = null, error = null, onBack, onRetry, onExpandContextRequest, pendingContextExpansion, contextLoading, commentOrigin, commentLabel, targetLine = null, onTargetReached, isReviewed = false, onToggleReviewed, visible = true }) => {
   const { t } = useI18n();
   const language = React.useMemo(() => getLanguageFromExtension(path) || 'text', [path]);
   const wholeFileComment = useWholeFileComment({ fileLabel: commentLabel ?? path, origin: commentOrigin });
   const viewerRef = React.useRef<PierreDiffViewerHandle | null>(null);
+  const diffScrollRef = React.useRef<HTMLElement | null>(null);
+  const { registry: scrollbarMarkersRegistry, source: scrollbarMarkersSource } = useDiffScrollbarMarkers(diffScrollRef, {
+    enabled: visible,
+    includeFilePath: false,
+  });
   useScrollToLineTarget({ viewerRef, target: targetLine, revision: diff, onReached: onTargetReached });
   const trimmedPath = (commentLabel ?? path).replace(/\/$/, '');
   const lastSlash = trimmedPath.lastIndexOf('/');
@@ -160,25 +167,36 @@ export const MobileDiffDetail: React.FC<{
         ) : diff.isBinary ? (
           <MobileChangesState icon message={t('diffView.binary.unavailable')} />
         ) : isOfficePreviewFile(path) && isDocumentVersions(diff.original, diff.modified) ? (
-          <ScrollableOverlay outerClassName="h-full" className="p-3" disableHorizontal data-diff-virtual-root data-diff-virtual-content>
-            <OfficeDocumentDiff
-              filePath={path}
-              original={diff.original}
-              modified={diff.modified}
-              renderText={(text) => (
-                <PierreDiffViewer
-                  original={text.original}
-                  modified={text.modified}
-                  language="text"
-                  fileName={path}
-                  commentOrigin={commentOrigin}
-                  ref={viewerRef}
-                  renderSideBySide={false}
-                  wrapLines={true}
-                  layout="inline"
-                />
-              )}
-            />
+          <ScrollableOverlay
+            key="office"
+            ref={diffScrollRef}
+            outerClassName="h-full"
+            className="p-3"
+            disableHorizontal
+            verticalMarkers={scrollbarMarkersSource}
+            data-diff-virtual-root
+            data-diff-virtual-content
+          >
+            <DiffScrollbarMarkersContext.Provider value={scrollbarMarkersRegistry}>
+              <OfficeDocumentDiff
+                filePath={path}
+                original={diff.original}
+                modified={diff.modified}
+                renderText={(text) => (
+                  <PierreDiffViewer
+                    original={text.original}
+                    modified={text.modified}
+                    language="text"
+                    fileName={path}
+                    commentOrigin={commentOrigin}
+                    ref={viewerRef}
+                    renderSideBySide={false}
+                    wrapLines={true}
+                    layout="inline"
+                  />
+                )}
+              />
+            </DiffScrollbarMarkersContext.Provider>
           </ScrollableOverlay>
         ) : previousPath && (diff.fileDiff ? diff.fileDiff.hunks.length === 0 : diff.original === diff.modified) ? (
           <MobileChangesState icon message={t('diffView.change.renamedFrom', { from: previousPath })} />
@@ -186,30 +204,35 @@ export const MobileDiffDetail: React.FC<{
           <MobileChangesState icon message={t('mobile.changes.diffDetail.imageUnavailable')} />
         ) : (
           <ScrollableOverlay
+            key="diff"
+            ref={diffScrollRef}
             outerClassName="h-full"
             className="p-3"
             useScrollShadow
             disableHorizontal
+            verticalMarkers={scrollbarMarkersSource}
             data-diff-virtual-root
             data-diff-virtual-content
           >
-            <PierreDiffViewer
-              original={diff.original}
-              modified={diff.modified}
-              fileDiff={diff.fileDiff}
-              language={language}
-              fileName={path}
-              commentLabel={commentLabel}
-              commentOrigin={commentOrigin}
-              ref={viewerRef}
-              renderSideBySide={false}
-              wrapLines={true}
-              layout="inline"
-              onExpandContextRequest={onExpandContextRequest}
-              pendingContextExpansion={pendingContextExpansion}
-              contextLoading={contextLoading}
-              reviewHeadSha={diff.reviewHeadSha}
-            />
+            <DiffScrollbarMarkersContext.Provider value={scrollbarMarkersRegistry}>
+              <PierreDiffViewer
+                original={diff.original}
+                modified={diff.modified}
+                fileDiff={diff.fileDiff}
+                language={language}
+                fileName={path}
+                commentLabel={commentLabel}
+                commentOrigin={commentOrigin}
+                ref={viewerRef}
+                renderSideBySide={false}
+                wrapLines={true}
+                layout="inline"
+                onExpandContextRequest={onExpandContextRequest}
+                pendingContextExpansion={pendingContextExpansion}
+                contextLoading={contextLoading}
+                reviewHeadSha={diff.reviewHeadSha}
+              />
+            </DiffScrollbarMarkersContext.Provider>
           </ScrollableOverlay>
         )}
       </div>

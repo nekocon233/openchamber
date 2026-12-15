@@ -17,13 +17,10 @@ import { SortableContext, arrayMove, verticalListSortingStrategy } from '@dnd-ki
 import { defaultRangeExtractor, observeElementRect, useVirtualizer, type Range, type VirtualItem } from '@tanstack/react-virtual';
 import { createIndexSelectionStore, type IndexSelectionStore } from './indexSelectionStore';
 import { ModelPickerSectionRail } from './ModelPickerSectionRail';
-import { pickRowTooltipPlacement, useModelPickerSectionRail } from './useModelPickerSectionRail';
-import type { SpaceModelPicker } from '@/lib/spaces/useSpaceModelPicker';
-import type { IconName } from '@/components/icon/icons';
+import { useModelPickerSectionRail } from './useModelPickerSectionRail';
 import { Icon } from '@/components/icon/Icon';
 import { Input } from '@/components/ui/input';
 import { PICKER_SEARCH_INPUT_CLASS } from '@/components/ui/MobileSheetList';
-import { Tooltip, TooltipContent } from '@/components/ui/tooltip';
 import { matchesRankQuery } from '@/lib/search/fuzzySearch';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
@@ -36,12 +33,13 @@ import { swallowGestureClick } from '@/lib/swallowGestureClick';
 import { modelPickerActionKey, modelPickerModelKey, orderPickerItems } from '@/lib/modelPickerOrder';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useModelPickerSectionsStore } from '@/stores/useModelPickerSectionsStore';
-import type { ModelMetadata } from '@/types';
 import type {
   ModelPickerAction,
+  ModelPickerListProps,
   SortableShell,
 } from './ModelPickerRows';
-import { ModelPickerCardBody, ModelPickerRowHighlight, SortableRow } from './ModelPickerRows';
+import { ModelPickerFooter, ModelPickerRowCard, ModelPickerRowHighlight, SortableRow } from './ModelPickerRows';
+import { LEADING_ACTION_SLOT, TRAILING_ACTION_SLOT, entryOf, isActionSlot, type ActionSlot, type NavigationItem } from './modelPickerNavigation';
 
 type ProviderModel = Pick<Model, 'id' | 'name'> & Partial<Model>;
 
@@ -60,10 +58,6 @@ export type ModelPickerEntry = {
   | { kind: 'auto'; model: Pick<ProviderModel, 'id' | 'name'> }
 );
 
-type ModelPickerFavoriteEntry = ModelPickerEntry;
-
-type HiddenModel = { providerID: string; modelID: string };
-
 const getModelDisplayName = (model: Pick<ProviderModel, 'id' | 'name'>) => {
   return getSharedModelDisplayName({ id: model.id, name: model.name }, undefined, { maxLength: 40 });
 };
@@ -75,88 +69,6 @@ const formatModelContextTokens = (value?: number | null) => {
   return formatted.endsWith('.0') ? formatted.slice(0, -2) : formatted;
 };
 
-const hasTooltipMetadata = (metadata?: ModelMetadata) => {
-  if (!metadata) return false;
-  return Boolean(
-    metadata.tool_call ||
-    metadata.reasoning ||
-    metadata.cost?.input !== undefined ||
-    metadata.cost?.output !== undefined ||
-    (metadata.modalities?.input?.length ?? 0) > 0 ||
-    (metadata.modalities?.output?.length ?? 0) > 0,
-  );
-};
-
-const LEADING_ACTION_SLOT = 'leading-action';
-const TRAILING_ACTION_SLOT = 'trailing-action';
-type ActionSlot = typeof LEADING_ACTION_SLOT | typeof TRAILING_ACTION_SLOT;
-type NavigationItem = ModelPickerEntry | ActionSlot | { kind: 'action'; action: ModelPickerAction };
-
-const isActionSlot = (item: NavigationItem | undefined): item is ActionSlot => (
-  item === LEADING_ACTION_SLOT || item === TRAILING_ACTION_SLOT
-);
-
-const entryOf = (item: NavigationItem | undefined): ModelPickerEntry | undefined => (
-  !item || isActionSlot(item) || item.kind === 'action' ? undefined : item
-);
-
-const ModelPickerRowCard: React.FC<{
-  store: IndexSelectionStore;
-  navigation: readonly NavigationItem[];
-  itemRefs: React.RefObject<(HTMLDivElement | null)[]>;
-  active: boolean;
-  hasStartRail: boolean;
-  layoutVersion: string;
-  describe: (entry: ModelPickerEntry) => { metadata?: ModelMetadata; providerName: string | null };
-  labels: ModelPickerListProps['labels'];
-}> = ({ store, navigation, itemRefs, active, hasStartRail, layoutVersion, describe, labels }) => {
-  const index = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-  const entry = entryOf(navigation[index]);
-  const [placement, setPlacement] = React.useState<{ anchor: HTMLElement; side: 'right' | 'left'; offset: number } | null>(null);
-
-  React.useEffect(() => {
-    setPlacement(null);
-    if (!active || !entry) return;
-    const timeout = window.setTimeout(() => {
-      const anchor = itemRefs.current[index];
-      const next = pickRowTooltipPlacement(anchor ?? null, hasStartRail);
-      if (anchor && next) setPlacement({ anchor, ...next });
-    }, 450);
-    return () => window.clearTimeout(timeout);
-  }, [active, entry, hasStartRail, index, itemRefs]);
-
-  React.useLayoutEffect(() => {
-    setPlacement((current) => {
-      if (!current || current.anchor.isConnected) return current;
-      const anchor = itemRefs.current[index];
-      return anchor ? { ...current, anchor } : null;
-    });
-  }, [index, itemRefs, layoutVersion]);
-
-  if (!entry || !placement || !placement.anchor.isConnected) return null;
-  const { metadata, providerName } = describe(entry);
-  if (!providerName && !hasTooltipMetadata(metadata)) return null;
-
-  return (
-    <Tooltip open onOpenChange={() => {}}>
-      <TooltipContent surface="card" anchor={placement.anchor} side={placement.side} align="start" sideOffset={placement.offset} className="max-w-xs text-start transition-none data-[starting-style]:opacity-100 data-[starting-style]:scale-100 data-[ending-style]:opacity-100 data-[ending-style]:scale-100">
-        <ModelPickerCardBody metadata={metadata} providerName={providerName} labels={labels} />
-      </TooltipContent>
-    </Tooltip>
-  );
-};
-
-const ModelPickerFooter: React.FC<{
-  store: IndexSelectionStore;
-  navigationList: NavigationItem[];
-  footerContent: ModelPickerListProps['footerContent'];
-  fallback: React.ReactNode;
-}> = ({ store, navigationList, footerContent, fallback }) => {
-  const selectedIndex = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-
-  const activeEntry = entryOf(navigationList[selectedIndex]);
-  return <>{typeof footerContent === 'function' ? footerContent(activeEntry) : (footerContent ?? fallback)}</>;
-};
 type SectionKind = 'leading' | 'fav' | 'recent' | 'provider';
 
 type PickerRow =
@@ -194,76 +106,6 @@ const STICKY_FADE_CLEAR_MAX_SIZE = 28;
 const favoriteSortId = (entry: ModelPickerEntry) => `${entry.providerID}:${entry.modelID}`;
 const PROVIDER_SORT_PREFIX = 'provider:';
 const ACTION_GROUP_SORT_PREFIX = 'action-group:';
-
-export interface ModelPickerListProps {
-  providers: ModelPickerProvider[];
-  favoriteModels: ModelPickerFavoriteEntry[];
-  favoriteActions?: ModelPickerAction[];
-  favoriteOrder?: string[];
-  onReorderFavoriteItem?: (active: string, over: string) => void;
-  onReorderAction?: (active: string, over: string) => void;
-  recentModels: ModelPickerFavoriteEntry[];
-  searchQuery: string;
-  onSearchQueryChange: (value: string) => void;
-  onSelect: (entry: ModelPickerEntry) => void;
-  labels: {
-    searchPlaceholder: string;
-    list?: string;
-    noResults: string;
-    favorites: string;
-    recent: string;
-    keyboardHint: string;
-    notSelected?: string;
-    favorite?: string;
-    unfavorite?: string;
-    provider?: string;
-    capabilities?: string;
-    capabilityToolCalling?: string;
-    capabilityReasoning?: string;
-    input?: string;
-    output?: string;
-    costPerMillion?: string;
-  };
-  selectedModel?: { providerID: string; modelID: string } | null;
-  leadingEntry?: ModelPickerEntry | null;
-  leadingAction?: { label: string; icon: React.ReactNode; onSelect: () => void } | null;
-  /** Named non-model selections share the model list's search and keyboard navigation. */
-  actionGroup?: { id: string; label: string; icon?: React.ReactNode; actions: ModelPickerAction[] };
-  onEntryDetails?: (entry: ModelPickerEntry) => void;
-  providersStartCollapsed?: boolean;
-  showKeyboardHints?: boolean;
-  searchAction?: { label: string; icon: IconName; onSelect: () => void; iconOnly?: boolean; disabled?: boolean } | null;
-  hiddenModels?: HiddenModel[];
-  allowedProviderIds?: string[];
-  isModelAllowed?: (providerID: string, modelID: string) => boolean;
-  space?: SpaceModelPicker | null;
-  includeNotSelected?: boolean;
-  onSelectNone?: () => void;
-  selectionCount?: (entry: ModelPickerEntry) => number;
-  disabled?: boolean;
-  maxHeightClassName?: string;
-  maxHeightStyle?: React.CSSProperties;
-  sectionHeaderClassName?: string;
-  sheetCaptions?: boolean;
-  rowClassName?: string;
-  stickyHeaders?: boolean;
-  sectionRail?: boolean;
-  autoFocus?: boolean;
-  onEscape?: () => void;
-  isFavorite?: (entry: ModelPickerEntry) => boolean;
-  onToggleFavorite?: (entry: ModelPickerEntry) => void;
-  renderRowEnd?: (entry: ModelPickerEntry, state: { isHighlighted: boolean; isSelected: boolean }) => React.ReactNode;
-  onActiveKeyDown?: (event: React.KeyboardEvent, entry: ModelPickerEntry | undefined) => void;
-  onActiveEntryChange?: (entry: ModelPickerEntry | undefined) => void;
-  onVariantKey?: (event: React.KeyboardEvent, entry: ModelPickerEntry) => boolean;
-  onReorderFavorite?: (active: ModelPickerEntry, over: ModelPickerEntry) => void;
-  providerOrder?: string[];
-  onReorderProvider?: (orderedProviderIDs: string[]) => void;
-  reorderProviderTitle?: string;
-  footerContent?: React.ReactNode | ((activeEntry: ModelPickerEntry | undefined) => React.ReactNode);
-  renderVersion?: number;
-  tooltipsEnabled?: boolean;
-}
 
 export const ModelPickerList: React.FC<ModelPickerListProps> = ({
   providers,

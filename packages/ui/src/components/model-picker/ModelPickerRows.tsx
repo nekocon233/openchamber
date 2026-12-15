@@ -4,20 +4,16 @@ import { CSS as DndCSS } from '@dnd-kit/utilities';
 import type { IconName } from '@/components/icon/icons';
 import { Tooltip, TooltipContent } from '@/components/ui/tooltip';
 import { getCurrentIntlLocale } from '@/lib/i18n';
+import type { SpaceModelPicker } from '@/lib/spaces/useSpaceModelPicker';
 import type { ModelMetadata } from '@/types';
+import type { IndexSelectionStore } from './indexSelectionStore';
 import type { ModelPickerEntry, ModelPickerProvider } from './ModelPickerList';
-import { LEADING_ACTION_SLOT, entryOf } from './modelPickerNavigation';
+import { entryOf, type NavigationItem } from './modelPickerNavigation';
+import { pickRowTooltipPlacement } from './useModelPickerSectionRail';
 
 type ModelPickerFavoriteEntry = ModelPickerEntry;
 
 type HiddenModel = { providerID: string; modelID: string };
-
-export type IndexSelectionStore = {
-  getSnapshot: () => number;
-  subscribe: (listener: () => void) => () => void;
-  subscribeIndex: (index: number, listener: () => void) => () => void;
-  set: (value: number) => void;
-};
 
 const formatUsdCurrency = (value: number) => new Intl.NumberFormat(getCurrentIntlLocale(), {
   style: 'currency',
@@ -41,18 +37,6 @@ const hasTooltipMetadata = (metadata?: ModelMetadata) => {
     (metadata.modalities?.input?.length ?? 0) > 0 ||
     (metadata.modalities?.output?.length ?? 0) > 0,
   );
-};
-
-const ROW_TOOLTIP_OFFSET = 20;
-
-const ROW_TOOLTIP_ROOM = 320 + ROW_TOOLTIP_OFFSET;
-
-const pickRowTooltipSide = (row: Element | null): 'right' | 'left' | null => {
-  if (!row || typeof window === 'undefined') return null;
-  const rect = row.getBoundingClientRect();
-  if (window.innerWidth - rect.right >= ROW_TOOLTIP_ROOM) return 'right';
-  if (rect.left >= ROW_TOOLTIP_ROOM) return 'left';
-  return null;
 };
 
 export const ModelPickerCardBody: React.FC<{
@@ -108,24 +92,25 @@ export const ModelPickerRowCard: React.FC<{
   navigation: readonly NavigationItem[];
   itemRefs: React.RefObject<(HTMLDivElement | null)[]>;
   active: boolean;
+  hasStartRail: boolean;
   layoutVersion: string;
   describe: (entry: ModelPickerEntry) => { metadata?: ModelMetadata; providerName: string | null };
   labels: ModelPickerListProps['labels'];
-}> = ({ store, navigation, itemRefs, active, layoutVersion, describe, labels }) => {
-  const index = React.useSyncExternalStore(store.subscribe, store.getSnapshot);
+}> = ({ store, navigation, itemRefs, active, hasStartRail, layoutVersion, describe, labels }) => {
+  const index = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const entry = entryOf(navigation[index]);
-  const [placement, setPlacement] = React.useState<{ anchor: HTMLElement; side: 'right' | 'left' } | null>(null);
+  const [placement, setPlacement] = React.useState<{ anchor: HTMLElement; side: 'right' | 'left'; offset: number } | null>(null);
 
   React.useEffect(() => {
     setPlacement(null);
     if (!active || !entry) return;
     const timeout = window.setTimeout(() => {
       const anchor = itemRefs.current[index];
-      const side = pickRowTooltipSide(anchor ?? null);
-      if (anchor && side) setPlacement({ anchor, side });
+      const next = pickRowTooltipPlacement(anchor ?? null, hasStartRail);
+      if (anchor && next) setPlacement({ anchor, ...next });
     }, 450);
     return () => window.clearTimeout(timeout);
-  }, [active, entry, index, itemRefs]);
+  }, [active, entry, hasStartRail, index, itemRefs]);
 
   React.useLayoutEffect(() => {
     setPlacement((current) => {
@@ -141,7 +126,7 @@ export const ModelPickerRowCard: React.FC<{
 
   return (
     <Tooltip open onOpenChange={() => {}}>
-      <TooltipContent surface="card" anchor={placement.anchor} side={placement.side} align="start" sideOffset={ROW_TOOLTIP_OFFSET} className="max-w-xs text-start transition-none data-[starting-style]:opacity-100 data-[starting-style]:scale-100 data-[ending-style]:opacity-100 data-[ending-style]:scale-100">
+      <TooltipContent surface="card" anchor={placement.anchor} side={placement.side} align="start" sideOffset={placement.offset} className="max-w-xs text-start transition-none data-[starting-style]:opacity-100 data-[starting-style]:scale-100 data-[ending-style]:opacity-100 data-[ending-style]:scale-100">
         <ModelPickerCardBody metadata={metadata} providerName={providerName} labels={labels} />
       </TooltipContent>
     </Tooltip>
@@ -180,15 +165,13 @@ export type ModelPickerAction = {
   onToggleFavorite?: () => void;
 };
 
-export type NavigationItem = ModelPickerEntry | typeof LEADING_ACTION_SLOT | { kind: 'action'; action: ModelPickerAction };
-
 export const ModelPickerFooter: React.FC<{
   store: IndexSelectionStore;
   navigationList: NavigationItem[];
   footerContent: ModelPickerListProps['footerContent'];
   fallback: React.ReactNode;
 }> = ({ store, navigationList, footerContent, fallback }) => {
-  const selectedIndex = React.useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const selectedIndex = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
 
   const activeEntry = entryOf(navigationList[selectedIndex]);
   return <>{typeof footerContent === 'function' ? footerContent(activeEntry) : (footerContent ?? fallback)}</>;
@@ -254,10 +237,11 @@ export interface ModelPickerListProps {
   onEntryDetails?: (entry: ModelPickerEntry) => void;
   providersStartCollapsed?: boolean;
   showKeyboardHints?: boolean;
-  searchAction?: { label: string; icon: IconName; onSelect: () => void } | null;
+  searchAction?: { label: string; icon: IconName; onSelect: () => void; iconOnly?: boolean; disabled?: boolean } | null;
   hiddenModels?: HiddenModel[];
   allowedProviderIds?: string[];
   isModelAllowed?: (providerID: string, modelID: string) => boolean;
+  space?: SpaceModelPicker | null;
   includeNotSelected?: boolean;
   onSelectNone?: () => void;
   selectionCount?: (entry: ModelPickerEntry) => number;
@@ -268,6 +252,7 @@ export interface ModelPickerListProps {
   sheetCaptions?: boolean;
   rowClassName?: string;
   stickyHeaders?: boolean;
+  sectionRail?: boolean;
   autoFocus?: boolean;
   onEscape?: () => void;
   isFavorite?: (entry: ModelPickerEntry) => boolean;

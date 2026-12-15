@@ -10,11 +10,13 @@ import { getBearerTokenFromRequest } from '../ui-auth/ui-auth.js';
 import type { createUiAuth, AuthContext } from '../ui-auth/ui-auth.js';
 import type { createTunnelAuth } from '../tunnels/tunnel-auth.js';
 import { candidateUrlType, isLocalOnlyCandidateSet, isLoopbackCandidateUrl, normalizeCandidateUrl } from '../client-auth/pairing-candidates.js';
-import { isBoolean, isString, isCallable } from '../shared/object-guards.js';
+import { isBoolean, isString } from '../shared/object-guards.js';
 import { resolveClientCreation } from '../client-auth/hub-clients.js';
-import { isInboundWebhookRequest, isRouteGatedApiRequest } from './api-auth-gate.js';
+import { isRouteGatedApiRequest } from './api-auth-gate.js';
 import { createBrowserSessionAuth } from './browser-session-auth.js';
 import { registerHealthRoute } from './health-route.js';
+import { registerBrowserAuthRoutes } from './browser-auth-routes.js';
+import { SELF_AUTHENTICATED_API_PATHS, enforceCoreExternalRequestAuth, isPublicApiReadOrCallback, requestPathname, routedApiPathname, trackingClientStream } from './external-request-auth.js';
 import type { Application, ExpressFactory, NextFunction, Request, RequestHandler, Response } from '../shared/http-contracts.js';
 import type { DiagnosticJournal, OpenCodeLoad } from '../diagnostics/contracts.js';
 import type { createRemoteClientAuthRuntime } from '../client-auth/remote-clients.js';
@@ -27,7 +29,7 @@ import { registerPairingRedemptionRoute } from '../client-auth/pairing-redemptio
 import { createClientRevoker } from '../client-auth/client-revoker.js';
 import { DESKTOP_LOCAL_CLIENT_ID, trustedDesktopLocalClient } from '../client-auth/desktop-local-token.js';
 import type { ClientRevoker } from '../client-auth/client-revoker.js';
-import { requestAccountOf, trackRequestClientConnection } from '../client-auth/client-connections.js';
+import { requestAccountOf } from '../client-auth/client-connections.js';
 import type { RelayPairingCandidate } from '../relay/service.js';
 import type { TunnelRoutesDependencies } from '../tunnels/routes.js';
 import type { createClientPushAccess } from '../notifications/client-push-access.js';
@@ -97,12 +99,6 @@ export interface SettingsUtilityDependencies {
   clientReloadDelayMs: number;
 }
 
-export interface CommonRequestDependencies {
-  express: ExpressFactory;
-  verboseRequestLogs?: boolean;
-  skipBodyParsing?: (req: Request) => boolean;
-}
-
 interface RouteInput extends ClientInput, PairingInput, RedemptionInput, AccountGrantRedemptionInput {
   previewUrls?: unknown;
   pairingId?: unknown;
@@ -139,184 +135,6 @@ const readServerId = async (getServerId: () => Promise<string | null>) => {
   }
 };
 
-const SELF_AUTHENTICATED_API_PATHS = new Set(['/api/git/repository-credential']);
-const CLIENT_STREAM_PATHS = new Set(['/api/event', '/api/global/event', '/api/openchamber/events', '/api/notifications/stream']);
-
-const requestPathname = (req: Request) => {
-  const rawUrl = req?.originalUrl || req?.url || '';
-  if (!isString(rawUrl) || rawUrl.length === 0) return '';
-  try {
-    return new URL(rawUrl, 'http://localhost').pathname;
-  } catch {
-    return rawUrl.split('?', 1).join('');
-  }
-};
-
-const normalizeApiPrefix = (pathname: string) => pathname.replace(/^\/api(?=\/|$)/i, '/api');
-
-const routedApiPathname = (req: Request) => (req.baseUrl ? `/api${req.path}` : normalizeApiPrefix(requestPathname(req)));
-
-const isGuestOauthCallback = (req: Request, pathname: string) => (
-  req.method === 'GET'
-  && /^\/api\/(?:guests\/[a-z][a-z0-9-]*|tracker\/ext-[a-z][a-z0-9-]*)\/oauth\/callback$/.test(pathname)
-);
-
-const isMcpOauthCallback = (req: Request, pathname: string) => (
-  req.method === 'GET'
-  && /^\/api\/mcp\/oauth\/[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?\/callback$/.test(pathname)
-);
-
-const isFilePreviewRead = (req: Request, pathname: string) => (
-  req.method === 'GET'
-  && /^\/api\/fs\/preview\/[^/]+\/./.test(pathname)
-);
-
-const isGuestFrameFileRead = (req: Request, pathname: string) => (
-  req.method === 'GET'
-  && /^\/api\/guest-files\/[^/]+\/./.test(pathname)
-);
-
-const isPublicApiReadOrCallback = (req: Request, pathname: string) => (
-  isGuestOauthCallback(req, pathname)
-  || isMcpOauthCallback(req, pathname)
-  || isFilePreviewRead(req, pathname)
-  || isGuestFrameFileRead(req, pathname)
-);
-
-const isRoutedClientStreamPath = (pathname: string) => CLIENT_STREAM_PATHS.has(pathname.toLowerCase().replace(/\/+$/, ''));
-
-const trackingClientStream = (req: Request, res: Response, pathname: string, next: NextFunction): NextFunction => {
-  if ((req.method !== 'GET' && req.method !== 'HEAD') || !isRoutedClientStreamPath(pathname)) return next;
-  return (cause) => {
-    if (cause === undefined) {
-      const untrack = trackRequestClientConnection(req, () => res.destroy());
-      res.once('close', untrack);
-    }
-    next(cause);
-  };
-};
-
-const sendClientAuthRequired = (res: Response) => (
-  res.setHeader('Cache-Control', 'no-store'),
-  res.status(401).json({ error: 'Client authentication required', locked: true, clientAuthRequired: true })
-);
-
-const isExternalAuthExemptPath = (req: Request, pathname: string) => {
-  const normalized = normalizeApiPrefix(pathname);
-  const lower = normalized.toLowerCase();
-  if (SELF_AUTHENTICATED_API_PATHS.has(lower)) return true;
-  if (isRouteGatedApiRequest(req)) return true;
-  if (isPublicApiReadOrCallback(req, normalized)) return true;
-  if (req.method === 'POST' && (lower === '/api/client-auth/pairing/redeem' || lower === '/api/client-auth/account-grant/redeem')) return true;
-  if (lower === '/api/version' || lower === '/health') return true;
-  if (lower.startsWith('/api/client-auth/')) return true;
-  return false;
-};
-
-const requiresExternalRequestAuth = (req: Request, pathname: string) => {
-  if (isExternalAuthExemptPath(req, pathname)) return false;
-  const lower = pathname.toLowerCase();
-  if (lower === '/api' || lower.startsWith('/api/')) return true;
-  return lower.startsWith('/auth/follow-up-queue/')
-    || lower === '/auth/url-token'
-    || (req.method === 'GET' && lower === '/auth/session');
-};
-
-const enforceCoreExternalRequestAuth = async ({
-  req,
-  res,
-  next,
-  tunnelAuthController,
-  uiAuthController,
-}: {
-  req: AuthenticatedRequest;
-  res: Response;
-  next: NextFunction;
-  tunnelAuthController: TunnelAuthController | null | undefined;
-  uiAuthController: UiAuthController | null | undefined;
-}) => {
-  const pathname = requestPathname(req);
-  const lower = pathname.toLowerCase();
-  const managesPasskeys = (req.method === 'GET' && lower === '/api/passkeys')
-    || ((req.method === 'PATCH' || req.method === 'DELETE') && /^\/api\/passkeys\/[^/]+$/.test(lower));
-  if (managesPasskeys && (isPrivateRelayRequest(req) || isExternalScope(tunnelAuthController?.classifyRequestScope?.(req)))) {
-    return res.status(403).json({ error: 'Passkey management is disabled for tunnel scope', tunnelLocked: true });
-  }
-  if (req.openchamberExternalAuthenticated === true) return next();
-
-  if (isPrivateRelayRequest(req)) {
-    if (req.method === 'POST' && (lower === '/api/client-auth/pairing/redeem' || lower === '/api/client-auth/account-grant/redeem')) {
-      return next();
-    }
-    if (lower === '/health' || lower === '/api/version' || isRouteGatedApiRequest(req)) {
-      return next();
-    }
-    const allowed = await runUiAuthGate({
-      req,
-      res,
-      uiAuthController,
-      gate: uiAuthController?.requireClientAuth,
-      clientOnly: true,
-      requireIdentity: true,
-    });
-    if (!allowed) {
-      if (!res.headersSent && !uiAuthController?.requireClientAuth) {
-        sendClientAuthRequired(res);
-      }
-      return;
-    }
-    req.openchamberRelayClientAuthenticated = true;
-    req.openchamberExternalAuthenticated = true;
-    return next();
-  }
-
-  if (!requiresExternalRequestAuth(req, pathname)) return next();
-  const requestScope = tunnelAuthController?.classifyRequestScope
-    ? tunnelAuthController.classifyRequestScope(req)
-    : 'local';
-  if (!isExternalScope(requestScope)) return next();
-
-  const tunnelSession = tunnelAuthController?.getTunnelSessionFromRequest
-    ? tunnelAuthController.getTunnelSessionFromRequest(req)
-    : null;
-  if (tunnelSession?.sessionId) {
-    req.openchamberTunnelAuthenticated = true;
-    req.openchamberTunnelSession = tunnelSession;
-    req.openchamberAuthIdentity = createTunnelSessionNotificationAuth(
-      tunnelSession.sessionId,
-      tunnelSession.expiresAt,
-    );
-    req.openchamberExternalAuthenticated = true;
-    return next();
-  }
-
-  if (tunnelAuthController?.hasHubBearer && await tunnelAuthController.hasHubBearer(req)) {
-    req.openchamberExternalAuthenticated = true;
-    return next();
-  }
-
-  if (uiAuthController?.enabled === true && lower === '/auth/session') {
-    return next();
-  }
-  const clientOnly = uiAuthController?.enabled !== true;
-  const gate = clientOnly ? uiAuthController?.requireClientAuth : uiAuthController?.requireAuth;
-  const allowed = await runUiAuthGate({
-    req,
-    res,
-    uiAuthController,
-    gate,
-    clientOnly,
-    requireIdentity: true,
-  });
-  if (!allowed) {
-    if (!res.headersSent && !gate) {
-      sendClientAuthRequired(res);
-    }
-    return;
-  }
-  req.openchamberExternalAuthenticated = true;
-  return next();
-};
 export const registerHttpResponseDiagnostics = (app: Application, journal: DiagnosticJournal = serverDiagnosticJournal) => {
   app.use((req, res, next) => {
     res.once('finish', () => {
@@ -900,155 +718,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
     if (allowed) return tracked();
   };
 
-  app.get('/auth/session', async (req, res) => {
-    const requestScope = tunnelAuthController.classifyRequestScope(req);
-    if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-      const tunnelSession = tunnelAuthController.getTunnelSessionFromRequest(req);
-      if (tunnelSession) {
-        return res.json({ authenticated: true, scope: 'tunnel' });
-      }
-    }
-
-    try {
-      await uiAuthController.handleSessionStatus(req, res);
-    } catch {
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  });
-
-  app.post('/auth/session', (req, res) => {
-    return uiAuthController.handleSessionCreate(req, res);
-  });
-
-  app.post('/auth/url-token', async (req, res, next) => {
-    try {
-      const requestScope = tunnelAuthController.classifyRequestScope(req);
-      if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-        const tunnelSession = tunnelAuthController.getTunnelSessionFromRequest(req);
-        if (tunnelSession?.sessionId && isCallable(uiAuthController.issueUrlAuthTokenForSession)) {
-          res.setHeader('Cache-Control', 'no-store');
-          return res.json(uiAuthController.issueUrlAuthTokenForSession(
-            `tunnel:${tunnelSession.sessionId}`,
-            createTunnelSessionNotificationAuth(tunnelSession.sessionId, tunnelSession.expiresAt),
-          ));
-        }
-      }
-      await uiAuthController.handleUrlAuthToken(req, res);
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  app.get('/auth/passkey/status', (req, res) => {
-    const requestScope = tunnelAuthController.classifyRequestScope(req);
-    if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-      return res.json({ enabled: false, hasPasskeys: false, passkeyCount: 0, rpID: null, tunnelLocked: true });
-    }
-    return uiAuthController.handlePasskeyStatus(req, res);
-  });
-
-  app.post('/auth/passkey/authenticate/options', (req, res) => {
-    const requestScope = tunnelAuthController.classifyRequestScope(req);
-    if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-      return res.status(403).json({ error: 'Passkey login is disabled for tunnel scope', tunnelLocked: true });
-    }
-    return uiAuthController.handlePasskeyAuthenticationOptions(req, res);
-  });
-
-  app.post('/auth/passkey/authenticate/verify', (req, res) => {
-    const requestScope = tunnelAuthController.classifyRequestScope(req);
-    if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-      return res.status(403).json({ error: 'Passkey login is disabled for tunnel scope', tunnelLocked: true });
-    }
-    return uiAuthController.handlePasskeyAuthenticationVerify(req, res);
-  });
-
-  app.post('/auth/passkey/register/options', async (req, res, next) => {
-    const requestScope = tunnelAuthController.classifyRequestScope(req);
-    if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-      return res.status(403).json({ error: 'Passkey setup is disabled for tunnel scope', tunnelLocked: true });
-    }
-    try {
-      await uiAuthController.requireSessionAuth(req, res, async () => {
-        await uiAuthController.handlePasskeyRegistrationOptions(req, res);
-      });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  app.post('/auth/passkey/register/verify', async (req, res, next) => {
-    const requestScope = tunnelAuthController.classifyRequestScope(req);
-    if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-      return res.status(403).json({ error: 'Passkey setup is disabled for tunnel scope', tunnelLocked: true });
-    }
-    try {
-      await uiAuthController.requireSessionAuth(req, res, async () => {
-        await uiAuthController.handlePasskeyRegistrationVerify(req, res);
-      });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  app.get('/api/passkeys', async (req, res, next) => {
-    const requestScope = tunnelAuthController.classifyRequestScope(req);
-    if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-      return res.status(403).json({ error: 'Passkey management is disabled for tunnel scope', tunnelLocked: true });
-    }
-    try {
-      await uiAuthController.requireSessionAuth(req, res, async () => {
-        await uiAuthController.handlePasskeyList(req, res);
-      });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  app.delete('/api/passkeys/:id', async (req, res, next) => {
-    const requestScope = tunnelAuthController.classifyRequestScope(req);
-    if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-      return res.status(403).json({ error: 'Passkey management is disabled for tunnel scope', tunnelLocked: true });
-    }
-    try {
-      await uiAuthController.requireSessionAuth(req, res, async () => {
-        await uiAuthController.handlePasskeyRevoke(req, res);
-      });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  app.patch('/api/passkeys/:id', express.json({ limit: '8kb' }), async (req, res, next) => {
-    const requestScope = tunnelAuthController.classifyRequestScope(req);
-    if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-      return res.status(403).json({ error: 'Passkey management is disabled for tunnel scope', tunnelLocked: true });
-    }
-    try {
-      await uiAuthController.requireSessionAuth(req, res, async () => {
-        if (!uiAuthController.handlePasskeyRename) {
-          throw new TypeError('uiAuthController.handlePasskeyRename is not a function');
-        }
-        await uiAuthController.handlePasskeyRename(req, res);
-      });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  app.post('/api/auth/reset', async (req, res, next) => {
-    const requestScope = tunnelAuthController.classifyRequestScope(req);
-    if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-      return res.status(403).json({ error: 'Global sign-out is disabled for tunnel scope', tunnelLocked: true });
-    }
-    try {
-      await uiAuthController.requireSessionAuth(req, res, async () => {
-        await uiAuthController.handleResetAuth(req, res);
-      });
-    } catch (error) {
-      next(error);
-    }
-  });
+  registerBrowserAuthRoutes(app, { express, tunnelAuthController, uiAuthController });
 
   app.get('/api/client-auth/clients', async (req, res, next) => {
     await runWithClientManagementAuth(req, res, next, async (authContext) => {
@@ -1336,106 +1006,4 @@ export const registerSettingsUtilityRoutes = (app: Application, dependencies: Se
   });
 };
 
-export const registerCommonRequestMiddleware = (app: Application, dependencies: CommonRequestDependencies) => {
-  const { express, verboseRequestLogs = false, skipBodyParsing = () => false } = dependencies;
-
-  app.use((req, res, next) => {
-    const normalizedPath = req.path.toLowerCase();
-    if (
-      normalizedPath.startsWith('/api/follow-up-queue/')
-      || normalizedPath.startsWith('/auth/follow-up-queue/')
-    ) {
-      res.setHeader('Cache-Control', 'no-store');
-      next();
-    } else if (skipBodyParsing(req) || isInboundWebhookRequest(req)) {
-      next();
-    } else if (req.path === '/api/config/themes' || req.path.startsWith('/api/config/themes/')) {
-      express.json({ limit: '1mb' })(req, res, next);
-    } else if (req.path.startsWith('/api/behavior')) {
-      const contentLength = parseInt(req.headers['content-length'] || '0', 10);
-      if (contentLength > 1024 * 1024) {
-        return res.status(413).json({ error: 'Content exceeds maximum size of 1048576 bytes' });
-      }
-      express.json({ limit: '1mb' })(req, res, next);
-    } else if (req.path === '/api/sidebar-state/mutations') {
-      const contentLength = parseInt(req.headers['content-length'] || '0', 10);
-      if (contentLength > 256 * 1024) {
-        return res.status(413).json({ error: 'Sidebar mutation exceeds maximum size of 262144 bytes' });
-      }
-      express.json({ limit: '256kb' })(req, res, (error) => {
-        if (!error) return next();
-        if ('type' in error && error.type === 'entity.too.large') {
-          return res.status(413).json({ error: 'Sidebar mutation exceeds maximum size of 262144 bytes' });
-        }
-        return res.status(400).json({ error: 'Sidebar mutation body must be valid JSON' });
-      });
-    } else if (req.path.startsWith('/api/source-control')) {
-      express.json({ limit: '256kb' })(req, res, next);
-    } else if (
-      req.path.startsWith('/api/config/agents') ||
-      req.path.startsWith('/api/config/commands') ||
-      req.path.startsWith('/api/config/mcp') ||
-      req.path.startsWith('/api/config/snippets') ||
-      req.path.startsWith('/api/config/settings') ||
-      req.path.startsWith('/api/config/skill') ||
-      req.path.startsWith('/api/config/plugins') ||
-      req.path.startsWith('/api/config/websearch') ||
-      req.path.startsWith('/api/config/warming') ||
-      req.path === '/api/config/compaction' ||
-      req.path === '/api/config/model-visibility' ||
-      /^\/api\/config\/provider-account-switch\/[^/]+$/.test(req.path) ||
-      /^\/api\/config\/provider-icon\/[^/]+$/.test(req.path) ||
-      req.path.startsWith('/api/session-warming') ||
-      req.path.startsWith('/api/projects') ||
-      req.path.startsWith('/api/fs') ||
-      req.path.startsWith('/api/git') ||
-      req.path.startsWith('/api/magic-prompts') ||
-      req.path.startsWith('/api/prompts') ||
-      req.path.startsWith('/api/terminal') ||
-      req.path.startsWith('/api/opencode') ||
-      req.path === '/api/openchamber/directory' ||
-      req.path.startsWith('/api/push') ||
-      req.path.startsWith('/api/notifications') ||
-      req.path.startsWith('/api/permission-auto-accept') ||
-      req.path.startsWith('/api/message-queue') ||
-      req.path.startsWith('/api/auto-review') ||
-      req.path.startsWith('/api/native/') ||
-      req.path.startsWith('/api/provider') ||
-      req.path.startsWith('/api/session-folders') ||
-      req.path.startsWith('/api/small-model') ||
-      req.path.startsWith('/api/walkthrough') ||
-      req.path.startsWith('/api/goals') ||
-      req.path.startsWith('/api/text') ||
-      req.path.startsWith('/api/voice') ||
-      req.path.startsWith('/api/environment') ||
-      req.path.startsWith('/api/tts') ||
-      req.path.startsWith('/api/openchamber/tunnel') ||
-      req.path.startsWith('/api/openchamber/spaces')
-    ) {
-      express.json({ limit: '50mb' })(req, res, next);
-    } else if (req.path.startsWith('/api')) {
-      next();
-    } else {
-      express.json({ limit: '50mb' })(req, res, next);
-    }
-  });
-
-  const urlencoded = express.urlencoded({ extended: true, limit: '50mb' });
-  app.use((req, res, next) => {
-    const normalizedPath = req.path.toLowerCase();
-    if (
-      skipBodyParsing(req)
-      || isInboundWebhookRequest(req)
-      || normalizedPath.startsWith('/api/follow-up-queue/')
-      || normalizedPath.startsWith('/auth/follow-up-queue/')
-    ) return next();
-    return urlencoded(req, res, next);
-  });
-
-  app.use((req, _res, next) => {
-    if (verboseRequestLogs) {
-      console.log(`${new Date().toISOString()} - ${req.method} ${req.path}`);
-    }
-    next();
-  });
-};
+export { registerCommonRequestMiddleware, type CommonRequestDependencies } from './common-request-middleware.js';

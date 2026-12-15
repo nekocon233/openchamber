@@ -215,19 +215,19 @@ export const parseCiWorkflowRun = (run: CiWorkflowRun, identity: SourceControlId
   return result;
 };
 
-export type BoundaryScalar = string | number | boolean | null | undefined;
+type BoundaryScalar = string | number | boolean | null | undefined;
 
-export const isStringValue = (value: BoundaryScalar): value is string => Object.prototype.toString.call(value) === '[object String]';
+const isStringValue = (value: BoundaryScalar): value is string => Object.prototype.toString.call(value) === '[object String]';
 
-export const isNumberValue = (value: BoundaryScalar): value is number => Object.prototype.toString.call(value) === '[object Number]';
+const isNumberValue = (value: BoundaryScalar): value is number => Object.prototype.toString.call(value) === '[object Number]';
 
-export const isNonEmptyString = (value: BoundaryScalar): value is string => isStringValue(value) && value.trim().length > 0;
+const isNonEmptyString = (value: BoundaryScalar): value is string => isStringValue(value) && value.trim().length > 0;
 
-export const isPositiveSafeInteger = (value: BoundaryScalar): value is number => isNumberValue(value) && Number.isSafeInteger(value) && value >= 1;
+const isPositiveSafeInteger = (value: BoundaryScalar): value is number => isNumberValue(value) && Number.isSafeInteger(value) && value >= 1;
 
 export const isValidId = (value: string | number | undefined): boolean => isNonEmptyString(value) || Number.isFinite(value);
 
-export const isHttpUrl = (value: BoundaryScalar): value is string => {
+const isHttpUrl = (value: BoundaryScalar): value is string => {
   if (!isNonEmptyString(value)) return false;
   try {
     const url = new URL(value);

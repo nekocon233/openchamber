@@ -69,7 +69,7 @@ const serverItemSchema = z.union([
     serverItemBaseSchema,
 ]);
 
-export const serverSessionSchema = z.object({
+const serverSessionSchema = z.object({
     sessionId: z.string().min(1),
     directory: z.string(),
     items: z.array(serverItemSchema),
@@ -88,15 +88,15 @@ export const serverSessionResponseSchema = z.object({
     itemId: z.string().min(1).nullable().optional(),
 });
 
-export const serverEnqueueResponseSchema = serverSessionResponseSchema.extend({
+const serverEnqueueResponseSchema = serverSessionResponseSchema.extend({
     itemId: z.string().min(1).nullable(),
 });
-export const serverTakeResponseSchema = serverSessionResponseSchema.extend({ item: serverItemSchema });
-export const serverTakeAllResponseSchema = serverSessionResponseSchema.extend({ items: z.array(serverItemSchema) });
+const serverTakeResponseSchema = serverSessionResponseSchema.extend({ item: serverItemSchema });
+const serverTakeAllResponseSchema = serverSessionResponseSchema.extend({ items: z.array(serverItemSchema) });
 
 export type ScheduledQueueTask = z.infer<typeof scheduledTaskSchema>;
 export type ServerQueueSession = z.infer<typeof serverSessionSchema>;
-export type ServerQueueItem = z.infer<typeof serverItemSchema>;
+type ServerQueueItem = z.infer<typeof serverItemSchema>;
 export type ServerQueueSnapshot = z.infer<typeof serverSnapshotSchema>;
 
 const toQueuedMessage = (item: ServerQueueItem): QueuedMessage => {
@@ -168,7 +168,7 @@ const toServerItemInput = (message: NewQueuedMessage, sendConfig: QueuedMessageS
     return withOriginalsWithinBudget(item);
 };
 
-export const requestJson = async <T,>(schema: z.ZodType<T>, path: string, init?: RuntimeFetchOptions): Promise<T> => {
+const requestJson = async <T,>(schema: z.ZodType<T>, path: string, init?: RuntimeFetchOptions): Promise<T> => {
     const response = await runtimeFetch(path, init);
     if (!response.ok) {
         const error: Error & { status?: number } = new Error(`Message queue request failed (${response.status})`);
@@ -185,7 +185,7 @@ const jsonInit = (method: string, body?: ServerQueueRequestBody): RequestInit =>
     return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
 };
 
-export const sessionPath = (sessionId: string) => `/api/message-queue/sessions/${encodeURIComponent(sessionId)}`;
+const sessionPath = (sessionId: string) => `/api/message-queue/sessions/${encodeURIComponent(sessionId)}`;
 
 export const broadcastOwner = (spaceId: string | undefined, nodeId: string | undefined): UpstreamKey => {
     if (spaceId) return `space:${spaceId}`;
@@ -203,7 +203,7 @@ const cancelHandle = (runtimeKey: string, sessionId: string, clientKey = ''): st
     `${runtimeKey}\n${sessionId}\0${clientKey}`
 );
 
-export const readOwnerSnapshot = (owner: UpstreamKey, signal?: AbortSignal) => requestJson(
+const readOwnerSnapshot = (owner: UpstreamKey, signal?: AbortSignal) => requestJson(
     serverSnapshotSchema,
     '/api/message-queue',
     { directory: upstreamRootDirectory(owner), signal },

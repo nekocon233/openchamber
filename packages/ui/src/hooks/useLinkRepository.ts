@@ -20,7 +20,7 @@ import { useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
 
 const NO_FOLDERS: string[] = [];
 
-export function useFolderRepositories(root: string | null, { checkGitStatus = true } = {}) {
+function useFolderRepositories(root: string | null, { checkGitStatus = true } = {}) {
     const { git } = useRuntimeAPIs();
     const homeDirectory = useDirectoryStore((state) => state.homeDirectory);
     const searchesNested = root !== null && discoversNestedRepos(root, homeDirectory);
@@ -42,9 +42,9 @@ export function useFolderRepositories(root: string | null, { checkGitStatus = tr
     return { rootIsGitRepo, nestedRepos: searchesNested ? nestedRepos : NO_FOLDERS, retry };
 }
 
-export type FolderRemotes = { directory: string; remotes: readonly GitRemote[] | null };
+type FolderRemotes = { directory: string; remotes: readonly GitRemote[] | null };
 
-export function folderOfRepository(
+function folderOfRepository(
     repositoryUrl: string,
     folders: readonly FolderRemotes[],
     identities: readonly SourceControlIdentity[],

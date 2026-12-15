@@ -3,56 +3,22 @@ import { z } from 'zod';
 import React from 'react';
 import { create } from 'zustand';
 import { devtools } from 'zustand/middleware';
-import type { ProviderResult, QuotaProviderId } from '@/types';
+import type { QuotaProviderId } from '@/types';
 import type { QuotaProviderMeta } from '@/lib/quota';
 import { fetchExtensionQuotaProviders, quotaProviderIds, quotaProviderList, sameExtensionQuotaProviders, type ExtensionQuotaProvider } from '@/lib/quota/extensionProviders';
-import { getDesktopWindowVisibility, isDesktopShell, type DesktopSettings } from '@/lib/desktop';
+import { getDesktopWindowVisibility, isDesktopShell } from '@/lib/desktop';
 import { isCapacitorApp } from '@/lib/platform';
-import { getDefaultModels } from '@/lib/quota/model-families';
-import { loadDesktopSettings, updateDesktopSettings } from '@/lib/persistence';
-import { fetchConfiguredQuotaProviders, fetchQuota, readCachedClaudeQuota, type ConfiguredQuotaProviders, type QuotaMachineUnavailable } from '@/lib/quota/fetchQuota';
+import { createQuotaModelSelectionActions } from './quotaModelSelection';
+import { loadDesktopSettings } from '@/lib/persistence';
+import { fetchConfiguredQuotaProviders, fetchQuota, readCachedClaudeQuota, type ConfiguredQuotaProviders } from '@/lib/quota/fetchQuota';
 import { getRuntimeKey, isTransientRuntimeKey } from '@/lib/runtime-switch';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { runBackgroundNetworkTask } from '@/lib/background-network';
+import { defaultQuotaSettings, EMPTY_SCOPE, parseSettings, providerIdsFor, quotaDropdownProviderIds, quotaScopeKey, quotaScopeOf, resolveDropdownProviderIds, type NativeQuotaProvider, type ProviderRequest, type QuotaMachine, type QuotaRequest, type QuotaScope, type QuotaStore } from './quotaStoreState';
+export { quotaDropdownProviderIds, quotaScopeKey, quotaScopeOf, type QuotaMachine, type QuotaScope } from './quotaStoreState';
 
 const QUOTA_REFRESH_INTERVAL_MS = 3 * 60 * 1000;
 const QUOTA_OPEN_FRESHNESS_MS = 15 * 1000;
-
-export type QuotaMachine = string | null;
-
-export interface QuotaScope {
-  results: ProviderResult[];
-  extensionProviders: ExtensionQuotaProvider[];
-  loadedRuntimeKey: string | null;
-  isLoading: boolean;
-  isFetchingProvider: Record<string, boolean>;
-  lastUpdated: number | null;
-  error: string | null;
-  refreshErrors: Partial<Record<QuotaProviderId, string>>;
-  unavailable: QuotaMachineUnavailable | null;
-}
-
-const EMPTY_SCOPE: QuotaScope = Object.freeze({
-  results: [],
-  extensionProviders: [],
-  loadedRuntimeKey: null,
-  isLoading: false,
-  isFetchingProvider: {},
-  lastUpdated: null,
-  error: null,
-  refreshErrors: {},
-  unavailable: null,
-});
-
-export const quotaScopeKey = (machine: QuotaMachine, runtimeKey = getRuntimeKey()) => `${runtimeKey}\u0000${machine ?? ''}`;
-
-type ProviderRequest = {
-  controller: AbortController;
-  promise: Promise<boolean>;
-  source: 'live' | 'cached';
-};
-
-type NativeQuotaProvider = { id: QuotaProviderId; name: string; revision: number };
 
 let quotaGeneration = 0;
 let nativeQuotaRevision = 0;
@@ -88,111 +54,6 @@ const pendingIn = (key: string) => {
   }
   return false;
 };
-
-interface QuotaSettingsState {
-  dropdownProvidersExplicit: boolean;
-  displayMode: 'usage' | 'remaining';
-  resetDisplay: 'absolute' | 'relative';
-  dropdownProviderIds: QuotaProviderId[];
-  savedDropdownProviderIds: string[] | null;
-  selectedModels: Record<string, string[]>;
-  expandedFamilies: Record<string, string[]>;
-}
-
-interface QuotaStore extends QuotaSettingsState {
-  scopes: Readonly<Record<string, QuotaScope>>;
-  nativeProviders: NativeQuotaProvider[];
-  nativeProviderError: string | null;
-  results: ProviderResult[];
-  extensionProviders: ExtensionQuotaProvider[];
-  loadedRuntimeKey: string | null;
-  isLoading: boolean;
-  isFetchingProvider: Record<string, boolean>;
-  lastUpdated: number | null;
-  error: string | null;
-  refreshErrors: Partial<Record<QuotaProviderId, string>>;
-  selectedProviderId: QuotaProviderId | null;
-
-  loadNativeProviders: (force?: boolean) => Promise<void>;
-  refreshSelectedQuotas: (options?: { manual?: boolean; machine?: QuotaMachine }) => Promise<boolean>;
-  invalidateProviderQuota: (providerId: QuotaProviderId, machine?: QuotaMachine) => void;
-  loadCachedClaudeQuota: (machine?: QuotaMachine) => Promise<boolean>;
-  setDropdownProviderIds: (providerIds: QuotaProviderId[]) => void;
-  toggleModelSelected: (providerId: string, modelName: string) => void;
-  loadSettings: () => Promise<void>;
-  loadExtensionProviders: (machine?: QuotaMachine) => Promise<void>;
-  fetchAllQuotas: (optionsOrMachine?: QuotaMachine | { manual?: boolean; machine?: QuotaMachine }) => Promise<void>;
-  fetchQuotas: (providerIds: QuotaProviderId[], options?: { invalidate?: boolean; manual?: boolean; machine?: QuotaMachine }) => Promise<boolean>;
-  fetchProviderQuota: (providerId: QuotaProviderId, invalidate?: boolean, machine?: QuotaMachine) => Promise<boolean>;
-  setSelectedProvider: (providerId: QuotaProviderId | null) => void;
-  setDisplayMode: (mode: 'usage' | 'remaining') => void;
-  setResetDisplay: (display: 'absolute' | 'relative') => void;
-  setProviderInDropdown: (providerId: QuotaProviderId, shown: boolean) => string[];
-  setSelectedModels: (providerId: string, modelNames: string[]) => void;
-  setExpandedFamilies: (providerId: string, familyIds: string[]) => void;
-  toggleFamilyExpanded: (providerId: string, familyId: string) => void;
-  applyDefaultSelections: (providerId: string, availableModels: string[]) => void;
-  ensureLoadedForRuntime: (options?: { refresh?: boolean; allProviders?: boolean; visibleOnly?: boolean; machine?: QuotaMachine }) => Promise<void>;
-  resetForRuntimeSwitch: () => void;
-  refreshAfterCredentialChange: () => Promise<void>;
-  reconcileClaudeSelection: (options: { changed: boolean }) => Promise<void>;
-}
-
-type QuotaRequest =
-  | { source: 'live'; providerId: QuotaProviderId; invalidate: boolean; machine: QuotaMachine }
-  | { source: 'cached'; providerId: 'claude' | 'magpie'; machine: QuotaMachine };
-
-const providerIdsFor = (extensions: readonly ExtensionQuotaProvider[], native: readonly NativeQuotaProvider[]) => (
-  [...quotaProviderIds(extensions), ...native.map((provider) => provider.id)]
-);
-
-const resolveDropdownProviderIds = (saved: readonly string[] | null, known: readonly QuotaProviderId[]): QuotaProviderId[] => (
-  saved === null
-    ? [...known]
-    : saved.filter((entry): entry is QuotaProviderId => known.some((id) => id === entry))
-);
-
-const parseSettings = (
-  data: DesktopSettings,
-  extensionProviders: readonly ExtensionQuotaProvider[] = [],
-  nativeProviders: readonly NativeQuotaProvider[] = [],
-): QuotaSettingsState => {
-  const savedDropdownProviderIds = data.usageDropdownProviders ?? null;
-  return {
-    dropdownProvidersExplicit: savedDropdownProviderIds !== null,
-    displayMode: data.usageDisplayMode === 'remaining' ? 'remaining' : 'usage',
-    resetDisplay: data.usageResetDisplay === 'relative' ? 'relative' : 'absolute',
-    savedDropdownProviderIds,
-    dropdownProviderIds: resolveDropdownProviderIds(savedDropdownProviderIds, providerIdsFor(extensionProviders, nativeProviders)),
-    selectedModels: data.usageSelectedModels ?? {},
-    expandedFamilies: data.usageExpandedFamilies ?? {},
-  };
-};
-
-const defaultQuotaSettings = (
-  extensionProviders: readonly ExtensionQuotaProvider[] = [],
-  nativeProviders: readonly NativeQuotaProvider[] = [],
-): QuotaSettingsState => ({
-  dropdownProvidersExplicit: false,
-  displayMode: 'usage',
-  resetDisplay: 'absolute',
-  savedDropdownProviderIds: null,
-  dropdownProviderIds: providerIdsFor(extensionProviders, nativeProviders),
-  selectedModels: {},
-  expandedFamilies: {},
-});
-
-export const quotaScopeOf = (state: Pick<QuotaStore, 'scopes'>, machine: QuotaMachine = null): QuotaScope => state.scopes[quotaScopeKey(machine)] ?? EMPTY_SCOPE;
-
-export const quotaDropdownProviderIds = (
-  state: Pick<QuotaStore, 'scopes' | 'savedDropdownProviderIds'> & Partial<Pick<QuotaStore, 'nativeProviders'>>,
-  machine: QuotaMachine = null,
-) => (
-  resolveDropdownProviderIds(
-    state.savedDropdownProviderIds,
-    providerIdsFor(quotaScopeOf(state, machine).extensionProviders, machine === null ? (state.nativeProviders ?? []) : []),
-  )
-);
 
 const updateScope = (key: string, update: (scope: QuotaScope) => Partial<QuotaScope>) => {
   useQuotaStore.setState((state) => {
@@ -798,58 +659,7 @@ export const useQuotaStore = create<QuotaStore>()(
         set({ dropdownProviderIds: providerIds, savedDropdownProviderIds: providerIds, dropdownProvidersExplicit: true });
       },
 
-      setSelectedModels: (providerId, modelNames) => {
-        set((state) => ({
-          selectedModels: { ...state.selectedModels, [providerId]: modelNames }
-        }));
-      },
-
-      toggleModelSelected: (providerId, modelName) => {
-        set((state) => {
-          const currentSelected = state.selectedModels[providerId] ?? [];
-          const isSelected = currentSelected.includes(modelName);
-          const nextSelected = isSelected
-            ? currentSelected.filter((m) => m !== modelName)
-            : [...currentSelected, modelName];
-          return {
-            selectedModels: { ...state.selectedModels, [providerId]: nextSelected }
-          };
-        });
-      },
-
-      setExpandedFamilies: (providerId, familyIds) => {
-        set((state) => ({
-          expandedFamilies: { ...state.expandedFamilies, [providerId]: familyIds }
-        }));
-        void updateDesktopSettings({ usageExpandedFamilies: get().expandedFamilies });
-      },
-
-      toggleFamilyExpanded: (providerId, familyId) => {
-        set((state) => {
-          const currentExpanded = state.expandedFamilies[providerId] ?? [];
-          const isExpanded = currentExpanded.includes(familyId);
-          const nextExpanded = isExpanded
-            ? currentExpanded.filter((id) => id !== familyId)
-            : [...currentExpanded, familyId];
-          return {
-            expandedFamilies: { ...state.expandedFamilies, [providerId]: nextExpanded }
-          };
-        });
-        void updateDesktopSettings({ usageExpandedFamilies: get().expandedFamilies });
-      },
-
-      applyDefaultSelections: (providerId, availableModels) => {
-        const state = get();
-        if ((state.selectedModels[providerId]?.length ?? 0) > 0) return;
-
-        const defaults = getDefaultModels(providerId as QuotaProviderId, availableModels);
-        if (defaults.length === 0) return;
-
-        set((s) => ({
-          selectedModels: { ...s.selectedModels, [providerId]: defaults },
-        }));
-        void updateDesktopSettings({ usageSelectedModels: get().selectedModels });
-      },
+      ...createQuotaModelSelectionActions(set, get),
     }),
     { name: 'quota-store' }
   )

@@ -19,6 +19,7 @@ import { createLfsFileScanner, discoverLfs, resolveLfsPushConfig, LFS_CLIENT_MIS
 import { checkoutAuxiliaryOf, hydrationError, hydrationFailure, parseHydrationSubmodules, resolveHydrationSubmodule, withDerivedFromRemote } from './hydration-results.js';
 import { fingerprintRemoteUrl, redactRemoteUrl } from '../source-control/url-redaction.js';
 import { birthtimeHoldsStill } from './directory-birthtime.js';
+import { errorFields, hasErrorFields, occupied, type ErrorFields } from './network-preflight.js';
 import { spawnGit, type GitProcess, type StartGit } from '../git-process/index.js';
 import type { Stats } from 'node:fs';
 import type { BinaryLike } from 'node:crypto';
@@ -34,20 +35,8 @@ import type {
   LeasedTransportContext, LocalGitOptions, LstatSnapshot, NetworkOperationsOptions,
   PhaseControls, PhaseOptions, PostCheckoutHookAction,
   PublicFailure, PullRequestSnapshotRequest, PullSnapshotPlan, RunOptions, RunResult, SourceRequest, SyncPlan, TransportContext,
-  TransportPlan, TrustedDirectoriesOptions,
+  TransportPlan,
 } from './network-execution-contracts.js';
-
-const occupied = <Value>(value: Value | undefined): Value => {
-  if (value === undefined) throw new TypeError('Git execution invariant value is missing');
-  return value;
-};
-type ErrorFields = {
-  code?: unknown; message?: unknown; reason?: unknown; status?: unknown;
-  cancelled?: unknown; timedOut?: unknown; stderr?: unknown; stdout?: unknown;
-  hydrationHandled?: unknown;
-};
-const hasErrorFields = (value: unknown): value is ErrorFields => value !== null && value !== undefined;
-const errorFields = <Value>(value: Value): ErrorFields => hasErrorFields(value) ? value : {};
 
 const requiredErrorFields = <Value>(value: Value): ErrorFields => {
   if (!hasErrorFields(value)) throw new TypeError('Git error fields are missing');
@@ -228,64 +217,6 @@ const contentDigest = (value: BinaryLike) => crypto.createHash('sha256').update(
 const publicTransportForContributor = () => ({
   mode: 'managed', verification: { status: 'verified', method: 'credential' },
 });
-
-const TRUSTED_DIRECTORIES_READ_TIMEOUT_MS = 5_000;
-const gitConfigValue = (value: string) => `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
-
-export const createTrustedDirectoriesConfig = ({
-  gitBinary = 'git',
-  inheritedEnv = process.env,
-  spawnImpl = spawnGit,
-  fsImpl = fs,
-  pathImpl = path,
-  tmpdir = os.tmpdir,
-}: TrustedDirectoriesOptions = {}) => {
-  let directory: string | null = null;
-  const readValues = () => new Promise<string[]>((resolve) => {
-    let child: GitProcess;
-    try {
-      child = spawnImpl(gitBinary, ['config', '--null', '--includes', '--get-all', 'safe.directory'], {
-        cwd: tmpdir(), env: { ...inheritedEnv }, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
-      });
-    } catch {
-      resolve([]);
-      return;
-    }
-    const chunks: Buffer[] = [];
-    const timer = setTimeout(() => child.kill(), TRUSTED_DIRECTORIES_READ_TIMEOUT_MS);
-    timer.unref?.();
-    child.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk));
-    child.once('error', () => {
-      clearTimeout(timer);
-      resolve([]);
-    });
-    child.once('close', (code) => {
-      clearTimeout(timer);
-      resolve(code === 0 ? Buffer.concat(chunks).toString('utf8').split('\0').slice(0, -1) : []);
-    });
-  });
-  const write = async (content: string) => {
-    directory ??= await fsImpl.mkdtemp(pathImpl.join(tmpdir(), 'openchamber-git-trust-'));
-    const target = pathImpl.join(directory, 'config');
-    const temporary = `${target}.${crypto.randomUUID()}.tmp`;
-    await fsImpl.writeFile(temporary, content, { encoding: 'utf8', mode: 0o600 });
-    await fsImpl.rename(temporary, target);
-    return target;
-  };
-  return async () => {
-    const values = (await readValues()).filter((value) => !/[\r\n]/.test(value));
-    if (values.length === 0) return null;
-    const content = `[safe]\n${values.map((value) => `\tdirectory = ${gitConfigValue(value)}\n`).join('')}`;
-    try {
-      return await write(content);
-    } catch (cause) {
-      const error = errorFields(cause);
-      if (error?.code !== 'ENOENT') throw cause;
-      directory = null;
-      return write(content);
-    }
-  };
-};
 
 const terminateProcessTree = (child: GitProcess, options: {
   platform: NodeJS.Platform; spawnImpl: StartGit; escalationMs: number;
@@ -2976,3 +2907,5 @@ export function createNetworkOperations({
     },
   });
 }
+
+export { createTrustedDirectoriesConfig } from './network-preflight.js';

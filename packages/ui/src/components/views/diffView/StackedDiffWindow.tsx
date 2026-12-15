@@ -18,7 +18,7 @@ interface StackedDiffWindowProps {
     renderEntry: (file: FileEntry, handles: StackedEntryHandles) => React.ReactNode;
 }
 
-export type StackedEntryHandles = {
+type StackedEntryHandles = {
     retentionRef: React.Ref<boolean>;
     headerRef: React.Ref<HTMLDivElement>;
 };

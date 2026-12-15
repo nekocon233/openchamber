@@ -54,7 +54,6 @@
         "src/components/chat/composer/state/useSessionDraftPublishing.ts",
         "src/components/chat/composer/ui/ComposerAttachmentControls.tsx",
         "src/components/chat/composer/ui/PromptHistorySearchPanel.tsx",
-        "src/components/chat/lib/turns/turnMessageWindow.ts",
         "src/components/chat/message/parts/attachmentCitationChips.tsx",
         "src/components/chat/message/parts/sessionMentionChips.tsx",
         "src/components/chat/message/parts/ShownToolCard.tsx",

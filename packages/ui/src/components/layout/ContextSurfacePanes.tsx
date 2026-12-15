@@ -1,4 +1,3 @@
-import { closeZoneOnEscape } from './zoneEscape';
 import { createPortal } from 'react-dom';
 import React from 'react';
 import { useShallow } from 'zustand/react/shallow';
@@ -56,7 +55,7 @@ import { useWorkspaceHosts } from './workspaceHosts';
 import type { GuestStatusControlBinding } from '@/lib/guests/status-controls';
 import { getSessionIDFromDedupeKey } from './contextPanelSessionTitles';
 import { ReceivedPagePanel } from '@/components/chat/sharePages/received/ReceivedPagePanel';
-import { MovablePane } from './MovablePane';
+import { ZonePane } from './ZonePane';
 import { EditorTreeColumn } from './EditorTreeColumn';
 import { startZoneDragGesture } from './zoneDrag';
 import { ZoneSurfaceDragContext } from './zoneSurfaceDragContext';
@@ -65,10 +64,9 @@ import { useChatCoverageStore } from './chatCoverage';
 import { useOpenUntilSettled, useOpenWhenSettled } from '@/hooks/useOpenUntilSettled';
 import { useClosingZoneTab } from './useClosingZoneTab';
 import { isZoneDisplaced } from './zoneFitWatch';
-import { isZoneExposed, ZoneClosingContext, ZoneInteractiveContext } from './zoneInteractiveContext';
+import { isZoneExposed } from './zoneInteractiveContext';
 import { guestPaneVisibility } from './guestPaneVisibility';
 import { PauseClock } from '@/components/ui/pause-clock';
-import { DockedPanelSurfaceContext } from '@/hooks/usePageColors';
 
 const GitView = lazyWithChunkRecovery(() => import('@/components/views/GitView').then((m) => ({ default: m.GitView })));
 const WalkthroughView = lazyWithChunkRecovery(() => import('@/components/views/walkthrough/WalkthroughView').then((m) => ({ default: m.WalkthroughView })));
@@ -125,40 +123,6 @@ type PanelBrowserTab = {
 
 const browserTabRenderKey = (directory: string, tabId: string): string => `${directory}\u0000${tabId}`;
 const AGENT_TAB_IDLE_SWEEP_MS = 60_000;
-
-const ZonePane: React.FC<{
-  zone: ContextZone;
-  host?: HTMLElement | null;
-  isOpen: boolean;
-  directoryKey?: string | null;
-  interactive?: boolean;
-  hidden?: boolean;
-  active?: boolean;
-  inert?: boolean;
-  className?: string;
-  children: React.ReactNode;
-}> = ({ zone, host, isOpen, directoryKey, interactive = isOpen, hidden = !isOpen, active = true, inert, className, children }) => {
-  const closeContextZone = useUIStore((state) => state.closeContextZone);
-  const handleKeyDownCapture = React.useCallback((event: React.KeyboardEvent<HTMLElement>) => {
-    if (host !== undefined) return;
-    closeZoneOnEscape(event, isOpen, () => {
-      if (directoryKey) closeContextZone(directoryKey, zone);
-    }, event.currentTarget.closest('[data-context-zone]'));
-  }, [closeContextZone, directoryKey, host, isOpen, zone]);
-  return (
-    <MovablePane zone={host === undefined ? zone : undefined} host={host}>
-      <div className={className} inert={inert} onKeyDownCapture={handleKeyDownCapture}>
-        <DockedPanelSurfaceContext.Provider value>
-          <ZoneInteractiveContext.Provider value={interactive}>
-            <ZoneClosingContext.Provider value={active && !isOpen && !hidden}>
-              <PauseClock paused={!isOpen || hidden}>{children}</PauseClock>
-            </ZoneClosingContext.Provider>
-          </ZoneInteractiveContext.Provider>
-        </DockedPanelSurfaceContext.Provider>
-      </div>
-    </MovablePane>
-  );
-};
 
 function useVisitedRepositoryTabs<Tab extends { key: string }>(
   tabs: readonly Tab[], runtimeKey: string, pullKey: string | null, issueKey: string | null, ciKey: string | null,

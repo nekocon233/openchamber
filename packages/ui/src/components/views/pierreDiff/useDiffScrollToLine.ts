@@ -33,13 +33,14 @@ export const useDiffScrollToLine = ({
     const { lineNumber, side, align = 'start' } = target;
     if (!instance || lineNumber < 1) return false;
 
+    const resolvedDiff = fileDiff ?? instance.fileDiff;
     const oracleLine = side === 'additions'
       ? lineNumber
-      : deletionGapToAdditionLine(fileDiff?.hunks ?? [], lineNumber);
+      : deletionGapToAdditionLine(resolvedDiff?.hunks ?? [], lineNumber);
 
     const isRenderable = (): boolean => {
-      if (isWithinHunk(fileDiff, lineNumber, side)) return true;
-      if (fileDiff?.isPartial) return false;
+      if (isWithinHunk(resolvedDiff, lineNumber, side)) return true;
+      if (resolvedDiff?.isPartial) return false;
       return oracleLine !== undefined && instance.isLineRenderable(oracleLine);
     };
 
@@ -52,12 +53,23 @@ export const useDiffScrollToLine = ({
         target.scrollIntoView({ block: align === 'center' ? 'center' : 'start', inline: 'nearest' });
         return true;
       }
+      const annotationHost = diffContainerRef.current?.querySelector(
+        `[data-annotation-line="${lineNumber}"][data-annotation-side="${side}"]`,
+      );
+      if (annotationHost instanceof HTMLElement && annotationHost.isConnected) {
+        const rect = annotationHost.getBoundingClientRect();
+        if (rect.height > 0 || rect.width > 0) {
+          annotationHost.scrollIntoView({ block: align === 'center' ? 'center' : 'start', inline: 'nearest' });
+          return true;
+        }
+      }
       if (!(instance instanceof VirtualizedFileDiff)) return false;
       const position = instance.getLinePosition(lineNumber, side);
       const virtualizer = instanceVirtualizerRef.current ?? sharedVirtualizerRef.current?.virtualizer ?? null;
       if (!position || !virtualizer) return false;
       const scrollRoot = virtualizer.getRoot();
       const viewportHeight = scrollRoot instanceof Document ? globalThis.innerHeight : (scrollRoot?.getBoundingClientRect().height ?? 0);
+      instance.syncVirtualizedTop();
       const base = (instance.top ?? 0) + position.top;
       virtualizer.markDOMDirty();
       virtualizer.scrollTo({ top: base - Math.max(0, (viewportHeight - position.height) / 2), behavior: 'auto' });
@@ -65,7 +77,7 @@ export const useDiffScrollToLine = ({
     };
 
     if (isRenderable()) return scrollNow();
-    if (!fileDiff?.isPartial && oracleLine !== undefined) instance.revealLine(oracleLine);
+    if (!resolvedDiff?.isPartial && oracleLine !== undefined) instance.revealLine(oracleLine);
     return false;
   }, [diffContainerRef, diffInstanceRef, fileDiff, instanceVirtualizerRef, pendingCodeScrollRef, sharedVirtualizerRef]);
 

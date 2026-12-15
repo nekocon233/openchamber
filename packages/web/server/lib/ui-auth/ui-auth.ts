@@ -1,4 +1,3 @@
-import type { IncomingMessage } from 'node:http';
 import { getBearerTokenFromRequest } from './bearer-token.js';
 export { getBearerTokenFromRequest } from './bearer-token.js';
 import crypto from 'crypto';
@@ -11,10 +10,10 @@ import type { AccountLogin } from '../openchamber-account/server.js';
 import { checkAccountClaims, lockedAccountLogin, endedSessionCookies, markBrowserRemoved, sessionClaimsOf, type AccountSessionVerdict, type SessionAccount } from './account-session.js';
 import { answerPendingAccountAccess, rememberRequestAccount, rememberRequestClient, requestAccountOf } from '../client-auth/client-connections.js';
 import { hasRelayProvenance } from '../relay/provenance.js';
+import { getUrlAuthTokenFromRequest, isString, isUrlAuthPathAllowed, isUrlAuthScope, parseUrlAuthScope, type AuthInput, type AuthRequest } from './request-auth.js';
+import { buildCookie, isSecureRequest, parseCookies } from './cookie-header.js';
 
 const resolvedClientAuthByRequest = new WeakMap<object, ClientAuthentication>();
-type AuthRequest = Pick<IncomingMessage, 'headers' | 'method' | 'url'>
-  & Partial<Pick<Request, 'query' | 'originalUrl' | 'baseUrl' | 'path' | 'secure'>>;
 
 type CookieResponse = { setHeader: (name: string, value: string) => void } | null;
 
@@ -64,15 +63,6 @@ interface SessionCreated {
   client?: RemoteClient;
 }
 
-interface AuthInput extends ClientInput {
-  password?: unknown;
-  trustDevice?: unknown;
-  issueClientToken?: unknown;
-  clientLabel?: unknown;
-  scope?: unknown;
-}
-
-const isString = (value: unknown): value is string => typeof value === 'string';
 const hasErrorDetails = (value: unknown): value is { message?: unknown; statusCode?: unknown } => value != null;
 const isNumber = (value: unknown): value is number => typeof value === 'number';
 const hasAuthInput = (value: unknown): value is AuthInput => value != null;
@@ -100,7 +90,7 @@ import {
 import { isCallable } from '../shared/object-guards.js';
 import { createUrlAuthTokens, type UrlAuthIssuedTo } from './url-auth-tokens.js';
 import { sessionCookieNameForRequest } from './session-cookie.js';
-import { canUseUrlAuthTokenForRequest, type UrlAuthScope } from './url-auth-paths.js';
+import type { UrlAuthScope } from './url-auth-paths.js';
 
 const SESSION_COOKIE_NAME = 'oc_ui_session';
 const HOUR_MS = 60 * 60 * 1000;
@@ -116,116 +106,6 @@ const TRUSTED_DEVICE_SESSION_TTL_MS = readSessionTtlMs(
   24 * HOUR_MS,
   180 * 24 * HOUR_MS,
 );
-
-const isSecureRequest = (req: AuthRequest) => {
-  if (req.secure) {
-    return true;
-  }
-  const forwardedProto = req.headers['x-forwarded-proto'];
-  if (isString(forwardedProto)) {
-    const firstProto = forwardedProto.split(',')[0]?.trim().toLowerCase();
-    return firstProto === 'https';
-  }
-  return false;
-};
-
-const parseCookies = (cookieHeader: Request['headers']['cookie']): Record<string, string> => {
-  if (!cookieHeader || !isString(cookieHeader)) {
-    return {};
-  }
-
-  return cookieHeader.split(';').reduce<Record<string, string>>((acc, segment) => {
-    const [name, ...rest] = segment.split('=');
-    if (!name) {
-      return acc;
-    }
-    const key = name.trim();
-    if (!key) {
-      return acc;
-    }
-    const value = rest.join('=').trim();
-    try {
-      acc[key] = decodeURIComponent(value || '');
-    } catch {
-      acc[key] = value || '';
-    }
-    return acc;
-  }, {});
-};
-
-const getUrlAuthTokenFromRequest = (req: AuthRequest) => {
-  const queryToken = req?.query?.oc_url_token;
-  let token = Array.isArray(queryToken) ? queryToken[0] : queryToken;
-  if (!isString(token) && req?.url !== undefined) {
-    try {
-      token = new URL(req.url, 'http://localhost').searchParams.get('oc_url_token') || undefined;
-    } catch {
-      token = undefined;
-    }
-  }
-  if (isString(token) && token.trim()) return token.trim();
-  return null;
-};
-
-const GUEST_URL_AUTH_SCOPE = /^guest:([a-z][a-z0-9-]*)$/;
-const GUEST_SERVICE_WS_PATH = /^\/api\/guests\/[a-z][a-z0-9-]*\/service\/ws$/;
-
-const parseUrlAuthScope = (value: AuthInput['scope']): UrlAuthScope | null | undefined => {
-  const raw = Array.isArray(value) ? value[0] : value;
-  if (raw === undefined || raw === null || raw === '') return null;
-  if (!isString(raw)) return undefined;
-  const match = raw.trim().match(GUEST_URL_AUTH_SCOPE);
-  return match?.[1] !== undefined ? { kind: 'guest', id: match[1] } : undefined;
-};
-
-const isGuestServiceSocketUpgrade = (req: AuthRequest) => {
-  const upgrade = req?.headers?.upgrade;
-  const upgradeValue = Array.isArray(upgrade) ? upgrade[0] : upgrade;
-  if (String(upgradeValue || '').toLowerCase() !== 'websocket') return false;
-  const rawUrl = req?.originalUrl || req?.url;
-  let pathname = req?.path || '';
-  if (rawUrl) {
-    try {
-      pathname = new URL(rawUrl, 'http://localhost').pathname;
-    } catch {
-      void 0;
-    }
-  }
-  return GUEST_SERVICE_WS_PATH.test(pathname);
-};
-
-const isUrlAuthPathAllowed = (req: AuthRequest, scope: UrlAuthScope | null = null) =>
-  canUseUrlAuthTokenForRequest(req, scope) || (scope === null && isGuestServiceSocketUpgrade(req));
-
-const isUrlAuthScope = (value: unknown): value is UrlAuthScope =>
-  value !== null && typeof value === 'object' && 'kind' in value && value.kind === 'guest';
-const buildCookie = ({
-  name,
-  value,
-  maxAge,
-  secure,
-}: { name: string; value: string; maxAge: number; secure: boolean }) => {
-  const attributes = [
-    `${name}=${value}`,
-    'Path=/',
-    'HttpOnly',
-    'SameSite=Strict',
-  ];
-
-  attributes.push(`Max-Age=${Math.max(0, Math.floor(maxAge))}`);
-
-  const expires = maxAge === 0
-    ? 'Thu, 01 Jan 1970 00:00:00 GMT'
-    : new Date(Date.now() + maxAge * 1000).toUTCString();
-
-  attributes.push(`Expires=${expires}`);
-
-  if (secure) {
-    attributes.push('Secure');
-  }
-
-  return attributes.join('; ');
-};
 
 const normalizePassword = (candidate: UiAuthOptions['password']) => {
   if (!isString(candidate)) {

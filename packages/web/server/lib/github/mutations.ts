@@ -17,8 +17,6 @@ import {
 } from './mappers.js';
 import { readPendingReview } from './review-draft.js';
 import {
-  type PendingReviewAction,
-  type PendingReviewMutation,
   parsePendingReviewAction,
   performPendingReviewMutation,
   preparePendingReviewMutation,
@@ -31,8 +29,7 @@ import { readReviewThread, replyToReviewThread, setReviewThreadResolved } from '
 import { isSourceControlInteger } from '../source-control/input-guards.js';
 import type { SourceControlJson, SourceControlJsonObject } from '@openchamber/sdk';
 import type { AccountIdentity, ProviderDescriptor, ProviderMutationContext, ProviderSession } from '../source-control/provider-contract.js';
-import type { MutationCompletion, MutationRecord, MutationResult } from '../source-control/mutation-storage.js';
-import type { GitHubResourceOptions } from './resources.js';
+import type { MutationCompletion, MutationResult } from '../source-control/mutation-storage.js';
 import { fieldAt, gqlPath, requireField } from './contracts.js';
 import type { GitHubEnvelope, ItemState, MutationPull, Octokit, RestEndpointMethodTypes } from './contracts.js';
 import type { PullInput } from './mappers.js';
@@ -43,52 +40,9 @@ import {
   commentText,
   optionalText,
 } from './mutation-input.js';
+import type { Discussion, GitHubMutationErrorBody, GitHubMutationInput, GitHubMutationOptions, GitHubMutationTarget, MutationPreparation, MutationResolution, MutationStep, NormalizedGitHubMutation, Project } from './mutation-contracts.js';
 
-type Project = Pick<MutationTarget['project'], 'owner' | 'name'>;
 type Rest = RestEndpointMethodTypes;
-type ReviewPosition = ReturnType<typeof reviewCommentPosition>;
-type Discussion = { id: string; closed: boolean; labels: { id: string; name: string }[]; title: string | undefined; body: string | undefined };
-interface GitHubMutationOptions {
-  descriptor: ProviderDescriptor;
-  octokitOf(session: ProviderSession): Octokit & { openChamberHost?: string };
-  resolveRepo: GitHubResourceOptions['resolveRepo'];
-  resolveNetwork: GitHubResourceOptions['resolveNetwork'];
-  invalidatePulls(owner: string, repo: string, octokit: Octokit): Promise<void>;
-  onSucceeded(input: { session: ProviderSession; target: MutationTarget }): void;
-}
-export interface GitHubMutationInput {
-  action?: PendingReviewAction;
-  title?: string | undefined; body?: string | undefined; draft?: boolean | undefined; remote?: string | undefined;
-  headRemote?: string | undefined; head?: string | undefined; base?: string | undefined; method?: MergeMethod; cancel?: boolean; cancelAutoMerge?: AutoMergeRequest; force?: true;
-  labels?: string[]; addLabels?: string[]; removeLabels?: string[]; reviewers?: string[]; assignees?: string[]; replyTo?: string | undefined; state?: ItemState; reason?: SourceControlJson | undefined;
-  commentId?: number | string; answer?: boolean; threadId?: string; resolved?: boolean; verdict?: SourceControlJson | undefined;
-  path?: string; side?: ReviewPosition['side']; line?: number; startLine?: number; expectedHeadSha?: string;
-  reviewId?: string | number;
-  message?: string;
-}
-export interface GitHubMutationTarget {
-  pendingReviewMutation?: PendingReviewMutation;
-  sourceProject?: Project | null;
-  discussion?: Discussion;
-  pendingReviewId?: unknown;
-  pullRequestId?: unknown;
-  already?: boolean;
-  nodeId?: string | null;
-}
-export interface MutationStep {
-  session: ProviderSession;
-  route: string; kind: string;
-  input: GitHubMutationInput;
-  resolved: { providerTarget: GitHubMutationTarget; target: MutationTarget };
-}
-export interface MutationPreparation {
-  route: string; input: SourceControlJsonObject | null | undefined; context: ProviderMutationContext; actor: AccountIdentity; credential: Credential;
-}
-export interface MutationResolution {
-  session: ProviderSession; context: ProviderMutationContext; kind: string; input: GitHubMutationInput; replayOf?: MutationRecord;
-}
-export interface NormalizedGitHubMutation { input: GitHubMutationInput; digest(target: MutationTarget): string }
-export interface GitHubMutationErrorBody { error: unknown; code: string; current?: unknown }
 interface LabelVariables { owner: string; name: string; [label: `l${number}`]: string }
 interface MutationFailure {
   response?: unknown; status?: unknown; code?: unknown; message?: unknown; errors?: unknown; data?: unknown;
@@ -1298,3 +1252,4 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
     },
   });
 }
+export type { GitHubMutationErrorBody, GitHubMutationInput, GitHubMutationTarget, MutationPreparation, MutationResolution, MutationStep, NormalizedGitHubMutation } from './mutation-contracts.js';

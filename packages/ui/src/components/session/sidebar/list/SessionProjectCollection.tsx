@@ -31,7 +31,6 @@ import type { TrackedItem } from '@/lib/trackedItems/model';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useArchivedAutoFolders } from '../folders/useArchivedAutoFolders';
 import { ProjectSessionSelectionEffect } from '../projects/useProjectSessionSelection';
-import type { WorktreeMetadata } from '@/types/worktree';
 import { buildActiveSessionNode, listedAsRoot, useSessionProjectCollection } from './sessionCollection';
 import { useChildStoreManager } from '@/sync/sync-context';
 import { useGlobalSyncStore } from '@/sync/global-sync-store';
@@ -41,11 +40,11 @@ import { useSessionSidebarSections } from '../projects/useSessionSidebarSections
 import { SessionPrefetchProvider } from './useSessionPrefetch';
 import { isPathWithinProject, normalizePath } from '../utils';
 import type { SessionGroup, SessionNode } from '../types';
-import { SessionProjectScroller, type SessionProjectListProps } from '../projects/SessionProjectScroller';
+import { SessionProjectScroller } from '../projects/SessionProjectScroller';
 import { useSessionGrouping } from '../projects/useSessionGrouping';
 import { SessionBulkActions } from '../folders/SessionBulkActions';
 import { useSessionFoldersStore } from '@/stores/useSessionFoldersStore';
-import { isWorkExpanded, type useSessionProjectViewState } from '../projects/useSessionProjectViewState';
+import { isWorkExpanded } from '../projects/useSessionProjectViewState';
 import { resolveSidebarGrouping, useSessionDisplayStore, useSidebarRowDisplay } from '@/stores/useSessionDisplayStore';
 import { holdOrder, rankByLatestActivity } from './projectSort';
 import { useExpandedParents } from '../sessions/useExpandedParents';
@@ -83,12 +82,11 @@ import { getSessionPinList, isSessionPinned } from '@/lib/sessionPins';
 import { buildMultiRunIndex } from '@/lib/multirun/runs';
 import { useI18n } from '@/lib/i18n';
 import { useSidebarConversationSearch } from '../useSidebarConversationSearch';
-import { searchScopeQuery, type SearchScope } from '@/lib/search/omniQuery';
+import { searchScopeQuery } from '@/lib/search/omniQuery';
 import { resolveSidebarSearchScope, sidebarSearchMetadata, useExcludeChildSearchResults } from '../sidebarConversationSearch';
-import type { ContentSearchStatus } from '@/hooks/useConversationSearch';
-import type { SessionTreeItemProps } from '../sessions/SessionTreeItem';
 import type { ConversationResultProject } from '@/components/search/conversationResultContext';
 import { formatDirectoryName } from '@/lib/utils';
+import type { SessionProjectCollectionProps } from './sessionProjectCollectionProps';
 
 const SIDEBAR_MISSING_CHANGE_REQUEST_RETURN_MS = 60_000;
 const EMPTY_ZONE_ITEMS: ReturnType<typeof deriveTimelineActivityItems> = [];
@@ -102,77 +100,6 @@ const NO_PLAN_PROJECTS: readonly { id: string; path: string }[] = [];
 type ZoneWorks = { pinned: readonly Session[]; pinnedWorktrees: readonly SidebarWorkRef[]; work: readonly SidebarWorkRef[] };
 const EMPTY_ZONE_WORKS: ZoneWorks = { pinned: [], pinnedWorktrees: [], work: [] };
 
-type Project = {
-  id: string;
-  path: string;
-  label?: string;
-  normalizedPath: string;
-  icon?: string;
-  color?: string;
-  iconImage?: { mime: string; updatedAt: number; source: 'custom' | 'auto' };
-  iconBackground?: string;
-};
-
-type SessionProjectCollectionProps = {
-  topology: {
-    projects: Project[];
-    availableWorktreesByProject: Map<string, WorktreeMetadata[]>;
-    knownDirectories: Set<string>;
-    isVSCode: boolean;
-    worktreeMetadata: Map<string, WorktreeMetadata>;
-    gitBranches: Map<string, string | null>;
-    projectRepoStatus: Map<string, boolean | null>;
-    projectRootBranches: Map<string, string | null>;
-    lastRepoStatus: boolean;
-  };
-  view: {
-    isVisible: boolean;
-    hasSessionSearchQuery: boolean;
-    searchText: string;
-    searchScope: SearchScope;
-    activeProjectId: string | null;
-    showInlineArchived: boolean;
-    useGroupedSections: boolean;
-    homeDirectory: string | null;
-    mobileVariant: boolean;
-    hideDirectoryControls: boolean;
-    showOnlyMainWorkspace: boolean;
-    isDesktopShellRuntime: boolean;
-    projectSortOrder: import('@/stores/useSessionDisplayStore').ProjectSortOrder;
-    emptyState: React.ReactNode;
-    searchEmptyState: React.ReactNode;
-    isSessionsLoading: boolean;
-    isWorktreeTopologyLoading: boolean;
-    unresolvedWorktreeProjectPaths: ReadonlySet<string>;
-    projectView: ReturnType<typeof useSessionProjectViewState>['state'];
-    onSearchMatchCountChange: (count: number | null) => void;
-    onSearchStatusChange: (status: ContentSearchStatus) => void;
-    renderList?: (props: SessionProjectListProps) => React.ReactNode;
-  };
-  actions: {
-    rowActions: {
-      allowReselect: boolean;
-      onSessionSelected?: (sessionId: string) => void;
-    };
-    alwaysShowActions: boolean;
-    setActiveProjectIdOnly: (id: string) => void;
-    setSessionSwitcherOpen: (open: boolean) => void;
-    openNewSessionDraft: (options?: { selectedProjectId?: string | null; directoryOverride?: string | null; preserveDirectoryOverride?: boolean }) => void;
-    openNewWorktreeDialog: (project: { id: string; path: string }) => void;
-    openWorktreesPage: (id: string) => void;
-    openProjectEditDialog: (id: string) => void;
-    removeProject: (id: string) => void;
-    reorderProjects: (fromIndex: number, toIndex: number) => void;
-    startSessionWorktreeMenuLoad: SessionTreeItemProps['startSessionWorktreeMenuLoad'];
-    renderProjectStatusIndicator?: (projectId: string, groups: SessionGroup[]) => React.ReactNode;
-    initialActiveSessionByProject: Map<string, string>;
-    persistActiveSessionByProject: (value: Map<string, string>) => void;
-    projectViewActions: Pick<
-      ReturnType<typeof useSessionProjectViewState>['actions'],
-      'toggleGroup' | 'toggleWork' | 'toggleProject' | 'setCollapsedActivities'
-    >;
-  };
-};
 const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topology, view, actions }) => {
   const { t } = useI18n();
   const { alwaysShowActions, projectViewActions, rowActions, ...scrollerActions } = actions;

@@ -31,8 +31,7 @@ import { createWorktreeInstanceDisposer, registerGitRoutes } from '../git/routes
 import { registerMachineActivityRoutes } from './machine-activity.js';
 import { registerMagicPromptRoutes } from '../magic-prompts/routes.js';
 import { registerSessionFoldersRoutes } from '../session-folders/routes.js';
-import type { SessionFoldersStore } from '../session-folders/store.js';
-import { registerSessionDraftRoutes, type createSessionDraftsStore } from '../session-drafts/routes.js';
+import { registerSessionDraftRoutes } from '../session-drafts/routes.js';
 import { registerSidebarStateRoutes } from '../sidebar-state/routes.js';
 import { registerFollowUpQueueRoutes } from '../follow-up-queue/routes.js';
 import { registerProjectContextRoutes } from '../project-context/routes.js';
@@ -53,9 +52,8 @@ import { registerSettingsUtilityRoutes } from './core-routes.js';
 import { registerModelVisibility } from '../settings/model-visibility.js';
 import { registerProviderAccountSwitch } from '../settings/provider-account-switch.js';
 import { registerProviderIcons } from '../appearance/provider-icon-routes.js';
-import { registerThemeRoutes, type ThemeRoutesRuntime } from '../appearance/theme-routes.js';
+import { registerThemeRoutes } from '../appearance/theme-routes.js';
 import { identifyHubCaller } from '../nodes/wiring.js';
-import { registerProjectIconRoutes } from '../appearance/project-icon-routes.js';
 import { registerAppearanceRoutes } from '../appearance/routes.js';
 import { registerScheduledTaskRoutes } from '../scheduled-tasks/routes.js';
 import { fillScheduledWorktreeBridge } from '../scheduled-tasks/worktree-bridge.js';
@@ -127,23 +125,10 @@ import type { Application } from '../shared/http-contracts.js';
 import type { WalkthroughRouteService } from '../walkthrough/routes.js';
 import type { createTrackerRegistry } from '../trackers/registry.js';
 import type { createTrackerSessionStatus } from '../trackers/session-status.js';
-import type { createNotificationEmitterRuntime } from '../notifications/emitter-runtime.js';
-import type { SseWriter } from '../notifications/contracts.js';
-import type { GlobalMessageStreamHub } from '../event-stream/global-hub.js';
-import type { createSettingsRuntime } from '../settings/settings-runtime.js';
 import type { SettingsFileChange } from '../settings/settings-file-state.js';
-import type { createSettingsHelpers } from '../settings/settings-helpers.js';
-import type { createProjectDirectoryRuntime } from '../projects/project-directory-runtime.js';
-import type { createOpenCodeNetworkRuntime } from '../opencode/network-runtime.js';
-import type { createExtensionNotificationChannels } from '../notifications/extension-channels.js';
-import type { createWorktreeBootstrapStore } from '../git/worktree-bootstrap-storage.js';
-import type { createMergeFollowRuntime } from '../github/merge-follow.js';
-import type { createOpenChamberSessionService, SessionServiceDependencies } from '../openchamber-sessions/routes.js';
-import type { SidebarStateServerRuntime } from '../sidebar-state/server-runtime.js';
-import type { FollowUpQueueServerRuntime } from '../follow-up-queue/server-runtime.js';
-import type { NativeAgentsRuntime } from '../native-agents/runtime.js';
 import type { HydrationRequirement, ProviderAccount, TransportAuthority } from '../git/network-plan-contracts.js';
 import { isString } from '../shared/object-guards.js';
+import type { RouteDependencies } from './feature-routes-contracts.js';
 
 type PluginRouteOptions = Parameters<typeof registerPluginRoutes>[1];
 type FeatureRuntimeDependencies = Required<Pick<PluginRouteOptions, 'pluginSwitchStore' | 'isPluginSwitchAvailable' | 'refreshPluginSwitches'>> & {
@@ -152,10 +137,6 @@ type FeatureRuntimeDependencies = Required<Pick<PluginRouteOptions, 'pluginSwitc
   trackerSessionStatus: Pick<ReturnType<typeof createTrackerSessionStatus>, 'forget'> | null;
 };
 
-type FsOptions = Parameters<typeof registerFsRoutes>[1];
-type IconOptions = Parameters<typeof registerProjectIconRoutes>[1];
-type GuestOptions = Parameters<typeof registerGuestRoutes>[1];
-type SettingsRuntime = ReturnType<typeof createSettingsRuntime>;
 interface ChangeRequestWorktreeInput<Source> {
   mode: 'existing';
   branchName: string;
@@ -164,70 +145,6 @@ interface ChangeRequestWorktreeInput<Source> {
   startCommand?: string;
   createCommand?: string;
 }
-type ScheduledTaskOptions = Parameters<typeof registerScheduledTaskRoutes>[1];
-type EventClient = ReturnType<ScheduledTaskOptions['getOpenChamberEventClients']> extends Set<infer Client> ? Client & SseWriter & { openchamberConnectionId?: string } : never;
-type RouteDependencies =
-  & Pick<FsOptions, 'os' | 'path' | 'fsPromises' | 'spawn' | 'normalizeDirectoryPath' | 'buildAugmentedPath' | 'resolveGitBinaryForSpawn' | 'openchamberUserConfigRoot'>
-  & Required<Pick<FsOptions, 'managedChatsRoot'>>
-  & Pick<IconOptions, 'createFsSearchRuntime' | 'openchamberDataDir'>
-  & Required<Pick<SessionServiceDependencies, 'validateDirectoryPath' | 'waitForOpenCodeReady' | 'emitSessionCreatedEvent'>>
-  & Required<Pick<GuestOptions, 'onGuestDeactivated' | 'surfaceViewerHeaders' | 'openchamberVersion'>>
-  & Pick<ReturnType<typeof createProjectDirectoryRuntime>, 'resolveProjectDirectory' | 'resolveOptionalProjectDirectory'>
-  & Pick<Parameters<typeof registerSettingsUtilityRoutes>[1], 'refreshOpenCodeAfterConfigChange'>
-  & Pick<Parameters<typeof registerOpenCodeRoutes>[1], 'crypto' | 'getOpenCodeResolutionSnapshot' | 'getOpenCodeUpgradeCapability' | 'upgradeOpenCodeCli' | 'getOpenCodeCompatibility' | 'installOpenCodeV2'>
-  & Pick<ScheduledTaskOptions, 'projectConfigRuntime' | 'scheduledTasksRuntime' | 'sanitizeProjects'>
-  & Required<Pick<ScheduledTaskOptions, 'scheduledTaskService'>>
-  & Pick<Parameters<typeof registerSkillRoutes>[1], 'sanitizeSkillCatalogs' | 'isUnsafeSkillRelativePath' | 'getOpenCodePort' | 'getManagedOpenCodeProcessEnv'>
-  & {
-    themeRuntime: ThemeRoutesRuntime; magicPromptRuntime?: Parameters<typeof registerMagicPromptRoutes>[1]['runtime'];
-    settingsRuntime: Pick<SettingsRuntime, 'readSettingsFromDisk' | 'readSettingsFromDiskMigrated' | 'persistSettings' | 'persistResolvedSettings' | 'watchSettingsFiles' | 'reconcileExternalSettings' | 'subscribeSettingsChanges' | 'takeSetAsideSettingsFiles'>;
-    fs: typeof import('node:fs');
-    formatSettingsResponse: ReturnType<typeof createSettingsHelpers>['formatSettingsResponse'];
-    buildOpenCodeUrl: ReturnType<typeof createOpenCodeNetworkRuntime>['buildOpenCodeUrl'];
-    getOpenCodeAuthHeaders: () => Record<string, string>;
-    messageSearchRuntime: Parameters<typeof registerMessageSearchRoutes>[1]['messageSearchRuntime'];
-    sessionWarmingRuntime: Parameters<typeof registerSessionWarmingRoutes>[1]['sessionWarmingRuntime'];
-    sessionTodosRuntime: Parameters<typeof registerSessionTodosRoutes>[1]['sessionTodosRuntime'];
-    usageHistoryRuntime: Parameters<typeof registerUsageHistoryRoutes>[1]['usageHistoryRuntime'];
-    onExtensionSessionEventsChanged?: () => void | Promise<void>;
-    onExtensionWaitsChanged?: () => void | Promise<void>;
-    extensionNotificationChannels?: ReturnType<typeof createExtensionNotificationChannels> | null;
-    getOpenCodePluginDelivery?: NonNullable<NonNullable<GuestOptions['opencodePlugins']>['delivery']>;
-    builtInExtensionsDir?: string | undefined;
-    customThemesDir?: string | null;
-    getOwnPorts: Parameters<typeof registerMachineActivityRoutes>[1]['getOwnPorts'];
-    getActivePort?: () => number | null;
-    getActiveHost?: () => string | null;
-    devServerScanner: Parameters<typeof registerMachineActivityRoutes>[1]['scanner'];
-    environmentStore: Parameters<typeof registerEnvironmentRoutes>[1]['store'];
-    environmentRuntime: NonNullable<FsOptions['environmentRuntime']>;
-    listConfiguredProjects: Parameters<typeof registerEnvironmentRoutes>[1]['listProjects'];
-    projectContextRuntime: Parameters<typeof registerProjectContextRoutes>[1]['projectContextRuntime'];
-    agentMemoryRuntime: Parameters<typeof registerAgentMemoryRoutes>[1]['agentMemoryRuntime'];
-    isAgentMemoryEnabled: NonNullable<Parameters<typeof registerAgentMemoryRoutes>[1]['isAgentMemoryEnabled']>;
-    sessionKnowledgeRuntime: Parameters<typeof registerSessionKnowledgeRoutes>[1]['sessionKnowledgeRuntime'];
-    openChamberSessionService: ReturnType<typeof createOpenChamberSessionService>;
-    openChamberControlService: Parameters<typeof registerOpenChamberControlRoutes>[1]['controlService'];
-    sessionFoldersStore?: SessionFoldersStore; sessionDraftsStore?: ReturnType<typeof createSessionDraftsStore>;
-    sidebarStateRuntime: SidebarStateServerRuntime;
-    followUpQueueRuntime: FollowUpQueueServerRuntime;
-    isExternalOpenCode: () => boolean;
-    isLocalManagementRequest: Parameters<typeof registerNativeAgentRoutes>[1]['isLocalManagementRequest'];
-    nativeAgentsRuntime: NativeAgentsRuntime;
-    getOpenChamberEventClients: () => Set<EventClient>;
-    writeSseEvent: ReturnType<typeof createNotificationEmitterRuntime>['writeSseEvent'];
-    worktreeBootstrapStore: ReturnType<typeof createWorktreeBootstrapStore>;
-    scheduledWorktreeBridge: Parameters<typeof fillScheduledWorktreeBridge>[0];
-    messageQueueRuntime: Parameters<typeof registerMessageQueueRoutes>[1];
-    autoReviewRuntime: Parameters<typeof registerAutoReviewRoutes>[1];
-    prWatchRuntime?: Parameters<typeof registerPrWatchRoutes>[1] | null;
-    extensionWaitsRuntime?: Parameters<typeof registerExtensionWaitsRoutes>[1] | null;
-    laterPagesRuntime?: Parameters<typeof registerOpenChamberControlRoutes>[1]['laterPages'];
-    mergeFollowRuntime?: ReturnType<typeof createMergeFollowRuntime> | null;
-    routingRuntime: Parameters<typeof registerRoutingRoutes>[1];
-    globalEventHub: GlobalMessageStreamHub | null;
-    workflowRuntime?: Parameters<typeof registerWorkflowRoutes>[1] | null;
-  };
 export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependencies) => {
   const {
     clientReloadDelayMs,

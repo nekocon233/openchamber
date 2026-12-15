@@ -1259,6 +1259,90 @@ html:not(.dark) .chat-scroll {
   margin: 0;
 }
 
+/* Persistent vertical scrollbar markers (e.g., diff comment positions).
+   Placed directly after .overlay-scrollbar so ticks stay visible when the
+   thumb fades out and remain clickable/hoverable even when the translucent
+   thumb overlaps their Y position, while pointer-events: none on the rail
+   keeps the rest of the thumb draggable. */
+.overlay-scrollbar-markers {
+  --oc-scrollbar-marker-hit: 10px;
+  position: absolute;
+  right: 0;
+  width: 10px;
+  pointer-events: none;
+  z-index: 30;
+}
+
+.overlay-scrollbar-markers__item {
+  position: absolute;
+  right: 0;
+  width: 10px;
+  height: var(--oc-scrollbar-marker-hit);
+  min-width: 0 !important;
+  min-height: 0 !important;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: manipulation;
+  outline: none;
+}
+
+.overlay-scrollbar-markers__tick {
+  position: absolute;
+  right: 1px;
+  top: 50%;
+  width: 5px;
+  height: 3px;
+  border-radius: 9999px;
+  opacity: 0.92;
+  transform: translateY(-50%);
+  transform-origin: right center;
+  transition: transform 0.12s ease, opacity 0.12s ease;
+  background: var(--primary-base);
+}
+
+.overlay-scrollbar-markers__item[data-marker-tone="warning"] .overlay-scrollbar-markers__tick {
+  background: var(--status-warning);
+}
+
+.overlay-scrollbar-markers__item[data-marker-tone="info"] .overlay-scrollbar-markers__tick {
+  background: var(--status-info);
+}
+
+.overlay-scrollbar-markers__item[data-marker-tone="primary"] .overlay-scrollbar-markers__tick {
+  background: var(--primary-base);
+}
+
+.overlay-scrollbar-markers__item[data-marker-tone="muted"] .overlay-scrollbar-markers__tick {
+  background: var(--surface-muted-foreground);
+  opacity: 0.55;
+}
+
+.overlay-scrollbar-markers__item[data-marker-count]:not([data-marker-count="1"]) .overlay-scrollbar-markers__tick {
+  height: 4px;
+}
+
+.overlay-scrollbar-markers__item:hover .overlay-scrollbar-markers__tick,
+.overlay-scrollbar-markers__item:focus-visible .overlay-scrollbar-markers__tick {
+  transform: translateY(-50%) scale(1.25, 1.35);
+  opacity: 1;
+}
+
+.overlay-scrollbar-markers__item:focus-visible .overlay-scrollbar-markers__tick {
+  box-shadow: 0 0 0 1px var(--surface-background), 0 0 0 2px var(--primary-base);
+}
+
+:root.mobile-pointer:not(.desktop-runtime) .overlay-scrollbar-markers {
+  --oc-scrollbar-marker-hit: 16px;
+  width: 16px;
+}
+
+:root.mobile-pointer:not(.desktop-runtime) .overlay-scrollbar-markers__item {
+  width: 16px;
+}
+
 /* The collapsed session sidebar sliding out over the chat on hover
    (Sidebar.tsx). `--oc-peek-offset` is the start side's sign. */
 @keyframes oc-sidebar-peek-in {

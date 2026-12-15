@@ -25,9 +25,6 @@ import {
   type CommandScope,
   AGENT_SCOPE,
   COMMAND_SCOPE,
-  discoverSkills,
-  mergeDiscoveredSkills,
-  type DiscoveredSkill,
   getSkillSources,
   createSkill,
   updateSkill,
@@ -73,14 +70,13 @@ import {
   installSkillsFromRepository as installSkillsFromGit,
 } from './skillsCatalog';
 import { buildAppliedResponse } from './config-mutation-response';
-import { magicPromptRequestSchema, type MagicPromptHttpResponse, type MagicPromptRequest } from './magic-prompts';
+import { magicPromptRequestSchema, type MagicPromptHttpResponse } from './magic-prompts';
 import type { BridgeContext, BridgeResponse } from './bridge';
-import type { readSettingsForBridge } from './bridge-settings-runtime';
 import { normalizeWindowsDriveLetter } from './pathUtils';
 import { appendInstalledSources, readInstalledSources, removeInstalledSources } from '../../web/server/lib/skills-catalog/installed-sources.js';
 import { planInstalledSkillUpdates, updateInstalledSkills } from '../../web/server/lib/skills-catalog/update-installed.js';
 import { syncUserSkills } from '../../web/server/lib/skills-catalog/user-sync.js';
-import { parseSkillsCatalogSources } from './bridge-skill-sources';
+import { parseSkillsCatalogSources, resolveDiscoveredSkills, type ConfigRuntimeDeps } from './bridge-skill-sources';
 import { buildSkillsListResponse } from './skills-list-response';
 
 type BridgeMessageInput = {
@@ -89,24 +85,6 @@ type BridgeMessageInput = {
   payload?: unknown;
 };
 
-type ConfigRuntimeDeps = {
-  readSettings: typeof readSettingsForBridge;
-  persistSettings: (changes: Record<string, unknown>, ctx?: BridgeContext) => Promise<Record<string, unknown>>;
-  handleMagicPromptRequest: (request: MagicPromptRequest) => Promise<MagicPromptHttpResponse>;
-  fetchOpenCodeSkillsFromApi: (ctx: BridgeContext | undefined, workingDirectory?: string) => Promise<DiscoveredSkill[] | null>;
-  loadSkillBody: (ctx: BridgeContext | undefined, skill: DiscoveredSkill, workingDirectory?: string) => Promise<DiscoveredSkill>;
-  homedir: () => string;
-  clientReloadDelayMs: number;
-};
-
-const resolveDiscoveredSkills = async (
-  deps: Pick<ConfigRuntimeDeps, 'fetchOpenCodeSkillsFromApi'>,
-  ctx: BridgeContext | undefined,
-  workingDirectory?: string,
-): Promise<DiscoveredSkill[]> => mergeDiscoveredSkills(
-  (await deps.fetchOpenCodeSkillsFromApi(ctx, workingDirectory)) || [],
-  discoverSkills(workingDirectory),
-);
 const AGENTS_MD_PATH = path.join(OPENCODE_CONFIG_DIR, 'AGENTS.md');
 const MAX_BEHAVIOR_PROMPT_SIZE = 1024 * 1024;
 

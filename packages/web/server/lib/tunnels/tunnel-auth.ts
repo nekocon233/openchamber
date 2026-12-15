@@ -8,10 +8,11 @@ import {
 } from '../notifications/auth-runtime.js';
 import type { NextFunction, Request, Response } from '../shared/http-contracts.js';
 import { isString } from '../shared/object-guards.js';
-import type { BearerRequest, RemoteClient } from '../client-auth/contracts.js';
-import { HUB_CLIENT_KIND } from '../client-auth/hub-clients.js';
+import type { BearerRequest } from '../client-auth/contracts.js';
 import { rateLimitKey } from '../security/client-address.js';
 import { rememberRequestAccount, type RequestAccount } from '../client-auth/client-connections.js';
+import type { HubBearerCheck } from './hub-bearer-check.js';
+export { hubBearerCheck, type HubBearerCheck } from './hub-bearer-check.js';
 
 type TunnelScopeRequest = Pick<Request, 'headers'> & Partial<Pick<Request, 'socket' | 'connection' | 'hostname'>>;
 
@@ -268,13 +269,6 @@ const isForwardedForRemoteClient = (req: TunnelScopeRequest) => {
 };
 
 const getRateLimitKey = (req: Request) => rateLimitKey(req, 'connect-rate-limit:no-ip');
-
-export type HubBearerCheck = (token: string, req: BearerRequest) => Promise<string | null>;
-
-export const hubBearerCheck = (authenticate: (token: string, req: BearerRequest) => Promise<{ client?: RemoteClient } | null>): HubBearerCheck => async (token, req) => {
-  const client = (await authenticate(token, req))?.client;
-  return client?.clientKind === HUB_CLIENT_KIND ? client.id : null;
-};
 
 export type SubscribeClientRevoked = (listener: (clientId: string) => void) => () => void;
 

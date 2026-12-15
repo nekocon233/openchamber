@@ -85,6 +85,7 @@ interface MultiFileDiffEntryProps {
     singleFile?: boolean;
     isReviewed?: boolean;
     onToggleReviewed?: (path: string, diffData: DiffData | null) => void;
+    forceRevealLargeNonce?: number;
 }
 
 export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
@@ -127,6 +128,7 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
     singleFile = false,
     isReviewed = false,
     onToggleReviewed,
+    forceRevealLargeNonce,
 }) => {
     const { t } = useI18n();
     const { git } = useRuntimeAPIs();
@@ -188,8 +190,8 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
         return () => onFullContextChange(file.path, false);
     }, [file.path, findReadsFullContext, onFullContextChange]);
     React.useEffect(() => {
-        if (findReveal?.key === file.path) setForcedLarge({ source: rangeComparisonDiffRef.current });
-    }, [file.path, findReveal]);
+        if (findReveal?.key === file.path || forceRevealLargeNonce !== undefined) setForcedLarge({ source: rangeComparisonDiffRef.current });
+    }, [file.path, findReveal, forceRevealLargeNonce]);
     const loadsFullComparison = contextExpansion !== null || fullContext;
     React.useEffect(() => {
         if (!visible || !isExpanded || !isMounted || !loadsFullComparison || !loadFullComparisonDiff || !rangeComparisonDiff) return;

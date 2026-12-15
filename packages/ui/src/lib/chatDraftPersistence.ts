@@ -25,7 +25,7 @@ type PersistedChatDraftEnvelope = {
   drafts: Record<string, PersistedChatDraft>;
 };
 
-export const CHAT_DRAFTS_STORAGE_KEY = 'openchamber.chatDrafts.v2';
+const CHAT_DRAFTS_STORAGE_KEY = 'openchamber.chatDrafts.v2';
 const LEGACY_LOCAL_PREFIX = 'oc.chatDraft.local.v2';
 const LEGACY_COORDINATOR_PREFIX = 'oc.chatDraft.v1';
 const MAX_DRAFTS = 50;

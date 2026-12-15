@@ -121,6 +121,7 @@ export const MobileWalkthroughScreen: React.FC<{
             collapsedStopIds={walkthroughState.collapsedStopIds}
             onToggleStopCollapsed={walkthroughState.toggleStopCollapsed}
             onExpandStop={walkthroughState.expandStop}
+            visible={visible}
           />
         ) : view ? (
           <WalkthroughToc
