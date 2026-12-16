@@ -4,16 +4,12 @@ import { useI18n } from '@/lib/i18n';
 import { suggestPlanTitleFromText } from '@/lib/messages/messageText';
 import { useProjectContextStore } from '@/stores/useProjectContextStore';
 
-type PlanProjectRef = Parameters<ReturnType<typeof useProjectContextStore.getState>['createPlan']>[0];
-
 export const useAssistantPlanActions = ({
     assistantPlanText,
-    currentProjectRef,
     onSaved,
 }: {
     assistantPlanText: string;
     onSaved?: () => void;
-    currentProjectRef: PlanProjectRef | null;
 }) => {
     const { t } = useI18n();
     const [isPlanDialogOpen, setIsPlanDialogOpen] = React.useState(false);
@@ -42,14 +38,10 @@ export const useAssistantPlanActions = ({
             if (!assistantPlanText.trim()) {
                 return;
             }
-            if (!currentProjectRef) {
-                toast.error(t('chat.messageBody.toast.noProject'));
-                return;
-            }
 
             setIsSavingPlan(true);
             try {
-                const created = await useProjectContextStore.getState().createPlan(currentProjectRef, {
+                const created = await useProjectContextStore.getState().createPlan({
                     title,
                     body: assistantPlanText,
                 });
@@ -64,7 +56,7 @@ export const useAssistantPlanActions = ({
                 setIsSavingPlan(false);
             }
         },
-        [assistantPlanText, currentProjectRef, t, onSaved]
+        [assistantPlanText, t, onSaved]
     );
 
     return {

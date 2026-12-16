@@ -8,20 +8,14 @@ import {
   deleteProjectPlan,
   fetchProjectContext,
   linkProjectPlanSession,
-  shareProjectPlan,
-  unshareProjectPlan,
-  resolveProjectContextId,
   saveProjectTodos,
   setProjectPlanPinned,
   updateProjectNote,
   updateProjectPlan,
   writeProjectTodo,
-  type ProjectContextData,
   type ProjectNote,
   type ProjectNoteSource,
-  type ProjectNotesTodosStore,
   type ProjectPlanLink,
-  type ProjectRef,
   type ProjectTodoChange,
   type ProjectTodoItem,
 } from '@/lib/projectContextApi';
@@ -30,9 +24,6 @@ interface ProjectContextEntry {
   notes: ProjectNote[];
   todos: ProjectTodoItem[];
   plans: ProjectPlanLink[];
-  sharedPlansDir: string | null;
-  sharedPlansError: string | null;
-  notesTodosStore: ProjectNotesTodosStore | null;
   loaded: boolean;
   loading: boolean;
   error: string | null;
@@ -46,27 +37,24 @@ interface MutationFlags {
 }
 
 interface ProjectContextState {
-  entries: Record<string, ProjectContextEntry>;
+  entry: ProjectContextEntry;
 }
 
 interface ProjectContextActions {
-  getEntry: (project: ProjectRef | null | undefined) => ProjectContextEntry;
-  load: (project: ProjectRef, options?: { force?: boolean }) => Promise<void>;
-  saveTodos: (project: ProjectRef, todos: ProjectTodoItem[], change?: ProjectTodoChange) => Promise<boolean>;
+  load: (options?: { force?: boolean }) => Promise<void>;
+  saveTodos: (todos: ProjectTodoItem[], change?: ProjectTodoChange) => Promise<boolean>;
   createNote: (
-    project: ProjectRef,
     value: { body: string; source?: ProjectNoteSource; origin?: { sessionId: string; messageId?: string } },
     expectedRuntimeKey?: string,
   ) => Promise<ProjectNote | null>;
-  saveNoteBody: (project: ProjectRef, noteId: string, body: string, expectedRuntimeKey?: string) => Promise<boolean>;
-  setNotePinned: (project: ProjectRef, noteId: string, pinned: boolean) => Promise<boolean>;
-  deleteNote: (project: ProjectRef, noteId: string) => Promise<boolean>;
-  createPlan: (project: ProjectRef, value: { title: string; body: string }, expectedRuntimeKey?: string) => Promise<ProjectPlanLink | null>;
-  savePlan: (project: ProjectRef, planId: string, raw: string, expectedRuntimeKey?: string) => Promise<boolean>;
-  setPlanPinned: (project: ProjectRef, planId: string, pinned: boolean) => Promise<boolean>;
-  deletePlan: (project: ProjectRef, planId: string) => Promise<boolean>;
-  movePlan: (project: ProjectRef, planId: string, direction: 'share' | 'unshare') => Promise<string | null>;
-  linkPlanSession: (project: ProjectRef, planId: string, sessionId: string) => Promise<boolean>;
+  saveNoteBody: (noteId: string, body: string, expectedRuntimeKey?: string) => Promise<boolean>;
+  setNotePinned: (noteId: string, pinned: boolean) => Promise<boolean>;
+  deleteNote: (noteId: string) => Promise<boolean>;
+  createPlan: (value: { title: string; body: string }, expectedRuntimeKey?: string) => Promise<ProjectPlanLink | null>;
+  savePlan: (planId: string, raw: string, expectedRuntimeKey?: string) => Promise<boolean>;
+  setPlanPinned: (planId: string, pinned: boolean) => Promise<boolean>;
+  deletePlan: (planId: string) => Promise<boolean>;
+  linkPlanSession: (planId: string, sessionId: string) => Promise<boolean>;
   reset: () => void;
 }
 
@@ -76,33 +64,25 @@ export const EMPTY_PROJECT_CONTEXT_ENTRY: ProjectContextEntry = {
   notes: [],
   todos: [],
   plans: [],
-  sharedPlansDir: null,
-  sharedPlansError: null,
-  notesTodosStore: null,
   loaded: false,
   loading: false,
   error: null,
 };
 
-const writeChains = new Map<string, Promise<unknown>>();
-const mutationFlags = new Map<string, MutationFlags>();
+const createMutationFlags = (): MutationFlags => ({
+  notes: false, todos: false, plans: false, revisions: { notes: 0, todos: 0, plans: 0 },
+});
 
-const flagsFor = (projectId: string): MutationFlags => {
-  const existing = mutationFlags.get(projectId);
-  if (existing) return existing;
-  const created: MutationFlags = { notes: false, todos: false, plans: false, revisions: { notes: 0, todos: 0, plans: 0 } };
-  mutationFlags.set(projectId, created);
-  return created;
-};
+let writeTail: Promise<unknown> | undefined;
+let mutationFlags = createMutationFlags();
 
-const enqueueWrite = <T>(projectId: string, field: 'notes' | 'todos' | 'plans', operation: () => Promise<T>): Promise<T> => {
-  const flags = flagsFor(projectId);
-  const previous = writeChains.get(projectId) ?? Promise.resolve();
-  const next = previous.then(operation, operation).then((result) => {
+const enqueueWrite = <T>(field: 'notes' | 'todos' | 'plans', operation: () => Promise<T>): Promise<T> => {
+  const flags = mutationFlags;
+  const next = (writeTail ?? Promise.resolve()).then(operation, operation).then((result) => {
     flags.revisions[field] += 1;
     return result;
   });
-  writeChains.set(projectId, next.catch(() => undefined));
+  writeTail = next.catch(() => undefined);
   return next;
 };
 
@@ -112,51 +92,27 @@ const errorMessage = (error: unknown, fallback: string): string => (
 
 export const useProjectContextStore = create<ProjectContextStore>((set, get) => {
   let generation = 0;
-  const loads = new Map<string, { promise: Promise<void>; refresh: () => void }>();
+  const currentScope = () => {
+    const epoch = generation;
+    const runtime = getRuntimeKey();
+    return () => epoch === generation && runtime === getRuntimeKey();
+  };
+  let pendingLoad: { promise: Promise<void>; refresh: () => void } | null = null;
   const bodySaves = new Map<string, { stored: string; open: number }>();
-  const patchEntry = (projectId: string, patch: Partial<ProjectContextEntry>) => {
-    set((state) => ({
-      entries: {
-        ...state.entries,
-        [projectId]: { ...(state.entries[projectId] ?? EMPTY_PROJECT_CONTEXT_ENTRY), ...patch },
-      },
-    }));
+  const patchEntry = (patch: Partial<ProjectContextEntry>) => {
+    set((state) => ({ entry: { ...state.entry, ...patch } }));
   };
-
-  const currentEntry = (projectId: string): ProjectContextEntry => (
-    get().entries[projectId] ?? EMPTY_PROJECT_CONTEXT_ENTRY
-  );
-
-  const plansOf = (projectId: string, context: ProjectContextData, movedPlanId?: string): Pick<ProjectContextEntry, 'plans' | 'sharedPlansDir' | 'sharedPlansError'> => {
-    if (!context.sharedPlansError) return { plans: context.plans, sharedPlansDir: context.sharedPlansDir, sharedPlansError: null };
-    const committed = currentEntry(projectId);
-    return {
-      plans: [...context.plans, ...committed.plans.filter((plan) => plan.source === 'shared' && plan.id !== movedPlanId)],
-      sharedPlansDir: committed.sharedPlansDir,
-      sharedPlansError: context.sharedPlansError,
-    };
-  };
+  const currentEntry = (): ProjectContextEntry => get().entry;
 
   return {
-    entries: {},
+    entry: EMPTY_PROJECT_CONTEXT_ENTRY,
 
-    getEntry: (project) => {
-      const projectId = resolveProjectContextId(project);
-      if (!projectId) return EMPTY_PROJECT_CONTEXT_ENTRY;
-      return get().entries[projectId] ?? EMPTY_PROJECT_CONTEXT_ENTRY;
-    },
-
-    load: (project, options = {}) => {
-      const projectId = resolveProjectContextId(project);
-      if (!projectId) return Promise.resolve();
-
-      const pending = loads.get(projectId);
-      if (pending) {
-        if (options.force) pending.refresh();
-        return pending.promise;
+    load: (options = {}) => {
+      if (pendingLoad) {
+        if (options.force) pendingLoad.refresh();
+        return pendingLoad.promise;
       }
-      const entry = currentEntry(projectId);
-      if (entry.loaded && !options.force) return Promise.resolve();
+      if (currentEntry().loaded && !options.force) return Promise.resolve();
 
       const startedGeneration = generation;
       const runtimeKey = getRuntimeKey();
@@ -168,166 +124,150 @@ export const useProjectContextStore = create<ProjectContextStore>((set, get) => 
           refreshAgain = false;
           if (forced) {
             while (current()) {
-              const writes = writeChains.get(projectId);
+              const writes = writeTail;
               if (writes) await writes;
-              if (writes === writeChains.get(projectId)) break;
+              if (writes === writeTail) break;
             }
           }
           if (!current()) return;
-          const revisions = { ...flagsFor(projectId).revisions };
+          const revisions = { ...mutationFlags.revisions };
 
           try {
-            const data = await fetchProjectContext(project);
+            const data = await fetchProjectContext();
             if (!current()) return;
             if (refreshAgain) continue;
-            const flags = flagsFor(projectId);
+            const flags = mutationFlags;
             if (forced && (flags.notes || flags.todos || flags.plans)) {
               refreshAgain = true;
               continue;
             }
-            const committed = currentEntry(projectId);
-            const keepTodos = flags.todos || flags.revisions.todos !== revisions.todos;
-            const loadedPlans = plansOf(projectId, data);
-
-            patchEntry(projectId, {
+            const committed = currentEntry();
+            patchEntry({
               notes: flags.notes || flags.revisions.notes !== revisions.notes ? committed.notes : data.notes,
-              todos: keepTodos ? committed.todos : data.todos,
-              notesTodosStore: keepTodos ? committed.notesTodosStore : data.notesTodosStore,
-              ...loadedPlans,
-              plans: flags.plans || flags.revisions.plans !== revisions.plans ? committed.plans : loadedPlans.plans,
+              todos: flags.todos || flags.revisions.todos !== revisions.todos ? committed.todos : data.todos,
+              plans: flags.plans || flags.revisions.plans !== revisions.plans ? committed.plans : data.plans,
               loaded: true,
               error: null,
             });
           } catch (error) {
             if (!current()) return;
-            patchEntry(projectId, { error: errorMessage(error, 'Failed to load project context') });
+            patchEntry({ error: errorMessage(error, 'Failed to load knowledge') });
           }
         } while (refreshAgain && current());
       }).finally(() => {
-        if (loads.get(projectId)?.promise === promise) loads.delete(projectId);
-        if (current()) patchEntry(projectId, { loading: false });
+        if (pendingLoad?.promise === promise) pendingLoad = null;
+        if (current()) patchEntry({ loading: false });
       });
-      loads.set(projectId, {
+      pendingLoad = {
         promise,
         refresh: () => { refreshAgain = true; },
-      });
-      patchEntry(projectId, { loading: true });
+      };
+      patchEntry({ loading: true });
       return promise;
     },
 
-    saveTodos: async (project, todos, change) => {
-      const projectId = resolveProjectContextId(project);
-      if (!projectId) return false;
+    saveTodos: async (todos, change) => {
       const requestGeneration = generation;
       const runtime = getRuntimeKey();
       const isCurrent = () => requestGeneration === generation && runtime === getRuntimeKey();
 
-      const { todos: previous, notesTodosStore } = currentEntry(projectId);
-      patchEntry(projectId, { todos, error: null });
+      const previous = currentEntry().todos;
+      patchEntry({ todos, error: null });
 
-      const flags = flagsFor(projectId);
+      const flags = mutationFlags;
       flags.todos = true;
       let refreshAfterWrite = false;
 
       try {
-        const committed = await enqueueWrite(projectId, 'todos', () => {
-          if (!isCurrent()) throw new Error('Project context runtime changed');
-          return change ? writeProjectTodo(project, change) : saveProjectTodos(project, todos, notesTodosStore);
+        const committed = await enqueueWrite('todos', () => {
+          if (!isCurrent()) throw new Error('Knowledge runtime changed');
+          return change ? writeProjectTodo(change) : saveProjectTodos(todos);
         });
         if (!isCurrent()) return false;
         if (committed) {
-          patchEntry(projectId, { todos: committed.todos, notesTodosStore: committed.notesTodosStore, loaded: true });
+          patchEntry({ todos: committed.todos, loaded: true });
         } else {
-          // Someone removed the todo first. Refresh this owner; an edit has
-          // not been saved, while completion/deletion needs no further write.
           refreshAfterWrite = true;
           if (change?.kind === 'edit') return false;
         }
         return true;
       } catch (error) {
         if (!isCurrent()) return false;
-        patchEntry(projectId, {
+        patchEntry({
           todos: previous,
-          error: errorMessage(error, 'Failed to save project todos'),
+          error: errorMessage(error, 'Failed to save todos'),
         });
         if (!change) refreshAfterWrite = true;
         return false;
       } finally {
         flags.todos = false;
-        if (refreshAfterWrite && isCurrent()) void get().load(project, { force: true });
+        if (refreshAfterWrite && isCurrent()) void get().load({ force: true });
       }
     },
 
-    createNote: async (project, value, expectedRuntimeKey = getRuntimeKey()) => {
+    createNote: async (value, expectedRuntimeKey = getRuntimeKey()) => {
       const epoch = generation;
       const isCurrent = () => epoch === generation && expectedRuntimeKey === getRuntimeKey();
       if (!isCurrent()) return null;
-      const projectId = resolveProjectContextId(project);
       const body = value.body.trim();
-      if (!projectId || !body) return null;
+      if (!body) return null;
 
-      const flags = flagsFor(projectId);
+      const flags = mutationFlags;
       flags.notes = true;
 
       try {
-        const { note, context } = await enqueueWrite(
-          projectId,
-          'notes',
-          () => {
-            if (!isCurrent()) throw new Error('Project context runtime changed');
-            return createProjectNote(project, { ...value, body });
-          },
-        );
-        if (isCurrent()) patchEntry(projectId, { notes: context.notes, loaded: true, error: null });
+        const { note, context } = await enqueueWrite('notes', () => {
+          if (!isCurrent()) throw new Error('Knowledge runtime changed');
+          return createProjectNote({ ...value, body });
+        });
+        if (isCurrent()) patchEntry({ notes: context.notes, loaded: true, error: null });
         return note;
       } catch (error) {
-        if (isCurrent()) patchEntry(projectId, { error: errorMessage(error, 'Failed to create note') });
+        if (isCurrent()) patchEntry({ error: errorMessage(error, 'Failed to create note') });
         return null;
       } finally {
         flags.notes = false;
       }
     },
 
-    saveNoteBody: async (project, noteId, body, expectedRuntimeKey = getRuntimeKey()) => {
+    saveNoteBody: async (noteId, body, expectedRuntimeKey = getRuntimeKey()) => {
       const epoch = generation;
       const isCurrent = () => epoch === generation && expectedRuntimeKey === getRuntimeKey();
       if (!isCurrent()) return false;
-      const projectId = resolveProjectContextId(project);
       const trimmed = body.trim();
-      if (!projectId || !trimmed) return false;
+      if (!trimmed) return false;
 
-      const notes = currentEntry(projectId).notes;
-      const key = `${projectId}/${noteId}`;
-      const save = bodySaves.get(key) ?? { stored: notes.find((note) => note.id === noteId)?.body ?? trimmed, open: 0 };
+      const notes = currentEntry().notes;
+      const save = bodySaves.get(noteId) ?? { stored: notes.find((note) => note.id === noteId)?.body ?? trimmed, open: 0 };
       save.open += 1;
-      bodySaves.set(key, save);
-      patchEntry(projectId, {
+      bodySaves.set(noteId, save);
+      patchEntry({
         notes: notes.map((note) => (note.id === noteId ? { ...note, body: trimmed } : note)),
         error: null,
       });
 
-      const flags = flagsFor(projectId);
+      const flags = mutationFlags;
       flags.notes = true;
 
       try {
-        const saved = await enqueueWrite(projectId, 'notes', () => {
-          if (!isCurrent()) throw new Error('Project context runtime changed');
-          return updateProjectNote(project, noteId, { body: trimmed });
+        const saved = await enqueueWrite('notes', () => {
+          if (!isCurrent()) throw new Error('Knowledge runtime changed');
+          return updateProjectNote(noteId, { body: trimmed });
         });
         if (!isCurrent()) return Boolean(saved);
         if (!saved) {
-          patchEntry(projectId, { notes: currentEntry(projectId).notes.filter((note) => note.id !== noteId) });
+          patchEntry({ notes: currentEntry().notes.filter((note) => note.id !== noteId) });
           return false;
         }
         save.stored = saved.body;
-        patchEntry(projectId, {
-          notes: currentEntry(projectId).notes.map((note) => (note.id === noteId ? saved : note)),
+        patchEntry({
+          notes: currentEntry().notes.map((note) => (note.id === noteId ? saved : note)),
         });
         return true;
       } catch (error) {
         if (isCurrent()) {
-          const current = currentEntry(projectId).notes;
-          patchEntry(projectId, {
+          const current = currentEntry().notes;
+          patchEntry({
             notes: save.open > 1 ? current : current.map((note) => (note.id === noteId ? { ...note, body: save.stored } : note)),
             error: errorMessage(error, 'Failed to save note'),
           });
@@ -336,218 +276,191 @@ export const useProjectContextStore = create<ProjectContextStore>((set, get) => 
       } finally {
         flags.notes = false;
         save.open -= 1;
-        if (save.open === 0 && bodySaves.get(key) === save) bodySaves.delete(key);
+        if (save.open === 0 && bodySaves.get(noteId) === save) bodySaves.delete(noteId);
       }
     },
 
-    setNotePinned: async (project, noteId, pinned) => {
-      const projectId = resolveProjectContextId(project);
-      if (!projectId) return false;
-
-      const previous = currentEntry(projectId).notes;
-      patchEntry(projectId, {
+    setNotePinned: async (noteId, pinned) => {
+      const isCurrent = currentScope();
+      const previous = currentEntry().notes;
+      patchEntry({
         notes: previous.map((note) => (note.id === noteId ? { ...note, pinned } : note)),
         error: null,
       });
 
-      const flags = flagsFor(projectId);
+      const flags = mutationFlags;
       flags.notes = true;
 
       try {
-        const saved = await enqueueWrite(projectId, 'notes', () => updateProjectNote(project, noteId, { pinned }));
+        const saved = await enqueueWrite('notes', () => {
+          if (!isCurrent()) throw new Error('Knowledge runtime changed');
+          return updateProjectNote(noteId, { pinned });
+        });
+        if (!isCurrent()) return Boolean(saved);
         if (!saved) {
-          patchEntry(projectId, { notes: currentEntry(projectId).notes.filter((note) => note.id !== noteId) });
+          patchEntry({ notes: currentEntry().notes.filter((note) => note.id !== noteId) });
           return false;
         }
-        patchEntry(projectId, {
-          notes: currentEntry(projectId).notes.map((note) => (note.id === noteId ? saved : note)),
+        patchEntry({
+          notes: currentEntry().notes.map((note) => (note.id === noteId ? saved : note)),
         });
         return true;
       } catch (error) {
-        patchEntry(projectId, { notes: previous, error: errorMessage(error, 'Failed to save note') });
+        if (isCurrent()) patchEntry({ notes: previous, error: errorMessage(error, 'Failed to save note') });
         return false;
       } finally {
         flags.notes = false;
       }
     },
 
-    deleteNote: async (project, noteId) => {
-      const projectId = resolveProjectContextId(project);
-      if (!projectId) return false;
+    deleteNote: async (noteId) => {
+      const isCurrent = currentScope();
+      const previous = currentEntry().notes;
+      patchEntry({ notes: previous.filter((note) => note.id !== noteId), error: null });
 
-      const previous = currentEntry(projectId).notes;
-      patchEntry(projectId, { notes: previous.filter((note) => note.id !== noteId), error: null });
-
-      const flags = flagsFor(projectId);
+      const flags = mutationFlags;
       flags.notes = true;
 
       try {
-        const context = await enqueueWrite(projectId, 'notes', () => deleteProjectNote(project, noteId));
-        patchEntry(projectId, { notes: context.notes });
+        const context = await enqueueWrite('notes', () => {
+          if (!isCurrent()) throw new Error('Knowledge runtime changed');
+          return deleteProjectNote(noteId);
+        });
+        if (isCurrent()) patchEntry({ notes: context.notes });
         return true;
       } catch (error) {
-        patchEntry(projectId, { notes: previous, error: errorMessage(error, 'Failed to delete note') });
+        if (isCurrent()) patchEntry({ notes: previous, error: errorMessage(error, 'Failed to delete note') });
         return false;
       } finally {
         flags.notes = false;
       }
     },
 
-    createPlan: async (project, value, expectedRuntimeKey = getRuntimeKey()) => {
+    createPlan: async (value, expectedRuntimeKey = getRuntimeKey()) => {
       const epoch = generation;
       const isCurrent = () => epoch === generation && expectedRuntimeKey === getRuntimeKey();
       if (!isCurrent()) return null;
-      const projectId = resolveProjectContextId(project);
-      if (!projectId) return null;
 
-      const flags = flagsFor(projectId);
+      const flags = mutationFlags;
       flags.plans = true;
 
       try {
-        const { plan, context } = await enqueueWrite(projectId, 'plans', () => {
-          if (!isCurrent()) throw new Error('Project context runtime changed');
-          return createProjectPlan(project, value);
+        const { plan, context } = await enqueueWrite('plans', () => {
+          if (!isCurrent()) throw new Error('Knowledge runtime changed');
+          return createProjectPlan(value);
         });
-        if (isCurrent()) patchEntry(projectId, { ...plansOf(projectId, context), loaded: true, error: null });
+        if (isCurrent()) patchEntry({ plans: context.plans, loaded: true, error: null });
         return plan;
       } catch (error) {
-        if (isCurrent()) patchEntry(projectId, { error: errorMessage(error, 'Failed to create plan') });
+        if (isCurrent()) patchEntry({ error: errorMessage(error, 'Failed to create plan') });
         return null;
       } finally {
         flags.plans = false;
       }
     },
 
-    savePlan: async (project, planId, raw, expectedRuntimeKey = getRuntimeKey()) => {
+    savePlan: async (planId, raw, expectedRuntimeKey = getRuntimeKey()) => {
       const epoch = generation;
       const isCurrent = () => epoch === generation && expectedRuntimeKey === getRuntimeKey();
       if (!isCurrent()) return false;
-      const projectId = resolveProjectContextId(project);
-      if (!projectId) return false;
 
-      const flags = flagsFor(projectId);
+      const flags = mutationFlags;
       flags.plans = true;
 
       try {
-        const result = await enqueueWrite(projectId, 'plans', () => {
-          if (!isCurrent()) throw new Error('Project context runtime changed');
-          return updateProjectPlan(project, planId, raw);
+        const result = await enqueueWrite('plans', () => {
+          if (!isCurrent()) throw new Error('Knowledge runtime changed');
+          return updateProjectPlan(planId, raw);
         });
         if (!isCurrent()) return Boolean(result);
         if (!result) {
-          patchEntry(projectId, {
-            plans: currentEntry(projectId).plans.filter((plan) => plan.id !== planId),
-          });
+          patchEntry({ plans: currentEntry().plans.filter((plan) => plan.id !== planId) });
           return false;
         }
-        patchEntry(projectId, {
-          plans: currentEntry(projectId).plans.map((plan) => (plan.id === planId ? result.plan : plan)),
+        patchEntry({
+          plans: currentEntry().plans.map((plan) => (plan.id === planId ? result.plan : plan)),
           error: null,
         });
         return true;
       } catch (error) {
-        if (isCurrent()) patchEntry(projectId, { error: errorMessage(error, 'Failed to save plan') });
+        if (isCurrent()) patchEntry({ error: errorMessage(error, 'Failed to save plan') });
         return false;
       } finally {
         flags.plans = false;
       }
     },
 
-    setPlanPinned: async (project, planId, pinned) => {
-      const projectId = resolveProjectContextId(project);
-      if (!projectId) return false;
-
-      const previous = currentEntry(projectId).plans;
-      patchEntry(projectId, {
+    setPlanPinned: async (planId, pinned) => {
+      const isCurrent = currentScope();
+      const previous = currentEntry().plans;
+      patchEntry({
         plans: previous.map((plan) => (plan.id === planId ? { ...plan, pinned } : plan)),
         error: null,
       });
 
-      const flags = flagsFor(projectId);
+      const flags = mutationFlags;
       flags.plans = true;
 
       try {
-        const saved = await enqueueWrite(projectId, 'plans', () => setProjectPlanPinned(project, planId, pinned));
+        const saved = await enqueueWrite('plans', () => {
+          if (!isCurrent()) throw new Error('Knowledge runtime changed');
+          return setProjectPlanPinned(planId, pinned);
+        });
+        if (!isCurrent()) return Boolean(saved);
         if (!saved) {
-          patchEntry(projectId, { plans: currentEntry(projectId).plans.filter((plan) => plan.id !== planId) });
+          patchEntry({ plans: currentEntry().plans.filter((plan) => plan.id !== planId) });
           return false;
         }
-        patchEntry(projectId, {
-          plans: currentEntry(projectId).plans.map((plan) => (plan.id === planId ? saved : plan)),
+        patchEntry({
+          plans: currentEntry().plans.map((plan) => (plan.id === planId ? saved : plan)),
         });
         return true;
       } catch (error) {
-        patchEntry(projectId, { plans: previous, error: errorMessage(error, 'Failed to update plan') });
+        if (isCurrent()) patchEntry({ plans: previous, error: errorMessage(error, 'Failed to update plan') });
         return false;
       } finally {
         flags.plans = false;
       }
     },
 
-    movePlan: async (project, planId, direction) => {
-      const projectId = resolveProjectContextId(project);
-      if (!projectId) return null;
-
-      const flags = flagsFor(projectId);
+    linkPlanSession: async (planId, sessionId) => {
+      const isCurrent = currentScope();
+      const flags = mutationFlags;
       flags.plans = true;
 
       try {
-        const result = await enqueueWrite(projectId, 'plans', () => (
-          direction === 'share' ? shareProjectPlan(project, planId) : unshareProjectPlan(project, planId)
-        ));
-        if (!result) {
-          patchEntry(projectId, { plans: currentEntry(projectId).plans.filter((plan) => plan.id !== planId) });
-          return null;
-        }
-        patchEntry(projectId, { ...plansOf(projectId, result.context, planId), error: null });
-        return result.plan.id;
-      } catch (error) {
-        patchEntry(projectId, { error: errorMessage(error, direction === 'share' ? 'Failed to share plan' : 'Failed to make plan personal') });
-        return null;
-      } finally {
-        flags.plans = false;
-      }
-    },
-
-    linkPlanSession: async (project, planId, sessionId) => {
-      const projectId = resolveProjectContextId(project);
-      if (!projectId) return false;
-
-      const flags = flagsFor(projectId);
-      flags.plans = true;
-
-      try {
-        const result = await enqueueWrite(projectId, 'plans', () => linkProjectPlanSession(project, planId, sessionId));
+        const result = await enqueueWrite('plans', () => {
+          if (!isCurrent()) throw new Error('Knowledge runtime changed');
+          return linkProjectPlanSession(planId, sessionId);
+        });
         if (!result) return false;
-        patchEntry(projectId, { ...plansOf(projectId, result.context), error: null });
+        if (isCurrent()) patchEntry({ plans: result.context.plans, error: null });
         return true;
       } catch (error) {
-        patchEntry(projectId, { error: errorMessage(error, 'Failed to link plan to session') });
+        if (isCurrent()) patchEntry({ error: errorMessage(error, 'Failed to link plan to session') });
         return false;
       } finally {
         flags.plans = false;
       }
     },
 
-    deletePlan: async (project, planId) => {
-      const projectId = resolveProjectContextId(project);
-      if (!projectId) return false;
+    deletePlan: async (planId) => {
+      const isCurrent = currentScope();
+      const previous = currentEntry().plans;
+      patchEntry({ plans: previous.filter((plan) => plan.id !== planId), error: null });
 
-      const previous = currentEntry(projectId);
-      patchEntry(projectId, { plans: previous.plans.filter((plan) => plan.id !== planId), error: null });
-
-      const flags = flagsFor(projectId);
+      const flags = mutationFlags;
       flags.plans = true;
 
       try {
-        const context = await enqueueWrite(projectId, 'plans', () => deleteProjectPlan(project, planId));
-        patchEntry(projectId, plansOf(projectId, context));
+        const context = await enqueueWrite('plans', () => {
+          if (!isCurrent()) throw new Error('Knowledge runtime changed');
+          return deleteProjectPlan(planId);
+        });
+        if (isCurrent()) patchEntry({ plans: context.plans });
         return true;
       } catch (error) {
-        patchEntry(projectId, {
-          plans: previous.plans,
-          error: errorMessage(error, 'Failed to delete plan'),
-        });
+        if (isCurrent()) patchEntry({ plans: previous, error: errorMessage(error, 'Failed to delete plan') });
         return false;
       } finally {
         flags.plans = false;
@@ -556,11 +469,11 @@ export const useProjectContextStore = create<ProjectContextStore>((set, get) => 
 
     reset: () => {
       generation += 1;
-      loads.clear();
+      pendingLoad = null;
       bodySaves.clear();
-      writeChains.clear();
-      mutationFlags.clear();
-      set({ entries: {} });
+      writeTail = undefined;
+      mutationFlags = createMutationFlags();
+      set({ entry: EMPTY_PROJECT_CONTEXT_ENTRY });
     },
   };
 });

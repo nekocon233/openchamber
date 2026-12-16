@@ -26,7 +26,7 @@ export type FollowUpBehavior = 'steer' | 'queue';
 
 export type PendingDiffScope = 'working' | 'staged' | 'turn' | 'branch' | 'commit' | 'pr';
 
-export type ParallelRunPlan = { projectRef: { id: string; path: string }; planId: string };
+export type ParallelRunPlan = { planId: string };
 
 type MermaidRenderingMode = 'svg' | 'ascii';
 
@@ -388,7 +388,7 @@ export interface UIStore {
   overviewFeatureAvailable: boolean;
   agentMemoryViewedAt: Record<string, number>;
   projectContextTab: string;
-  projectKnowledgePlanRequest: { projectContextId: string; planId: string } | null;
+  projectKnowledgePlanRequest: { planId: string } | null;
   inputSpellcheckEnabled: boolean;
   largeTextPasteBehavior: LargeTextPasteBehavior;
   documentAttachBehavior: DocumentAttachBehavior;
@@ -676,7 +676,7 @@ export interface UIStore {
   setOverviewFeatureAvailable: (value: boolean) => void;
   markAgentMemoryViewed: (key: string, viewedAt: number) => void;
   setProjectContextTab: (value: string) => void;
-  openProjectKnowledgePlan: (directory: string, projectContextId: string, planId: string) => void | 'forwarded';
+  openProjectKnowledgePlan: (directory: string, planId: string) => void | 'forwarded';
   clearProjectKnowledgePlanRequest: () => void;
   setInputSpellcheckEnabled: (value: boolean) => void;
   setLargeTextPasteBehavior: (value: LargeTextPasteBehavior) => void;

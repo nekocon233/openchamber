@@ -10,10 +10,8 @@ import { isIMECompositionEvent } from '@/lib/ime';
 import { Icon } from '@/components/icon/Icon';
 import { ProjectContextPanel } from '@/components/layout/RightSidebarTabs';
 import { knowledgePanelKey } from '@/hooks/useKnowledgeDraft';
-import { useProjectContextOwner } from '@/hooks/useProjectContextOwner';
 import { useFieldPanelOpen } from '@/lib/dictation/fieldDictation';
 import { openSession } from '@/lib/router/openSessionFromRoute';
-import { useSessionUIStore } from '@/sync/session-ui-store';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { PauseClock } from '@/components/ui/pause-clock';
 import { SortableTabsStrip, type SortableTabsStripItem } from '@/components/ui/sortable-tabs-strip';
@@ -38,7 +36,6 @@ import { useGuestsStore } from '@/lib/guests/store';
 import { guestHasSharedSurface, guestSurfaceDocking } from '@/lib/guests/surfaces';
 import { getRuntimeUrlResolver } from '@/lib/runtime-url';
 import { isPluginContextPanelMode, pluginIdFromMode, type PluginContextPanelMode } from '@/lib/surfaces/modes';
-import type { ProjectRef } from '@/lib/projectContextApi';
 import { cn } from '@/lib/utils';
 import { DESKTOP_PANEL_MODE } from '@/lib/workspace/editorTabs';
 import { useUIStore } from '@/stores/useUIStore';
@@ -120,7 +117,6 @@ export const MobileWorkspaceDrawer: React.FC<{
   registerPreviewBackHandler?: (handler: (() => boolean) | null) => void;
   pendingChangesDiff: MobileChangesInitialDiff | null;
   pendingChangesCommit?: MobileChangesCommitRequest | null;
-  onOpenPlan: (plan: { id: string; title: string; projectRef: ProjectRef }) => void;
   onOpenReceivedPage?: (page: { receivedId: string; title: string }) => void;
   variant?: 'drawer' | 'panel';
   covered?: boolean;
@@ -133,14 +129,12 @@ export const MobileWorkspaceDrawer: React.FC<{
   registerPreviewBackHandler = NOOP_REGISTER_PREVIEW_BACK,
   pendingChangesDiff,
   pendingChangesCommit = null,
-  onOpenPlan,
   onOpenReceivedPage,
   variant = 'drawer',
   covered = false,
 }) => {
   const { t, direction } = useI18n();
-  const knowledgeProject = useProjectContextOwner(useSessionUIStore((state) => state.currentSessionDirectory));
-  useFieldPanelOpen(knowledgeProject ? knowledgePanelKey(knowledgeProject.path) : null, open && !closing);
+  useFieldPanelOpen(knowledgePanelKey(), open && !closing);
   const rootRef = React.useRef<HTMLElement | null>(null);
   const drawerRef = React.useRef<HTMLElement>(null);
   const [entered, setEntered] = React.useState(false);
@@ -447,7 +441,7 @@ export const MobileWorkspaceDrawer: React.FC<{
         {visitedTabs.has('notes') ? (
           <div className={cn('h-full', tab !== 'notes' && 'hidden')}>
             <ErrorBoundary>
-              <ProjectContextPanel visible={open && tab === 'notes'} onActionComplete={onClose} onOpenPlan={onOpenPlan} />
+              <ProjectContextPanel visible={open && tab === 'notes'} onActionComplete={onClose} />
             </ErrorBoundary>
           </div>
         ) : null}

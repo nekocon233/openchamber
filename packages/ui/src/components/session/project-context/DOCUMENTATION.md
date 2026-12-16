@@ -1,70 +1,52 @@
-# Project Context Panel
+# Knowledge panel
 
-Notes, todos, saved plans, and agent memory for the active project. Rendered by
-the `notes` surface in the desktop context rail and by the mobile workspace
-drawer.
+Notes, todos and saved plans in one store that every project, session and chat
+shares, and agent memory, which follows the current conversation's project.
+Rendered by the `notes` surface in the desktop context rail (named Knowledge)
+and by the mobile workspace drawer.
 
-A visible all-project panel keeps its displayed project memory during chat
-navigation. Closing the memory view returns the observer to the conversation's
-project. Session pins are always resolved from the selected conversation.
+The current conversation's project comes from `useConversationProject`
+(`components/layout`): `useProjectContextOwner` with worktrees resolved to their
+project, managed chats to the Chats root, and a machine session to the hub
+project its Git identity matches. That project drives the memory tab and the
+actions that need a project; session pins come from the selected conversation.
 
 ## Files
 
 | File | Owns |
 |---|---|
-| `ProjectNotesTodoPanel.tsx` | container: store subscription, visible-owner observation, failure toast, header tabs, open entry, the todo write |
+| `ProjectNotesTodoPanel.tsx` | container: store subscription, refresh observation, failure toast, the category strip, open entry, the todo write |
 | `NotesSection.tsx` | note list, per-note title/preview, the open note, pin, delete |
 | `NoteEditor.tsx` | the note editor: Markdown that reads formatted while you type |
 | `TodosSection.tsx` | todo list, add/toggle/edit/delete/clear, drag reorder, the plan a todo belongs to |
-| `todoList.ts` | todo list order: completed last, check and uncheck, what a todo waits for |
+| `todoList.ts` | todo list order: completed last, check and uncheck, where a dragged todo may land, what a todo waits for |
 | `PlansSection.tsx` | plan list, create, import, pin, open; the progress mark |
-| `usePlanActions.ts` | a plan's menu actions, shared by its row and the open plan: open session, share, delete |
+| `usePlanActions.ts` | a plan's menu actions, shared by its row and the open plan: open session, delete |
 | `PlanTodos.tsx` | the todos filed under a plan, under the open plan's text |
-| `openPlanViews.ts` | the plans open in a `PlanView`, held and saved before a move |
 | `useSessionKnowledgePins.ts` | the current session's pins, one store for the lists and the open plan |
 | `MemorySection.tsx` | agent memory list, project/global scope switch, new/changed badges, edit, forget, the Tidy up button |
 | `memoryTidy.ts` | starting the tidy-up session: the store as prompt text, the default model, the send |
 | `KnowledgeCard.tsx` | the list card for notes and memory: fixed height, opens on click |
-| `KnowledgeSplit.tsx` | the wide layout: list column and open entry side by side |
 | `KnowledgeEntryView.tsx` | the shell an opened note or memory renders in, in place of the list |
 | `KnowledgeComposer.tsx` | the add field every section except memory uses |
 | `KnowledgeActions.tsx` | the row actions: pin toggle, the ⋯ menu, the row's right-click menu, hover reveal |
 | `pendingKnowledgeDeletes.ts` | deletes that wait out an undo window |
 | `knowledgeFormat.ts` | note title from the first line, entry dates |
-| `useProjectTodoSend.ts` | sending a todo into the current conversation, a new session, or a new worktree session |
+| `useProjectTodoSend.ts` | sending a todo into the current conversation, a new session (a new Chat in a Chat), or a new worktree session |
 
 ## Layout
 
-The section tabs sit in the context panel's header. The active section fills
-the panel. In the mobile drawer the tabs sit at the top of the panel.
+The panel has one layout, on desktop, web and both phone surfaces, the same as
+PRs, Issues and CI: the category strip (Notes, Todo, Plans, and Memory when it
+is on) is the workspace list toolbar row under the context panel header, the
+list fills the rest, and an opened entry takes the whole panel under a Back to
+list row. Back returns to the list's scroll position and focuses the card that
+opened the entry. The strip shows the category names only. Opened notes and
+memories keep a readable line length (`max-w-3xl`) at any width.
 
-When the labelled tabs do not fit, the active tab keeps its label and the
-others show an icon and their count; the mobile drawer always does this. When
-even that does not fit, the active tab drops its label too, so every tab stays
-in view. The row compares its width with invisible copies of itself in the
-first two forms. A
-fixed width threshold it replaced went stale as tabs, counts and translations
-grew, and the row scrolled sideways between the threshold and the real width.
-
-Each tab shows the entry count. Memory shows how many entries are new or
-changed since the user last looked as a separate count beside the total.
-
-## Wide panel: list and entry side by side
-
-From 1040px of panel width (the 380px list plus about 640px for the entry) (measured on the panel itself, so an expanded panel
-and a dragged-wide one behave the same) notes, plans and memory switch to
-`KnowledgeSplit`: the list in a 380px column on the start side, the open entry
-beside it, the selected card marked. Nothing replaces the list, so there is no
-back control and no position to restore; Escape closes the entry and leaves a
-quiet hint ("Select a note…"). A panel with no saved selection opens no entry. A remembered entry is restored
-without focusing its editor or enabling a save.
-
-Opened notes and memories keep a readable line length (`max-w-3xl`) at any
-width. Todos open nothing, so a wide panel shows them as one centred column of
-the same width. Touch layouts always stack.
-
-The single column stretched to an expanded panel ran note lines 1500px long and
-still swapped the whole list away to open one entry.
+An earlier standalone layout put the tabs, with counts, in the context panel
+header and split a wide panel into a list column and the open entry. Once
+every host used the workspace layout nothing mounted it, so it was removed.
 
 ## Adding entries
 
@@ -86,16 +68,17 @@ and an entry typed straight after the first one went nowhere.
 ### Why the field's text is a stored draft
 
 An entry exists only once it is added, so until then the field's text is the
-whole draft. The sections render only while their tab and the Project knowledge
+whole draft. The sections render only while their tab and the Knowledge
 surface are on screen, and that text used to live in the field's state alone: a
-tab switch, another rail surface or a reload threw it away. The field now keeps
-its text the way the chat composer keeps its own, in the same store
-(`lib/chatDraftPersistence`), one draft per runtime, project and section under
-the composer key `knowledge:<note|todo|plan>`, which no session id takes. It
-saves after a 500 ms pause in typing and at once when the field unmounts or the
-page hides or unloads, and an added entry clears it. A store of its own would
-have repeated the chat composer's storage, size limit and eviction for the same
-kind of text.
+tab switch, another rail surface or a reload threw it away. The field keeps one
+draft per runtime and section in the workspace draft store, under the panel's
+one view owner. It saves after a 500 ms pause in typing and at once when the
+field unmounts or the page hides or unloads, and an added entry clears it.
+Drafts typed before knowledge became global sit under the old per-project owner
+or, older still, in the chat composer's store (`lib/chatDraftPersistence`,
+composer key `knowledge:<note|todo|plan>`). The field adopts the current
+project's old draft the first time it shows there; when the field already holds
+other text, the old draft waits beside it as an input to restore.
 
 With no notes yet, the notes tab shows only the field: its placeholder already
 says what goes there, and a second line repeating it was noise.
@@ -106,8 +89,8 @@ from a file is a button inside the same field.
 ## Row actions
 
 Every row has the same actions in the same place: at most one direct control
-(pin for notes and plans, send for todos), then a menu with the rest (share,
-delete). With a mouse the menu is the row's right click (Shift+F10 from the
+(pin for notes and plans, send for todos), then a menu with the rest (open the
+plan's session, delete). With a mouse the menu is the row's right click (Shift+F10 from the
 keyboard, `KnowledgeRowContextMenu`), and the direct control appears on hover
 or keyboard focus; touch screens show it always, with a ⋯ button for the menu.
 An opened entry keeps its ⋯ in the toolbar.
@@ -117,13 +100,18 @@ and Cancel; Ctrl/Cmd+Enter saves, Escape cancels, and IME composition keeps its
 normal key behavior. Blank text cannot be saved. The draft stays local through
 peer refreshes and save failure. A successful edit replaces only that item's
 text through PATCH, retaining its completion, position, id and creation time.
-The editor is keyed by runtime and project, so changing owner cannot
-apply its draft to another project's same-id todo. A todo removed elsewhere is
-refreshed away and is never recreated by Save.
+The editor is keyed by runtime, and a move to another project leaves it
+open: the todo is the same one there. A todo removed elsewhere is refreshed away
+and is never recreated by Save.
 
 Editing disables reordering and that row's completion control. Mouse drag uses a
 distance threshold, touch uses a hold threshold, and variable-height rows
-translate without scaling while reordered. Writes are disabled while an edit
+translate without scaling while reordered. A dragged todo is offered only rows
+in its own state, open among open and completed among completed, so the preview
+shows where the drop lands; a drop on its own row or outside the list writes
+nothing (`moveTodoOnDrop`). The row's right-click menu wraps the handle, and on
+touch its 500 ms long press would open mid-drag, so the handle's touchstart
+starts the drag and stops there. Writes are disabled while an edit
 saves, and clearing completed items waits until the editor closes.
 Todo text supports selection and copying. A plain click or Enter/Space toggles
 its expansion; selecting text leaves that expansion unchanged. Only the separate
@@ -169,8 +157,10 @@ shows what is left of it. They stay in the Todos list as well: what to do next
 should not have to be looked for plan by plan.
 
 The send control on a todo sends directly to the current conversation. The
-row's More menu also offers a new session and a new worktree session. Those
-two targets create the session,
+row's More menu also offers a new session and a new worktree session in the
+current conversation's project. In a Chat a new session is a new Chat (a fresh
+chat folder, removed again when the session cannot be created) and the worktree
+target is unavailable. Those two targets create the session,
 pick its model, agent and effort in `TodoSendDialog`, and send the todo with the
 `plan.todo` magic prompt, which asks for a plan before any implementation.
 
@@ -214,13 +204,11 @@ with an error toast.
 
 ## Lists never move; entries open in place
 
-Every section works the same way: the list shows fixed-height cards, and in a
-narrow panel a click opens the entry in place of the list, with the back control at the start
-of the entry's own toolbar, so the tabs above never shift. Plans open
-`PlanView`, which takes the control as `leading` in its title row; notes and
-memories open in `KnowledgeEntryView`. The panel owns which entry is open
-(`openEntry`); leaving the section or the project closes it.
-Escape goes back too.
+Every section works the same way: the list shows fixed-height cards, and a
+click opens the entry in place of the list and the category strip, under the
+Back to list row. Plans open `PlanView`; notes and memories open in
+`KnowledgeEntryView`. The panel owns which entry is open (`openEntry`); Back to
+list closes it, and Escape goes back too.
 
 Notes and memories used to expand inside the list instead. Every open and close
 pushed every card below it down and back up, and an expanded 3000-character note
@@ -260,40 +248,31 @@ title and progress, Implement as a worded button with its menu (new session,
 worktree, or "Run on several models" outside the phone), the preview toggle, and ⋯ with the rest: Improve, Read aloud, Copy,
 the pin, the session and Delete.
 
-Moving a plan to or from the team's folder lives in the list row. The move
-takes the file away from under an open view and can give the plan a new id (a
-team-only `shared:<file>` plan made personal), so it first holds the open view
-(`openPlanViews`): the editor turns read-only and writes its typing. Only a
-successful write lets the move run; a failed one keeps the plan where it is,
-with the text on screen and an error saying so. After the move the panel opens
-the view again on the plan as it is now, provided the panel still shows that
-project and that plan. Offering the move inside the view would have it
-saving to the plan it just moved away. Improve and Implement were two icons
-that each opened the same menu, and neither said what it did without a hover.
+Improve and Implement were two icons that each opened the same menu, and
+neither said what it did without a hover.
 Pins come from `useSessionKnowledgePins`, so pinning in the open plan and in the
 list beside it shows in both at once. It keeps pins per session with a count of
 toggles: a read that started before a toggle is dropped, and a toggle that ends
 after a session switch lands on its own session.
 
-Clicking a plan replaces the list with its editor, and the back control starts
-PlanView's own title row, as for every entry. A plan belongs to the project this
-panel is about, and sending the reader to another tab to read it made them leave
-the surface they were browsing.
+Clicking a plan replaces the list with its editor under the Back to list row, as
+for every entry. Sending the reader to another tab to read a plan made them
+leave the surface they were browsing.
 
 The editor is `PlanView`, lazily imported — it is a large view and most panel
 visits never open one. It scrolls itself, so the content column stops scrolling
 while a plan is open; two scrollbars for one document is what nesting them gives.
-Leaving a section closes its entry. Each project retains its own open entry
-and reading position, so switching owners restores the destination project
-without carrying the outgoing editor over its list. Hosts that own a fullscreen plan surface (mobile)
-still pass `onOpenPlan` and keep theirs.
+The open entry and reading positions are one set per runtime, so a move to
+another project keeps them. The phone opens a
+plan an agent shows, or one picked in Work Status, in its own fullscreen
+surface (`MobileApp`); the drawer's list opens plans in place.
 
 A plan an agent shows (`knowledge.show`) opens the same way. The desktop layout
-turns the request into `useUIStore.openProjectKnowledgePlan`, which switches the
-panel to Plans, opens the Project knowledge surface and leaves a
-`projectKnowledgePlanRequest`. The panel of that plan's project takes the
-request and opens the plan in place; a panel showing another project leaves it
-waiting until that project is on screen.
+turns the request into `useUIStore.openProjectKnowledgePlan`, which opens the
+Knowledge surface and leaves a `projectKnowledgePlanRequest`. The visible panel
+takes the request and opens the plan in place, and Back returns to the category
+that was showing. A project id on the agent's event is ignored: there is only the
+one store to open it from.
 
 Agents change saved plans too, through the knowledge tool or by editing the
 plan's file directly. An open, visible plan with no unsaved edits takes the
@@ -319,21 +298,26 @@ the same item opens the run's overview instead while the run lasts. A
 failed link costs only the button and never holds up the send. A plan an agent
 picked up on its own has no session to show.
 
-The panel owns the only source of truth for which project a plan belongs to,
-and it never lets the editor guess. `PlanView` receives the owner as
-`savedProjectPlan={{ projectRef, planId }}` — load and autosave both go to that
-exact project. An earlier version let the editor re-derive the project from the
-current directory, which silently opened an empty document for plans stored
-under the managed Chats owner (`openchamber:chats`), for plans opened from a
-worktree the directory lookup missed, and for plan tabs restored after a
-reload. The context panel has no plan surface anymore: OpenCode 2.x dropped
-plan mode, and saved plans open here. Persisted `plan` tabs from older builds
-are dropped on rehydrate as an unknown mode.
+`PlanView` receives the plan id only; load, autosave, the file poll and the
+open plan's todos all go to the one store. Implement, Improve and Run on
+several models use the current conversation's project (`useConversationProject`)
+for the new session, its magic prompts and the multi-run composer. In a Chat,
+Implement and Improve start a new Chat, and the worktree target and runs on
+several models are unavailable; with no project at all the send actions are
+disabled. Plan files live outside every repository, so the open plan polls them
+every two seconds and starts no repository file watch. The context panel has no
+plan surface anymore: OpenCode 2.x dropped plan mode, and saved plans open
+here. Persisted `plan` tabs from older builds are dropped on rehydrate as an
+unknown mode.
 
 ## Pins belong to one session
 
-Notes and plans are project data, but attaching one writes its id to the current
-session metadata. Other sessions in the project do not inherit it. A pin made
+Notes and plans are shared by every project, but attaching one writes its id to
+the current session metadata. Other sessions do not inherit it. Pinning is
+offered on every entry. In a machine session a pin is a copy: the hub sends the
+entry's text along and stores the pin as `hub:knowledge:<id>`. Pins copied
+before knowledge became global (`hub:<project>:<id>`) still count as pinned, and
+unpinning removes the exact id that matched. A pin made
 while a new-session draft is open lives on that draft and transfers only to the
 session created by its first message. Work status lists and detaches draft pins
 before that first message, then reads them from the created session metadata.
@@ -381,8 +365,8 @@ its own tool. It feeds this panel only — what a session is told about memory i
 decided server-side by `packages/web/server/lib/session-knowledge`, so it
 reaches sessions that have no UI at all and survives compaction.
 
-`useProjectContextOwner` is the client authority shared by this panel and the
-memory sync. It resolves managed chat directories to the Chats root and a
+`useProjectContextOwner` is the client authority shared by this panel's memory
+tab and actions and the memory sync. It resolves managed chat directories to the Chats root and a
 worktree to its project before either consumer touches a store. The server uses
 `agent-memory/project-resolution` for the same worktree rule. Keying by a
 worktree session directory would file memories under a project nothing reads.
@@ -391,6 +375,11 @@ Project memory is rendered only when the store's `projectPath` matches the
 panel owner. An owner switch hides the previous project's entries before the
 new request starts. A failed request marks the new owner unavailable instead of
 presenting that hidden list as authoritative empty memory.
+
+The memory scope choice, memory drafts and memory scroll positions stay per
+project under `projectKnowledgeViewKey`, the view owner every knowledge tab had
+before knowledge became global, so they survived that change; the open memory
+entry lives with the panel's other view state.
 
 Turning the switch back on re-reads the store only after the setting has
 finished being written. The switch flips the client immediately, which makes the
@@ -458,21 +447,24 @@ There is deliberately no cross-panel event. An earlier version broadcast
 window and every mounted panel re-read the whole config in response. Writers now
 mutate the store and readers re-render from it.
 
-Changes from another client reach the panel through `lib/projectContextSync.ts`. It listens on the existing control stream for the panel's owner only and requests an authoritative store refresh. Reopening the panel, returning to the foreground or online, and reconnecting the stream also refresh that owner. Bursts coalesce, with one trailing refresh when a change arrives during a read. Hidden or offline documents admit no new reads.
+Changes from another client reach the panel through `lib/projectContextSync.ts`. It listens on the existing control stream and requests an authoritative refresh of the one store on every `openchamber:project-context-changed` event, whatever project id the event names (the server sends `knowledge`). Reopening the panel, returning to the foreground or online, and reconnecting the stream also refresh it. Bursts coalesce, with one trailing refresh when a change arrives during a read. Hidden or offline documents admit no new reads. A move to another project reads nothing: the data is the same. A runtime switch resets the store and restarts the observer.
 
 The desktop context panel and the mobile keep-alive drawer pass `visible` through `ProjectContextPanel`. Passing `visible: false` stops observation without unmounting the panel's local note drafts. An open note with unsaved typing still keeps its own body when a fresh server snapshot arrives.
 
-Project knowledge shows one flat list for the runtime independently of the PR
-and CI project-scope setting. One category strip applies across registered
-projects. The single composer creates entries in the current
-project. Existing edits, todo actions and new worktrees use the entry's source
-project. Agent memory and session pins belong to the current conversation's
-project.
+The data layer (`lib/projectContextApi.ts`, `stores/useProjectContextStore.ts`)
+talks to `/api/knowledge` and holds one entry: notes, todos and plans with its
+own load state, write chain, mutation revisions and rollback. A missing store is
+authoritative empty data; a failed read keeps the last good snapshot.
 
-Opening a note, plan or memory replaces the list in the panel. Back retains
-the category and scroll position. The shared view saves which project
-supplied the detail, and that project owns the selected entry and draft.
-An explicit plan request can open its source project from any category.
+### Why knowledge is one global store and not per project
+
+The maintainer decided that notes, todos and plans have no project. The panel
+used to render every registered project's store as one flat list without
+headings, each with its own drag context, so todos from two projects read as one
+list that could not be reordered across them. One store gives one list, one drag
+context and one draft per section, and every project, session and chat sees the
+same entries. Agent memory keeps its own store and its project scope (*Memory is
+not a fifth kind of note*).
 
 ## Where writes live
 
@@ -486,7 +478,8 @@ Adding, editing, checking, unchecking and deleting a todo send that one item
 (`ProjectTodoChange`), while the panel shows the whole next list at once. Agents
 add todos through their own tool, and a whole-list write from a panel that has
 not refreshed yet would erase what an agent just added. Reordering and "clear
-completed" still send the whole list.
+completed" still send the whole list; a drag that changes nothing sends
+nothing.
 
 An earlier version wrote notes and todos together in one request. That forced
 the container to own the notes draft, because otherwise a todo toggle would
@@ -501,10 +494,10 @@ tabs there is exactly one scroller: the section body. The host
 (`RightSidebarTabs`) therefore sets `overflow-hidden`; putting a scroller there
 again would nest one inside the other.
 
-The active section, open entry, memory scope, todo
-expansion/edit state and reading positions persist per runtime and project in
-the workspace view store. The command palette and agent plan-open requests
-select that same state owner. A panel remount or app restart restores it without
+The active section, open entry, todo expansion/edit state and reading
+positions persist per runtime in the workspace view store under one owner
+(`knowledgeViewKey`), on every surface. The command palette and agent plan-open
+requests select that same state owner. A panel remount or app restart restores it without
 opening every other project or starting background reads.
 
 The lists show every entry in the selected category or memory scope. Old saved
@@ -536,8 +529,8 @@ is compared with an authoritative load before any automatic save is allowed.
 ## Invariants
 
 - An unmounted add field writes no draft after a newer field takes ownership.
-  Failed-add restoration targets only an empty draft of the same project and
-  section, so it cannot overwrite subsequent typing or another owner's text.
+  Failed-add restoration targets only an empty draft of the same section, so it
+  cannot overwrite subsequent typing.
 - Note editor views are built once per mounted note and read current callbacks.
   External bodies arrive only after local edits save. Leaving the note flushes
   pending keystrokes before the debounce can discard them.
@@ -546,22 +539,19 @@ is compared with an authoritative load before any automatic save is allowed.
   unchanged Markdown.
 - Returning from an entry restores its section's scroll position and focuses the
   card or plan button that opened it. Switching sections forgets that position.
-- Entry counts exclude pending deletions, matching the entries in each list.
-- Plan creation and moves recheck the visible project and entry after awaiting.
-  A completed operation cannot open over a different entry or another project's
-  plan with the same id. Show-plan requests run after section resets so those
-  resets cannot immediately close the requested plan.
-- A move hold belongs to the plan across every open view, including a view opened
-  while the move runs. Reusing a view for another plan resets its hold state.
+- A created plan opens only while its list is still mounted in the same
+  runtime. Show-plan requests run after section resets so those resets cannot
+  immediately close the requested plan.
 - Pending-delete entries stay hidden until the store drops them, preventing a
-  flash between the deadline and refreshed data. Global memory deletion keys are
-  shared across projects because the underlying memory store is shared.
+  flash between the deadline and refreshed data. Note and plan keys are
+  `note:<id>` and `plan:<id>`; global memory deletion keys are shared across
+  projects because the underlying memory store is shared.
 - Withheld memories stay visible with their warning so the user can inspect the
   entry excluded from agent context. Empty memory edits restore the prior value
   because the server rejects blank writes and deletion is a separate action.
 - Imported plans split their title and body with the server's rule to preserve
-  the author's heading. Todo send prompts belong to the todo's project even when
-  the destination is a new worktree.
+  the author's heading. Todo send prompts come from the current conversation's
+  project, also when the destination is a new worktree.
 - **An open note keeps a local, debounced draft.** Writing on every keystroke
   would put a request behind every character, and re-reading the store each
   render would fight the caret.
@@ -589,7 +579,8 @@ is compared with an authoritative load before any automatic save is allowed.
 - **A load failure never blanks the panel.** The store keeps the last good
   snapshot; the panel toasts once, and only when nothing had loaded yet.
 - **Completed todos sink to the bottom.** The display sorts them there; item
-  writes store them last too, and a drag stores what the user dragged.
+  writes store them last too, and a drag moves a todo only among todos in its
+  own state and stores what the user dragged.
 - **Plan creation is not optimistic.** The id and file name come from the
   server, and a row that cannot be opened is worse than a brief wait.
 

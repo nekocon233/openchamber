@@ -47,7 +47,7 @@ const withPlanView = async (run: (fixture: PlanFixture) => Promise<void>, option
       }
       return Response.json({ ...link, raw: stored.raw, body: stored.raw, path: null });
     }
-    if (url.pathname.startsWith('/api/project-context/')) return Response.json({ notes: [], todos: [], plans: [link], sharedPlansDir: null });
+    if (url.pathname === '/api/knowledge') return Response.json({ notes: [], todos: [], plans: [link] });
     return Response.json({ error: 'Unavailable in fixture' }, { status: 503 });
   }, previousFetch);
   const { createRoot } = await import('react-dom/client');
@@ -58,8 +58,13 @@ const withPlanView = async (run: (fixture: PlanFixture) => Promise<void>, option
   const { SyncProvider } = await import('@/sync/sync-context');
   const { opencodeClient } = await import('@/lib/opencode/client');
   const { useProjectContextStore } = await import('@/stores/useProjectContextStore');
+  const { useProjectsStore } = await import('@/stores/useProjectsStore');
+  const { useSessionUIStore } = await import('@/sync/session-ui-store');
   const { PlanView } = await import('./PlanView');
-  const projectRef = { id: 'plan-fixture', path: '/plan-fixture' };
+  const previousProjects = useProjectsStore.getState().projects;
+  const planProject = { id: 'plan-fixture', path: '/plan-fixture', label: 'Plan fixture', addedAt: 2 };
+  useProjectsStore.setState({ projects: previousProjects.some((project) => project.id === planProject.id) ? previousProjects : [...previousProjects, planProject] });
+  useSessionUIStore.setState({ currentSessionDirectory: planProject.path });
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -69,7 +74,7 @@ const withPlanView = async (run: (fixture: PlanFixture) => Promise<void>, option
     useProjectContextStore.getState().reset();
     await act(async () => root.render(<I18nProvider><ThemeSystemProvider><RuntimeAPIContext.Provider value={apis}>
       <SyncProvider sdk={opencodeClient.getSdkClient()} directory="/plan-fixture">
-        <PlanView savedProjectPlan={{ projectRef, planId: 'A' }} />
+        <PlanView planId="A" />
       </SyncProvider>
     </RuntimeAPIContext.Provider></ThemeSystemProvider></I18nProvider>));
     await wait(30);
@@ -77,6 +82,8 @@ const withPlanView = async (run: (fixture: PlanFixture) => Promise<void>, option
   } finally {
     await act(async () => root.unmount());
     useProjectContextStore.getState().reset();
+    useProjectsStore.setState({ projects: previousProjects });
+    useSessionUIStore.setState({ currentSessionDirectory: null });
     globalThis.fetch = previousFetch;
     dom.happyDOM.cancelAsync();
     for (const [name, descriptor] of originals) {
@@ -135,12 +142,12 @@ test('a plan opens to read without repeating its title, and an empty one opens t
   }, { raw: '# Plan A\n' });
 });
 
-test('Run on several models opens the multi-run composer on the plan, in the plan\'s project, with separate worktrees', async () => {
+test('Run on several models opens the multi-run composer on the plan, in the conversation\'s project, with separate worktrees', async () => {
   const { useProjectsStore } = await import('@/stores/useProjectsStore');
   const { useUIStore } = await import('@/stores/useUIStore');
   const { useSessionUIStore } = await import('@/sync/session-ui-store');
   const previousProjects = useProjectsStore.getState();
-  // Another project is active: the run still starts in the plan's own project.
+  // Another project is active: the run starts in the project of the conversation beside the plan.
   useProjectsStore.setState({
     projects: [
       { id: 'other', path: '/other', label: 'Other', addedAt: 1 },
@@ -161,7 +168,7 @@ test('Run on several models opens the multi-run composer on the plan, in the pla
 
       const request = useUIStore.getState().parallelComposerRequest;
       expect(request?.isolate).toBe(true);
-      expect(request?.plan).toEqual({ projectRef: { id: 'plan-fixture', path: '/plan-fixture' }, planId: 'A' });
+      expect(request?.plan).toEqual({ planId: 'A' });
       // The lanes get the Implement instructions and, with no plan file, the plan itself.
       expect(request?.prompt.startsWith('Implement this plan: Plan A\n\n')).toBe(true);
       expect(request?.prompt).toContain('The plan is already agreed; implement it end-to-end');

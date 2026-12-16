@@ -2,7 +2,6 @@ import React from 'react';
 
 import { toast } from '@/components/ui';
 import type { AgentMemoryScope } from '@/lib/agentMemoryApi';
-import { resolveProjectContextId, type ProjectRef } from '@/lib/projectContextApi';
 
 const UNDO_WINDOW_MS = 5000;
 
@@ -20,13 +19,9 @@ const subscribe = (listener: () => void) => {
   return () => { listeners.delete(listener); };
 };
 
-export const noteDeleteKey = (projectRef: ProjectRef, noteId: string) => (
-  `note:${resolveProjectContextId(projectRef)}:${noteId}`
-);
+export const noteDeleteKey = (noteId: string) => `note:${noteId}`;
 
-export const planDeleteKey = (projectRef: ProjectRef, planId: string) => (
-  `plan:${resolveProjectContextId(projectRef)}:${planId}`
-);
+export const planDeleteKey = (planId: string) => `plan:${planId}`;
 
 export const memoryDeleteKey = (scope: AgentMemoryScope, memoryId: string) => `memory:${scope}:${memoryId}`;
 

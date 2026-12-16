@@ -13,7 +13,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import * as sessionActions from '@/sync/session-actions';
 import { useSelectionStore } from '@/sync/selection-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { resolveExecutionForDirectory, type TodoSendExecution } from '../todoSendExecution';
+import { createSessionForSend, resolveExecutionForDirectory, type TodoSendExecution } from '../todoSendExecution';
 import { useChatColumnActions, useChatSessionSelection } from '@/components/chat/chatColumnSession';
 
 type PendingSendTarget = {
@@ -24,10 +24,11 @@ type PendingSendTarget = {
 
 export const useProjectTodoSend = (options: {
   directory?: string;
+  chat: boolean;
   canCreateWorktree: boolean;
   onActionComplete?: () => void;
 }) => {
-  const { directory, canCreateWorktree, onActionComplete } = options;
+  const { directory, chat, canCreateWorktree, onActionComplete } = options;
   const { t } = useI18n();
 
   const [pendingSendTarget, setPendingSendTarget] = React.useState<PendingSendTarget | null>(null);
@@ -37,7 +38,6 @@ export const useProjectTodoSend = (options: {
 
   const { sessionId: currentSessionId, directory: currentSessionDirectory } = useChatSessionSelection();
   const { pinned } = useChatColumnActions();
-  const createSession = useSessionUIStore((state) => state.createSession);
   const initializeNewOpenChamberSession = useSessionUIStore((state) => state.initializeNewOpenChamberSession);
   const sendMessage = useSessionUIStore((state) => state.sendMessage);
   const setCurrentSession = useSessionUIStore((state) => state.setCurrentSession);
@@ -201,10 +201,7 @@ export const useProjectTodoSend = (options: {
           directoryHint = created.directory;
           execution = await resolveExecutionForDirectory(created.directory, dialogExecution);
         } else {
-          const session = await createSession(undefined, directory, undefined, {
-            model: { providerID: execution.providerID, id: execution.modelID, variant: execution.variant || undefined },
-            agent: execution.agent.trim() || undefined,
-          });
+          const session = await createSessionForSend(directory, chat, execution);
           if (!session?.id) {
             toast.error(t('rightSidebar.contextNotesTodo.toast.createSessionFailed'));
             return;
@@ -259,7 +256,7 @@ export const useProjectTodoSend = (options: {
         setSendingTodoId(null);
       }
     },
-    [canCreateWorktree, createSession, initializeNewOpenChamberSession, onActionComplete, pendingSendTarget, directory, routeToChat, sendMessage, setCurrentSession, t]
+    [canCreateWorktree, chat, initializeNewOpenChamberSession, onActionComplete, pendingSendTarget, directory, routeToChat, sendMessage, setCurrentSession, t]
   );
 
   const closeDialog = React.useCallback(() => {

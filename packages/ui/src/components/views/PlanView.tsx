@@ -1,7 +1,7 @@
 import { getSafeStorage } from '@/stores/utils/safeStorage';
 import { useWorkspaceDraft } from '@/hooks/useWorkspaceDraft';
 import { useWorkspaceScroll, useWorkspaceViewState } from '@/hooks/useWorkspaceViewState';
-import { workspaceViewKey } from '@/stores/useWorkspaceViewStateStore';
+import { knowledgeViewKey } from '@/stores/useWorkspaceViewStateStore';
 import { useWorkspaceDraftStore } from '@/stores/useWorkspaceDraftStore';
 import { DraftRecoveryNotice } from '@/components/ui/draft-recovery-notice';
 import React from 'react';
@@ -18,7 +18,6 @@ import { PlanProgressLabel } from '@/components/session/project-context/PlansSec
 import { usePlanActions } from '@/components/session/project-context/usePlanActions';
 import { useSessionKnowledgePins } from '@/components/session/project-context/useSessionKnowledgePins';
 import { PlanTodos } from '@/components/session/project-context/PlanTodos';
-import { registerOpenPlan } from '@/components/session/project-context/openPlanViews';
 import { buildCodeMirrorCommentWidgets, FilePreviewCommentMenu, normalizeLineRange, useInlineCommentController, useLineNumberDragSelection } from '@/components/comments';
 
 import { useDeviceInfo } from '@/lib/device';
@@ -26,18 +25,15 @@ import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { createFlexokiCodeMirrorTheme } from '@/lib/codemirror/flexokiTheme';
 import { languageByExtension } from '@/lib/codemirror/languageByExtension';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { useSessions } from '@/sync/sync-context';
-import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSelectionStore } from '@/sync/selection-store';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useSessionGoalArmStore } from '@/stores/useSessionGoalArmStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useGitStore } from '@/stores/useGitStore';
-import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { EditorView } from '@codemirror/view';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { generateBranchName } from '@/lib/git/branchNameGenerator';
-import { fetchProjectPlan, parsePlanMarkdown, resolveProjectContextId, type SavedProjectPlanTarget } from '@/lib/projectContextApi';
+import { fetchProjectPlan, parsePlanMarkdown } from '@/lib/projectContextApi';
 import { CHAT_DRAFT_PROJECT_ID } from '@/lib/chatDirectories';
 import { createPlanSaveQueue } from '@/lib/planSaveQueue';
 import { createFileContentPoller } from './fileContentPoller';
@@ -46,7 +42,7 @@ import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-sw
 import { useProjectContextStore } from '@/stores/useProjectContextStore';
 import { createWorktreeSessionForNewBranch } from '@/lib/worktreeSessionCreator';
 import { TodoSendDialog } from '@/components/session/TodoSendDialog';
-import { resolveExecutionForDirectory, type TodoSendExecution } from '@/components/session/todoSendExecution';
+import { createSessionForSend, resolveExecutionForDirectory, type TodoSendExecution } from '@/components/session/todoSendExecution';
 import { useMessageTTS } from '@/hooks/useMessageTTS';
 import { toast } from '@/components/ui';
 import { loadMagicPrompts, type MagicPromptSnapshot } from '@/lib/magicPrompts';
@@ -54,21 +50,16 @@ import { openPlanInParallelComposer, renderPlanSendPrompt, type PlanSendAction }
 import { useI18n } from '@/lib/i18n';
 import { ContextPanelHeaderToolbar } from '@/components/layout/contextPanelHeaderSlot';
 import { useInContextPanelHeader } from '@/components/layout/contextPanelHeaderSlotContext';
+import { useConversationProject } from '@/components/layout/useConversationProject';
 import { cn } from '@/lib/utils';
 import { useMarkdownLocalAssets } from './files/previews/useMarkdownLocalAssets';
-import { watchFileOnScreen } from '@/lib/watchedFiles';
-
-const WATCHED_PLAN_POLL_MS = 30_000;
 
 type PlanViewProps = {
   visible?: boolean;
-  savedProjectPlan?: SavedProjectPlanTarget | null;
+  planId?: string | null;
   onNavigatedToChat?: () => void;
-  leading?: React.ReactNode;
   onClose?: () => void;
 };
-
-const NO_PROJECT = { id: '', path: '' };
 
 const LEADING_HEADING = /^\s*#\s+.+?(?:\n+|$)/;
 
@@ -79,45 +70,8 @@ type PendingPlanSend = {
   target: PlanSendTarget;
 };
 
-const normalize = (value: string): string => {
-  if (!value) return '';
-  const replaced = value.replace(/\\/g, '/');
-  return replaced === '/' ? '/' : replaced.replace(/\/+$/, '');
-};
-
-const resolveProjectRefForDirectory = (
-  directory: string,
-  projects: Array<{ id: string; path: string }>,
-  activeProjectId: string | null,
-): { id: string; path: string } | null => {
-  const normalized = normalize(directory.trim());
-  if (!normalized) {
-    return null;
-  }
-
-  const activeProject = activeProjectId
-    ? projects.find((project) => project.id === activeProjectId) ?? null
-    : null;
-
-  if (activeProject?.path) {
-    const activePath = normalize(activeProject.path);
-    if (normalized === activePath || normalized.startsWith(`${activePath}/`)) {
-      return { id: activeProject.id, path: activeProject.path };
-    }
-  }
-
-  const match = projects
-    .filter((project) => {
-      const projectPath = normalize(project.path);
-      return normalized === projectPath || normalized.startsWith(`${projectPath}/`);
-    })
-    .sort((left, right) => normalize(right.path).length - normalize(left.path).length)[0];
-
-  return match ? { id: match.id, path: match.path } : null;
-};
-
-const savePlanDocument = async (target: SavedProjectPlanTarget, text: string): Promise<void> => {
-  const saved = await useProjectContextStore.getState().savePlan(target.projectRef, target.planId, text);
+const savePlanDocument = async (planId: string, text: string): Promise<void> => {
+  const saved = await useProjectContextStore.getState().savePlan(planId, text);
   if (!saved) {
     throw new Error('Plan save rejected: the plan no longer exists');
   }
@@ -132,71 +86,32 @@ type SelectedLineRange = {
   end: number;
 };
 
-export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProjectPlan = null, onNavigatedToChat, leading, onClose }) => {
+export const PlanView: React.FC<PlanViewProps> = ({ visible = true, planId = null, onNavigatedToChat, onClose }) => {
   const { t } = useI18n();
   const inPanelHeader = useInContextPanelHeader();
-  const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
-  const createSession = useSessionUIStore((state) => state.createSession);
   const initializeNewOpenChamberSession = useSessionUIStore((state) => state.initializeNewOpenChamberSession);
   const sendMessage = useSessionUIStore((state) => state.sendMessage);
   const setCurrentSession = useSessionUIStore((state) => state.setCurrentSession);
-  const sessions = useSessions();
-  const projects = useProjectsStore((state) => state.projects);
-  const activeProjectId = useProjectsStore((state) => state.activeProjectId);
   const gitDirectories = useGitStore((state) => state.directories);
-  const effectiveDirectory = useEffectiveDirectory() ?? '';
   const setSessionSwitcherOpen = useUIStore((state) => state.setSessionSwitcherOpen);
   const activeRuntimeKey = React.useSyncExternalStore(subscribeActiveRuntimeKey, getRuntimeKey, getRuntimeKey);
   const { isMobile } = useDeviceInfo();
   const parallelRunOff = useUIStore((state) => state.isMobile);
   const { currentTheme } = useThemeSystem();
 
-  const session = React.useMemo(() => {
-    if (!currentSessionId) return null;
-    return sessions.find((s) => s.id === currentSessionId) ?? null;
-  }, [currentSessionId, sessions]);
-
-  const sessionDirectory = React.useMemo(() => {
-    const raw = typeof session?.directory === 'string' ? session.directory : '';
-    return normalize(raw || '');
-  }, [session?.directory]);
-  const projectDirectory = React.useMemo(
-    () => normalize(effectiveDirectory || sessionDirectory),
-    [effectiveDirectory, sessionDirectory],
-  );
-  const currentProjectRef = React.useMemo(
-    () => resolveProjectRefForDirectory(projectDirectory, projects, activeProjectId),
-    [activeProjectId, projectDirectory, projects],
-  );
-  const savedPlanProjectId = savedProjectPlan?.projectRef.id ?? null;
-  const savedPlanProjectPath = savedProjectPlan?.projectRef.path ?? null;
-  const savedPlanProjectRef = React.useMemo(
-    () => savedPlanProjectId && savedPlanProjectPath
-      ? { id: savedPlanProjectId, path: savedPlanProjectPath }
-      : null,
-    [savedPlanProjectId, savedPlanProjectPath],
-  );
-  const savedPlanId = savedProjectPlan?.planId ?? null;
-  const planLink = useProjectContextStore((state) => {
-    if (!savedPlanProjectRef || !savedPlanId) return null;
-    return state.entries[resolveProjectContextId(savedPlanProjectRef)]?.plans.find((plan) => plan.id === savedPlanId) ?? null;
-  });
-  const planActions = usePlanActions(savedPlanProjectRef ?? NO_PROJECT);
-  const { pinnedPlanIds, togglePin, copyPin } = useSessionKnowledgePins(savedPlanProjectRef);
-  const togglePlanPin = React.useCallback(async (planId: string, pinned: boolean) => {
-    if (!await togglePin('plan', planId, pinned)) toast.error(t('rightSidebar.contextNotesTodo.toast.updatePlanFailed'));
+  const { project } = useConversationProject();
+  const savedPlanId = planId;
+  const planLink = useProjectContextStore((state) => (
+    savedPlanId ? state.entry.plans.find((plan) => plan.id === savedPlanId) ?? null : null
+  ));
+  const planActionsFor = usePlanActions();
+  const { pinnedPlanIds, togglePin, copyPin } = useSessionKnowledgePins();
+  const togglePlanPin = React.useCallback(async (id: string, pinned: boolean) => {
+    if (!await togglePin('plan', id, pinned)) toast.error(t('rightSidebar.contextNotesTodo.toast.updatePlanFailed'));
   }, [t, togglePin]);
-  const savedPlanKey = savedPlanProjectRef && savedPlanId
-    ? JSON.stringify(['saved-plan', activeRuntimeKey, resolveProjectContextId(savedPlanProjectRef), savedPlanId])
-    : null;
-  const isManagedChatPlan = savedPlanProjectRef?.id === CHAT_DRAFT_PROJECT_ID;
-  const canCreateWorktree = React.useMemo(
-    () => {
-      const sendTarget = savedPlanProjectRef ?? currentProjectRef;
-      return sendTarget ? gitDirectories.get(sendTarget.path)?.isGitRepo === true : false;
-    },
-    [currentProjectRef, gitDirectories, savedPlanProjectRef],
-  );
+  const savedPlanKey = savedPlanId ? JSON.stringify(['saved-plan', activeRuntimeKey, savedPlanId]) : null;
+  const inChat = project?.id === CHAT_DRAFT_PROJECT_ID;
+  const canCreateWorktree = project !== null && !inChat && gitDirectories.get(project.path)?.isGitRepo === true;
   const [pendingPlanSend, setPendingPlanSend] = React.useState<PendingPlanSend | null>(null);
   const [isPlanSendSubmitting, setIsPlanSendSubmitting] = React.useState(false);
 
@@ -204,7 +119,8 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
   const [loadedProjectPlanPath, setLoadedProjectPlanPath] = React.useState<string | null>(null);
   const hasDocument = Boolean(loadedProjectPlanId);
   const [content, setContent] = React.useState<string>('');
-  const planDraftKey = savedPlanProjectRef && savedPlanId ? workspaceViewKey(activeRuntimeKey, savedPlanProjectRef.path, 'plan', savedPlanId) : null;
+  const knowledgeOwner = knowledgeViewKey(activeRuntimeKey);
+  const planDraftKey = knowledgeOwner && savedPlanId ? JSON.stringify([knowledgeOwner, 'plan', savedPlanId]) : null;
   const [serverContent, setServerContent] = React.useState('');
   const recovery = useWorkspaceDraft(planDraftKey, serverContent, loadedProjectPlanId === savedPlanId && loadedProjectPlanId !== null);
   const { conflict: recoveryConflict, setValue: setRecoveredContent } = recovery;
@@ -250,13 +166,14 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
     previewRef.current = node;
   }, []);
 
+  const projectPath = project?.path ?? null;
   const openLinkedFile = React.useCallback((absolutePath: string) => {
-    if (!savedPlanProjectRef?.path) return;
-    useUIStore.getState().openContextFile(savedPlanProjectRef.path, absolutePath);
-  }, [savedPlanProjectRef]);
+    if (!projectPath) return;
+    useUIStore.getState().openContextFile(projectPath, absolutePath);
+  }, [projectPath]);
   const markdownDocumentAssets = useMarkdownLocalAssets({
     filePath: loadedProjectPlanPath,
-    workspaceRoot: savedPlanProjectRef?.path ?? null,
+    workspaceRoot: projectPath,
     onOpenFile: openLinkedFile,
     enabled: viewMode === 'preview' && hasDocument,
     colorScheme: currentTheme.metadata.variant === 'light' ? 'light' : 'dark',
@@ -375,24 +292,24 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
 
   const docRef = React.useRef<{
     key: string | null;
-    target: SavedProjectPlanTarget | null;
+    planId: string | null;
     content: string;
     editRevision: number;
     savedRevision: number;
     runtimeKey: string;
     draftKey: string | null;
     canSave: boolean;
-  }>({ key: null, target: null, content: '', editRevision: 0, savedRevision: 0, runtimeKey: '', draftKey: null, canSave: false });
+  }>({ key: null, planId: null, content: '', editRevision: 0, savedRevision: 0, runtimeKey: '', draftKey: null, canSave: false });
   const saveQueue = React.useState(createPlanSaveQueue)[0];
 
   const scheduleSave = React.useCallback(() => {
     const doc = docRef.current;
-    if (!doc.canSave || !doc.key || !doc.target || doc.editRevision <= doc.savedRevision) {
+    if (!doc.canSave || !doc.key || !doc.planId || doc.editRevision <= doc.savedRevision) {
       return;
     }
     const captured = {
       key: doc.key,
-      target: doc.target,
+      planId: doc.planId,
       content: doc.content,
       revision: doc.editRevision,
       runtimeKey: doc.runtimeKey,
@@ -402,7 +319,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
       if (getRuntimeKey() !== captured.runtimeKey) {
         return;
       }
-      await savePlanDocument(captured.target, captured.content);
+      await savePlanDocument(captured.planId, captured.content);
       if (captured.draftKey) useWorkspaceDraftStore.getState().acknowledge(captured.draftKey, captured.content);
       const current = docRef.current;
       if (current.key === captured.key) {
@@ -421,7 +338,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
   React.useEffect(() => {
     if (!savedPlanId) {
       scheduleSave();
-      docRef.current = { key: null, target: null, content: '', editRevision: 0, savedRevision: 0, runtimeKey: '', draftKey: null, canSave: false };
+      docRef.current = { key: null, planId: null, content: '', editRevision: 0, savedRevision: 0, runtimeKey: '', draftKey: null, canSave: false };
       setLoadedProjectPlanId(null);
       setLoadedProjectPlanPath(null);
       setContent('');
@@ -433,14 +350,14 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
 
     const run = async () => {
       scheduleSave();
-      docRef.current = { key: null, target: null, content: '', editRevision: 0, savedRevision: 0, runtimeKey: '', draftKey: null, canSave: false };
+      docRef.current = { key: null, planId: null, content: '', editRevision: 0, savedRevision: 0, runtimeKey: '', draftKey: null, canSave: false };
       setLoadedProjectPlanId(null);
       setLoadedProjectPlanPath(null);
       setContent(planDraftKey ? useWorkspaceDraftStore.getState().drafts[planDraftKey]?.value ?? '' : '');
       setSaveError(null);
       setLoadError(null);
 
-      if (!savedPlanProjectRef || !savedPlanKey) {
+      if (!savedPlanKey) {
         return;
       }
 
@@ -449,7 +366,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
       saveQueue.reset(savedPlanKey);
       setLoading(true);
       try {
-        const plan = await fetchProjectPlan(savedPlanProjectRef, savedPlanId);
+        const plan = await fetchProjectPlan(savedPlanId);
         if (cancelled) return;
         if (!plan) {
           setLoadError('Plan not found');
@@ -459,7 +376,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
         const openedContent = restoredDraft?.value ?? plan.raw;
         docRef.current = {
           key: savedPlanKey,
-          target: { projectRef: savedPlanProjectRef, planId: savedPlanId },
+          planId: savedPlanId,
           content: openedContent,
           draftKey: planDraftKey,
           canSave: false,
@@ -485,30 +402,16 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
     return () => {
       cancelled = true;
     };
-  }, [activeRuntimeKey, planDraftKey, savedPlanId, savedPlanKey, savedPlanProjectRef, saveQueue, scheduleSave]);
-
-  const [heldForMove, setHeldForMove] = React.useState(false);
-  React.useEffect(() => {
-    if (!savedPlanProjectRef || !savedPlanId || !savedPlanKey || loadedProjectPlanId !== savedPlanId) return;
-    return registerOpenPlan(resolveProjectContextId(savedPlanProjectRef), savedPlanId, {
-      setHeld: setHeldForMove,
-      flush: async () => {
-        scheduleSave();
-        await saveQueue.pendingFor(savedPlanKey);
-        const doc = docRef.current;
-        return doc.key === savedPlanKey && doc.savedRevision >= doc.editRevision;
-      },
-    });
-  }, [loadedProjectPlanId, savedPlanId, savedPlanKey, savedPlanProjectRef, saveQueue, scheduleSave]);
+  }, [activeRuntimeKey, planDraftKey, savedPlanId, savedPlanKey, saveQueue, scheduleSave]);
 
   React.useEffect(() => {
-    if (!visible || !savedPlanProjectRef || !savedPlanId || !savedPlanKey || loadedProjectPlanId !== savedPlanId) return;
+    if (!visible || !savedPlanId || !savedPlanKey || loadedProjectPlanId !== savedPlanId) return;
     const doc = docRef.current;
     if (doc.key !== savedPlanKey) return;
     const poller = createFileContentPoller({
       readContent: async () => {
         await saveQueue.pendingFor(savedPlanKey);
-        const plan = await fetchProjectPlan(savedPlanProjectRef, savedPlanId);
+        const plan = await fetchProjectPlan(savedPlanId);
         if (!plan) throw new Error('Plan not found');
         if (docRef.current === doc) setServerContent(plan.raw);
         return plan.raw;
@@ -540,25 +443,14 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
         }
       }
     };
-    const release = observeProjectContext(savedPlanProjectRef, poll);
-    let interval = window.setInterval(() => { void poll(); }, 2000);
-    const watch = loadedProjectPlanPath
-      ? watchFileOnScreen(savedPlanProjectRef.path, loadedProjectPlanPath, () => { void poll(); })
-      : null;
-    let stopped = false;
-    void watch?.watching.then((watching) => {
-      if (!watching || stopped) return;
-      window.clearInterval(interval);
-      interval = window.setInterval(() => { void poll(); }, WATCHED_PLAN_POLL_MS);
-    });
+    const release = observeProjectContext(poll);
+    const interval = window.setInterval(() => { void poll(); }, 2000);
     return () => {
-      stopped = true;
       window.clearInterval(interval);
-      watch?.stop();
       release();
       poller.dispose();
     };
-  }, [loadedProjectPlanId, loadedProjectPlanPath, savedPlanId, savedPlanKey, savedPlanProjectRef, saveQueue, visible]);
+  }, [loadedProjectPlanId, savedPlanId, savedPlanKey, saveQueue, visible]);
 
   const handleContentChange = React.useCallback((next: string) => {
     if (next === docRef.current.content) return;
@@ -596,8 +488,8 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
 
   const handleConfirmPlanSend = React.useCallback(
     async (dialogExecution: TodoSendExecution) => {
-      const sendTargetProject = savedPlanProjectRef ?? currentProjectRef;
-      if (!sendTargetProject || !pendingPlanSend || isManagedChatPlan) {
+      const sendTargetProject = project;
+      if (!sendTargetProject || !pendingPlanSend) {
         return;
       }
 
@@ -633,10 +525,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
           directoryHint = created.directory;
           execution = await resolveExecutionForDirectory(created.directory, dialogExecution);
         } else {
-          const sessionResult = await createSession(undefined, sendTargetProject.path, undefined, {
-            model: { providerID: execution.providerID, id: execution.modelID, variant: execution.variant || undefined },
-            agent: execution.agent.trim() || undefined,
-          });
+          const sessionResult = await createSessionForSend(sendTargetProject.path, inChat, execution);
           if (!sessionResult?.id) {
             return;
           }
@@ -664,8 +553,8 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
         }
 
         setCurrentSession(sessionId, directoryHint);
-        if (savedPlanProjectRef && savedPlanId) {
-          void useProjectContextStore.getState().linkPlanSession(savedPlanProjectRef, savedPlanId, sessionId);
+        if (savedPlanId) {
+          void useProjectContextStore.getState().linkPlanSession(savedPlanId, sessionId);
         }
         const runAsGoal = pendingPlanSend.action === 'implement' && execution.runAsGoal === true;
         const goalObjective = runAsGoal
@@ -695,7 +584,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
         setIsPlanSendSubmitting(false);
       }
     },
-    [canCreateWorktree, content, createSession, currentProjectRef, initializeNewOpenChamberSession, isManagedChatPlan, loadedProjectPlanPath, pendingPlanSend, routeToChat, savedPlanId, savedPlanProjectRef, sendMessage, sendPromptTitle, setCurrentSession, t]
+    [canCreateWorktree, content, inChat, initializeNewOpenChamberSession, loadedProjectPlanPath, pendingPlanSend, project, routeToChat, savedPlanId, sendMessage, sendPromptTitle, setCurrentSession, t]
   );
 
   const blockWidgets = React.useMemo(() => {
@@ -720,23 +609,23 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
   }, [commentText, deleteDraft, editingDraftId, handleCancelComment, handleSaveComment, isDragging, lineSelection, planFileDrafts, planFileLabel, setCommentText, setLineSelection, startEdit]);
 
   const handleRunOnSeveralModels = React.useCallback(async () => {
-    if (!savedPlanProjectRef || !savedPlanId || isManagedChatPlan) return;
+    if (!project || !savedPlanId || inChat) return;
     let prompts: MagicPromptSnapshot;
     try {
-      prompts = await loadMagicPrompts(savedPlanProjectRef.path);
+      prompts = await loadMagicPrompts(project.path);
     } catch (error) {
       toast.error(t('magicPrompts.toast.loadFailed'), { description: error instanceof Error ? error.message : undefined });
       return;
     }
     routeToChat();
-    openPlanInParallelComposer(prompts, { title: sendPromptTitle, path: loadedProjectPlanPath, content }, { projectRef: savedPlanProjectRef, planId: savedPlanId });
-  }, [content, isManagedChatPlan, loadedProjectPlanPath, routeToChat, savedPlanId, savedPlanProjectRef, sendPromptTitle, t]);
+    openPlanInParallelComposer(prompts, { title: sendPromptTitle, path: loadedProjectPlanPath, content }, project, savedPlanId);
+  }, [content, inChat, loadedProjectPlanPath, project, routeToChat, savedPlanId, sendPromptTitle, t]);
 
   const sendMenu = (action: 'improve' | 'implement') => (
     <>
       <DropdownMenuItem
         onClick={() => setPendingPlanSend({ action, target: 'session' })}
-        disabled={isManagedChatPlan}
+        disabled={!project}
       >
         {t('planView.actions.sendToNewSession')}
       </DropdownMenuItem>
@@ -747,7 +636,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
         {t('planView.actions.sendToNewWorktreeSession')}
       </DropdownMenuItem>
       {action === 'implement' && !parallelRunOff ? (
-        <DropdownMenuItem onClick={() => void handleRunOnSeveralModels()} disabled={isManagedChatPlan}>
+        <DropdownMenuItem onClick={() => void handleRunOnSeveralModels()} disabled={!project || inChat}>
           {t('planView.actions.runOnSeveralModels')}
         </DropdownMenuItem>
       ) : null}
@@ -759,31 +648,29 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
     if (result.ok) toast.success(t('planView.toast.copied'));
   };
 
-  const entryActions: ToolbarAction[] = planLink && savedPlanProjectRef ? [
-    ...(resolveProjectContextId(savedPlanProjectRef) === resolveProjectContextId(currentProjectRef) ? [{
+  const entryActions: ToolbarAction[] = planLink ? [
+    {
       id: 'pin',
       label: pinnedPlanIds.has(planLink.id)
         ? t('rightSidebar.contextNotesTodo.pin.detach')
         : t(copyPin ? 'rightSidebar.contextNotesTodo.pin.copy' : 'rightSidebar.contextNotesTodo.pin.attach'),
       icon: pinnedPlanIds.has(planLink.id) ? 'pushpin-2-fill' : 'pushpin-2',
       onSelect: () => void togglePlanPin(planLink.id, !pinnedPlanIds.has(planLink.id)),
-    }] satisfies ToolbarAction[] : []),
-    ...planActions.actionsFor(planLink, { onDeleted: onClose }).filter((action) => action.id !== 'move').map((action): ToolbarAction => ({
+    },
+    ...planActionsFor(planLink, { onDeleted: onClose }).map((action): ToolbarAction => ({
       id: action.id,
       label: action.label,
       icon: action.id === 'open-session' ? 'chat-3' : 'delete-bin',
-      disabled: action.disabled,
       destructive: action.destructive,
       onSelect: action.onSelect,
     })),
   ] : [];
-  const sendDisabled = !previewContent.trim() || isManagedChatPlan;
+  const sendDisabled = !previewContent.trim() || !project;
 
   return (
     <div className="relative flex h-full min-h-0 min-w-0 w-full flex-col overflow-hidden bg-background">
       <ContextPanelHeaderToolbar>
       <div className={cn('flex min-w-0 items-center gap-2', inPanelHeader ? 'flex-1 py-1 pe-1' : 'border-b border-edge-muted px-3 py-1.5 flex-shrink-0')}>
-        {leading}
         <ActionToolbar
           className="flex-1"
           start={(
@@ -884,7 +771,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
           }
         }}
         target={pendingPlanSend?.target ?? 'session'}
-        projectDirectory={savedPlanProjectRef?.path ?? currentProjectRef?.path ?? null}
+        projectDirectory={projectPath}
         submitting={isPlanSendSubmitting}
         allowRunAsGoal={pendingPlanSend?.action === 'implement'}
         onConfirm={handleConfirmPlanSend}
@@ -925,7 +812,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
                     <CodeMirrorEditor
                       value={content}
                       onChange={handleContentChange}
-                      readOnly={heldForMove || !hasDocument}
+                      readOnly={!hasDocument}
                       className="h-full"
                       extensions={editorExtensions}
                       onViewReady={(view) => { editorViewRef.current = view; editorScrollRef.current = view.scrollDOM; setEditorScroller(view.scrollDOM); }}
@@ -946,7 +833,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
           )}
         </ScrollableOverlay>
       </div>
-      {savedPlanProjectRef && savedPlanId && hasDocument ? <PlanTodos projectRef={savedPlanProjectRef} planId={savedPlanId} /> : null}
+      {savedPlanId && hasDocument ? <PlanTodos planId={savedPlanId} /> : null}
     </div>
   );
 };

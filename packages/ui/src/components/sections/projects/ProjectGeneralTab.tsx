@@ -1,11 +1,9 @@
 import React from 'react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
 import { ModelSelector } from '@/components/sections/agents/ModelSelector';
 import { AgentSelector } from '@/components/sections/commands/AgentSelector';
 import {
-  SettingsCheckboxRow,
   SettingsFieldRow,
   SettingsSection,
   SETTINGS_HELPER_CLASS,
@@ -16,7 +14,7 @@ import { parseModelIdentifier } from '@/lib/modelIdentifier';
 import { modelVariantNames, preferredModelVariant } from '@/lib/modelVariants';
 import { NATIVE_PROVIDER_CODEX } from '@/lib/native-agents/ids';
 import { isPrimaryMode } from '@/components/chat/mobileControlsUtils';
-import { updateProjectSetup, updateSharedProjectSetup, type ProjectRef } from '@/lib/openchamberConfig';
+import type { ProjectRef } from '@/lib/openchamberConfig';
 import { ensureSharedSetupTrusted, resetSharedSetupTrust } from '@/lib/sharedTrustConfirmation';
 import { useI18n } from '@/lib/i18n';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -111,27 +109,7 @@ const TeamFileSection: React.FC<{ projectRef: ProjectRef; setupState: ProjectSet
   const { t } = useI18n();
   const { load, reload } = setupState;
   const setup = load.state === 'ready' ? load.setup : null;
-  const [plansDirDraft, setPlansDirDraft] = React.useState('');
   const [busy, setBusy] = React.useState(false);
-  const storedPlansDir = setup?.shared.plansDir ?? '';
-
-  React.useEffect(() => setPlansDirDraft(storedPlansDir), [storedPlansDir]);
-
-  const savePlansDir = async () => {
-    const next = plansDirDraft.trim();
-    if (next === storedPlansDir) return;
-    setBusy(true);
-    try {
-      if (!(await updateSharedProjectSetup(projectRef, { plansDir: next || null }))) {
-        toast.error(t('settings.projects.shared.toast.shareFailed'));
-        setPlansDirDraft(storedPlansDir);
-        return;
-      }
-      await reload();
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const reviewTrust = async () => {
     if (!setup) return;
@@ -201,59 +179,8 @@ const TeamFileSection: React.FC<{ projectRef: ProjectRef; setupState: ProjectSet
               )}
             </div>
           ) : null}
-
-          <SettingsFieldRow
-            label={t('settings.projects.shared.plansDir')}
-            info={t('settings.projects.shared.plansDirInfo')}
-            settingsItem="projects.shared.plansDir"
-          >
-            <Input
-              value={plansDirDraft}
-              onChange={(event) => setPlansDirDraft(event.target.value)}
-              onBlur={() => void savePlansDir()}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') event.currentTarget.blur();
-              }}
-              placeholder={t('settings.projects.shared.plansDirPlaceholder')}
-              aria-label={t('settings.projects.shared.plansDirAria')}
-              disabled={busy || setup.shared.status === 'invalid'}
-              className="h-8 rounded-md px-3 font-mono text-xs"
-            />
-          </SettingsFieldRow>
         </>
       )}
-    </SettingsSection>
-  );
-};
-
-const NotesTodosSection: React.FC<{ projectRef: ProjectRef; setupState: ProjectSetupState }> = ({ projectRef, setupState }) => {
-  const { t } = useI18n();
-  const { load, reload } = setupState;
-  const [busy, setBusy] = React.useState(false);
-  if (load.state !== 'ready') return null;
-
-  const toggle = async (next: boolean) => {
-    setBusy(true);
-    try {
-      if (!(await updateProjectSetup(projectRef, { notesTodosInRepository: next }))) {
-        toast.error(t('settings.projects.notesTodos.toast.saveFailed'));
-      }
-      await reload();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <SettingsSection title={t('settings.projects.notesTodos.title')}>
-      <SettingsCheckboxRow
-        settingsItem="projects.notes-todos.repository"
-        checked={load.setup.personal.notesTodosInRepository}
-        disabled={busy}
-        onChange={(next) => void toggle(next)}
-        label={t('settings.projects.notesTodos.inRepository')}
-        description={t('settings.projects.notesTodos.inRepositoryDescription')}
-      />
     </SettingsSection>
   );
 };
@@ -266,7 +193,6 @@ export const ProjectGeneralTab: React.FC<{
   <>
     <ChatDefaultsSection form={form} />
     {isVSCodeRuntime() ? null : <ProjectRepositorySection projectRef={projectRef} />}
-    {isVSCodeRuntime() ? null : <NotesTodosSection projectRef={projectRef} setupState={setupState} />}
     <TeamFileSection projectRef={projectRef} setupState={setupState} />
   </>
 );

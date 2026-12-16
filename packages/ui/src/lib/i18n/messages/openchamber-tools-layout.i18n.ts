@@ -17,7 +17,7 @@ export const openchamberToolsLayoutI18n = {
     'settings.openchamber.tools.name.secret': 'Secrets',
     'settings.openchamber.tools.name.notify': 'Notifications',
     'settings.openchamber.tools.name.memory': 'Memory',
-    'settings.openchamber.tools.name.knowledge': 'Project knowledge',
+    'settings.openchamber.tools.name.knowledge': 'Knowledge',
     'settings.openchamber.tools.name.usage': 'Usage limits',
   },
   de: {
@@ -33,7 +33,7 @@ export const openchamberToolsLayoutI18n = {
     'settings.openchamber.tools.name.secret': 'Geheimnisse',
     'settings.openchamber.tools.name.notify': 'Benachrichtigungen',
     'settings.openchamber.tools.name.memory': 'Gedächtnis',
-    'settings.openchamber.tools.name.knowledge': 'Projektwissen',
+    'settings.openchamber.tools.name.knowledge': 'Wissen',
     'settings.openchamber.tools.name.usage': 'Nutzungslimits',
   },
   fr: {
@@ -49,7 +49,7 @@ export const openchamberToolsLayoutI18n = {
     'settings.openchamber.tools.name.secret': 'Secrets',
     'settings.openchamber.tools.name.notify': 'Notifications',
     'settings.openchamber.tools.name.memory': 'Mémoire',
-    'settings.openchamber.tools.name.knowledge': 'Connaissances du projet',
+    'settings.openchamber.tools.name.knowledge': 'Connaissances',
     'settings.openchamber.tools.name.usage': 'Limites d’utilisation',
   },
   nl: {
@@ -65,7 +65,7 @@ export const openchamberToolsLayoutI18n = {
     'settings.openchamber.tools.name.secret': 'Geheimen',
     'settings.openchamber.tools.name.notify': 'Meldingen',
     'settings.openchamber.tools.name.memory': 'Geheugen',
-    'settings.openchamber.tools.name.knowledge': 'Projectkennis',
+    'settings.openchamber.tools.name.knowledge': 'Kennis',
     'settings.openchamber.tools.name.usage': 'Gebruikslimieten',
   },
   es: {
@@ -81,7 +81,7 @@ export const openchamberToolsLayoutI18n = {
     'settings.openchamber.tools.name.secret': 'Secretos',
     'settings.openchamber.tools.name.notify': 'Notificaciones',
     'settings.openchamber.tools.name.memory': 'Memoria',
-    'settings.openchamber.tools.name.knowledge': 'Conocimiento del proyecto',
+    'settings.openchamber.tools.name.knowledge': 'Conocimiento',
     'settings.openchamber.tools.name.usage': 'Límites de uso',
   },
   'pt-BR': {
@@ -97,7 +97,7 @@ export const openchamberToolsLayoutI18n = {
     'settings.openchamber.tools.name.secret': 'Segredos',
     'settings.openchamber.tools.name.notify': 'Notificações',
     'settings.openchamber.tools.name.memory': 'Memória',
-    'settings.openchamber.tools.name.knowledge': 'Conhecimento do projeto',
+    'settings.openchamber.tools.name.knowledge': 'Conhecimento',
     'settings.openchamber.tools.name.usage': 'Limites de uso',
   },
   uk: {
@@ -113,7 +113,7 @@ export const openchamberToolsLayoutI18n = {
     'settings.openchamber.tools.name.secret': 'Секрети',
     'settings.openchamber.tools.name.notify': 'Сповіщення',
     'settings.openchamber.tools.name.memory': 'Памʼять',
-    'settings.openchamber.tools.name.knowledge': 'Знання проєкту',
+    'settings.openchamber.tools.name.knowledge': 'Знання',
     'settings.openchamber.tools.name.usage': 'Ліміти використання',
   },
   ko: {
@@ -129,7 +129,7 @@ export const openchamberToolsLayoutI18n = {
     'settings.openchamber.tools.name.secret': '비밀 값',
     'settings.openchamber.tools.name.notify': '알림',
     'settings.openchamber.tools.name.memory': '메모리',
-    'settings.openchamber.tools.name.knowledge': '프로젝트 지식',
+    'settings.openchamber.tools.name.knowledge': '지식',
     'settings.openchamber.tools.name.usage': '사용량 한도',
   },
   pl: {
@@ -145,7 +145,7 @@ export const openchamberToolsLayoutI18n = {
     'settings.openchamber.tools.name.secret': 'Sekrety',
     'settings.openchamber.tools.name.notify': 'Powiadomienia',
     'settings.openchamber.tools.name.memory': 'Pamięć',
-    'settings.openchamber.tools.name.knowledge': 'Wiedza o projekcie',
+    'settings.openchamber.tools.name.knowledge': 'Wiedza',
     'settings.openchamber.tools.name.usage': 'Limity użycia',
   },
   ja: {
@@ -161,7 +161,7 @@ export const openchamberToolsLayoutI18n = {
     'settings.openchamber.tools.name.secret': 'シークレット',
     'settings.openchamber.tools.name.notify': '通知',
     'settings.openchamber.tools.name.memory': 'メモリ',
-    'settings.openchamber.tools.name.knowledge': 'プロジェクトナレッジ',
+    'settings.openchamber.tools.name.knowledge': 'ナレッジ',
     'settings.openchamber.tools.name.usage': '使用量の上限',
   },
   'zh-CN': {
@@ -177,7 +177,7 @@ export const openchamberToolsLayoutI18n = {
     'settings.openchamber.tools.name.secret': '密钥',
     'settings.openchamber.tools.name.notify': '通知',
     'settings.openchamber.tools.name.memory': '记忆',
-    'settings.openchamber.tools.name.knowledge': '项目知识',
+    'settings.openchamber.tools.name.knowledge': '知识',
     'settings.openchamber.tools.name.usage': '用量限额',
   },
   'zh-TW': {
@@ -193,7 +193,7 @@ export const openchamberToolsLayoutI18n = {
     'settings.openchamber.tools.name.secret': '密鑰',
     'settings.openchamber.tools.name.notify': '通知',
     'settings.openchamber.tools.name.memory': '記憶',
-    'settings.openchamber.tools.name.knowledge': '專案知識',
+    'settings.openchamber.tools.name.knowledge': '知識',
     'settings.openchamber.tools.name.usage': '用量限額',
   },
   tr: {
@@ -209,7 +209,7 @@ export const openchamberToolsLayoutI18n = {
     'settings.openchamber.tools.name.secret': 'Gizli değerler',
     'settings.openchamber.tools.name.notify': 'Bildirimler',
     'settings.openchamber.tools.name.memory': 'Hafıza',
-    'settings.openchamber.tools.name.knowledge': 'Proje bilgisi',
+    'settings.openchamber.tools.name.knowledge': 'Bilgi',
     'settings.openchamber.tools.name.usage': 'Kullanım limitleri',
   },
   ar: {
@@ -225,7 +225,7 @@ export const openchamberToolsLayoutI18n = {
     'settings.openchamber.tools.name.secret': 'الأسرار',
     'settings.openchamber.tools.name.notify': 'الإشعارات',
     'settings.openchamber.tools.name.memory': 'الذاكرة',
-    'settings.openchamber.tools.name.knowledge': 'معرفة المشروع',
+    'settings.openchamber.tools.name.knowledge': 'المعرفة',
     'settings.openchamber.tools.name.usage': 'حدود الاستخدام',
   },
   he: {
@@ -241,7 +241,7 @@ export const openchamberToolsLayoutI18n = {
     'settings.openchamber.tools.name.secret': 'סודות',
     'settings.openchamber.tools.name.notify': 'התראות',
     'settings.openchamber.tools.name.memory': 'זיכרון',
-    'settings.openchamber.tools.name.knowledge': 'ידע הפרויקט',
+    'settings.openchamber.tools.name.knowledge': 'ידע',
     'settings.openchamber.tools.name.usage': 'מגבלות שימוש',
   },
   it: {
@@ -257,7 +257,7 @@ export const openchamberToolsLayoutI18n = {
     'settings.openchamber.tools.name.secret': 'Segreti',
     'settings.openchamber.tools.name.notify': 'Notifiche',
     'settings.openchamber.tools.name.memory': 'Memoria',
-    'settings.openchamber.tools.name.knowledge': 'Conoscenza del progetto',
+    'settings.openchamber.tools.name.knowledge': 'Conoscenza',
     'settings.openchamber.tools.name.usage': 'Limiti di utilizzo',
   },
   gl: {
@@ -273,7 +273,7 @@ export const openchamberToolsLayoutI18n = {
     "settings.openchamber.tools.name.secret": "Segredos",
     "settings.openchamber.tools.name.notify": "Notificacións",
     "settings.openchamber.tools.name.memory": "Memoria",
-    "settings.openchamber.tools.name.knowledge": "Coñecemento do proxecto",
+    "settings.openchamber.tools.name.knowledge": "Coñecemento",
     "settings.openchamber.tools.name.usage": "Límites de uso",
   },
 } as const;

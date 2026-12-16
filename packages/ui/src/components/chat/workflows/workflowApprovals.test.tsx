@@ -165,7 +165,7 @@ test('opening a waiting agent from the phone Workflows tab closes the drawer', a
                 open tab="workflows" onClose={() => actions.push('close')}
                 onTabChange={() => {}} registerPreviewBackHandler={() => {}}
                 pendingChangesDiff={null} pendingChangesCommit={null}
-                onOpenPlan={() => {}} onOpenReceivedPage={() => {}}
+                onOpenReceivedPage={() => {}}
             />
         </ParityProviders>,
     ));

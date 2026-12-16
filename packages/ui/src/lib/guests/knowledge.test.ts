@@ -1,10 +1,10 @@
 import { beforeEach, afterEach, expect, spyOn, test } from 'bun:test';
 
-import { HostRequestError, type GuestKnowledgeSnapshot } from '@openchamber/sdk';
+import { HostRequestError, OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL, type GuestKnowledgeSnapshot } from '@openchamber/sdk';
+import { hostMessageSchema } from '@openchamber/sdk/schemas';
 import { Window } from 'happy-dom';
 import { setContextActionForwarder } from '@/lib/contextWindow/routing';
 import * as miniChatWindow from '@/lib/miniChatWindow';
-import { resolveProjectContextId } from '@/lib/projectContextApi';
 import { EMPTY_PROJECT_CONTEXT_ENTRY, useProjectContextStore } from '@/stores/useProjectContextStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useUIStore } from '@/stores/useUIStore';
@@ -14,7 +14,6 @@ import { listGuestKnowledge, observeGuestKnowledge, openGuestKnowledgePlan, read
 
 const project = { id: 'project-registry-id', path: '/repo', addedAt: 1 };
 const other = { id: 'other-project', path: '/other', addedAt: 1 };
-const contextId = resolveProjectContextId(project);
 const target = { projectId: project.id, planId: 'main' };
 const responsePlan = { id: 'main', title: 'Build', body: '## Steps', raw: '# Build\n\n## Steps', path: '/private/main.md', file: 'main.md', pinned: true };
 
@@ -54,14 +53,12 @@ afterEach(() => {
 });
 
 test('a one-shot knowledge read refreshes a cached empty result and reports failure with retained data', async () => {
-  useProjectContextStore.setState({ entries: { [contextId]: { ...EMPTY_PROJECT_CONTEXT_ENTRY, loaded: true } } });
+  useProjectContextStore.setState({ entry: { ...EMPTY_PROJECT_CONTEXT_ENTRY, loaded: true } });
   const entries = {
     notes: [{ id: 'private', body: 'Private note', pinned: false, createdAt: 1, updatedAt: 1, source: 'manual' as const }],
-    sharedPlansDir: '/private/shared',
-    notesTodosStore: 'local:secret',
     plans: [
       { id: 'main', title: 'Build', file: 'main.md', createdAt: 1, pinned: true },
-      { id: 'shared:steps.md', title: 'Steps', file: 'steps.md', createdAt: 2, pinned: false, source: 'shared' as const,
+      { id: 'steps', title: 'Steps', file: 'steps.md', createdAt: 2, pinned: false,
         progress: { done: 1, total: 3 }, session: { sessionId: 's1', linkedAt: 2 } },
     ],
     todos: [{ id: 'todo', text: 'Write code', completed: false, createdAt: 3 },
@@ -71,7 +68,7 @@ test('a one-shot knowledge read refreshes a cached empty result and reports fail
     kind: 'knowledge', projectId: project.id, state: 'ready', complete: true, plansTotal: 2, todosTotal: 2,
     plans: [
       { id: 'main', title: 'Build', createdAt: 1, source: 'personal', progress: null, sessionId: null },
-      { id: 'shared:steps.md', title: 'Steps', createdAt: 2, source: 'shared', progress: { done: 1, total: 3 }, sessionId: 's1' },
+      { id: 'steps', title: 'Steps', createdAt: 2, source: 'personal', progress: { done: 1, total: 3 }, sessionId: 's1' },
     ],
     todos: [
       { id: 'todo', text: 'Write code', completed: false, createdAt: 3, planId: null, dependsOn: [] },
@@ -81,10 +78,6 @@ test('a one-shot knowledge read refreshes a cached empty result and reports fail
   const network = spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json(entries));
   try {
     expect(await listGuestKnowledge(project.id)).toEqual(snapshot);
-    network.mockImplementation(async () => Response.json({
-      ...entries, plans: entries.plans.slice(0, 1), sharedPlansError: 'Cannot resolve the shared plans folder',
-    }));
-    expect(await listGuestKnowledge(project.id)).toEqual({ ...snapshot, complete: false });
     network.mockImplementation(async () => new Response(null, { status: 500 }));
     expect(await listGuestKnowledge(project.id)).toEqual({ ...snapshot, state: 'error', complete: false });
     expect(await rejectionCode(() => listGuestKnowledge('unregistered'))).toBe('NOT_FOUND');
@@ -137,7 +130,7 @@ test('lists both collections past the first page and watches only the first page
 test('plan reads use the registered project and expose only id, title and body', async () => {
   const network = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const path = String(input);
-    if (path.endsWith(`/api/project-context/${contextId}/plans/main`)) return Response.json(responsePlan);
+    if (path.endsWith('/api/knowledge/plans/main')) return Response.json(responsePlan);
     return new Response(null, { status: 404 });
   });
   try {
@@ -287,7 +280,7 @@ test('opening a plan forwards to the detached Notes owner without creating local
   });
   try {
     await openGuestKnowledgePlan(target, () => ({ frame: project.path, visible: project.path }), () => {});
-    expect(sent).toEqual([['openProjectKnowledgePlan', project.path, contextId, target.planId]]);
+    expect(sent).toEqual([['openProjectKnowledgePlan', project.path, target.planId]]);
     const state = useUIStore.getState();
     expect(state.projectContextTab).toBe('notes');
     expect(state.projectKnowledgePlanRequest).toBeNull();
@@ -298,28 +291,45 @@ test('opening a plan forwards to the detached Notes owner without creating local
   }
 });
 
-test('opening checks the current Notes owner before reading and only reveals an existing plan', async () => {
+test('opening reveals an existing plan from any registered project id, without checking which project is open', async () => {
   const network = spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
     String(input).endsWith('/plans/main') ? Response.json(responsePlan) : new Response(null, { status: 404 }));
   const directories = () => ({ frame: project.path, visible: project.path });
   const authorize = () => {};
   try {
     expect(await rejectionCode(() => openGuestKnowledgePlan({ ...target, projectId: 'unknown' }, directories, authorize))).toBe('NOT_FOUND');
-    expect(await rejectionCode(() => openGuestKnowledgePlan({ ...target, projectId: other.id }, directories, authorize))).toBe('HOST_REJECTED');
     expect(await rejectionCode(() => openGuestKnowledgePlan(target, () => ({ frame: null, visible: null }), authorize))).toBe('NO_DIRECTORY');
     expect(network).not.toHaveBeenCalled();
     expect(await rejectionCode(() => openGuestKnowledgePlan({ ...target, planId: 'missing' }, directories, authorize))).toBe('NOT_FOUND');
     expect(useUIStore.getState().projectKnowledgePlanRequest).toBeNull();
-    const previous = { projectContextId: 'other-context', planId: 'previous' };
+    const previous = { planId: 'previous' };
     useUIStore.setState({ projectContextTab: 'todos', projectKnowledgePlanRequest: previous });
     expect(await rejectionCode(() => openGuestKnowledgePlan(target, () => ({ frame: project.path, visible: ' ' }), authorize))).toBe('UNSUPPORTED');
     expect(useUIStore.getState().projectContextTab).toBe('todos');
     expect(useUIStore.getState().projectKnowledgePlanRequest).toEqual(previous);
-    await openGuestKnowledgePlan(target, directories, authorize);
-    // The Project knowledge panel takes the request and opens the plan from its own per-project view state.
+    await openGuestKnowledgePlan({ ...target, projectId: other.id }, directories, authorize);
     expect(useUIStore.getState().projectContextTab).toBe('todos');
-    expect(useUIStore.getState().projectKnowledgePlanRequest).toEqual({ projectContextId: contextId, planId: 'main' });
+    expect(useUIStore.getState().projectKnowledgePlanRequest).toEqual({ planId: 'main' });
     expect(useUIStore.getState().contextPanelByDirectory[project.path]?.tabs.some((tab) => tab.mode === 'notes')).toBe(true);
+  } finally {
+    network.mockRestore();
+  }
+});
+
+test('the one store answers every registered project id with a snapshot the SDK accepts', async () => {
+  const network = spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({
+    notes: [],
+    plans: [{ id: 'main', title: 'Build', file: 'main.md', createdAt: 1, pinned: false, progress: { done: 1, total: 2 } }],
+    todos: [{ id: 'todo', text: 'Write code', completed: false, createdAt: 2, planId: 'main' }],
+  }));
+  try {
+    for (const projectId of [project.id, other.id]) {
+      const snapshot = await listGuestKnowledge(projectId);
+      expect(snapshot).toMatchObject({ projectId, state: 'ready', complete: true, plansTotal: 1, todosTotal: 1 });
+      const message = { channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION, type: 'knowledge', payload: { subscriptionId: 'sub', snapshot } };
+      expect(hostMessageSchema.safeParse(message).success).toBe(true);
+    }
+    expect(network.mock.calls.map(([input]) => new URL(String(input), 'http://test.local').pathname)).toEqual(['/api/knowledge', '/api/knowledge']);
   } finally {
     network.mockRestore();
   }

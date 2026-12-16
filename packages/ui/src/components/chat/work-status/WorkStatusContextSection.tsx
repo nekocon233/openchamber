@@ -30,9 +30,7 @@ import * as sessionActions from '@/sync/session-actions';
 import { useProjectContextStore } from '@/stores/useProjectContextStore';
 import { useAgentMemoryStore } from '@/stores/useAgentMemoryStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { useProjectsStore } from '@/stores/useProjectsStore';
-import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
-import { resolveProjectContextId, type ProjectPlanLink, type ProjectRef } from '@/lib/projectContextApi';
+import type { ProjectPlanLink } from '@/lib/projectContextApi';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useOutsideRepository } from '@/components/sourceBoard/useOutsideRepository';
 import { useOpenTrackerItem } from '@/components/sourceBoard/openTrackerItem';
@@ -44,7 +42,6 @@ import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { refTintStyle } from '@/lib/source-control/prVisualState';
 import { cn } from '@/lib/utils';
 import { useLeaveWorkStatus } from './leaveWorkStatus';
-import { useProjectContextOwner } from '@/hooks/useProjectContextOwner';
 import { observeProjectContext } from '@/lib/projectContextSync';
 import { runBackgroundNetworkTask } from '@/lib/background-network';
 import { useUIStore } from '@/stores/useUIStore';
@@ -54,18 +51,14 @@ const EMPTY_PLANS: ProjectPlanLink[] = [];
 
 const selectSessionLoadedSkills = (messages: Message[], state: State): LoadedSkill[] => selectLoadedSkills(messages, state.part);
 
-const useSessionLinkedPlans = (sessionId: string | null, projectRef: ProjectRef | null): ProjectPlanLink[] => {
-  const contextId = projectRef ? resolveProjectContextId(projectRef) : null;
-  const plans = useProjectContextStore((state) => (contextId ? state.entries[contextId]?.plans : undefined) ?? EMPTY_PLANS);
-  const projectId = projectRef?.id;
-  const projectPath = projectRef?.path;
+const useSessionLinkedPlans = (sessionId: string | null): ProjectPlanLink[] => {
+  const plans = useProjectContextStore((state) => state.entry.plans);
   React.useEffect(() => {
-    if (!sessionId || !projectId || !projectPath) return;
-    const project = { id: projectId, path: projectPath };
-    return observeProjectContext(project, () => runBackgroundNetworkTask(
-      () => useProjectContextStore.getState().load(project, { force: true }),
+    if (!sessionId) return;
+    return observeProjectContext(() => runBackgroundNetworkTask(
+      () => useProjectContextStore.getState().load({ force: true }),
     ));
-  }, [projectId, projectPath, sessionId]);
+  }, [sessionId]);
   return React.useMemo(
     () => (sessionId ? plans.filter((plan) => plan.session?.sessionId === sessionId) : EMPTY_PLANS),
     [plans, sessionId],
@@ -158,8 +151,6 @@ const OpenCodeContextSection: React.FC<Props> = ({ sessionId, directory }) => {
   const session = useSession(sessionId ?? '', directory ?? undefined);
   const newSessionDraft = useSessionUIStore((state) => state.newSessionDraft);
   const setDraftProjectContextPin = useSessionUIStore((state) => state.setDraftProjectContextPin);
-  const availableWorktreesByProject = useSessionUIStore((state) => state.availableWorktreesByProject);
-  const projects = useProjectsStore((state) => state.projects);
   const isDraft = sessionId === null && newSessionDraft.open;
   const skills = useSkillsStore((state) => selectAvailableSkillsForDirectory(state));
   const loadedSkills = useSessionMessagesSelector(sessionId ?? '', directory ?? undefined, selectSessionLoadedSkills, sameLoadedSkills, true);
@@ -178,31 +169,15 @@ const OpenCodeContextSection: React.FC<Props> = ({ sessionId, directory }) => {
     { notes: [], plans: [], memory: { global: 0, project: 0 } },
   );
 
-  const contextEntries = useProjectContextStore((state) => state.entries);
+  const contextEntry = useProjectContextStore((state) => state.entry);
   const loadProjectContext = useProjectContextStore((state) => state.load);
   const memoryProject = useAgentMemoryStore((state) => state.project);
   const memoryGlobal = useAgentMemoryStore((state) => state.global);
 
-  const draftProject = React.useMemo(() => {
-    if (!isDraft) return null;
-    const selected = newSessionDraft.selectedProjectId
-      ? projects.find((project) => project.id === newSessionDraft.selectedProjectId) ?? null
-      : null;
-    return selected ?? resolveProjectForSessionDirectory(
-      projects,
-      availableWorktreesByProject,
-      newSessionDraft.directoryOverride ?? directory,
-    );
-  }, [availableWorktreesByProject, directory, isDraft, newSessionDraft.directoryOverride, newSessionDraft.selectedProjectId, projects]);
-
-  const draftContextEntry = draftProject
-    ? contextEntries[resolveProjectContextId({ id: draftProject.id, path: draftProject.path })]
-    : undefined;
-
   React.useEffect(() => {
-    if (!isDraft || !draftProject) return;
-    void loadProjectContext({ id: draftProject.id, path: draftProject.path });
-  }, [draftProject, isDraft, loadProjectContext]);
+    if (!isDraft) return;
+    void loadProjectContext();
+  }, [isDraft, loadProjectContext]);
 
   const openchamberMetadataKey = JSON.stringify(session?.metadata?.openchamber ?? null);
   React.useEffect(() => {
@@ -211,17 +186,17 @@ const OpenCodeContextSection: React.FC<Props> = ({ sessionId, directory }) => {
       if (!cancelled) setKnowledge(summary);
     });
     return () => { cancelled = true; };
-  }, [directory, sessionId, openchamberMetadataKey, contextEntries, memoryProject, memoryGlobal]);
+  }, [directory, sessionId, openchamberMetadataKey, contextEntry, memoryProject, memoryGlobal]);
 
   const visibleKnowledge = React.useMemo<SessionKnowledgeSummary>(() => {
     if (!isDraft) return knowledge;
     const pinned = resolveDraftPinnedKnowledge(
-      draftContextEntry?.notes ?? [],
-      draftContextEntry?.plans ?? [],
+      contextEntry.notes,
+      contextEntry.plans,
       newSessionDraft.projectContextPins ?? { notes: [], plans: [] },
     );
     return { ...knowledge, ...pinned };
-  }, [draftContextEntry?.notes, draftContextEntry?.plans, isDraft, knowledge, newSessionDraft.projectContextPins]);
+  }, [contextEntry.notes, contextEntry.plans, isDraft, knowledge, newSessionDraft.projectContextPins]);
 
   const unpinNote = React.useCallback((noteId: string) => {
     if (isDraft) {
@@ -251,17 +226,16 @@ const OpenCodeContextSection: React.FC<Props> = ({ sessionId, directory }) => {
     });
   }, [directory, sessionId, t]);
 
-  const projectRef = useProjectContextOwner(directory);
-  const linkedPlans = useSessionLinkedPlans(sessionId, projectRef);
+  const linkedPlans = useSessionLinkedPlans(sessionId);
   const linkedPlanIds = React.useMemo(() => new Set(linkedPlans.map((plan) => plan.id)), [linkedPlans]);
   const pinnedPlanIds = React.useMemo(() => new Set(visibleKnowledge.plans.map((plan) => plan.id)), [visibleKnowledge.plans]);
   const pinnedOnlyPlans = visibleKnowledge.plans.filter((plan) => !linkedPlanIds.has(plan.id));
   const mobile = useMobileAppActions();
   const openProjectKnowledgePlan = useUIStore((state) => state.openProjectKnowledgePlan);
   const openLinkedPlan = (plan: ProjectPlanLink) => {
-    if (!projectRef || !directory) return;
-    if (mobile) mobile.openPlan({ id: plan.id, title: plan.title, projectRef });
-    else openProjectKnowledgePlan(directory, resolveProjectContextId(projectRef), plan.id);
+    if (!directory) return;
+    if (mobile) mobile.openPlan({ id: plan.id, title: plan.title });
+    else openProjectKnowledgePlan(directory, plan.id);
   };
 
   const leaveWorkStatus = useLeaveWorkStatus();
@@ -484,7 +458,7 @@ const OpenCodeContextSection: React.FC<Props> = ({ sessionId, directory }) => {
             : <Icon name="file-text" className="size-[0.8125rem] shrink-0 text-muted-foreground" />}
           label={<span dir="auto">{plan.title}</span>}
           tooltip={plan.title}
-          onClick={projectRef && directory ? () => {
+          onClick={directory ? () => {
             openLinkedPlan(plan);
             leaveWorkStatus?.();
           } : undefined}

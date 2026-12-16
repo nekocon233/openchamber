@@ -1,15 +1,11 @@
 import { isServerOffline } from '@/lib/server-offline';
 import { subscribeOpenchamberEvents } from './openchamberEvents';
-import { resolveProjectContextId, type ProjectRef } from './projectContextApi';
 import { getRuntimeKey } from './runtime-switch';
 import { useProjectContextStore } from '@/stores/useProjectContextStore';
 
 export const observeProjectContext = (
-  project: ProjectRef,
-  read: () => Promise<void> = () => useProjectContextStore.getState().load(project, { force: true }),
+  read: () => Promise<void> = () => useProjectContextStore.getState().load({ force: true }),
 ): (() => void) => {
-  const projectId = resolveProjectContextId(project);
-  if (!projectId) return () => {};
   const runtimeKey = getRuntimeKey();
   let stopped = false;
   let queued = false;
@@ -36,8 +32,7 @@ export const observeProjectContext = (
   };
 
   const releaseEvents = subscribeOpenchamberEvents(event => {
-    if ((event.type === 'project-context-changed' && event.projectId === projectId)
-      || event.type === 'event-stream-ready') refresh();
+    if (event.type === 'project-context-changed' || event.type === 'event-stream-ready') refresh();
   });
   window.addEventListener('focus', refresh);
   window.addEventListener('online', refresh);

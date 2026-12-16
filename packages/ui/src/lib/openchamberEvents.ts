@@ -63,7 +63,6 @@ type FileOpenRequestEvent = { type: 'file-open-request' } & z.infer<typeof fileO
 
 const planOpenRequestSchema = z.object({
   nodePlan: z.object({ raw: z.string().nullable() }).optional(),
-  projectId: z.string().min(1),
   planId: z.string().min(1),
   title: z.string(),
   directory: z.string().min(1).nullable(),
@@ -77,8 +76,7 @@ type AgentMemoryChangedEvent = {
   projectId?: string;
 };
 
-const projectContextChangedSchema = z.object({ projectId: z.string().min(1) });
-type ProjectContextChangedEvent = { type: 'project-context-changed' } & z.infer<typeof projectContextChangedSchema>;
+type ProjectContextChangedEvent = { type: 'project-context-changed' };
 
 const sessionFoldersChangedSchema = z.object({ updatedAt: z.number().finite() });
 type SessionFoldersChangedEvent = { type: 'session-folders-changed' } & z.infer<typeof sessionFoldersChangedSchema>;
@@ -557,8 +555,7 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
   }
 
   if (envelope.type === 'openchamber:project-context-changed') {
-    const parsed = projectContextChangedSchema.safeParse(envelope.properties);
-    if (parsed.success) for (const listener of listeners) listener({ type: 'project-context-changed', ...parsed.data });
+    for (const listener of listeners) listener({ type: 'project-context-changed' });
     return;
   }
 

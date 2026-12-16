@@ -458,19 +458,19 @@ describe('openchamber events', () => {
     }
   });
 
-  test('dispatches a project-context invalidation only with a valid owner id', async () => {
+  test('dispatches every knowledge invalidation, whatever project id it names', async () => {
     const { subscribeOpenchamberEvents } = await import('./openchamberEvents');
-    const owners: string[] = [];
+    let changes = 0;
     const unsubscribe = subscribeOpenchamberEvents((event) => {
-      if (event.type === 'project-context-changed') owners.push(event.projectId);
+      if (event.type === 'project-context-changed') changes += 1;
     });
     try {
-      for (const properties of [{ projectId: 'path_chats' }, {}, { projectId: '' }, { projectId: 42 }]) {
+      for (const properties of [{ projectId: 'knowledge' }, { projectId: 'path_chats' }, {}, { projectId: 42 }]) {
         MockEventSource.instances[0].onmessage?.({
           data: JSON.stringify({ type: 'openchamber:project-context-changed', properties }),
         });
       }
-      expect(owners).toEqual(['path_chats']);
+      expect(changes).toBe(4);
     } finally {
       unsubscribe();
     }
@@ -534,12 +534,19 @@ describe('openchamber events', () => {
     source.onmessage?.({
       data: JSON.stringify({
         type: 'openchamber:plan-open-request',
+        properties: { planId: 'p2', title: 'Plan', directory: null, sessionId: null },
+      }),
+    });
+    source.onmessage?.({
+      data: JSON.stringify({
+        type: 'openchamber:plan-open-request',
         properties: { projectId: 'path_repo', title: 'Plan', directory: '/repo', sessionId: null },
       }),
     });
 
     expect(events).toEqual([
-      { type: 'plan-open-request', projectId: 'path_repo', planId: 'p1', title: 'Plan', directory: '/repo', sessionId: 'ses_1' },
+      { type: 'plan-open-request', planId: 'p1', title: 'Plan', directory: '/repo', sessionId: 'ses_1' },
+      { type: 'plan-open-request', planId: 'p2', title: 'Plan', directory: null, sessionId: null },
     ]);
     unsubscribe();
   });

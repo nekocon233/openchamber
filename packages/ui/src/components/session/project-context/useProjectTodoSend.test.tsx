@@ -93,7 +93,7 @@ const settle = () => act(async () => { await new Promise(resolve => setTimeout(r
 
 function Harness() {
   manager = useChildStoreManager();
-  const send = useProjectTodoSend({ directory: DIRECTORY, canCreateWorktree: false, onActionComplete: () => { actionCompletions++; } });
+  const send = useProjectTodoSend({ directory: DIRECTORY, chat: false, canCreateWorktree: false, onActionComplete: () => { actionCompletions++; } });
   return <button disabled={send.sendingTodoId === 'todo'} onClick={() => {
     submissions.push(send.sendToCurrentSession('todo', 'Inspect the parser'));
   }}>Send todo</button>;

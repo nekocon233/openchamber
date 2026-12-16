@@ -87,7 +87,7 @@ const openGuestSurfaceOnDesktop = (mode: ContextPanelMode, directory: string | n
     : { ok: false, code: 'UNSUPPORTED', message: 'That surface cannot open here.' };
 };
 
-const projectKnowledgeOwner = (directory: string | null) => {
+const owningProject = (directory: string | null) => {
   const { projects, activeProjectId } = useProjectsStore.getState();
   const { availableWorktreesByProject, newSessionDraft } = useSessionUIStore.getState();
   return resolveProjectContextOwner({
@@ -99,10 +99,6 @@ const projectKnowledgeOwner = (directory: string | null) => {
 export const openGuestSurface = ({ mode, directory, supported, options }: OpenGuestSurfaceOptions): GuestOpenSurfaceResult => {
   if (!supported) return { ok: false, code: 'UNSUPPORTED', message: 'This OpenChamber surface has no side panel.' };
   const mobile = isMobileSurfaceRuntime();
-  if (options?.tab !== undefined && (mobile || directory)
-    && !projectKnowledgeOwner(useSessionUIStore.getState().currentSessionDirectory)) {
-    return { ok: false, code: 'UNSUPPORTED', message: 'Project Knowledge has no tabs here.' };
-  }
   const opened = mobile ? openGuestSurfaceOnPhone(mode) : openGuestSurfaceOnDesktop(mode, directory);
   if (!opened.ok) return opened;
   if (options?.tab !== undefined) useUIStore.getState().setProjectContextTab(options.tab);
@@ -167,7 +163,7 @@ export const openDetachedGuestSurface = async (
     return { ok: false, code: 'HOST_UNAVAILABLE', message: 'The detached panel has not loaded its extensions.' };
   }
   const guest = catalog.guests.find((entry) => entry.id === guestId);
-  const scope = toGuestScopePaths([directory, projectKnowledgeOwner(directory)?.path, spaceProjectDirectoryOf(directory)]);
+  const scope = toGuestScopePaths([directory, owningProject(directory)?.path, spaceProjectDirectoryOf(directory)]);
   if (!guest?.entry || !isGuestActive(guest) || !isGuestInFolders(guest, scope) || guestPanelInstallationKey(guest) !== installationKey) {
     return { ok: false, code: 'UNSUPPORTED', message: 'This extension has no panel in the detached window.' };
   }

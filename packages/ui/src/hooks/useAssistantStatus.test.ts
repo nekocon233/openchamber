@@ -293,7 +293,7 @@ describe('createParsedStatus', () => {
 
         test('fall back to the tool phrase for an action without its own', () => {
             expect(english(statusOf([call('openchamber_web', { action: 'browser.click' })]).status)).toBe('using the browser');
-            expect(english(statusOf([call('openchamber_knowledge', {})]).status)).toBe('checking project knowledge');
+            expect(english(statusOf([call('openchamber_knowledge', {})]).status)).toBe('checking knowledge');
         });
 
         test('a page that waits for the answer says so once it shows', () => {

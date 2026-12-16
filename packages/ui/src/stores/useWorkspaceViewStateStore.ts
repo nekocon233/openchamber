@@ -5,7 +5,8 @@ import { normalizePath } from '@/lib/pathNormalization';
 import type { SourceControlReadContext } from '@/lib/source-control/types';
 import { createDeferredSafeJSONStorage } from './utils/safeStorage';
 import { navigationReturnSchema } from '@/sync/navigation-return';
-import { resolveProjectContextId, type ProjectRef } from '@/lib/projectContextApi';
+import type { ProjectRef } from '@/lib/projectContextApi';
+import { createProjectIdFromPath } from '@/lib/projectId';
 import type { PendingDiffScope } from './useUIStore';
 
 const text = z.string().catch('');
@@ -79,7 +80,6 @@ const schemas = {
   knowledge: z.object({
     tab: z.enum(['notes', 'todos', 'plans', 'memory']).catch('notes'),
     entry: z.object({ section: z.enum(['notes', 'todos', 'plans', 'memory']), id: z.string().min(1) }).nullable().catch(null),
-    workspaceDetailProjectId: nullableText,
     memoryScope: z.enum(['project', 'global']).catch('project'),
     memoryScopePicked: z.boolean().catch(false),
     expandedTodos: paths,
@@ -138,12 +138,12 @@ export const workspaceViewKey = (runtimeKey: string, directory: string | null | 
   return runtimeKey && path ? JSON.stringify([runtimeKey, path, ...identity]) : null;
 };
 
-export const workspaceKnowledgeKey = (runtimeKey: string, project: ProjectRef | null | undefined): string | null => {
+export const projectKnowledgeViewKey = (runtimeKey: string, project: ProjectRef | null | undefined): string | null => {
   const workspace = workspaceViewKey(runtimeKey, project?.path);
-  return workspace && project ? JSON.stringify([workspace, resolveProjectContextId(project)]) : null;
+  return workspace && project ? JSON.stringify([workspace, createProjectIdFromPath(project.path)]) : null;
 };
 
-export const sharedKnowledgeViewKey = (runtimeKey: string): string | null =>
+export const knowledgeViewKey = (runtimeKey: string): string | null =>
   workspaceViewKey(runtimeKey, 'shared-project-knowledge');
 
 /** Rebinding a checkout must not restore another repository's content or input. */

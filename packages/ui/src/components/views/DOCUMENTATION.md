@@ -471,7 +471,7 @@ averaged. Runtime changes abort and discard pending reports and tools.
 
 ## Context panel retention
 
-PR, Changes and Project knowledge reading state survives window remounts and
+PR, Changes and Knowledge reading state survives window remounts and
 app restarts through the workspace view store. Changes restores the selected
 file, tree folders and expanded files under the exact workspace/branch/source.
 Pending explicit file navigation has priority and is consumed once. The target

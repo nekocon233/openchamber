@@ -16,7 +16,6 @@ interface AgentMemoryState {
   global: AgentMemoryEntry[];
   project: AgentMemoryEntry[];
   projectPath: string | null;
-  visiblePanelProjectPath: string | null;
   loading: boolean;
   loaded: boolean;
   loadedAt: number | null;
@@ -27,7 +26,6 @@ interface AgentMemoryState {
   error: string | null;
 
   load: (projectPath: string | null, options?: { maxAgeMs?: number }) => Promise<void>;
-  observePanelProject: (projectPath: string) => () => void;
   refresh: () => Promise<void>;
   saveEntry: (
     scope: AgentMemoryScope,
@@ -49,7 +47,6 @@ const EMPTY_STATE = {
   global: [] as AgentMemoryEntry[],
   project: [] as AgentMemoryEntry[],
   projectPath: null as string | null,
-  visiblePanelProjectPath: null,
   loading: false,
   loaded: false,
   disabled: false,
@@ -68,7 +65,6 @@ export const selectProjectMemoryForPath = (
 ): AgentMemoryEntry[] => state.projectPath === projectPath ? state.project : EMPTY_MEMORY;
 
 let loadSequence = 0;
-let panelObserver: symbol | null = null;
 
 let writeChain: Promise<unknown> = Promise.resolve();
 const enqueueWrite = <T>(work: () => Promise<T>): Promise<T> => {
@@ -94,17 +90,6 @@ const errorMessage = (error: unknown, fallback: string): string => (
 
 export const useAgentMemoryStore = create<AgentMemoryState>((set, get) => ({
   ...EMPTY_STATE,
-
-  observePanelProject: (projectPath) => {
-    const observer = Symbol();
-    panelObserver = observer;
-    set({ visiblePanelProjectPath: projectPath });
-    return () => {
-      if (panelObserver !== observer) return;
-      panelObserver = null;
-      set({ visiblePanelProjectPath: null });
-    };
-  },
 
   load: async (projectPath, options) => {
     const previous = get();
@@ -144,7 +129,7 @@ export const useAgentMemoryStore = create<AgentMemoryState>((set, get) => ({
     } catch (error) {
       if (requestId !== loadSequence) return;
       if (error instanceof AgentMemoryDisabledError) {
-        set({ ...EMPTY_STATE, visiblePanelProjectPath: get().visiblePanelProjectPath, projectPath, disabled: true, loaded: true });
+        set({ ...EMPTY_STATE, projectPath, disabled: true, loaded: true });
         return;
       }
       set({
@@ -204,7 +189,6 @@ export const useAgentMemoryStore = create<AgentMemoryState>((set, get) => ({
 
   reset: () => {
     loadSequence += 1;
-    panelObserver = null;
     set({ ...EMPTY_STATE });
   },
 }));

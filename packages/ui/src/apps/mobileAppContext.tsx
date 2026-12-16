@@ -1,6 +1,5 @@
 /* oxlint-disable react/only-export-components */
 import React from 'react';
-import type { ProjectRef } from '@/lib/projectContextApi';
 import type { MobileWorkspaceTab } from './MobileWorkspaceDrawer';
 
 export type MobileAppActions = {
@@ -8,7 +7,7 @@ export type MobileAppActions = {
   openChanges: (options?: { diffPath?: string | null; staged?: boolean; scope?: 'turn'; turnId?: string; sessionId?: string | null; directory?: string | null }) => void;
   openFiles: () => void;
   openSourceBoard: () => void;
-  openPlan: (plan: { id: string; title: string; projectRef: ProjectRef }) => void;
+  openPlan: (plan: { id: string; title: string }) => void;
   openReceivedPage: (page: { receivedId: string; title: string }) => void;
   openWorkspaceTab: (tab: MobileWorkspaceTab) => void;
   openChangeRequest: (options: { number: number; owner: string; repo: string }) => void;

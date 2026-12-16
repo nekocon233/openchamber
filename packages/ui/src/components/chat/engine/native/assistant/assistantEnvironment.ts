@@ -61,7 +61,7 @@ function useAssistantActionsEnvironment(sessionId: string, theme: Theme | undefi
     const { focusInput } = useChatColumnActions();
     const { sessionId: columnSessionId } = useChatSessionSelection();
     const effectiveDirectory = useEffectiveDirectory();
-    const { sessionProjectRef } = useSessionProjectRef({ effectiveDirectory, canUseProjectPlanActions: true });
+    const { sessionProjectRef } = useSessionProjectRef(effectiveDirectory);
     const vscode = useContext(RuntimeAPIContext)?.vscode;
     const isVSCode = isVSCodeRuntime();
     const showTTS = useConfigStore((state) => state.showMessageTTSButtons);

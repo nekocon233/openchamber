@@ -623,7 +623,6 @@ const MobileShell: React.FC<{
                 registerPreviewBackHandler={registerPreviewBackHandler}
                 pendingChangesDiff={pendingChangesDiff}
                 pendingChangesCommit={pendingChangesCommit}
-                onOpenPlan={setOpenPlan}
                 onOpenReceivedPage={setOpenReceivedPage}
                 variant={workspaceAsPanel ? 'panel' : 'drawer'} covered={workspaceAsPanel ? workspaceDisplaced : Boolean(openPlan || openReceivedPage || guestPage || activeSurface)}
               />
@@ -649,7 +648,7 @@ const MobileShell: React.FC<{
           >
             <ErrorBoundary>
               {openPlan.nodePlan ? <NodePlanView plan={openPlan.nodePlan} /> : <PlanView
-                savedProjectPlan={{ projectRef: openPlan.projectRef, planId: openPlan.id }}
+                planId={openPlan.id}
                 onClose={() => setOpenPlan(null)}
                 onNavigatedToChat={() => {
                   closeSurface();

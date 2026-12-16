@@ -21,6 +21,20 @@ export const withTodoCompleted = (items: ProjectTodoItem[], id: string, complete
   return completed ? [...remaining, updated] : insertTodoBeforeCompleted(remaining, updated);
 };
 
+export const canDropTodoOn = (items: ProjectTodoItem[], draggedId: string, targetId: string): boolean => {
+  const dragged = items.find((todo) => todo.id === draggedId);
+  return Boolean(dragged) && items.some((todo) => todo.id === targetId && todo.completed === dragged?.completed);
+};
+
+export const moveTodoOnDrop = (items: ProjectTodoItem[], draggedId: string, targetId: string): ProjectTodoItem[] | null => {
+  if (draggedId === targetId || !canDropTodoOn(items, draggedId, targetId)) return null;
+  const from = items.findIndex((todo) => todo.id === draggedId);
+  const to = items.findIndex((todo) => todo.id === targetId);
+  const next = items.filter((todo) => todo.id !== draggedId);
+  next.splice(to, 0, items[from]);
+  return next;
+};
+
 export const unfinishedDependencies = (todo: ProjectTodoItem, byId: ReadonlyMap<string, ProjectTodoItem>): ProjectTodoItem[] => (
   (todo.dependsOn ?? [])
     .map((id) => byId.get(id))

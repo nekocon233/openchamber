@@ -285,7 +285,6 @@ describe('agent-linked threads in the context section', () => {
           registerPreviewBackHandler={() => undefined}
           pendingChangesDiff={null}
           pendingChangesCommit={null}
-          onOpenPlan={() => undefined}
           onOpenReceivedPage={() => undefined}
         />
       );

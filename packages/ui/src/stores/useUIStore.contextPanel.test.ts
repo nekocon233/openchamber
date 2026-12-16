@@ -327,13 +327,13 @@ describe('useUIStore context panel tabs', () => {
     expect(tabs[0]?.readOnly).toBe(false);
   });
 
-  test('opens an agent-shown plan in the Project knowledge surface, not a plan tab', () => {
+  test('opens an agent-shown plan in the Knowledge surface, not a plan tab', () => {
     useUIStore.setState({ projectKnowledgePlanRequest: null });
 
-    useUIStore.getState().openProjectKnowledgePlan('/repo', 'path_repo', 'plan-1');
+    useUIStore.getState().openProjectKnowledgePlan('/repo', 'plan-1');
 
     const state = useUIStore.getState();
-    expect(state.projectKnowledgePlanRequest).toEqual({ projectContextId: 'path_repo', planId: 'plan-1' });
+    expect(state.projectKnowledgePlanRequest).toEqual({ planId: 'plan-1' });
     const tabs = getContextPanelTabs('/repo');
     expect(tabs.map((tab) => tab.mode)).toEqual(['notes']);
     expect(state.contextPanelByDirectory['/repo'].activeTabId).toBe(tabs[0].id);

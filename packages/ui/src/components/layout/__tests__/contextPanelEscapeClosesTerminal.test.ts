@@ -52,7 +52,7 @@ test('mobile drawer keeps its terminal Escape exception', async () => {
               React.createElement(MobileWorkspaceDrawer, {
                 open: true, tab, onClose: () => { closes += 1; }, onTabChange: empty,
                 registerPreviewBackHandler: empty, pendingChangesDiff: null, pendingChangesCommit: null,
-                onOpenPlan: empty, onOpenReceivedPage: empty,
+                onOpenReceivedPage: empty,
               }),
             }),
           ),

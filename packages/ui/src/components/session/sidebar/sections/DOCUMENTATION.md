@@ -143,10 +143,10 @@ with its named pin lists. How the rows are drawn stays with the row model
   session idling on a subagent, a background command, a workflow run or its
   pull request is running, and turns unread only when that work ends, though
   its record already carries `time.idle`.
-- The Plan link comes from project knowledge, which lives outside the session.
-  It is read only for the projects a shown section asks plans of (every project
-  when it names none), once each through the background gate, and again when
-  the server sends `project-context-changed` for one of them; nothing polls.
+- The Plan link comes from Knowledge, which lives outside the session. Its one
+  store is read once through the background gate while a shown section asks for
+  plans, and again on every `project-context-changed`; nothing polls. A
+  section's project filter still applies to the sessions it lists.
 - A pin's list lives where the pin does: `openchamber.pinned.list` in session
   metadata, `<at> <list>` in the branch's `openchamberPinned` for a worktree.
   Pinned lists the pins with no list. Deleting a list takes it out of every

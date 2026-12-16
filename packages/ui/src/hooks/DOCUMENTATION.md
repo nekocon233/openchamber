@@ -24,11 +24,11 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
 
 ### Agent memory
 
-- The client memory store feeds the Project notes panel, the Work status memory count and OpenChamber tools settings. What a session is told about memory is decided server-side by `packages/web/server/lib/session-knowledge`, so this store is not the session index.
+- The client memory store feeds the Knowledge panel, the Work status memory count and OpenChamber tools settings. What a session is told about memory is decided server-side by `packages/web/server/lib/session-knowledge`, so this store is not the session index.
 - The session directory is resolved to its project before the store is keyed. A session in a worktree carries the worktree's path, and keying by it files memories under a project nothing reads.
-- A visible all-project Knowledge memory tab supplies its displayed project to
-  the memory observer. Closing that tab returns the observer to the session's
-  project. The session summary still reads its own directory from the server.
+- The memory store follows the session's project; the Knowledge panel's memory
+  tab shows that project too. The session summary still reads its own directory
+  from the server.
 - The directory is a parameter, not a read of `useEffectiveDirectory`: the hook runs above `SyncProvider`, and that hook throws outside the sync context, which blanked the whole app.
 - The store reloads on `agent-memory-changed`, because the agent writes mid-turn through its own tool.
 

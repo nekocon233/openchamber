@@ -7,10 +7,10 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { cn } from '@/lib/utils';
 import { useUIStore } from '@/stores/useUIStore';
-import { knowledgeFieldKey, knowledgePanelKey, type KnowledgeDraftKind } from '@/hooks/useKnowledgeDraft';
+import { knowledgePanelKey, type KnowledgeDraftKind } from '@/hooks/useKnowledgeDraft';
 import { KNOWLEDGE_ICON_BUTTON_CLASS } from './knowledgeRowStyle';
 import { useWorkspaceChildKey } from '@/hooks/useWorkspaceViewState';
-import { workspaceViewKey } from '@/stores/useWorkspaceViewStateStore';
+import { projectKnowledgeViewKey } from '@/stores/useWorkspaceViewStateStore';
 import { useWorkspaceDraft } from '@/hooks/useWorkspaceDraft';
 import { useWorkspaceDraftStore, type PendingWorkspaceInput } from '@/stores/useWorkspaceDraftStore';
 import { useI18n } from '@/lib/i18n';
@@ -20,36 +20,44 @@ const NO_PENDING_INPUTS: PendingWorkspaceInput[] = [];
 
 const COUNTER_THRESHOLD = 0.8;
 
+const adoptDraft = (owner: string, text: string) => {
+  const store = useWorkspaceDraftStore.getState();
+  const current = store.drafts[owner]?.value;
+  if (!current) store.write(owner, text, '');
+  else if (current !== text && !store.pendingInputs[owner]?.some((item) => item.value === text)) store.stageInput(owner, text);
+};
+
 export const KnowledgeComposer: React.FC<{
   placeholder: string;
   addLabel: string;
   maxLength: number;
-  projectPath: string;
+  legacyDraftProjectPath: string | null;
   draftKind: KnowledgeDraftKind;
   multiline?: boolean;
   dictation?: boolean;
   disabled?: boolean;
   onSubmit: (text: string) => Promise<boolean> | boolean;
   extraActions?: React.ReactNode;
-}> = ({ placeholder, addLabel, maxLength, multiline = false, dictation = true, disabled = false, onSubmit, extraActions, projectPath, draftKind }) => {
+}> = ({ placeholder, addLabel, maxLength, multiline = false, dictation = true, disabled = false, onSubmit, extraActions, legacyDraftProjectPath, draftKind }) => {
   const { t } = useI18n();
   const runtime = getRuntimeKey();
-  const scopedOwner = useWorkspaceChildKey('new', draftKind);
-  const owner = scopedOwner ?? workspaceViewKey(runtime, projectPath, 'knowledge', draftKind);
-  const identity = React.useMemo(
-    () => createChatDraftIdentity(runtime, projectPath, `knowledge:${draftKind}`),
-    [draftKind, projectPath, runtime],
-  );
+  const owner = useWorkspaceChildKey('new', draftKind);
   React.useLayoutEffect(() => {
-    if (!owner || !identity) return;
-    const legacy = readChatDraft(identity).text;
-    if (!legacy) return;
-    const store = useWorkspaceDraftStore.getState();
-    const current = store.drafts[owner]?.value;
-    if (!current) store.write(owner, legacy, '');
-    else if (current !== legacy && !store.pendingInputs[owner]?.some((item) => item.value === legacy)) store.stageInput(owner, legacy);
-    clearChatDraft(identity);
-  }, [identity, owner]);
+    if (!owner || !legacyDraftProjectPath) return;
+    const projectOwner = projectKnowledgeViewKey(runtime, { id: '', path: legacyDraftProjectPath });
+    const projectDraftOwner = projectOwner ? JSON.stringify([projectOwner, 'new', draftKind]) : null;
+    const projectDraft = projectDraftOwner ? useWorkspaceDraftStore.getState().drafts[projectDraftOwner]?.value : undefined;
+    if (projectDraftOwner && projectDraft) {
+      adoptDraft(owner, projectDraft);
+      useWorkspaceDraftStore.getState().discard(projectDraftOwner);
+    }
+    const identity = createChatDraftIdentity(runtime, legacyDraftProjectPath, `knowledge:${draftKind}`);
+    const chatDraft = readChatDraft(identity).text;
+    if (identity && chatDraft) {
+      adoptDraft(owner, chatDraft);
+      clearChatDraft(identity);
+    }
+  }, [draftKind, legacyDraftProjectPath, owner, runtime]);
   const input = useWorkspaceDraft(owner);
   const { value: text, setValue: setText } = input;
   const fieldRef = React.useRef<HTMLTextAreaElement>(null);
@@ -142,8 +150,8 @@ export const KnowledgeComposer: React.FC<{
       ) : null}
       {dictation ? (
         <InlineDictationButton
-          fieldKey={owner ? `knowledge:${owner}` : knowledgeFieldKey(identity)}
-          panelKey={knowledgePanelKey(projectPath)}
+          fieldKey={`knowledge:${owner ?? draftKind}`}
+          panelKey={knowledgePanelKey()}
           onTranscript={(spoken) => {
             const append = (current: string) => normalize(current.trim() ? `${current.trimEnd()} ${spoken}` : spoken);
             if (owner) {

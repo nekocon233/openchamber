@@ -33,9 +33,6 @@ import { useFileSearchStore } from '@/stores/useFileSearchStore';
 import { useDeviceInfo } from '@/lib/device';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
-import { useProjectContextOwner } from '@/hooks/useProjectContextOwner';
-import { useWorkspaceViewState } from '@/hooks/useWorkspaceViewState';
-import { workspaceKnowledgeKey } from '@/stores/useWorkspaceViewStateStore';
 import {
   addProject,
   openArchive,
@@ -137,10 +134,6 @@ export const CommandPalette: React.FC = () => {
   const openContextSurface = useUIStore((s) => s.openContextSurface);
   const openContextFile = useUIStore((s) => s.openContextFile);
   const shortcutOverrides = useUIStore((s) => s.shortcutOverrides);
-  const knowledgeDirectory = useSessionUIStore((state) => state.currentSessionDirectory);
-  const knowledgeOwner = useProjectContextOwner(knowledgeDirectory);
-  const knowledgeRuntime = useGitStore((state) => state.runtimeKey);
-  const [, setProjectContextTab] = useWorkspaceViewState('knowledge', workspaceKnowledgeKey(knowledgeRuntime, knowledgeOwner), 'tab');
 
   const openNewSessionDraft = useSessionUIStore((s) => s.openNewSessionDraft);
   const setCurrentSession = useSessionUIStore((s) => s.setCurrentSession);
@@ -381,10 +374,7 @@ export const CommandPalette: React.FC = () => {
         icon: <Icon name="sticky-note" className="me-2 h-4 w-4" />,
         shortcutId: 'open_notes',
         searchText: t('commandPalette.item.openNotes'),
-        onSelect: run(() => {
-          if (isVSCodeRuntime()) setProjectContextTab('notes');
-          return openNotes();
-        }),
+        onSelect: run(openNotes),
       },
       {
         id: 'open-todos',
@@ -393,10 +383,7 @@ export const CommandPalette: React.FC = () => {
         icon: <Icon name="checkbox-circle" className="me-2 h-4 w-4" />,
         shortcutId: 'open_todos',
         searchText: t('commandPalette.item.openTodos'),
-        onSelect: run(() => {
-          if (isVSCodeRuntime()) setProjectContextTab('todos');
-          return openTodos();
-        }),
+        onSelect: run(openTodos),
       },
     );
     if (!isVSCodeRuntime()) {
@@ -485,7 +472,6 @@ export const CommandPalette: React.FC = () => {
     setSettingsDialogOpen,
     activeProject?.id,
     activeProject?.path,
-    setProjectContextTab,
     projectActions,
     overviewAvailable,
   ]);

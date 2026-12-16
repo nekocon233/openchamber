@@ -7,10 +7,8 @@ import { useI18n } from '@/lib/i18n';
 import {
   PROJECT_PLAN_TITLE_MAX_LENGTH,
   parsePlanMarkdown,
-  resolveProjectContextId,
   type ProjectPlanLink,
   type ProjectPlanProgress,
-  type ProjectRef,
 } from '@/lib/projectContextApi';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { cn } from '@/lib/utils';
@@ -49,23 +47,19 @@ export const PlanProgressLabel: React.FC<{ progress: ProjectPlanProgress }> = ({
 };
 
 export const PlansSection: React.FC<{
-  projectRef: ProjectRef;
+  projectPath: string | null;
   plans: ProjectPlanLink[];
-  onOpenPlan: (plan: { id: string; title: string; projectRef: ProjectRef }) => void;
+  onOpenPlan: (plan: { id: string; title: string }) => void;
   pinnedPlanIds: ReadonlySet<string>;
-  onTogglePinned?: (planId: string, pinned: boolean) => Promise<boolean>;
-  selectedPlanId: string | null;
-  showComposer?: boolean;
-  showEmpty?: boolean;
-  onPlanMoved: (projectId: string, previousId: string, movedId: string) => void;
-}> = ({ projectRef, plans, onOpenPlan, pinnedPlanIds, onTogglePinned, selectedPlanId, showComposer = true, showEmpty = true, onPlanMoved }) => {
+  onTogglePinned: (planId: string, pinned: boolean) => Promise<boolean>;
+}> = ({ projectPath, plans, onOpenPlan, pinnedPlanIds, onTogglePinned }) => {
   const { t } = useI18n();
   const runtimeKey = React.useRef(getRuntimeKey()).current;
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
   const [isImporting, setIsImporting] = React.useState(false);
   const createPlan = useProjectContextStore((state) => state.createPlan);
   const pendingDeletes = usePendingKnowledgeDeletes();
-  const { actionsFor, movingPlanId } = usePlanActions(projectRef, onPlanMoved);
+  const actionsFor = usePlanActions();
   const yieldToActions = useKnowledgeYieldClass();
   const isMobile = useUIStore((state) => state.isMobile);
   const loadContext = useProjectContextStore((state) => state.load);
@@ -73,10 +67,10 @@ export const PlansSection: React.FC<{
   React.useEffect(() => {
     const timer = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
-      void loadContext(projectRef, { force: true });
+      void loadContext({ force: true });
     }, PLAN_LIST_REFRESH_MS);
     return () => window.clearInterval(timer);
-  }, [loadContext, projectRef]);
+  }, [loadContext]);
 
   const importPlanFromText = React.useCallback(
     async (text: string, fallbackTitle: string) => {
@@ -85,7 +79,7 @@ export const PlansSection: React.FC<{
         return;
       }
       const parsed = parsePlanMarkdown(text, fallbackTitle || t('rightSidebar.contextNotesTodo.plan.defaultTitle'));
-      const created = await createPlan(projectRef, { title: parsed.title, body: parsed.body }, runtimeKey);
+      const created = await createPlan({ title: parsed.title, body: parsed.body }, runtimeKey);
       if (runtimeKey !== getRuntimeKey()) return;
       if (!created) {
         toast.error(t('rightSidebar.contextNotesTodo.toast.importPlanFailed'));
@@ -93,7 +87,7 @@ export const PlansSection: React.FC<{
       }
       toast.success(t('rightSidebar.contextNotesTodo.toast.planImported'));
     },
-    [createPlan, projectRef, runtimeKey, t]
+    [createPlan, runtimeKey, t]
   );
 
   const handleTriggerImport = React.useCallback(async () => {
@@ -101,7 +95,7 @@ export const PlansSection: React.FC<{
       return;
     }
     const result = await requestFileAccess({
-      defaultPath: projectRef.path,
+      defaultPath: projectPath ?? undefined,
       filters: [
         { name: t('contextTooltips.workspace.plans.filterPlanFiles'), extensions: ['md', 'markdown', 'txt'] },
         { name: t('contextTooltips.workspace.plans.filterAllFiles'), extensions: ['*'] },
@@ -135,7 +129,7 @@ export const PlansSection: React.FC<{
     if (result.error === 'Native file picker not available') {
       fileInputRef.current?.click();
     }
-  }, [importPlanFromText, isImporting, projectRef.path, t]);
+  }, [importPlanFromText, isImporting, projectPath, t]);
 
   const handleUploadFile = React.useCallback(
     async (file: File | null) => {
@@ -159,49 +153,44 @@ export const PlansSection: React.FC<{
 
   const handleTogglePinned = React.useCallback(
     async (planId: string, pinned: boolean) => {
-      if (!onTogglePinned) return;
       const ok = await onTogglePinned(planId, pinned);
       if (!ok) {
-        const detail = useProjectContextStore.getState().getEntry(projectRef).error;
+        const detail = useProjectContextStore.getState().entry.error;
         toast.error(t('rightSidebar.contextNotesTodo.toast.updatePlanFailed'), detail ? { description: detail } : undefined);
       }
     },
-    [onTogglePinned, projectRef, t]
+    [onTogglePinned, t]
   );
 
   const visiblePlans = React.useMemo(
-    () => plans.filter((plan) => (
-      !pendingDeletes.has(planDeleteKey(projectRef, plan.id))
-    )),
-    [pendingDeletes, plans, projectRef],
+    () => plans.filter((plan) => !pendingDeletes.has(planDeleteKey(plan.id))),
+    [pendingDeletes, plans],
   );
 
   const handleOpenPlan = React.useCallback(
-    (plan: ProjectPlanLink) => onOpenPlan({ id: plan.id, title: plan.title, projectRef }),
-    [onOpenPlan, projectRef]
+    (plan: ProjectPlanLink) => onOpenPlan({ id: plan.id, title: plan.title }),
+    [onOpenPlan]
   );
 
-  const shownProjectIdRef = React.useRef<string | null>(resolveProjectContextId(projectRef));
+  const mountedRef = React.useRef(false);
   React.useEffect(() => {
-    shownProjectIdRef.current = resolveProjectContextId(projectRef);
-    return () => { shownProjectIdRef.current = null; };
-  }, [projectRef]);
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const handleCreatePlan = React.useCallback(async (title: string) => {
-    const createdFor = resolveProjectContextId(projectRef);
-    const created = await createPlan(projectRef, { title, body: '' }, runtimeKey);
+    const created = await createPlan({ title, body: '' }, runtimeKey);
     if (!created) {
-      const detail = useProjectContextStore.getState().getEntry(projectRef).error;
+      const detail = useProjectContextStore.getState().entry.error;
       if (runtimeKey === getRuntimeKey()) toast.error(t('rightSidebar.contextNotesTodo.toast.createPlanFailed'), detail ? { description: detail } : undefined);
       return false;
     }
-    if (shownProjectIdRef.current === createdFor && runtimeKey === getRuntimeKey()) handleOpenPlan(created);
+    if (mountedRef.current && runtimeKey === getRuntimeKey()) handleOpenPlan(created);
     return true;
-  }, [createPlan, handleOpenPlan, projectRef, runtimeKey, t]);
+  }, [createPlan, handleOpenPlan, runtimeKey, t]);
 
   return (
     <div className="space-y-2">
-      {showComposer ? <>
       <input
         ref={fileInputRef}
         type="file"
@@ -217,7 +206,7 @@ export const PlansSection: React.FC<{
         placeholder={t('rightSidebar.contextNotesTodo.plans.newPlaceholder')}
         addLabel={t('rightSidebar.contextNotesTodo.plans.create')}
         maxLength={PROJECT_PLAN_TITLE_MAX_LENGTH}
-        projectPath={projectRef.path}
+        legacyDraftProjectPath={projectPath}
         draftKind="plan"
         dictation={false}
         onSubmit={handleCreatePlan}
@@ -235,45 +224,26 @@ export const PlansSection: React.FC<{
           </ButtonTooltip>
         )}
       />
-      </> : null}
 
-      {visiblePlans.length === 0 ? (
-        showEmpty ? <p className="px-1 typography-meta text-muted-foreground">
-          {t('rightSidebar.contextNotesTodo.plans.empty')}
-        </p> : null
-      ) : (
+      {visiblePlans.length > 0 ? (
         <ul className="flex flex-col">
           {visiblePlans.map((plan) => {
             const pinned = pinnedPlanIds.has(plan.id);
-            const selected = plan.id === selectedPlanId;
             const menuItems = actionsFor(plan);
             return (
               <KnowledgeRowContextMenu
                 key={plan.id}
                 items={menuItems}
-                disabled={movingPlanId === plan.id}
                 render={(
-                  <li
-                    data-knowledge-entry-id={plan.id}
-                    aria-current={selected ? 'true' : undefined}
-                    className={cn('group/knowledge relative flex items-center rounded-md', selected && 'bg-interactive-selection/40')}
-                  />
+                  <li data-knowledge-entry-id={plan.id} className="group/knowledge relative flex items-center rounded-md" />
                 )}
               >
                 <button
                   type="button"
                   onClick={() => handleOpenPlan(plan)}
-                  className={cn(
-                    'flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-start transition-colors focus-visible:outline-none',
-                    selected ? 'text-foreground' : 'oc-title-rest hover:text-foreground',
-                  )}
+                  className="oc-title-rest flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-start transition-colors hover:text-foreground focus-visible:outline-none"
                 >
                   <span className="min-w-0 truncate typography-ui-label" dir="auto" title={plan.title}>{plan.title}</span>
-                  {plan.source === 'shared' ? (
-                    <span className="shrink-0 typography-micro text-muted-foreground">
-                      {t('rightSidebar.contextNotesTodo.plans.sharedBadge')}
-                    </span>
-                  ) : null}
                   {plan.progress ? <PlanProgressLabel progress={plan.progress} /> : null}
                   <span className={cn('ms-auto flex flex-shrink-0 items-center gap-1 typography-micro text-muted-foreground transition-opacity', yieldToActions)}>
                     {pinned && !isMobile ? (
@@ -291,14 +261,14 @@ export const PlansSection: React.FC<{
                     !isMobile && 'pointer-events-none absolute inset-y-0 end-0 group-hover/knowledge:pointer-events-auto group-has-[:focus-visible]/knowledge:pointer-events-auto',
                   )}
                 >
-                  {onTogglePinned ? <KnowledgePinToggle pinned={pinned} onToggle={() => void handleTogglePinned(plan.id, !pinned)} /> : null}
-                  <KnowledgeMenu disabled={movingPlanId === plan.id} items={menuItems} />
+                  <KnowledgePinToggle pinned={pinned} onToggle={() => void handleTogglePinned(plan.id, !pinned)} />
+                  <KnowledgeMenu items={menuItems} />
                 </div>
               </KnowledgeRowContextMenu>
             );
           })}
         </ul>
-      )}
+      ) : null}
     </div>
   );
 };

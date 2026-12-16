@@ -4,17 +4,13 @@ import { toast } from '@/components/ui';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Icon } from '@/components/icon/Icon';
 import { useI18n } from '@/lib/i18n';
-import { resolveProjectContextId, type ProjectRef, type ProjectTodoItem } from '@/lib/projectContextApi';
 import { cn } from '@/lib/utils';
 import { useProjectContextStore } from '@/stores/useProjectContextStore';
 import { unfinishedDependencies, withTodoCompleted } from './todoList';
 
-const NO_TODOS: ProjectTodoItem[] = [];
-
-export const PlanTodos: React.FC<{ projectRef: ProjectRef; planId: string }> = ({ projectRef, planId }) => {
+export const PlanTodos: React.FC<{ planId: string }> = ({ planId }) => {
   const { t } = useI18n();
-  const projectId = resolveProjectContextId(projectRef);
-  const todos = useProjectContextStore((state) => state.entries[projectId]?.todos ?? NO_TODOS);
+  const todos = useProjectContextStore((state) => state.entry.todos);
   const saveTodos = useProjectContextStore((state) => state.saveTodos);
   const [open, setOpen] = React.useState(true);
 
@@ -26,7 +22,7 @@ export const PlanTodos: React.FC<{ projectRef: ProjectRef; planId: string }> = (
   const toggle = (id: string, completed: boolean) => {
     const next = withTodoCompleted(todos, id, completed);
     if (!next) return;
-    void saveTodos(projectRef, next, { kind: 'complete', id, completed }).then((saved) => {
+    void saveTodos(next, { kind: 'complete', id, completed }).then((saved) => {
       if (!saved) toast.error(t('rightSidebar.contextNotesTodo.toast.saveNotesFailed'));
     });
   };

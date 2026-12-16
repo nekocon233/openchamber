@@ -1,4 +1,6 @@
+import { createChatDirectory, deleteChatDirectory } from '@/lib/chatDirectories';
 import { useConfigStore } from '@/stores/useConfigStore';
+import { useSessionUIStore } from '@/sync/session-ui-store';
 
 export type TodoSendExecution = {
   providerID: string;
@@ -28,4 +30,14 @@ export const resolveExecutionForDirectory = async (
     variant: picked.model || (picked.variant && sameModel) ? execution.variant : (defaults.variant ?? ''),
     agent: picked.agent ? execution.agent : (defaults.agentName ?? ''),
   };
+};
+
+export const createSessionForSend = async (directory: string, inNewChat: boolean, execution: TodoSendExecution) => {
+  const sessionDirectory = inNewChat ? await createChatDirectory() : directory;
+  const session = await useSessionUIStore.getState().createSession(undefined, sessionDirectory, undefined, {
+    model: { providerID: execution.providerID, id: execution.modelID, variant: execution.variant || undefined },
+    agent: execution.agent.trim() || undefined,
+  });
+  if (!session && inNewChat) void deleteChatDirectory(sessionDirectory).catch(() => undefined);
+  return session;
 };

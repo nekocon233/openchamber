@@ -11,7 +11,6 @@ type FooterSheetActionsParams = {
     canUseProjectPlanActions: boolean;
     contextPinPending: boolean | undefined;
     contextPinned: boolean | undefined;
-    currentProjectRef: unknown;
     extraActions: Array<{ id: string; label: string; icon: React.ReactNode; onSelect: () => void }> | undefined;
     handleForkClick: () => void;
     handleForkFromHere?: () => void;
@@ -41,7 +40,6 @@ export const buildFooterSheetActions = ({
     canUseProjectPlanActions,
     contextPinPending,
     contextPinned,
-    currentProjectRef,
     extraActions,
     handleForkClick,
     handleForkFromHere,
@@ -130,7 +128,7 @@ export const buildFooterSheetActions = ({
             id: 'save-as-plan',
             label: t('chat.messageBody.actions.saveAsPlan'),
             icon: <Icon name="booklet" className="h-3.5 w-3.5" />,
-            disabled: !hasCopyableText || !currentProjectRef,
+            disabled: !hasCopyableText,
             onSelect: () => { handleSaveAsPlanClick(); },
         });
     }

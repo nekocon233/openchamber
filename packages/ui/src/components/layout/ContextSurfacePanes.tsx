@@ -22,13 +22,10 @@ import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
 import { SpacePreparing } from '@/components/session/spaces/SpacePreparing';
 import { FolderGonePane } from '@/components/session/FolderGonePane';
 import { useWatchedFolderGone } from '@/lib/locations/folderPresence';
-import { resolvePlanRequestOwner, useProjectContextOwner } from '@/hooks/useProjectContextOwner';
 import { useViewedNodePlan } from '@/lib/viewedNodePlan';
 import { browserPanelKey, useFieldDictationStore, useFieldPanelOpen } from '@/lib/dictation/fieldDictation';
 import { knowledgePanelKey } from '@/hooks/useKnowledgeDraft';
-import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useI18n } from '@/lib/i18n';
-import { resolveProjectContextId } from '@/lib/projectContextApi';
 import { cn } from '@/lib/utils';
 import { registerBrowserCloser, registerBrowserOpener, registerBrowserTabActivity, registerSleepingBrowserTab, setShownBrowserTab } from '@/lib/browser/controlClient';
 import { AGENT_TAB_IDLE_MS, dropIdleAgentTabs, pickLiveBrowserTabs, touchRecentBrowserTab } from '@/lib/browser/liveTabs';
@@ -303,9 +300,8 @@ export const ContextSurfacePanes: React.FC = () => {
       return;
     }
     const directory = event.directory ?? effectiveDirectory;
-    const projectRef = resolvePlanRequestOwner(directory, event.projectId);
-    if (!directory || !projectRef) return;
-    useUIStore.getState().openProjectKnowledgePlan(directory, resolveProjectContextId(projectRef), event.planId);
+    if (!directory) return;
+    useUIStore.getState().openProjectKnowledgePlan(directory, event.planId);
   }), [effectiveDirectory]);
 
   const storedBrowserTab = storedZones[browserZone.zone].activeTab;
@@ -392,11 +388,7 @@ export const ContextSurfacePanes: React.FC = () => {
 
   const recordingPanels = useFieldDictationStore(useShallow((state) => state.recordings.map((recording) => recording.panelKey)));
   const notesZone = zoneFor('notes');
-  const knowledgeProject = useProjectContextOwner(useSessionUIStore((state) => state.currentSessionDirectory));
-  useFieldPanelOpen(
-    knowledgeProject ? knowledgePanelKey(knowledgeProject.path) : null,
-    notesZone.isOpen && tabs.some((tab) => tab.mode === 'notes'),
-  );
+  useFieldPanelOpen(knowledgePanelKey(), notesZone.isOpen && tabs.some((tab) => tab.mode === 'notes'));
 
   const visibleBrowserTabId = browserZone.isOpen && browserZone.activeTab?.mode === 'browser' ? browserZone.activeTab.id : null;
   React.useEffect(() => {

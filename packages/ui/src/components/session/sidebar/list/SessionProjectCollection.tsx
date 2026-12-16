@@ -96,7 +96,6 @@ const NO_REVEALED_SECTIONS: ReadonlySet<SearchResultSection> = new Set();
 const EMPTY_SEARCH_LOCATIONS = new Map<string, SidebarSessionLocation>();
 const EMPTY_SEARCH_PROJECTS = new Map<string, ConversationResultProject>();
 const NO_DRAFTS: readonly SessionDraft[] = [];
-const NO_PLAN_PROJECTS: readonly { id: string; path: string }[] = [];
 type ZoneWorks = { pinned: readonly Session[]; pinnedWorktrees: readonly SidebarWorkRef[]; work: readonly SidebarWorkRef[] };
 const EMPTY_ZONE_WORKS: ZoneWorks = { pinned: [], pinnedWorktrees: [], work: [] };
 
@@ -401,22 +400,9 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const liveFacts = useSidebarLiveFacts(view.isVisible && visibleSections.some((section) => (
     section.kind === 'custom' && section.section.grouping === 'time' && sidebarSectionReadsLiveState(section.section.filter)
   )));
-  const planProjectIds = React.useMemo(() => {
-    if (!view.isVisible) return null;
-    const ids = new Set<string>();
-    for (const section of visibleSections) {
-      if (section.kind !== 'custom' || section.section.grouping !== 'time' || !sidebarSectionReadsPlans(section.section.filter)) continue;
-      const named = section.section.filter.projectIds;
-      if (named.length === 0) return 'all';
-      named.forEach((id) => ids.add(id));
-    }
-    return ids.size > 0 ? ids : null;
-  }, [view.isVisible, visibleSections]);
-  const planProjects = React.useMemo(() => {
-    if (!planProjectIds) return NO_PLAN_PROJECTS;
-    return topology.projects.filter((project) => planProjectIds === 'all' || planProjectIds.has(project.id));
-  }, [planProjectIds, topology.projects]);
-  const planSessionIds = useSidebarPlanSessions(planProjects);
+  const planSessionIds = useSidebarPlanSessions(view.isVisible && visibleSections.some((section) => (
+    section.kind === 'custom' && section.section.grouping === 'time' && sidebarSectionReadsPlans(section.section.filter)
+  )));
   const { activityFilterNow, timelineTodayStart } = useSidebarClocks(view.isVisible, timeGrouping, visibleSections.some((section) => (
     section.kind === 'custom' && section.section.grouping === 'time' && section.section.filter.activity !== 'any'
   )));

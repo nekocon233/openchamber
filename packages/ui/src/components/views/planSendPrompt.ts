@@ -1,6 +1,6 @@
 import type { MagicPromptSnapshot } from '@/lib/magicPrompts';
 import { openParallelComposer } from '@/lib/multirun/openParallelComposer';
-import type { ParallelRunPlan } from '@/stores/ui/types';
+import type { ProjectRef } from '@/lib/projectContextApi';
 
 export type PlanSendAction = 'improve' | 'implement';
 
@@ -8,7 +8,7 @@ type PlanToSend = { title: string; path: string | null; content: string };
 
 type PlanSendPrompt = { visiblePrompt: string; planSubstance: string };
 
-const PLAN_WITHOUT_FILE_NOTE = 'The plan is not stored as a file in the repository and has no file path. Its full current contents follow below this note and are the source of truth for the plan. Where the instructions above refer to the plan file, treat the plan as stored in OpenChamber project knowledge (it is edited through the OpenChamber UI): propose plan revisions as plan text in the chat rather than editing a file.';
+const PLAN_WITHOUT_FILE_NOTE = 'The plan is not stored as a file in the repository and has no file path. Its full current contents follow below this note and are the source of truth for the plan. Where the instructions above refer to the plan file, treat the plan as stored in OpenChamber knowledge (it is edited through the OpenChamber UI): propose plan revisions as plan text in the chat rather than editing a file.';
 
 export const renderPlanSendPrompt = (prompts: MagicPromptSnapshot, action: PlanSendAction, plan: PlanToSend): PlanSendPrompt => {
   const visiblePrompt = prompts.render(
@@ -25,7 +25,7 @@ export const renderPlanSendPrompt = (prompts: MagicPromptSnapshot, action: PlanS
   return { visiblePrompt, planSubstance };
 };
 
-export const openPlanInParallelComposer = (prompts: MagicPromptSnapshot, plan: PlanToSend, target: ParallelRunPlan): void => {
+export const openPlanInParallelComposer = (prompts: MagicPromptSnapshot, plan: PlanToSend, project: ProjectRef, planId: string): void => {
   const { visiblePrompt, planSubstance } = renderPlanSendPrompt(prompts, 'implement', plan);
-  openParallelComposer(`${visiblePrompt}\n\n${planSubstance}`, { project: target.projectRef, isolate: true, plan: target });
+  openParallelComposer(`${visiblePrompt}\n\n${planSubstance}`, { project, isolate: true, plan: { planId } });
 };

@@ -40,7 +40,7 @@ test('columns, opened entries and unfinished text round trip through page hide a
   views.getState().update('pullRequest', a, previous => ({ ...previous, link: legacyLink }));
   views.getState().update('changes', a, previous => ({ ...previous, returnTo: legacyReturn }));
   views.getState().update('knowledge', a, previous => ({ ...previous, tab: 'plans',
-    entry: { section: 'plans', id: 'p1' }, workspaceDetailProjectId: 'project-b' }));
+    entry: { section: 'plans', id: 'p1' } }));
   views.getState().update('ci', a, previous => ({ ...previous, filter: 'failure', query: 'lint', selectedRunId: '9001', loadedCount: 30, workspaceDetail }));
   const issueLink = { sourceDirectory: '/b', url: 'https://github.com/acme/other/issues/37' };
   const issue = { people: 'any', allState: 'closed', query: 'crash', selectedUrl: 'https://github.com/acme/app/issues/37', loadedCount: 60, link: null, workspaceLink: issueLink } as const;
@@ -58,7 +58,7 @@ test('columns, opened entries and unfinished text round trip through page hide a
   expect(read(views.getState(), 'issue', a)).toEqual(issue);
   expect(read(views.getState(), 'issue', allIssues).link).toEqual(boundIssueLink);
   expect(read(views.getState(), 'issue', owner('host-b', '/a'))).toMatchObject({ selectedUrl: null, workspaceLink: null });
-  expect(read(views.getState(), 'knowledge', a)).toMatchObject({ tab: 'plans', entry: { section: 'plans', id: 'p1' }, workspaceDetailProjectId: 'project-b' });
+  expect(read(views.getState(), 'knowledge', a)).toMatchObject({ tab: 'plans', entry: { section: 'plans', id: 'p1' } });
   expect(drafts.getState().drafts[a]?.value).toBe('Unfinished reply');
 });
 

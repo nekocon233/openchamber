@@ -7,26 +7,25 @@ frames, file tree, project-action controls and extension hosts. The tab store,
 its scopes and seeding belong to `stores/DOCUMENTATION.md`
 (`useSessionTabsStore`); surface implementations own their content and editors.
 
-PR, Issues, CI and Project knowledge use the workspace list toolbar. The PR,
-Issues and CI lists share a collapsible project heading. Project knowledge displays one flat
-list for the runtime. Details occupy the panel body while their original
-project owns its reads and actions. Back restores the list's position. A direct
-request can open another project while a detail is visible.
+PR, Issues, CI and Knowledge use the workspace list toolbar. The PR, Issues and
+CI lists share a collapsible project heading. Knowledge shows one list from the
+one store every project shares (`session/project-context/DOCUMENTATION.md`);
+an opened entry occupies the panel body, and Back restores the list's position.
 
 CI search expands matching project groups. Returning to All runs with an empty
 search restores the usual expansion choices. A group can keep reading while
 collapsed or omitted to decide whether its heading belongs in the list.
 
-With all projects enabled, a visible PR, Issues, CI, or Project knowledge
-pane follows the user across project switches. The receiving zone keeps the
-open tab and its size. A repository pane keeps its source directory, and new
-navigation requests use the workspace hosting it. Knowledge keeps its list
-order, open entry, memory source and add form. Session pins follow the selected
+With all projects enabled, a visible PR, Issues, CI, or Knowledge pane follows
+the user across project switches. The receiving zone keeps the open tab and its
+size. A repository pane keeps its source directory, and new navigation requests
+use the workspace hosting it. Knowledge keeps its list, open entry and add form,
+which belong to no project; its memory tab and session pins follow the selected
 conversation.
 
-## Project knowledge on a machine
+## Knowledge on a machine
 
-Project knowledge in a machine session uses the same Git identity match as the session's project icon. The hub reads and writes the matched project's notes, todos and plans in its existing store. The machine keeps its own knowledge; opening its session in the hub does not copy or overwrite either store.
+In a machine session the hub shows its own Knowledge store, and the machine keeps its own; opening the session in the hub copies or overwrites neither. `useConversationProject` picks the hub project through the same Git identity match as the session's project icon, and that project drives the memory tab and the panel's actions. A pin copies the entry's text to the machine session under `hub:knowledge:<id>`.
 
 ## Context panel file tab menu
 
@@ -220,8 +219,10 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
   browser sessions, branches and action execution use only the running space.
   Until it runs, host files and commands remain unavailable. Cross-project
   chats carry their own directory; tabs lacking one use the panel's directory.
-- Knowledge tabs resolve their owner through the shared ownership hook. Unknown
-  directories own nothing; a display-label lookup cannot borrow the active project.
+- The Knowledge panel resolves the conversation's project through the shared
+  ownership hook (`useConversationProject` over `useProjectContextOwner`).
+  Unknown directories own nothing; a display-label lookup cannot borrow the
+  active project.
 - Rail visibility stores hidden surfaces, so newly added surfaces appear by
   default. Hidden entries leave digit shortcuts too. Settings retain temporarily
   unavailable extensions and runtime-filtered entries; groups remain contiguous.

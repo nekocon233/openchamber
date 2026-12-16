@@ -234,7 +234,7 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
             },
             multiRun: () => { if (assistantPlanText.trim()) openParallelComposer(`${MULTIRUN_EXECUTION_FORK_PROMPT_META_TEXT}\n\n${assistantPlanText}`); },
             actions: {
-                assistantPlanText, canUseProjectPlanActions, contextPinPending: pinPending, contextPinned, currentProjectRef: env.sessionProjectRef,
+                assistantPlanText, canUseProjectPlanActions, contextPinPending: pinPending, contextPinned,
                 handleForkClick: () => { if (assistantPlanText.trim()) dialog('fork'); },
                 handleForkFromHere: canForkFromHere ? () => { if (sessionId) void useSessionUIStore.getState().forkAfterMessage(sessionId, messageId); } : undefined,
                 handleSaveAsPlanClick: () => { if (assistantPlanText.trim()) dialog('plan'); },

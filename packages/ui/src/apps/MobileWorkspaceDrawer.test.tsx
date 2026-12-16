@@ -341,7 +341,6 @@ test('MobileWorkspaceDrawer exposes standalone PR and CI tabs, retains visited p
                     currentTab = next;
                   }}
                   pendingChangesDiff={null}
-                  onOpenPlan={() => {}}
                   variant="panel"
                 />
               </DedicatedMobileAppProvider>
@@ -373,7 +372,7 @@ test('MobileWorkspaceDrawer exposes standalone PR and CI tabs, retains visited p
       'CI runs',
       'Files',
       'Terminal',
-      'Project knowledge',
+      'Knowledge',
     ]);
     expect(container.textContent).toContain('Connect a GitHub account in Settings to browse CI workflow runs.');
 

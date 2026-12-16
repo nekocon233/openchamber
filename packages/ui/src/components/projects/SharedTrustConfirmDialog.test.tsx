@@ -27,7 +27,6 @@ const setup: ProjectSetup = {
     teardownWorktree: [],
     projectActions: [],
     draftStarters: [],
-    plansDir: null,
   },
   personal: {
     setupWorktree: [],
@@ -40,7 +39,6 @@ const setup: ProjectSetup = {
     draftStarters: [],
     hiddenSharedActionIds: [],
     sharedTrust: null,
-    notesTodosInRepository: false,
   },
 };
 

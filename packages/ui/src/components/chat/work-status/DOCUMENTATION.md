@@ -1252,13 +1252,12 @@ session for skills the transcript already shows.
 ### The plan the session works on
 
 A plan records the session it was sent to (Implement or Improve in the plan,
-or an agent's `knowledge.save` with a `sessionId`), and its card in Project
-knowledge opens that session. The row here is the way back: it lists every
-plan of the session's project whose link names this session, with the plan's
-step progress, and opens the plan in place in Project knowledge on desktop and
-web (`openProjectKnowledgePlan`, the same request an agent's `knowledge.show`
+or an agent's `knowledge.save` with a `sessionId`), and its card in Knowledge
+opens that session. The row here is the way back: it lists every plan in
+Knowledge whose link names this session, with the plan's step progress, and
+opens the plan in place in Knowledge on desktop and web (`openProjectKnowledgePlan`, the same request an agent's `knowledge.show`
 makes) and full screen on the phone (`MobileAppActions.openPlan`). The plans
-come from the project's knowledge store, refreshed through
+come from the one knowledge store, refreshed through
 `observeProjectContext` behind the background gate. A plan both linked and
 pinned shows once, as the linked row with the pin as its leading control.
 There is no unlink control: the plan's own card owns its link.

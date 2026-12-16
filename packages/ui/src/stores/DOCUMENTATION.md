@@ -385,7 +385,7 @@ download started for as ready. Electron owns the installer record and its
 process-wide download lock.
 
 `useWorkspaceViewStateStore` keeps device-local reading state for PR, Issue,
-Changes and Project knowledge windows. Only `snapshots` is durable. Explicit diff file
+Changes and Knowledge windows. Only `snapshots` is durable. Explicit diff file
 navigation is a one-shot request keyed by runtime and owning workspace. Closing
 and reopening a window or restarting the app restores its selection without
 replaying that request. `useWorkspaceViewState` subscribes to individual fields,

@@ -255,7 +255,7 @@ export function useParallelComposer(input: {
         return;
       }
       if (result.failedCount > 0) toast.error(t('multirun.launcher.toast.partialFailure', { failed: result.failedCount }));
-      if (current.plan && result.firstSessionId) void useProjectContextStore.getState().linkPlanSession(current.plan.projectRef, current.plan.planId, result.firstSessionId);
+      if (current.plan && result.firstSessionId) void useProjectContextStore.getState().linkPlanSession(current.plan.planId, result.firstSessionId);
       setMessage('');
       useInputStore.getState().clearAttachedFiles();
       setState(null);

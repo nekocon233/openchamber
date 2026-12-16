@@ -6,9 +6,10 @@ import {
   closestCenter,
   useSensor,
   useSensors,
+  type CollisionDetection,
   type DragEndEvent,
 } from '@dnd-kit/core';
-import { SortableContext, useSortable, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable';
+import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS as DndCSS } from '@dnd-kit/utilities';
 
 import { Checkbox } from '@/components/ui/checkbox';
@@ -32,7 +33,7 @@ import { DraftRecoveryNotice } from '@/components/ui/draft-recovery-notice';
 import { useWorkspaceDraftStore } from '@/stores/useWorkspaceDraftStore';
 import { KNOWLEDGE_ICON_BUTTON_CLASS, useKnowledgeRevealClass } from './knowledgeRowStyle';
 import { KnowledgeMenu, KnowledgeRowContextMenu, type KnowledgeMenuItem } from './KnowledgeActions';
-import { insertTodoBeforeCompleted, sortTodosWithCompletedLast, unfinishedDependencies, withTodoCompleted } from './todoList';
+import { canDropTodoOn, insertTodoBeforeCompleted, moveTodoOnDrop, unfinishedDependencies, withTodoCompleted } from './todoList';
 
 const createTodoId = (): string => {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -132,7 +133,7 @@ const TodoEditor: React.FC<{
 };
 
 export const TodosSection: React.FC<{
-  projectPath: string;
+  legacyDraftProjectPath: string | null;
   todos: ProjectTodoItem[];
   loaded: boolean;
   readFailed: boolean;
@@ -141,8 +142,6 @@ export const TodosSection: React.FC<{
   disabled: boolean;
   canCreateWorktree: boolean;
   sendingTodoId: string | null;
-  showComposer?: boolean;
-  sharedList?: boolean;
   /**
    * Shows `next` and persists it through the container's store write: one
    * todo when `change` names it, otherwise the whole list.
@@ -152,7 +151,7 @@ export const TodosSection: React.FC<{
   onSendToNewSession: (todoId: string, todoText: string) => void;
   onSendToNewWorktreeSession: (todoId: string, todoText: string) => void;
 }> = ({
-  projectPath,
+  legacyDraftProjectPath,
   todos,
   plans,
   onOpenPlan,
@@ -161,8 +160,6 @@ export const TodosSection: React.FC<{
   readFailed,
   canCreateWorktree,
   sendingTodoId,
-  showComposer = true,
-  sharedList = false,
   onPersistTodos,
   onSendToCurrentSession,
   onSendToNewSession,
@@ -241,39 +238,36 @@ export const TodosSection: React.FC<{
     (event: DragEndEvent) => {
       if (blocked || editingInList) return;
       const { active, over } = event;
-      if (!over || active.id === over.id) {
-        return;
-      }
-      const oldIndex = todos.findIndex((todo) => todo.id === active.id);
-      const newIndex = todos.findIndex((todo) => todo.id === over.id);
-      if (oldIndex === -1 || newIndex === -1) {
-        return;
-      }
-      onPersistTodos(sortTodosWithCompletedLast(arrayMove(todos, oldIndex, newIndex)));
+      const next = over ? moveTodoOnDrop(todos, String(active.id), String(over.id)) : null;
+      if (next) onPersistTodos(next);
     },
     [blocked, editingInList, onPersistTodos, todos]
   );
+
+  const todoCollisions = React.useCallback<CollisionDetection>((args) => closestCenter({
+    ...args,
+    droppableContainers: args.droppableContainers.filter((container) => canDropTodoOn(todos, String(args.active.id), String(container.id))),
+  }), [todos]);
 
   const todoSensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } }),
   );
 
-  const completedTodoCount = todos.filter((todo) => todo.completed).length;
   const planTitles = React.useMemo(() => new Map(plans.map((plan) => [plan.id, plan.title])), [plans]);
   const todosById = React.useMemo(() => new Map(todos.map((todo) => [todo.id, todo])), [todos]);
 
   return (
     <div className="space-y-2">
-      {showComposer ? <KnowledgeComposer
-        projectPath={projectPath}
+      <KnowledgeComposer
+        legacyDraftProjectPath={legacyDraftProjectPath}
         draftKind="todo"
         placeholder={t('rightSidebar.contextNotesTodo.todo.inputPlaceholder')}
         addLabel={t('rightSidebar.contextNotesTodo.todo.addAria')}
         maxLength={PROJECT_TODO_TEXT_MAX_LENGTH}
         disabled={blocked}
         onSubmit={handleAddTodo}
-      /> : null}
+      />
 
       {!editingExists && orphan && (loaded || readFailed) ? (
         <div className="space-y-2 rounded-md bg-[var(--status-warning-background)] p-3">
@@ -283,15 +277,11 @@ export const TodosSection: React.FC<{
         </div>
       ) : null}
 
-      <div className={sharedList ? undefined : 'rounded-lg border border-edge bg-background/40'}>
-        {todos.length === 0 ? (
-          sharedList ? null : <p className="px-3 py-3 typography-meta text-muted-foreground">
-            {t('rightSidebar.contextNotesTodo.todo.empty')}
-          </p>
-        ) : (
+      <div>
+        {todos.length === 0 ? null : (
           <DndContext
             sensors={todoSensors}
-            collisionDetection={closestCenter}
+            collisionDetection={todoCollisions}
             onDragEnd={handleTodoReorder}
           >
             <SortableContext
@@ -326,7 +316,7 @@ export const TodosSection: React.FC<{
                     destructive: true,
                     onSelect: () => handleDeleteTodo(todo.id),
                   }];
-                  if (sharedList && todo.completed) {
+                  if (todo.completed) {
                     menuItems.push({
                       id: 'clear-completed',
                       label: t('rightSidebar.contextNotesTodo.todo.clearCompleted'),
@@ -348,6 +338,10 @@ export const TodosSection: React.FC<{
                             ref={dragHandleProps.setActivatorNodeRef}
                             {...dragHandleProps.attributes}
                             {...dragHandleProps.listeners}
+                            onTouchStart={(event) => {
+                              dragHandleProps.listeners?.onTouchStart?.(event);
+                              event.stopPropagation();
+                            }}
                             onClick={(event) => {
                               event.preventDefault();
                               event.stopPropagation();
@@ -448,17 +442,6 @@ export const TodosSection: React.FC<{
           </DndContext>
         )}
       </div>
-
-      {!sharedList && completedTodoCount > 0 ? (
-        <button
-          type="button"
-          onClick={handleClearCompletedTodos}
-          disabled={blocked || editingInList}
-          className="px-1 typography-meta text-muted-foreground/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {t('rightSidebar.contextNotesTodo.todo.clearCompleted')}
-        </button>
-      ) : null}
     </div>
   );
 };

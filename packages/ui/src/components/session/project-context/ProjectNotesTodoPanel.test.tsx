@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import React, { act } from 'react';
 import { Window } from 'happy-dom';
 import { z } from 'zod';
-import type { fetchProjectContext, ProjectNote } from '@/lib/projectContextApi';
+import type { fetchProjectContext, ProjectNote, ProjectRef } from '@/lib/projectContextApi';
 import type { RuntimeAPIs } from '@/lib/api/types';
 
 class TestEventSource {
@@ -54,7 +54,7 @@ for (const [name, value] of Object.entries({
 }
 
 type Context = Awaited<ReturnType<typeof fetchProjectContext>>;
-const emptyContext = (): Context => ({ notes: [], todos: [], plans: [], sharedPlansDir: null, sharedPlansError: null, notesTodosStore: 'local' });
+const emptyContext = (): Context => ({ notes: [], todos: [], plans: [] });
 const peerNote: ProjectNote = {
   id: 'peer-note', body: 'Peer note', source: 'manual', pinned: false, createdAt: 1, updatedAt: 1,
 };
@@ -73,7 +73,7 @@ const todoWrites: string[] = [];
 const originalFetch = globalThis.fetch;
 globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(input instanceof Request ? input.url : String(input), 'http://runtime.test');
-  if (url.pathname.startsWith('/api/project-context/')) {
+  if (url.pathname === '/api/knowledge' || url.pathname.startsWith('/api/knowledge/')) {
     const todoId = url.pathname.match(/\/todos\/([^/]+)$/)?.[1];
     if (todoId && init?.method === 'PATCH') {
       todoWrites.push(`${todoId} ${String(init.body)}`);
@@ -114,7 +114,6 @@ const { I18nProvider } = await import('@/lib/i18n');
 const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
 const { SyncProvider } = await import('@/sync/sync-context');
 const { OpenCode } = await import('@opencode/client');
-const { resolveProjectContextId } = await import('@/lib/projectContextApi');
 const { subscribeOpenchamberEvents } = await import('@/lib/openchamberEvents');
 const { useProjectContextStore } = await import('@/stores/useProjectContextStore');
 const { useUIStore } = await import('@/stores/useUIStore');
@@ -135,7 +134,7 @@ let root: ReturnType<typeof createRoot> | null = null;
 let releaseStream = () => {};
 
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-const announce = async (projectId = resolveProjectContextId(project)) => {
+const announce = async (projectId = 'knowledge') => {
   await act(async () => {
     TestEventSource.instances[0].onmessage?.({
       data: JSON.stringify({ type: 'openchamber:project-context-changed', properties: { projectId } }),
@@ -162,15 +161,25 @@ const sdk = OpenCode.make({
   baseUrl: 'http://runtime.test',
   fetch: async () => new Response('[]', { headers: { 'Content-Type': 'application/json' } }),
 });
-const render = async (visible = true, owner = project) => {
+const render = async (visible = true, owner: ProjectRef | null = project) => {
   await act(async () => root?.render(
     <RuntimeAPIContext.Provider value={runtimeApis}>
       <SyncProvider sdk={sdk} directory="">
-        <I18nProvider><ProjectNotesTodoPanel projectRef={owner} visible={visible} /></I18nProvider>
+        <I18nProvider><ProjectNotesTodoPanel project={owner} visible={visible} /></I18nProvider>
       </SyncProvider>
     </RuntimeAPIContext.Provider>,
   ));
   await settle();
+};
+const tabButton = (label: string) => {
+  const tab = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(button => button.textContent?.startsWith(label));
+  if (!tab) throw new Error(`${label} tab missing`);
+  return tab;
+};
+const backToList = () => {
+  const back = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Back to list');
+  if (!back) throw new Error('Back control missing');
+  return back;
 };
 /** Opens the only note from the list and returns its editor. */
 const openNoteEditor = async () => {
@@ -272,22 +281,17 @@ test('adopts peer note creation, edits, and todo completion without remounting',
   expect(host.textContent).toContain('Peer edited note');
   expect(host.querySelectorAll('li')).toHaveLength(1);
 
-  // Opening a note swaps the list for the note; the back control returns.
+  // Opening a note swaps the list for the note; Back to list returns.
   const card = host.querySelector<HTMLElement>('li[role="button"]');
   if (!card) throw new Error('Note card missing');
   await act(async () => card.click());
   expect(host.querySelector('li')).toBeNull();
-  const back = host.querySelector<HTMLButtonElement>('button[aria-label="Back to notes"]');
-  if (!back) throw new Error('Back control missing');
-  await act(async () => back.click());
+  await act(async () => backToList().click());
   expect(host.querySelectorAll('li')).toHaveLength(1);
 
   serverContext = { ...serverContext, todos: [{ id: 'peer-todo', text: 'Peer todo', completed: false, createdAt: 1 }] };
   await announce();
-  const todoTab = Array.from(host.querySelectorAll<HTMLButtonElement>('nav button'))
-    .find(button => button.textContent?.startsWith('Todo'));
-  if (!todoTab) throw new Error('Todo tab missing');
-  await act(async () => todoTab.click());
+  await act(async () => tabButton('Todo').click());
   expect(host.textContent).toContain('Peer todo');
   expect(host.querySelector('[role="checkbox"]')?.getAttribute('aria-checked')).toBe('false');
 
@@ -300,10 +304,7 @@ test('adopts peer note creation, edits, and todo completion without remounting',
 test('checking a todo sends that todo alone and keeps one an agent added meanwhile', async () => {
   serverContext = { ...serverContext, todos: [{ id: 'mine', text: 'Mine', completed: false, createdAt: 1 }] };
   await mount();
-  const todoTab = Array.from(host.querySelectorAll<HTMLButtonElement>('nav button'))
-    .find(button => button.textContent?.startsWith('Todo'));
-  if (!todoTab) throw new Error('Todo tab missing');
-  await act(async () => todoTab.click());
+  await act(async () => tabButton('Todo').click());
   // Added on the server with no announcement reaching the panel yet.
   serverContext = { ...serverContext, todos: [{ id: 'agent', text: 'From an agent', completed: false, createdAt: 2 }, ...serverContext.todos] };
 
@@ -317,7 +318,7 @@ test('checking a todo sends that todo alone and keeps one an agent added meanwhi
   expect(host.textContent).toContain('Mine');
 });
 
-test('refreshing an edited note preserves its unsaved draft and ignores another owner', async () => {
+test('a change announced for any project refreshes the panel and keeps the unsaved draft of an edited note', async () => {
   serverContext = { ...serverContext, notes: [peerNote] };
   await mount();
   const editor = await openNoteEditor();
@@ -325,11 +326,23 @@ test('refreshing an edited note preserves its unsaved draft and ignores another 
 
   const initialReads = reads;
   serverContext = { ...serverContext, notes: [{ ...peerNote, body: 'Peer replacement', updatedAt: 2 }] };
-  await announce(resolveProjectContextId({ id: 'other', path: '/fixture/other' }));
-  expect(reads).toBe(initialReads);
-  await announce();
-  expect(useProjectContextStore.getState().getEntry(project).notes[0].body).toBe('Peer replacement');
+  await announce('path_another_project');
+  expect(reads).toBe(initialReads + 1);
+  expect(useProjectContextStore.getState().entry.notes[0].body).toBe('Peer replacement');
   expect(editor.text()).toBe('Unsaved local draft');
+});
+
+test('every conversation, with or without a project, shows the one knowledge store without reading it again', async () => {
+  serverContext = { ...serverContext, notes: [peerNote] };
+  await mount();
+  expect(host.textContent).toContain('Peer note');
+  const readsBefore = reads;
+  await render(true, { id: 'other', path: '/fixture/other' });
+  expect(host.textContent).toContain('Peer note');
+  await act(async () => useSessionUIStore.setState({ currentSessionDirectory: '/fixture/unregistered' }));
+  await render(true, null);
+  expect(host.textContent).toContain('Peer note');
+  expect(reads).toBe(readsBefore);
 });
 
 test('peer refreshes do not postpone the local note autosave', async () => {
@@ -378,7 +391,7 @@ test('a failed note autosave keeps the typed text and saves it when the editor l
     await autosave.run();
     await act(async () => release());
     await settle();
-    expect(useProjectContextStore.getState().getEntry(project).notes[0].body).toBe('Peer note');
+    expect(useProjectContextStore.getState().entry.notes[0].body).toBe('Peer note');
     expect(editor.text()).toBe('Peer note and more');
     expect(autosave.scheduled).toHaveLength(1);
     expect(noteWrites).toHaveLength(1);
@@ -467,7 +480,7 @@ test('failed refreshes keep the last good snapshot and a reconnect recovers miss
   readFailed = true;
   await announce();
   expect(host.textContent).toContain('Peer note');
-  expect(useProjectContextStore.getState().getEntry(project).error).toBe('offline');
+  expect(useProjectContextStore.getState().entry.error).toBe('offline');
 
   readFailed = false;
   serverContext = { ...serverContext, notes: [{ ...peerNote, body: 'Changed while disconnected' }] };
@@ -476,7 +489,7 @@ test('failed refreshes keep the last good snapshot and a reconnect recovers miss
     await new Promise(resolve => setTimeout(resolve, 0));
   });
   expect(host.textContent).toContain('Changed while disconnected');
-  expect(useProjectContextStore.getState().getEntry(project).error).toBeNull();
+  expect(useProjectContextStore.getState().entry.error).toBeNull();
   expect(TestEventSource.instances).toHaveLength(1);
 });
 
@@ -486,7 +499,7 @@ test('bursts share one read and changes during that read earn only one trailing 
   let releaseRead: (response: Response) => void = () => { throw new Error('No pending read'); };
   const pending = new Promise<Response>(resolve => { releaseRead = resolve; });
   readContext = () => pending;
-  const event = { data: JSON.stringify({ type: 'openchamber:project-context-changed', properties: { projectId: resolveProjectContextId(project) } }) };
+  const event = { data: JSON.stringify({ type: 'openchamber:project-context-changed', properties: { projectId: 'knowledge' } }) };
   await act(async () => {
     for (let index = 0; index < 20; index += 1) TestEventSource.instances[0].onmessage?.(event);
     await new Promise(resolve => setTimeout(resolve, 0));
@@ -514,9 +527,10 @@ test('lists both notes with no search control', async () => {
   expect(host.textContent).toContain('Release checklist');
 });
 
-test('going back from an open note returns to where the list was', async () => {
+test('an open note fills the panel and Back to list returns to where the list was', async () => {
   serverContext = { ...serverContext, notes: [peerNote, { ...peerNote, id: 'second-note', body: 'Second note' }] };
   await mount();
+  expect(host.querySelector('[role="tablist"]')).not.toBeNull();
   const scroller = host.querySelector<HTMLElement>('ul')?.closest<HTMLElement>('.overflow-y-auto');
   if (!scroller) throw new Error('List scroller missing');
   scroller.scrollTop = 120;
@@ -524,12 +538,11 @@ test('going back from an open note returns to where the list was', async () => {
   const card = host.querySelector<HTMLElement>('li[data-knowledge-entry-id="second-note"]');
   if (!card) throw new Error('Note card missing');
   await act(async () => card.click());
-  // A browser drops the offset while the short note view fills the scroller.
+  expect(host.querySelector('[role="tablist"]')).toBeNull();
   scroller.scrollTop = 0;
-  const back = host.querySelector<HTMLButtonElement>('button[aria-label="Back to notes"]');
-  if (!back) throw new Error('Back control missing');
-  await act(async () => back.click());
+  await act(async () => backToList().click());
 
+  expect(host.querySelector('[role="tablist"]')).not.toBeNull();
   expect(scroller.scrollTop).toBe(120);
   expect(browser.document.activeElement?.getAttribute('data-knowledge-entry-id')).toBe('second-note');
 });
@@ -537,9 +550,7 @@ test('going back from an open note returns to where the list was', async () => {
 type SendMessage = ReturnType<typeof useSessionUIStore.getState>['sendMessage'];
 
 const startTodoEdit = async (index = 0) => {
-  const tab = Array.from(host.querySelectorAll<HTMLButtonElement>('nav button')).find(button => button.textContent?.startsWith('Todo'));
-  if (!tab) throw new Error('Todo tab missing');
-  await act(async () => tab.click());
+  await act(async () => tabButton('Todo').click());
   const menu = host.querySelectorAll<HTMLButtonElement>('li button[aria-label="More actions"]')[index];
   if (!menu) throw new Error('Todo menu missing');
   await act(async () => menu.click());
@@ -589,27 +600,22 @@ test('cancel and empty edits write nothing; a failed save keeps the draft for re
   await act(async () => todoButton('Save').click()); await settle();
   expect(todoEditor().value).toBe('Keep this draft');
   expect(todoEditor().disabled).toBe(false);
-  expect(useProjectContextStore.getState().getEntry(project).todos[0].text).toBe('Original todo');
+  expect(useProjectContextStore.getState().entry.todos[0].text).toBe('Original todo');
   todoWriteFailed = false;
   await act(async () => todoButton('Save').click()); await settle();
   expect(serverContext.todos[0].text).toBe('Keep this draft');
   expect(host.querySelector('textarea[aria-label="Todo text"]')).toBeNull();
 });
 
-test('peer refreshes preserve typing and switching project discards the old editor scope', async () => {
+test('peer refreshes and a move to another project keep the todo being edited and its typing', async () => {
   const todo = { id: 'same-id', text: 'Original todo', completed: false, createdAt: 3 };
   serverContext = { ...serverContext, todos: [todo] };
   await mount(); await startTodoEdit(); await typeTodo('Local unsaved draft');
   serverContext = { ...serverContext, todos: [{ ...todo, text: 'Peer update', completed: true }] };
   await announce();
   expect(todoEditor().value).toBe('Local unsaved draft');
-  serverContext = { ...serverContext, todos: [{ ...todo, text: 'Other project' }] };
   await render(true, { id: 'other', path: '/fixture/other' });
-  expect(host.querySelector('textarea[aria-label="Todo text"]')).toBeNull();
-  // A project without a saved choice opens on its own default Notes tab.
-  const otherTodoTab = Array.from(host.querySelectorAll<HTMLButtonElement>('nav button')).find(button => button.textContent?.startsWith('Todo'));
-  await act(async () => otherTodoTab?.click());
-  expect(host.textContent).toContain('Other project');
+  expect(todoEditor().value).toBe('Local unsaved draft');
   expect(todoWrites).toHaveLength(0);
 });
 
@@ -687,10 +693,7 @@ const captureTodoSends = () => {
 };
 
 const clickTodoSend = async () => {
-  const todoTab = Array.from(host.querySelectorAll<HTMLButtonElement>('nav button'))
-    .find(button => button.textContent?.startsWith('Todo'));
-  if (!todoTab) throw new Error('Todo tab missing');
-  await act(async () => todoTab.click());
+  await act(async () => tabButton('Todo').click());
 
   const trigger = host.querySelector<HTMLButtonElement>('li button[aria-label^="Send "]');
   if (!trigger) throw new Error('Send button missing');
@@ -770,13 +773,10 @@ const type = (text: string) => act(async () => {
   element.dispatchEvent(new browser.Event('input', { bubbles: true }));
 });
 const openTab = async (label: string) => {
-  const tab = Array.from(host.querySelectorAll<HTMLButtonElement>('nav button'))
-    .find(button => button.textContent?.startsWith(label));
-  if (!tab) throw new Error(`${label} tab missing`);
-  await act(async () => tab.click());
+  await act(async () => tabButton(label).click());
 };
 
-test('a new note keeps its unsaved text per project through a tab switch and a remount, until it is added', async () => {
+test('a new note keeps its unsaved text through a tab switch, a move to another project and a remount, until it is added', async () => {
   await mount();
   await type('Half-written note');
   await openTab('Todo');
@@ -784,12 +784,9 @@ test('a new note keeps its unsaved text per project through a tab switch and a r
   await openTab('Notes');
   expect(field().value).toBe('Half-written note');
 
-  // Another project has its own, empty field; the first keeps its text.
-  const other = { id: 'other', path: '/fixture/other' };
-  await render(true, other);
-  expect(field().value).toBe('');
-  await render();
+  await render(true, { id: 'other', path: '/fixture/other' });
   expect(field().value).toBe('Half-written note');
+  await render();
 
   // A remount stands for a reload: the text comes back from storage.
   await act(async () => root?.unmount());
@@ -813,7 +810,7 @@ test('a new note keeps its unsaved text per project through a tab switch and a r
   expect(field().value).toBe('');
 });
 
-test('a failed add puts the text back into its own project, not the one open meanwhile', async () => {
+test('a failed add puts the text back, also after the conversation moved to another project', async () => {
   await mount();
   await type('Note for this project');
   let release = () => {};
@@ -827,8 +824,5 @@ test('a failed add puts the text back into its own project, not the one open mea
   await render(true, { id: 'other', path: '/fixture/other' });
   await act(async () => { release(); await new Promise(resolve => setTimeout(resolve, 0)); });
   await settle();
-  expect(field().value).toBe('');
-
-  await render();
   expect(field().value).toBe('Note for this project');
 });

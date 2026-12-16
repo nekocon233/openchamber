@@ -6,12 +6,11 @@ import { Icon } from '@/components/icon/Icon';
 import { KnowledgeCard } from './KnowledgeCard';
 import { KnowledgeComposer } from './KnowledgeComposer';
 import { KnowledgeEntryView } from './KnowledgeEntryView';
-import { KnowledgeSplit } from './KnowledgeSplit';
 import { KnowledgeMenu, KnowledgePinToggle } from './KnowledgeActions';
 import { formatKnowledgeDate, splitNoteTitle } from './knowledgeFormat';
 import { noteDeleteKey, scheduleKnowledgeDelete, usePendingKnowledgeDeletes } from './pendingKnowledgeDeletes';
 import { useI18n } from '@/lib/i18n';
-import { PROJECT_NOTE_BODY_MAX_LENGTH, type ProjectNote, type ProjectRef } from '@/lib/projectContextApi';
+import { PROJECT_NOTE_BODY_MAX_LENGTH, type ProjectNote } from '@/lib/projectContextApi';
 import { openSessionLink } from '@/lib/router/openSessionFromRoute';
 import { useProjectContextStore } from '@/stores/useProjectContextStore';
 import { WorkspaceViewScope, useWorkspaceChildKey } from '@/hooks/useWorkspaceViewState';
@@ -77,10 +76,9 @@ const NoteCard: React.FC<{
   note: ProjectNote;
   pinned: boolean;
   onOpen: () => void;
-  onTogglePinned?: () => void;
+  onTogglePinned: () => void;
   onDelete: () => void;
-  selected: boolean;
-}> = ({ note, pinned, onOpen, onTogglePinned, onDelete , selected}) => {
+}> = ({ note, pinned, onOpen, onTogglePinned, onDelete }) => {
   const { t } = useI18n();
   const { title, rest } = React.useMemo(() => splitNoteTitle(note.body), [note.body]);
   const fadePreview = rest.length > PREVIEW_FADE_MIN_CHARS || rest.split('\n').length > PREVIEW_FADE_MIN_LINES;
@@ -93,7 +91,6 @@ const NoteCard: React.FC<{
 
   return (
     <KnowledgeCard
-      selected={selected}
       entryId={note.id}
       onOpen={onOpen}
       label={title || t('rightSidebar.contextNotesTodo.notes.actions.expand')}
@@ -104,7 +101,7 @@ const NoteCard: React.FC<{
       )}
       actions={(
         <>
-          {onTogglePinned ? <KnowledgePinToggle pinned={pinned} onToggle={onTogglePinned} /> : null}
+          <KnowledgePinToggle pinned={pinned} onToggle={onTogglePinned} />
           <KnowledgeMenu items={menuItems} />
         </>
       )}
@@ -130,11 +127,10 @@ const NoteView: React.FC<{
   note: ProjectNote;
   pinned: boolean;
   onSaveBody: (noteId: string, body: string) => Promise<boolean>;
-  onTogglePinned?: () => void;
+  onTogglePinned: () => void;
   onDelete: () => void;
   onClose: () => void;
-  showBack: boolean;
-}> = ({ note, pinned, onSaveBody, onTogglePinned, onDelete, onClose , showBack}) => {
+}> = ({ note, pinned, onSaveBody, onTogglePinned, onDelete, onClose }) => {
   const { t } = useI18n();
   // The store trims a saved body. While the stored body is the saved text
   // trimmed, the editor keeps that text as typed; any other body is a change
@@ -197,13 +193,11 @@ const NoteView: React.FC<{
 
   return (
     <KnowledgeEntryView
-      showBack={showBack}
-      backLabel={t('rightSidebar.contextNotesTodo.notes.actions.back')}
       onClose={onClose}
       meta={<NoteMeta note={note} pinned={pinned} />}
       actions={(
         <>
-          {onTogglePinned ? <KnowledgePinToggle alwaysVisible pinned={pinned} onToggle={onTogglePinned} /> : null}
+          <KnowledgePinToggle alwaysVisible pinned={pinned} onToggle={onTogglePinned} />
           <KnowledgeMenu
             alwaysVisible
             items={[{
@@ -234,18 +228,15 @@ const NoteView: React.FC<{
 };
 
 export const NotesSection: React.FC<{
-  projectRef: ProjectRef;
+  legacyDraftProjectPath: string | null;
   notes: ProjectNote[];
   disabled: boolean;
   pinnedNoteIds: ReadonlySet<string>;
-  onTogglePinned?: (noteId: string, pinned: boolean) => Promise<boolean>;
+  onTogglePinned: (noteId: string, pinned: boolean) => Promise<boolean>;
   openNoteId: string | null;
   onOpenNote: (noteId: string | null) => void;
-  split: boolean;
-  showEntryBack?: boolean;
-  showComposer?: boolean;
   loaded: boolean;
-}> = ({ projectRef, notes, disabled, pinnedNoteIds, onTogglePinned, openNoteId, onOpenNote, split, showEntryBack = true, showComposer = true, loaded }) => {
+}> = ({ legacyDraftProjectPath, notes, disabled, pinnedNoteIds, onTogglePinned, openNoteId, onOpenNote, loaded }) => {
   const { t } = useI18n();
   const viewOwner = React.useContext(WorkspaceViewScope);
   const runtimeKey = React.useRef(getRuntimeKey()).current;
@@ -257,10 +248,8 @@ export const NotesSection: React.FC<{
   const orphan = useWorkspaceDraftStore(state => orphanKey ? state.drafts[orphanKey] : undefined);
 
   const visibleNotes = React.useMemo(
-    () => notes.filter((note) => (
-      !pendingDeletes.has(noteDeleteKey(projectRef, note.id))
-    )),
-    [notes, pendingDeletes, projectRef],
+    () => notes.filter((note) => !pendingDeletes.has(noteDeleteKey(note.id))),
+    [notes, pendingDeletes],
   );
 
   const openNote = React.useMemo(
@@ -274,33 +263,32 @@ export const NotesSection: React.FC<{
 
   const reportFailure = React.useCallback((message: string) => {
     if (runtimeKey !== getRuntimeKey()) return;
-    const detail = useProjectContextStore.getState().getEntry(projectRef).error;
+    const detail = useProjectContextStore.getState().entry.error;
     toast.error(message, detail ? { description: detail } : undefined);
-  }, [projectRef, runtimeKey]);
+  }, [runtimeKey]);
 
   const handleAdd = React.useCallback(async (body: string) => {
-    const created = await createNote(projectRef, { body }, runtimeKey);
+    const created = await createNote({ body }, runtimeKey);
     if (!created) {
       reportFailure(t('rightSidebar.contextNotesTodo.toast.createNoteFailed'));
       return false;
     }
     return true;
-  }, [createNote, projectRef, reportFailure, runtimeKey, t]);
+  }, [createNote, reportFailure, runtimeKey, t]);
 
   const handleDelete = React.useCallback((noteId: string) => {
     if (openNoteId === noteId) onOpenNote(null);
     scheduleKnowledgeDelete({
-      key: noteDeleteKey(projectRef, noteId),
+      key: noteDeleteKey(noteId),
       message: t('rightSidebar.contextNotesTodo.deleted.note'),
       undoLabel: t('rightSidebar.contextNotesTodo.undo'),
-      run: () => deleteNote(projectRef, noteId),
+      run: () => deleteNote(noteId),
       onFailure: () => reportFailure(t('rightSidebar.contextNotesTodo.toast.deleteNoteFailed')),
     });
-  }, [deleteNote, onOpenNote, openNoteId, projectRef, reportFailure, t]);
+  }, [deleteNote, onOpenNote, openNoteId, reportFailure, t]);
 
   const handleTogglePinned = React.useCallback(
     async (noteId: string, pinned: boolean) => {
-      if (!onTogglePinned) return;
       const ok = await onTogglePinned(noteId, pinned);
       if (!ok) {
         reportFailure(t('rightSidebar.contextNotesTodo.toast.saveNotesFailed'));
@@ -311,14 +299,14 @@ export const NotesSection: React.FC<{
 
   const handleSaveBody = React.useCallback(
     async (noteId: string, body: string) => {
-      return saveNoteBody(projectRef, noteId, body, runtimeKey).then((ok: boolean) => {
+      return saveNoteBody(noteId, body, runtimeKey).then((ok: boolean) => {
         if (!ok) {
           reportFailure(t('rightSidebar.contextNotesTodo.toast.saveNotesFailed'));
         }
         return ok;
       });
     },
-    [projectRef, reportFailure, runtimeKey, saveNoteBody, t]
+    [reportFailure, runtimeKey, saveNoteBody, t]
   );
 
   const openView = openNote ? (
@@ -327,41 +315,38 @@ export const NotesSection: React.FC<{
       note={openNote}
       pinned={pinnedNoteIds.has(openNote.id)}
       onSaveBody={handleSaveBody}
-      onTogglePinned={onTogglePinned ? () => void handleTogglePinned(openNote.id, !pinnedNoteIds.has(openNote.id)) : undefined}
+      onTogglePinned={() => void handleTogglePinned(openNote.id, !pinnedNoteIds.has(openNote.id))}
       onDelete={() => handleDelete(openNote.id)}
-      showBack={showEntryBack && !split}
       onClose={() => onOpenNote(null)}
     />
   ) : orphan && loaded ? (
-    <KnowledgeEntryView showBack={showEntryBack && !split} backLabel={t('rightSidebar.contextNotesTodo.notes.actions.back')}
-      meta={t('workspaceRestore.itemMissing')} onClose={() => onOpenNote(null)}>
+    <KnowledgeEntryView meta={t('workspaceRestore.itemMissing')} onClose={() => onOpenNote(null)}>
       <Textarea value={orphan.value} readOnly rows={12} className="h-full" aria-label={t('rightSidebar.contextNotesTodo.notes.editorLabel')} />
     </KnowledgeEntryView>
   ) : null;
 
   const list = (
     <div className="space-y-2">
-      {showComposer ? <KnowledgeComposer
+      <KnowledgeComposer
         multiline
         placeholder={t('rightSidebar.contextNotesTodo.notes.placeholder')}
         addLabel={t('rightSidebar.contextNotesTodo.notes.addAria')}
         maxLength={PROJECT_NOTE_BODY_MAX_LENGTH}
-        projectPath={projectRef.path}
+        legacyDraftProjectPath={legacyDraftProjectPath}
         draftKind="note"
         disabled={disabled}
         onSubmit={handleAdd}
-      /> : null}
+      />
 
       {visibleNotes.length > 0 ? (
         <ul className="flex flex-col gap-1.5">
           {visibleNotes.map((note) => (
             <NoteCard
               key={note.id}
-              selected={split && note.id === openNoteId}
               note={note}
               pinned={pinnedNoteIds.has(note.id)}
               onOpen={() => onOpenNote(note.id)}
-              onTogglePinned={onTogglePinned ? () => void handleTogglePinned(note.id, !pinnedNoteIds.has(note.id)) : undefined}
+              onTogglePinned={() => void handleTogglePinned(note.id, !pinnedNoteIds.has(note.id))}
               onDelete={() => handleDelete(note.id)}
             />
           ))}
@@ -370,8 +355,5 @@ export const NotesSection: React.FC<{
     </div>
   );
 
-  if (split) {
-    return <KnowledgeSplit section="notes" list={list} detail={openView} emptyLabel={t('rightSidebar.contextNotesTodo.notes.selectHint')} />;
-  }
   return openView ?? list;
 };

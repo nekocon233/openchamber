@@ -41,7 +41,6 @@ const setupWith = (options: {
     teardownWorktree: options.sharedTeardown ?? [],
     projectActions: options.shared ?? [],
     draftStarters: [],
-    plansDir: null,
   },
   personal: {
     setupWorktree: options.personalCommands ?? [],
@@ -54,7 +53,6 @@ const setupWith = (options: {
     draftStarters: [],
     hiddenSharedActionIds: options.hidden ?? [],
     sharedTrust: null,
-    notesTodosInRepository: false,
   },
 });
 

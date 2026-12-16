@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { classifyMemory, countHighlightedMemories, memoryViewKey } from './agentMemoryBadges';
+import { classifyMemory, memoryViewKey } from './agentMemoryBadges';
 import type { AgentMemoryEntry } from './agentMemoryApi';
 
 const entry = (overrides: Partial<AgentMemoryEntry> = {}): AgentMemoryEntry => ({
@@ -38,22 +38,6 @@ describe('classifying an entry against the last look', () => {
 
   test('an entry stored exactly at the last look is not re-announced', () => {
     expect(classifyMemory(entry({ createdAt: 100, updatedAt: 100 }), 100)).toBeNull();
-  });
-});
-
-describe('counting what deserves a glance', () => {
-  test('counts new and changed together', () => {
-    const count = countHighlightedMemories([
-      entry({ id: 'a', createdAt: 200, updatedAt: 200 }),
-      entry({ id: 'b', createdAt: 50, updatedAt: 200 }),
-      entry({ id: 'c', createdAt: 50, updatedAt: 50 }),
-    ], 100);
-
-    expect(count).toBe(2);
-  });
-
-  test('an untouched store counts nothing', () => {
-    expect(countHighlightedMemories([entry({ createdAt: 1, updatedAt: 1 })], 100)).toBe(0);
   });
 });
 

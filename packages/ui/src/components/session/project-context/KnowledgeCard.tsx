@@ -1,11 +1,9 @@
 import React from 'react';
 
-import { cn } from '@/lib/utils';
 import { KnowledgeRowContextMenu, type KnowledgeMenuItem } from './KnowledgeActions';
 
 export const KnowledgeCard: React.FC<{
   entryId: string;
-  selected?: boolean;
   onOpen: () => void;
   label: string;
   header?: React.ReactNode;
@@ -13,15 +11,11 @@ export const KnowledgeCard: React.FC<{
   actions?: React.ReactNode;
   menuItems?: KnowledgeMenuItem[];
   footer?: React.ReactNode;
-}> = ({ entryId, selected = false, onOpen, label, header, children, actions, menuItems, footer }) => {
+}> = ({ entryId, onOpen, label, header, children, actions, menuItems, footer }) => {
   const card = (
     <li
       data-knowledge-entry-id={entryId}
-      className={cn(
-        'group/knowledge flex cursor-pointer flex-col gap-1 rounded-lg px-2.5 py-2 transition-colors focus-visible:outline-none',
-        selected ? 'bg-interactive-selection/40' : 'oc-tile oc-tile-hover focus-visible:bg-interactive-hover',
-      )}
-      aria-current={selected ? 'true' : undefined}
+      className="group/knowledge oc-tile oc-tile-hover flex cursor-pointer flex-col gap-1 rounded-lg px-2.5 py-2 transition-colors focus-visible:bg-interactive-hover focus-visible:outline-none"
       onClick={onOpen}
       onKeyDown={(event) => {
         if (event.target !== event.currentTarget) return;

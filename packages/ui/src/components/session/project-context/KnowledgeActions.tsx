@@ -42,7 +42,6 @@ export const KnowledgePinToggle: React.FC<{
 export type KnowledgeMenuItem = {
   id: string;
   label: string;
-  hint?: string;
   destructive?: boolean;
   disabled?: boolean;
   onSelect: () => void;
@@ -76,7 +75,6 @@ export const KnowledgeMenu: React.FC<{
             key={item.id}
             variant={item.destructive ? 'destructive' : 'default'}
             disabled={item.disabled}
-            title={item.hint}
             onClick={item.onSelect}
           >
             {item.label}
@@ -101,7 +99,6 @@ export const KnowledgeRowContextMenu: React.FC<{
           key={item.id}
           className={item.destructive ? 'text-destructive focus:text-destructive' : undefined}
           disabled={item.disabled}
-          title={item.hint}
           onClick={item.onSelect}
         >
           {item.label}

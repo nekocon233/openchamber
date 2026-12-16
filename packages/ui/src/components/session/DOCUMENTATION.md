@@ -4,7 +4,7 @@
 
 This module owns session dialogs, project and worktree entry points, scheduled-task
 editing, and shared session controls. The sidebar owns work projection and row
-interactions in `sidebar/DOCUMENTATION.md`. Project knowledge and project discovery
+interactions in `sidebar/DOCUMENTATION.md`. Knowledge and project discovery
 own their contracts in `project-context/DOCUMENTATION.md` and
 `project-import/DOCUMENTATION.md`. Space UI contracts live in
 `spaces/DOCUMENTATION.md`; host enforcement stays in `lib/spaces` and the server.

@@ -16,7 +16,3 @@ export const classifyMemory = (entry: AgentMemoryEntry, viewedAt: number): Memor
   }
   return null;
 };
-
-export const countHighlightedMemories = (entries: AgentMemoryEntry[], viewedAt: number): number => (
-  entries.reduce((total, entry) => (classifyMemory(entry, viewedAt) ? total + 1 : total), 0)
-);

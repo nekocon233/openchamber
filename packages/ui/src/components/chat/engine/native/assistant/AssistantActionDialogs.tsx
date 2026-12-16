@@ -14,8 +14,8 @@ export function ForkDialog({ sessionId, messageId, text, environment, close }: D
         sourceSessionId={sessionId} worktreeProjectDirectory={sessionProjectRef?.path ?? null} submitting={isForkSubmitting} onConfirm={handleConfirmFork} />;
 }
 
-export function PlanDialog({ text, environment, close }: DialogArgs) {
-    const { isSavingPlan, handleConfirmSaveAsPlan } = useAssistantPlanActions({ assistantPlanText: text, currentProjectRef: environment.sessionProjectRef, onSaved: close });
+export function PlanDialog({ text, close }: DialogArgs) {
+    const { isSavingPlan, handleConfirmSaveAsPlan } = useAssistantPlanActions({ assistantPlanText: text, onSaved: close });
     return <SaveProjectPlanDialog open onOpenChange={(open) => { if (!open) close(); }} initialTitle={suggestPlanTitleFromText(text)}
         sourceText={text} saving={isSavingPlan} onSave={handleConfirmSaveAsPlan} />;
 }

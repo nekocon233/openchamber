@@ -37,7 +37,8 @@ settings autosave path.
 General's Panels and links section has one device preference for showing all
 projects in PR, Issues and CI runs. The default uses the current project. The control
 and its search entry `layout.all-workspace-projects` appear on web, Electron and
-both mobile shells. Project knowledge presents one shared list.
+both mobile shells. Knowledge has one store for every project, so the setting
+does not apply to it.
 
 General's Navigation section offers the chat Issue/PR destination as a radio
 group, using `SettingsControlGroup`, `SettingsRadioGroup` and
@@ -1130,8 +1131,7 @@ Projects (`frame="page"`) and by the sidebar's project edit dialog
 (`frame="dialog"`). The header holds the icon, colour and name: the icon opens a
 popover with the colour (`shared/SettingsColorField.tsx`, the same field the
 Agents page uses) and the symbol or image, and the name is edited in place. Below
-it a tab strip splits the rest: General (new-chat defaults, the team file, trust,
-plans folder), Actions (a card grid with an editor dialog), Worktrees (setup
+it a tab strip splits the rest: General (new-chat defaults, the team file, trust), Actions (a card grid with an editor dialog), Worktrees (setup
 commands and a link to the worktrees page) and Environment (not in VS Code).
 Identity fields autosave through `useProjectIdentityAutoSave` after 450 ms.
 Unmounting flushes the pending valid name. Writes run serially and retain the

@@ -27,25 +27,25 @@ const deferred = <T,>(): Deferred<T> => {
 
 // Each request waits until the test answers it, so the order of answers is the test's.
 const summaries: Array<{ sessionId: string | null; answer: Deferred<{ notes: Array<{ id: string }>; plans: Array<{ id: string }> }> }> = [];
-const pinWrites: Array<{ sessionId: string; answer: Deferred<Pins | null> }> = [];
+const pinWrites: Array<{ sessionId: string; pinId: string; answer: Deferred<Pins | null> }> = [];
 mock.module('@/lib/sessionKnowledgeApi', () => ({
   fetchSessionKnowledgeSummary: (_directory: string | null, sessionId: string | null) => {
     const answer = deferred<{ notes: Array<{ id: string }>; plans: Array<{ id: string }> }>();
     summaries.push({ sessionId, answer });
     return answer.promise;
   },
-  setSessionProjectContextPin: (_directory: string, sessionId: string) => {
+  setSessionProjectContextPin: (_directory: string, sessionId: string, _kind: string, pinId: string) => {
     const answer = deferred<Pins | null>();
-    pinWrites.push({ sessionId, answer });
+    pinWrites.push({ sessionId, pinId, answer });
     return answer.promise;
   },
 }));
 
-const session = { id: 'A' };
+const session = { id: 'A', directory: '/project' };
 const listeners = new Set<() => void>();
 const sessionState = () => ({
   currentSessionId: session.id,
-  currentSessionDirectory: '/project',
+  currentSessionDirectory: session.directory,
   newSessionDraft: { open: false, projectContextPins: undefined },
   setDraftProjectContextPin: () => {},
 });
@@ -61,6 +61,7 @@ mock.module('@/sync/session-ui-store', () => ({
 }));
 
 const { createRoot } = await import('react-dom/client');
+const { nodeDirectoryKey } = await import('@/lib/locations/location');
 const { useSessionKnowledgePins } = await import('./useSessionKnowledgePins');
 
 let current: ReturnType<typeof useSessionKnowledgePins> | null = null;
@@ -112,4 +113,21 @@ test("a pin that finishes after a session switch leaves the new session's pins a
   write.answer.resolve({ notes: [], plans: ['p1', 'p2'] });
   await act(async () => { await toggled; });
   expect([...current!.pinnedPlanIds]).toEqual(['b1']);
+});
+
+test('in a machine session a pin copied before knowledge became global still counts and unpins by its own id', async () => {
+  session.id = 'M';
+  session.directory = nodeDirectoryKey('0123456789ab', '/repo');
+  await act(async () => { for (const listener of listeners) listener(); });
+  summaries.at(-1)!.answer.resolve(summaryOf(['hub:path_old_project:p1', 'machine-own']));
+  await flush();
+  expect([...current!.pinnedPlanIds]).toEqual(['p1']);
+
+  let toggled: Promise<boolean> | undefined;
+  act(() => { toggled = current!.togglePin('plan', 'p1', false); });
+  await flush();
+  expect(pinWrites.at(-1)!.pinId).toBe('hub:path_old_project:p1');
+  pinWrites.at(-1)!.answer.resolve({ notes: [], plans: ['machine-own'] });
+  await act(async () => { await toggled; });
+  expect([...current!.pinnedPlanIds]).toEqual([]);
 });

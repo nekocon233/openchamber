@@ -155,7 +155,7 @@ export const AssistantMessageBody = React.memo(({
     const hasStopFinish = messageFinish === 'stop';
     const effectiveStreamPhase: StreamPhase = hasStopFinish ? 'completed' : streamPhase;
 
-    const { sessionProjectRef, currentProjectRef } = useSessionProjectRef({ effectiveDirectory, canUseProjectPlanActions });
+    const { sessionProjectRef } = useSessionProjectRef(effectiveDirectory);
 
     const hasCopyableText = Boolean(hasTextContent) && !awaitingMessageCompletion;
 
@@ -167,7 +167,7 @@ export const AssistantMessageBody = React.memo(({
         isSavingPlan,
         handleSaveAsPlanClick,
         handleConfirmSaveAsPlan,
-    } = useAssistantPlanActions({ assistantPlanText, currentProjectRef });
+    } = useAssistantPlanActions({ assistantPlanText });
     const {
         isForkDialogOpen,
         setIsForkDialogOpen,
@@ -283,7 +283,6 @@ export const AssistantMessageBody = React.memo(({
         canUseProjectPlanActions,
         contextPinPending,
         contextPinned,
-        currentProjectRef,
         extraActions,
         handleForkClick,
         handleForkFromHere,

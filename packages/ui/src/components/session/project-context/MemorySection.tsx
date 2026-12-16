@@ -7,7 +7,6 @@ import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { KnowledgeCard } from './KnowledgeCard';
 import { KnowledgeEntryView } from './KnowledgeEntryView';
-import { KnowledgeSplit } from './KnowledgeSplit';
 import { KnowledgeMenu } from './KnowledgeActions';
 import { ButtonTooltip } from '@/components/ui/action-toolbar';
 import { memoryDeleteKey, scheduleKnowledgeDelete, usePendingKnowledgeDeletes } from './pendingKnowledgeDeletes';
@@ -206,8 +205,7 @@ const MemoryCard: React.FC<{
   badge: MemoryBadge;
   onOpen: () => void;
   onDelete: () => void;
-  selected: boolean;
-}> = ({ entry, badge, onOpen, onDelete , selected}) => {
+}> = ({ entry, badge, onOpen, onDelete }) => {
   const { t } = useI18n();
   const menuItems = [{
     id: 'delete',
@@ -217,7 +215,6 @@ const MemoryCard: React.FC<{
   }];
   return (
     <KnowledgeCard
-      selected={selected}
       entryId={entry.id}
       onOpen={onOpen}
       label={entry.title}
@@ -247,8 +244,7 @@ const MemoryView: React.FC<{
   onSave: (patch: { title: string; body: string }) => Promise<boolean>;
   onDelete: () => void;
   onClose: () => void;
-  showBack: boolean;
-}> = ({ entry, badge, scopeLabel, onSave, onDelete, onClose , showBack}) => {
+}> = ({ entry, badge, scopeLabel, onSave, onDelete, onClose }) => {
   const { t } = useI18n();
   const titleInput = useWorkspaceDraft(useWorkspaceChildKey('memory', entry.id, 'title'), entry.title);
   const bodyInput = useWorkspaceDraft(useWorkspaceChildKey('memory', entry.id, 'body'), entry.body);
@@ -285,8 +281,6 @@ const MemoryView: React.FC<{
 
   return (
     <KnowledgeEntryView
-      showBack={showBack}
-      backLabel={t('rightSidebar.contextNotesTodo.memory.actions.back')}
       onClose={onClose}
       meta={(
         <span className="flex min-w-0 items-center gap-1.5">
@@ -343,9 +337,7 @@ export const MemorySection: React.FC<{
   projectPath: string | null;
   openMemoryId: string | null;
   onOpenMemory: (memoryId: string | null) => void;
-  split: boolean;
-  showEntryBack?: boolean;
-}> = ({ projectPath, openMemoryId, onOpenMemory, split, showEntryBack = true }) => {
+}> = ({ projectPath, openMemoryId, onOpenMemory }) => {
   const { t } = useI18n();
   const owner = React.useContext(WorkspaceViewScope);
   const runtimeKey = React.useRef(getRuntimeKey()).current;
@@ -473,12 +465,10 @@ export const MemorySection: React.FC<{
       scopeLabel={scopeOptions.find((option) => option.id === scope)?.label ?? ''}
       onSave={(patch) => handleSave(openEntry.id, patch)}
       onDelete={() => handleDelete(openEntry.id)}
-      showBack={showEntryBack && !split}
       onClose={() => onOpenMemory(null)}
     />
   ) : scopeLoaded && (orphanTitle || orphanBody) ? (
-    <KnowledgeEntryView showBack={showEntryBack && !split} backLabel={t('rightSidebar.contextNotesTodo.memory.actions.back')}
-      meta={t('workspaceRestore.itemMissing')} onClose={() => onOpenMemory(null)}>
+    <KnowledgeEntryView meta={t('workspaceRestore.itemMissing')} onClose={() => onOpenMemory(null)}>
       <Textarea value={[orphanTitle?.value, orphanBody?.value].filter(Boolean).join('\n\n')} readOnly rows={12} className="h-full" aria-label={t('rightSidebar.contextNotesTodo.memory.actions.editBody')} />
     </KnowledgeEntryView>
   ) : null;
@@ -531,7 +521,6 @@ export const MemorySection: React.FC<{
           {visibleEntries.map((entry) => (
             <MemoryCard
               key={entry.id}
-              selected={split && entry.id === openMemoryId}
               entry={entry}
               badge={classifyMemory(entry, baseline)}
               onOpen={() => onOpenMemory(entry.id)}
@@ -543,8 +532,5 @@ export const MemorySection: React.FC<{
     </div>
   );
 
-  if (split) {
-    return <KnowledgeSplit section="memory" list={list} detail={openView} emptyLabel={t('rightSidebar.contextNotesTodo.memory.selectHint')} />;
-  }
   return openView ?? list;
 };
