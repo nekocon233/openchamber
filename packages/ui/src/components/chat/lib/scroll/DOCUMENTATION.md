@@ -7,9 +7,18 @@ The transcript is the engine's list (`components/chat/engine/transcriptList.ts`,
 - Reading-position memory is scoped to runtime, directory and session. A
   session left at its live end has no remembered anchor and reopens at the end;
   missing geometry during detach preserves an existing anchor.
-- Electron saves the bounded reading anchors in the renderer profile. The
-  desktop storage-flush event captures the visible transcript before its
-  window goes away, so a new renderer can restore the same message and offset.
+- Every runtime saves the bounded reading anchors in `localStorage`. The
+  visible transcript is captured when the page is hidden, frozen or unloaded,
+  and on the desktop storage-flush event before a window goes away, so a
+  reload or a new renderer restores the same message and offset when that
+  message is in the history it loads: Electron searches the whole history, the
+  web up to three older batches, and mobile only the first page. An older
+  position opens at the end.
+- Returning to a session restores its anchor even when the session visited in
+  between showed no transcript (a loading, empty or failed placeholder, or a
+  new-session draft). A retained list comes back with the same scroll node,
+  so detaching a list that no longer belongs to the current session marks the
+  entry unhandled, and a draft counts as leaving the session.
 - Restore anchors name a message and its row slice as well as an offset.
   Pixel offsets alone become invalid as history windows and row measurements
   change. Restore reasserts alignment until measurements stabilize within its

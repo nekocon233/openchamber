@@ -57,6 +57,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 
 - The chat follows a streaming reply with its spring glide. Landing each block at once was tried for CPU and looked broken in use; it and a setting to choose between the two are declined (`lib/scroll/DOCUMENTATION.md`).
 - The chat has one activity view. What a turn hides can be brought back by a switch that is off by default (text between steps, all steps open); a selector of view modes (Compact, Show notes, Expanded) is declined ([#8251](https://github.com/openchamber/openchamber/issues/8251)).
+- A session reopens where the reader left it, after a session switch and after a reload, on every runtime: reading positions are saved in `localStorage`, not only on desktop (decided by the maintainer, 2026-12-16; `lib/scroll/DOCUMENTATION.md`).
 - A send leaves the prompt above the composer with the previous answer in view, and the follow stops only where a reply taller than the screen starts. Placing the sent prompt at the top of the viewport with nothing following the reply shipped once and users read it as a bug; it and a setting to turn the follow off are declined, since scrolling up already releases it (`lib/scroll/DOCUMENTATION.md`).
 - No cross-session message bus (#3757). Agents already send to and read other sessions through the `openchamber` tool.
 - Chats are isolated sessions.

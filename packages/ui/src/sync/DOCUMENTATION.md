@@ -2940,12 +2940,14 @@ arrived about 250ms later, moving every row (layout shift 0.6).
 An opened session is shown already in place: at its end, or where the reader
 left it. Before KeepAlive hides a list on a session switch, and again on list
 detach for ordinary unmounts, `useChatTimelineScroll` records the topmost visible
-message and its offset (`lib/scroll/messageViewportAnchor.ts`) in an in-memory,
+message and its offset (`lib/scroll/messageViewportAnchor.ts`) in a
 100-session memory keyed by runtime, directory and session
 (`lib/scroll/sessionScrollMemory.ts`); a reader on the end clears the record.
 Unavailable measurements preserve an existing record. The before-hide snapshot
 also captures a first visit while the outgoing transcript is still measurable.
-Nothing is persisted across reloads. Re-entering the session aligns that
+The memory lives in `localStorage` on every runtime and is captured again when
+the page hides or unloads, so a reload reopens the session in place.
+Re-entering the session aligns that
 message frame by frame until it holds still, with follow off and the
 scroll-to-bottom pill shown; any wheel, touch, pointer or key input ends the
 alignment. Turn group expansion is cached by turn ID in `MessageList` so the

@@ -130,9 +130,11 @@ test('growth while following pins the end in the same call, before and after an 
     expect(node.scrollTop).toBe(1500);
 });
 
-for (const leaving of ['first reading position', 'changed reading position', 'end'] as const) {
-    test(`captures ${leaving} before a retained transcript hides and restores on return`, async () => {
-        const key = `retained-${leaving}`;
+// The session visited in between can show its own transcript, a placeholder
+// (loading, empty or failed) with no list, or a new-session draft with no id.
+for (const leaving of ['first reading position', 'changed reading position', 'end'] as const) for (const between of ['transcript', 'placeholder', 'draft'] as const) {
+    test(`captures ${leaving} before a retained transcript hides and restores on return past a ${between}`, async () => {
+        const key = `retained-${leaving}-${between}`;
         rememberSessionScrollPosition(key, leaving === 'first reading position' ? null : { messageId: 'message', offsetTop: -10 });
         let aNode: HTMLElement | null = null;
         const alignments: MessageViewportAnchor[] = [];
@@ -181,26 +183,27 @@ for (const leaving of ['first reading position', 'changed reading position', 'en
                 });
                 return () => {
                     if (anchorRef.current === handle) anchorRef.current = null;
+                    // The transcript list detaches in this layout cleanup
+                    // (useTranscriptList), after Activity has hidden its host
+                    // and before the next session's entry runs.
+                    register(null);
                 };
             }, [name, register, anchorRef]);
-            // Retained lists can unregister after Activity has hidden their
-            // host. Keep the detach on that lifecycle edge in this fixture.
-            React.useEffect(() => () => register(null), [register]);
             return <div ref={ref} data-message-id="message" />;
         }
-        function RetainedHarness({ name }: { name: string }) {
+        function RetainedHarness({ name, transcript }: { name: string | null; transcript: boolean }) {
             const anchorRef = React.useRef<AnchorHandle | null>(null);
             scroll = useChatTimelineScroll({
                 currentSessionId: name, currentSessionKey: name, composerOverlayHeight: 0,
                 messageListRef: anchorRef, sessionIsWorking: false,
             });
             const { registerList, captureOutgoingPosition } = scroll;
-            const register = React.useCallback((list: TimelineListHandle | null) => registerList(list, name), [registerList, name]);
-            return <KeepAlive cacheKey={name} capacity={4} onBeforeHide={captureOutgoingPosition}>
-                <div><RetainedList name={name} register={register} anchorRef={anchorRef} /></div>
+            const register = React.useCallback((list: TimelineListHandle | null) => registerList(list, name ?? undefined), [registerList, name]);
+            return <KeepAlive cacheKey={transcript ? name : null} capacity={4} onBeforeHide={captureOutgoingPosition}>
+                <div><RetainedList name={name ?? ''} register={register} anchorRef={anchorRef} /></div>
             </KeepAlive>;
         }
-        const select = (name: string) => act(async () => root.render(<RetainedHarness name={name} />));
+        const select = (name: string | null, transcript = true) => act(async () => root.render(<RetainedHarness name={name} transcript={transcript} />));
         await select(key);
         await frame();
         // Finish any entry alignment before the reader changes position.
@@ -213,7 +216,7 @@ for (const leaving of ['first reading position', 'changed reading position', 'en
             await frame();
         }
         alignments.length = 0;
-        await select(`${key}-B`);
+        await select(between === 'draft' ? null : `${key}-B`, between === 'transcript');
         expect(outgoing.style.display).toBe('none');
         expect(readSessionScrollPosition(key)).toEqual(leaving === 'end' ? null : { messageId: 'message', offsetTop: -30 });
         outgoing.scrollTop = 0;

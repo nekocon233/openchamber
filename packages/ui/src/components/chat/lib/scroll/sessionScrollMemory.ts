@@ -10,16 +10,26 @@ const savedPositions = z.array(z.tuple([
     z.object({ messageId: z.string(), offsetTop: z.number(), slice: z.string().optional() }),
 ])).max(SESSION_SCROLL_MEMORY_LIMIT);
 
-export function captureScrollOnStorageFlush(capture: () => void): () => void {
-    const event = 'openchamber:flush-persisted-state';
-    window.addEventListener(event, capture);
-    return () => window.removeEventListener(event, capture);
+export function captureScrollBeforePageExit(capture: () => void): () => void {
+    const flushEvent = 'openchamber:flush-persisted-state';
+    const onVisibilityChange = () => {
+        if (document.visibilityState === 'hidden') capture();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    document.addEventListener('freeze', capture);
+    window.addEventListener('pagehide', capture);
+    window.addEventListener(flushEvent, capture);
+    return () => {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+        document.removeEventListener('freeze', capture);
+        window.removeEventListener('pagehide', capture);
+        window.removeEventListener(flushEvent, capture);
+    };
 }
 
 export const canRestoreDesktopScrollFromFullHistory = isElectronShell;
 
-function readDesktopPositions(): Map<string, MessageViewportAnchor> | null {
-    if (!isElectronShell()) return null;
+function readSavedPositions(): Map<string, MessageViewportAnchor> | null {
     try {
         const records = savedPositions.safeParse(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]'));
         return new Map(records.success ? records.data : []);
@@ -29,12 +39,12 @@ function readDesktopPositions(): Map<string, MessageViewportAnchor> | null {
 }
 
 export const readSessionScrollPosition = (sessionKey: string): MessageViewportAnchor | null => {
-    return (readDesktopPositions() ?? positions).get(sessionKey) ?? null;
+    return (readSavedPositions() ?? positions).get(sessionKey) ?? null;
 };
 
 export const rememberSessionScrollPosition = (sessionKey: string, anchor: MessageViewportAnchor | null): void => {
-    const desktopPositions = readDesktopPositions();
-    const saved = desktopPositions ?? positions;
+    const stored = readSavedPositions();
+    const saved = stored ?? positions;
     if (!anchor && !saved.has(sessionKey)) return;
     saved.delete(sessionKey);
     if (anchor) saved.set(sessionKey, anchor);
@@ -42,7 +52,7 @@ export const rememberSessionScrollPosition = (sessionKey: string, anchor: Messag
         const oldest = saved.keys().next().value;
         if (oldest !== undefined) saved.delete(oldest);
     }
-    if (desktopPositions) {
+    if (stored) {
         try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify([...saved]));
         } catch {

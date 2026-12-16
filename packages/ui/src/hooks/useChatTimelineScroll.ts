@@ -20,7 +20,7 @@ import {
     type PositionTarget,
     type ViewportAnchorAlignment,
 } from '@/components/chat/lib/scroll/messageViewportAnchor';
-import { canRestoreDesktopScrollFromFullHistory, captureScrollOnStorageFlush, readSessionScrollPosition, rememberSessionViewport } from '@/components/chat/lib/scroll/sessionScrollMemory';
+import { canRestoreDesktopScrollFromFullHistory, captureScrollBeforePageExit, readSessionScrollPosition, rememberSessionViewport } from '@/components/chat/lib/scroll/sessionScrollMemory';
 import {
     isWaitingPageRevealPending,
     pendingWaitingPageID,
@@ -268,7 +268,7 @@ export const useChatTimelineScroll = ({
         if (scrollRef.current) rememberOutgoingPosition(scrollRef.current, listRef.current);
     }, [rememberOutgoingPosition]);
 
-    React.useEffect(() => captureScrollOnStorageFlush(captureOutgoingPosition), [captureOutgoingPosition]);
+    React.useEffect(() => captureScrollBeforePageExit(captureOutgoingPosition), [captureOutgoingPosition]);
     const resumeFollow = React.useCallback((passStop: boolean) => {
         isAtEndRef.current = true;
         setIsPinned(true);
@@ -532,6 +532,7 @@ export const useChatTimelineScroll = ({
         if (previousNode && previousNode !== node) {
             rememberOutgoingPosition(previousNode, listRef.current);
         }
+        if (!list && listSessionKeyRef.current !== currentSessionKeyRef.current) handledEntryRef.current = null;
         listRef.current = list;
         scrollRef.current = node;
         setScrollNode(node);
@@ -860,9 +861,8 @@ export const useChatTimelineScroll = ({
 
     const lastSessionKeyRef = React.useRef<string | null>(null);
     React.useLayoutEffect(() => {
-        if (!currentSessionId || !currentSessionKey || currentSessionKey === lastSessionKeyRef.current) {
-            return;
-        }
+        if (!currentSessionId || !currentSessionKey) { lastSessionKeyRef.current = null; return; }
+        if (currentSessionKey === lastSessionKeyRef.current) return;
         lastSessionKeyRef.current = currentSessionKey;
         MessageFreshnessDetector.getInstance().recordSessionStart(currentSessionId);
         restoreRef.current?.cancel();
