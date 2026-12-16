@@ -14,8 +14,8 @@ const browser = z.object({ context: session });
 const workflow = z.object({ run: z.object({ parentSessionId: z.string().nullable() }) });
 const removed = z.object({ parentSessionId: z.string().nullable() });
 const views = new WeakMap<object, { sessionId: string; hub: string }>();
-const plans = new Map<string, { client: object; projectId: string; planId: string; until: number }>();
-const plan = z.object({ projectId: z.string().min(1), planId: z.string().min(1), title: z.string(), directory: z.string(), sessionId: z.string() });
+const plans = new Map<string, { client: object; planId: string; until: number }>();
+const plan = z.object({ projectId: z.string().min(1).optional(), planId: z.string().min(1), title: z.string(), directory: z.string(), sessionId: z.string() });
 
 export const registerToolView = (client: SseWriter, sessionId: string, hub: string) => {
   views.set(client, { sessionId, hub });
@@ -34,7 +34,7 @@ export const grantViewedPlan = <Payload>(client: SseWriter, payload: Payload) =>
   const now = Date.now();
   for (const [id, grant] of plans) if (grant.until <= now || grant.client === client) plans.delete(id);
   const grant = randomUUID();
-  plans.set(grant, { client, projectId: properties.projectId, planId: properties.planId, until: now + 60_000 });
+  plans.set(grant, { client, planId: properties.planId, until: now + 60_000 });
   return { type: event.type, properties: { ...properties, grant } };
 };
 
@@ -43,15 +43,15 @@ const takeViewedPlan = (key: string, hub: string | null, sessionId: string) => {
   const view = grant && views.get(grant.client);
   if (!grant || !view || view.sessionId !== sessionId || view.hub !== hub || grant.until <= Date.now() || areRemoteMachinesBlocked()) return null;
   plans.delete(key);
-  return { projectId: grant.projectId, planId: grant.planId };
+  return grant.planId;
 };
 
-export const registerViewedPlanRoute = (app: Application, read: (projectId: string, planId: string) => Promise<{ raw: string } | null>) => {
+export const registerViewedPlanRoute = (app: Application, read: (planId: string) => Promise<{ raw: string } | null>) => {
   app.post('/api/openchamber/sessions/:sessionId/tool-plan', express.json({ limit: '1kb' }), async (req, res) => {
     const key = z.object({ grant: z.string().uuid() }).safeParse(req.body).data?.grant;
-    const plan = key && takeViewedPlan(key, hubServerIdOfRequest(req), req.params.sessionId ?? '');
-    if (!plan) return res.status(403).json({ error: 'This session has no grant for that plan.' });
-    const content = await read(plan.projectId, plan.planId);
+    const planId = key && takeViewedPlan(key, hubServerIdOfRequest(req), req.params.sessionId ?? '');
+    if (!planId) return res.status(403).json({ error: 'This session has no grant for that plan.' });
+    const content = await read(planId);
     if (!content) return res.status(404).json({ error: 'Plan not found.' });
     res.setHeader('Cache-Control', 'no-store');
     return res.json({ raw: content.raw });

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { PROJECT_NOTE_BODY_MAX_LENGTH, PROJECT_TODO_TEXT_MAX_LENGTH } from '../../project-context/contracts.js';
 import type { ProjectNote, ProjectTodo } from '../../project-context/contracts.js';
 import type { ApplyOp, Listing, SyncAdapter } from '../contracts.js';
-import { applyEntries, entryId, entryResult, idleUpload, keyParts, knowledgeDefaults, listedScope, mergeJsonFields, portableProject, projectsFor, revision, snapshotItems, timestamp, watchTogether, withRevision } from './knowledge-support.js';
+import { applyEntries, entryId, entryResult, idleUpload, keyParts, KNOWLEDGE_SCOPE, knowledgeDefaults, listedScope, mergeJsonFields, revision, snapshotItems, timestamp, watchTogether, withRevision } from './knowledge-support.js';
 import type { AccountSyncServices } from './services.js';
 import { jsonItem, parseJsonItem } from './support.js';
 
@@ -39,20 +39,13 @@ const itemOf = (entry: ProjectNote | ProjectTodo) => {
   return jsonItem({ ...entry });
 };
 
-export const createNotesTodosSyncAdapters = ({ projectContextRuntime: store, projectIdentityRuntime: identity }: Pick<AccountSyncServices, 'projectContextRuntime' | 'projectIdentityRuntime'>): SyncAdapter[] =>
+export const createNotesTodosSyncAdapters = ({ projectContextRuntime: store }: Pick<AccountSyncServices, 'projectContextRuntime'>): SyncAdapter[] =>
   (['notes', 'todos'] as const).map((namespace) => {
     const schema = namespace === 'notes' ? noteSchema : todoSchema;
-    const load = async (scope: string) => {
-      for (const project of projectsFor(identity, scope)) {
-        const entries = await store.readPersonalEntries(project, namespace);
-        if (entries) return entries;
-      }
-      return null;
-    };
     const apply = async (op: ApplyOp) => {
       const [scope, id, ...extra] = keyParts(op.key);
       if (!scope || !id || extra.length) return entryResult(op, 'invalid');
-      if (!portableProject(scope)) return entryResult(op, 'unavailable');
+      if (scope !== KNOWLEDGE_SCOPE) return entryResult(op, 'unavailable');
       let value = null;
       if (op.type === 'put') {
         try {
@@ -62,31 +55,24 @@ export const createNotesTodosSyncAdapters = ({ projectContextRuntime: store, pro
           return entryResult(op, 'invalid');
         }
       }
-      for (const project of projectsFor(identity, scope)) {
-        const result = await store.importPersonalEntry(project, namespace, id, value,
-          (existing) => (existing ? revision(itemOf(existing)) : null) === op.expectedRevision,
-          () => identity.storageIdOf(project) === scope);
-        if (result !== 'unavailable') return entryResult(op, result);
-      }
-      return entryResult(op, 'unavailable');
+      return entryResult(op, await store.importPersonalEntry(namespace, id, value,
+        (existing) => (existing ? revision(itemOf(existing)) : null) === op.expectedRevision));
     };
     const adapter: SyncAdapter = {
       ...knowledgeDefaults, namespace, upload: idleUpload, scopeOf, merge: mergeJsonFields,
       async list() {
         const listing: Listing = { scopes: [], items: [] };
-        for (const scope of identity.identityIds()) {
-          await listedScope<ProjectNote | ProjectTodo>(listing, scope, () => load(scope), (entry) => ({ id: entry.id, fingerprint: revision(itemOf(entry)) }));
-        }
+        await listedScope<ProjectNote | ProjectTodo>(listing, KNOWLEDGE_SCOPE, () => store.readPersonalEntries(namespace), (entry) => ({ id: entry.id, fingerprint: revision(itemOf(entry)) }));
         return listing;
       },
       async read(key) {
         const [scope, id] = keyParts(key);
-        const entry = scope && (await load(scope))?.find((entry) => entry.id === id);
-        if (!entry) throw new Error('Personal project entry is unavailable');
+        const entry = scope === KNOWLEDGE_SCOPE ? (await store.readPersonalEntries(namespace)).find((candidate) => candidate.id === id) : undefined;
+        if (!entry) throw new Error('Knowledge entry is unavailable');
         return withRevision(itemOf(entry));
       },
       apply: (ops) => applyEntries(ops, apply),
-      watch: (markDirty) => watchTogether(markDirty, store.subscribe, identity.subscribe),
+      watch: (markDirty) => watchTogether(markDirty, store.subscribe),
       snapshot: (dir) => snapshotItems(adapter, dir),
     };
     return adapter;

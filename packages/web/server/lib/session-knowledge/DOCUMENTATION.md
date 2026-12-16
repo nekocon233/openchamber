@@ -26,7 +26,7 @@ machine session. The copy belongs to session metadata, not the machine project:
 it remains available when the hub is offline. Unpinning removes it; pinning again
 captures the latest saved text.
 
-Directories beneath the managed `~/.config/openchamber/chats` root resolve to that root before project context and project memory are read. Every ordinary chat therefore shares one Chats knowledge owner instead of creating an unreachable context store for each dated session directory.
+Pinned notes and plans come from the one global knowledge store (`../project-context`), whatever the session's directory, so a Chat or a session outside any project can pin them too. Project memory still follows the directory: directories beneath the managed `~/.config/openchamber/chats` root resolve to that root before project memory is read, so every ordinary chat shares one Chats memory owner instead of one per dated session directory.
 
 ## Why the JSON parser sits on each route
 
@@ -119,11 +119,11 @@ wrote one closing line had its whole answer folded into Activity.
 A source that will not load never blanks the rest: an unreadable memory store
 still writes the pinned notes. A memory scope that failed to load is left out
 rather than indexed as empty, which would teach the agent to store again what it
-already has. When the session's pins or the project's notes and plans cannot be
+already has. When the session's pins or the knowledge store cannot be
 read, the pinned entry is left out, so the session keeps the one it holds: an
 empty block would remove the user's pinned context over a read that failed. A
-session with nothing pinned clears the entry without reading the project, so an
-unpin still takes effect while the project cannot be read. A pinned plan whose
+session with nothing pinned clears the entry without reading the store, so an
+unpin still takes effect while the store cannot be read. A pinned plan whose
 markdown cannot be read stays in the block marked `(plan content unavailable)`
 rather than disappearing, so one broken attachment does not shrink the context
 silently. The summary route answers with empty counts when its read fails, so

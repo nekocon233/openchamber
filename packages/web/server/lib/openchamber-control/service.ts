@@ -106,7 +106,6 @@ export interface ControlDependencies {
   sessionLinks?: ReturnType<typeof createSessionLinker> | null;
   workNaming?: Omit<Parameters<typeof createWorkNamer>[0], 'getSession' | 'createError'> | null;
   projectContextRuntime?: KnowledgeDependencies['projectContextRuntime'];
-  resolveProjectContextId?: KnowledgeDependencies['resolveProjectContextId'];
   isKnowledgeToolEnabled?: () => Promise<boolean>;
   isRenderToolEnabled?: () => Promise<boolean>;
   isSecretToolEnabled?: () => Promise<boolean>;
@@ -206,7 +205,6 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     sessionLinks = null,
     workNaming = null,
     projectContextRuntime = null,
-    resolveProjectContextId = null,
     isKnowledgeToolEnabled = async () => true,
     isRenderToolEnabled = async () => true,
     isSecretToolEnabled = async () => true,
@@ -321,10 +319,8 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
 
   const knowledgeActions = createProjectKnowledgeActions({
     projectContextRuntime,
-    resolveProjectContextId,
     isEnabled: isKnowledgeToolEnabled,
     showPlan,
-    resolveDirectory: (input) => sessionService.resolveDirectory(input),
   });
 
   const hasUnreadChat = async (sessionID: string) => {

@@ -1,14 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createOpenChamberControlService } from './service.js';
 import { OpenChamberControlError } from './error.js';
-import { createMemoryProjectResolver } from '../agent-memory/project-resolution.js';
-import { createProjectIdFromPath } from '../projects/project-id.js';
 
 const setup = (overrides = {}) => {
-  const context = { notes: [{ id: 'note-1', body: 'Note' }], todos: [{ id: 'todo-1', text: 'Task', completed: false }], plans: [{ id: 'plan-1', title: 'Plan', file: 'plan.md', source: 'personal', createdAt: 1 }] };
+  const context = { notes: [{ id: 'note-1', body: 'Note' }], todos: [{ id: 'todo-1', text: 'Task', completed: false }], plans: [{ id: 'plan-1', title: 'Plan', file: 'plan.md', createdAt: 1 }] };
   const runtime = {
     readContext: vi.fn(async () => context),
-    createNote: vi.fn(async (projectId, note) => ({ note: { id: 'note-2', ...note }, context })),
+    createNote: vi.fn(async (note) => ({ note: { id: 'note-2', ...note }, context })),
     updateNote: vi.fn(async () => ({ note: context.notes[0], context })),
     deleteNote: vi.fn(async () => ({ deleted: true, context })),
     createTodo: vi.fn(async () => ({ todo: context.todos[0], context })),
@@ -18,32 +16,17 @@ const setup = (overrides = {}) => {
     createPlan: vi.fn(async () => ({ plan: context.plans[0], context })),
     updatePlan: vi.fn(async () => ({ plan: context.plans[0], context })),
     deletePlan: vi.fn(async () => ({ deleted: true, context })),
-    setPlanSession: vi.fn(async (projectId, planId, { sessionId }) => ({
+    setPlanSession: vi.fn(async (planId, { sessionId }) => ({
       plan: sessionId === null ? context.plans[0] : { ...context.plans[0], session: { sessionId, linkedAt: 5 } },
       context,
     })),
-    plansDirFor: vi.fn(() => '/data/plans'),
+    plansDir: '/data/plans',
   };
-  const resolveProjectContextId = createMemoryProjectResolver({
-    listProjectPaths: async () => ['/repo', '/registered-worktree'],
-    resolvePrimaryWorktreeRoot: async () => ({ root: '/repo' }),
-    managedProjectRoots: ['/chats'],
-  });
-  const service = createOpenChamberControlService({
-    projectContextRuntime: runtime,
-    resolveProjectContextId,
-    sessionService: { resolveDirectory: async ({ projectId }) => {
-      if (projectId === 'configured-repo') return '/repo';
-      if (projectId === 'configured-worktree') return '/registered-worktree';
-      if (projectId === 'missing-folder') throw new OpenChamberControlError('Project folder missing', 400);
-      throw new OpenChamberControlError('Project not found', 404);
-    } },
-    ...overrides,
-  });
+  const service = createOpenChamberControlService({ projectContextRuntime: runtime, ...overrides });
   return { service, runtime, context };
 };
 
-describe('project knowledge control actions', () => {
+describe('knowledge control actions', () => {
   it('warns when a saved plan has no Steps checklist, so the agent adds one', async () => {
     const { service } = setup();
     const bare = await service.execute('knowledge.save', { kind: 'plan', body: '# Release\n\nShip it' }, '/repo');
@@ -59,38 +42,36 @@ describe('project knowledge control actions', () => {
   });
 
   it.each([
-    [{}, '/worktree', '/repo'],
-    [{ projectId: 'configured-repo' }, '/other', '/repo'],
-    [{ directory: '/registered-worktree' }, '/other', '/registered-worktree'],
-    [{ projectId: 'configured-worktree' }, '/other', '/registered-worktree'],
-    [{}, '/chats/2026-10-08/ses_1', '/chats'],
-  ])('resolves configured scope and calling directories to the storage owner', async (input, callingDirectory, ownerDirectory) => {
-    const { service, runtime } = setup();
-    const result = await service.execute('knowledge.list', input, callingDirectory);
-    const owner = createProjectIdFromPath(ownerDirectory);
-    expect(result.projectId).toBe(owner);
-    expect(runtime.readContext).toHaveBeenCalledWith(owner);
+    [{}, '/worktree'],
+    [{}, '/chats/2026-10-08/ses_1'],
+    [{}, undefined],
+    [{ projectId: 'missing' }, '/repo'],
+    [{ projectId: 'configured-repo', directory: '/repo' }, '/repo'],
+    [{ directory: 'relative' }, '/other'],
+  ])('lists the one store whole, plans with their file path, for %j called from %s', async (input, callingDirectory) => {
+    // An older plugin still sends the project it used to scope by; it reads the same entries.
+    const { service, context } = setup();
+    expect(await service.execute('knowledge.list', input, callingDirectory)).toEqual({
+      notes: context.notes,
+      todos: context.todos,
+      plans: [{ id: 'plan-1', title: 'Plan', createdAt: 1, path: '/data/plans/plan.md' }],
+    });
   });
 
   it.each([
-    [{ projectId: 'missing' }, '/repo', 404],
-    [{ projectId: 'missing-folder' }, '/repo', 400],
-    [{ projectId: 'configured-repo', directory: '/repo' }, '/repo', 400],
-    [{ projectId: '' }, '/repo', 400],
-    [{ projectId: 3 }, '/repo', 400],
-    [{ directory: ' ' }, '/repo', 400],
-    [{ directory: 3 }, '/repo', 400],
-    [{ directory: 'relative' }, '/repo', 400],
-    [{}, undefined, 400],
-  ])('rejects invalid scope before storage access', async (input, directory, statusCode) => {
+    [{ projectId: '' }],
+    [{ projectId: 3 }],
+    [{ directory: ' ' }],
+    [{ directory: 3 }],
+  ])('rejects a malformed scope %j before storage access', async (input) => {
     const { service, runtime } = setup();
-    await expect(service.execute('knowledge.list', input, directory)).rejects.toMatchObject({ statusCode });
+    await expect(service.execute('knowledge.list', input, '/repo')).rejects.toMatchObject({ statusCode: 400 });
     expect(runtime.readContext).not.toHaveBeenCalled();
   });
 
-  it('rejects unresolved owners and unavailable dependencies', async () => {
-    await expect(setup({ resolveProjectContextId: async () => '' }).service.execute('knowledge.list', {}, '/repo')).rejects.toMatchObject({ statusCode: 404 });
-    await expect(setup({ projectContextRuntime: null }).service.execute('knowledge.list', {}, '/repo')).rejects.toMatchObject({ statusCode: 503 });
+  it('reports knowledge as unavailable on a server without the store', async () => {
+    await expect(setup({ projectContextRuntime: null }).service.execute('knowledge.list', {}, '/repo'))
+      .rejects.toMatchObject({ statusCode: 503, message: 'Knowledge is not available on this server' });
   });
 
   it('refuses every action once the tool is switched off, before storage access', async () => {
@@ -100,24 +81,6 @@ describe('project knowledge control actions', () => {
     await expect(service.execute('knowledge.list', {}, '/repo')).rejects.toMatchObject({ statusCode: 403 });
     expect(runtime.createNote).not.toHaveBeenCalled();
     expect(runtime.readContext).not.toHaveBeenCalled();
-  });
-
-  it('lists everything at once, plans by title and file path', async () => {
-    const { service, runtime, context } = setup();
-    runtime.readContext.mockResolvedValue({
-      ...context,
-      sharedPlansDir: '/repo/plans',
-      plans: [...context.plans, { id: 'shared:team.md', title: 'Team', file: 'team.md', source: 'shared', createdAt: 0 }],
-    });
-    expect(await service.execute('knowledge.list', {}, '/repo')).toEqual({
-      projectId: createProjectIdFromPath('/repo'),
-      notes: context.notes,
-      todos: context.todos,
-      plans: [
-        { id: 'plan-1', title: 'Plan', source: 'personal', createdAt: 1, path: '/data/plans/plan.md' },
-        { id: 'shared:team.md', title: 'Team', source: 'shared', createdAt: 0, path: '/repo/plans/team.md' },
-      ],
-    });
   });
 
   it('lists only the kind it is asked for, so todos are not pushed out by long notes', async () => {
@@ -131,49 +94,47 @@ describe('project knowledge control actions', () => {
 
   it('dispatches every kind through save and delete', async () => {
     const { service, runtime, context } = setup();
-    const owner = createProjectIdFromPath('/repo');
     const call = (action, input = {}) => service.execute(action, input, '/repo', { contextSessionId: 'ses_caller' });
 
     await call('knowledge.save', { kind: 'note', body: 'New', source: 'manual', origin: { sessionId: 'spoof' } });
-    expect(runtime.createNote).toHaveBeenCalledWith(owner, { body: 'New', source: 'agent', origin: { sessionId: 'ses_caller' } });
+    expect(runtime.createNote).toHaveBeenCalledWith({ body: 'New', source: 'agent', origin: { sessionId: 'ses_caller' } });
     await call('knowledge.save', { kind: 'note', id: 'note-1', body: 'Edit', expected: 'Note' });
-    expect(runtime.updateNote).toHaveBeenCalledWith(owner, 'note-1', { body: 'Edit' }, { expectedBody: 'Note' });
+    expect(runtime.updateNote).toHaveBeenCalledWith('note-1', { body: 'Edit' }, { expectedBody: 'Note' });
 
     expect((await call('knowledge.save', { kind: 'todo', body: 'New', completed: true })).todo).toEqual(context.todos[0]);
-    expect(runtime.createTodo).toHaveBeenCalledWith(owner, { text: 'New', completed: true });
+    expect(runtime.createTodo).toHaveBeenCalledWith({ text: 'New', completed: true });
     await call('knowledge.save', { kind: 'todo', id: 'todo-1', completed: true });
-    expect(runtime.updateTodo).toHaveBeenLastCalledWith(owner, 'todo-1', { completed: true });
+    expect(runtime.updateTodo).toHaveBeenLastCalledWith('todo-1', { completed: true });
     await call('knowledge.save', { kind: 'todo', id: 'todo-1', body: 'Edited' });
-    expect(runtime.updateTodo).toHaveBeenLastCalledWith(owner, 'todo-1', { text: 'Edited' });
+    expect(runtime.updateTodo).toHaveBeenLastCalledWith('todo-1', { text: 'Edited' });
 
     expect((await call('knowledge.save', { kind: 'plan', body: '# Release\n\nShip it' })).plan)
-      .toEqual({ id: 'plan-1', title: 'Plan', source: 'personal', createdAt: 1, path: '/data/plans/plan.md' });
-    expect(runtime.createPlan).toHaveBeenCalledWith(owner, { title: 'Release', body: 'Ship it' });
-    await call('knowledge.save', { kind: 'plan', id: 'shared:team.md', body: '# Edited\r\n', expected: '# Plan\n' });
-    expect(runtime.updatePlan).toHaveBeenCalledWith(owner, 'shared:team.md', { raw: '# Edited\r\n' }, { expectedRaw: '# Plan\n' });
+      .toEqual({ id: 'plan-1', title: 'Plan', createdAt: 1, path: '/data/plans/plan.md' });
+    expect(runtime.createPlan).toHaveBeenCalledWith({ title: 'Release', body: 'Ship it' });
+    await call('knowledge.save', { kind: 'plan', id: 'plan-1', body: '# Edited\r\n', expected: '# Plan\n' });
+    expect(runtime.updatePlan).toHaveBeenCalledWith('plan-1', { raw: '# Edited\r\n' }, { expectedRaw: '# Plan\n' });
 
     for (const [kind, method] of [['note', 'deleteNote'], ['todo', 'deleteTodo'], ['plan', 'deletePlan']]) {
-      expect(await call('knowledge.delete', { kind, id: 'x' })).toEqual({ projectId: owner, deleted: true });
-      expect(runtime[method]).toHaveBeenCalledWith(owner, 'x');
+      expect(await call('knowledge.delete', { kind, id: 'x' })).toEqual({ deleted: true });
+      expect(runtime[method]).toHaveBeenCalledWith('x');
     }
   });
 
   it('forwards plan links and dependencies, null and [] included, and allows link-only updates', async () => {
     const { service, runtime } = setup();
-    const owner = createProjectIdFromPath('/repo');
     const call = (input) => service.execute('knowledge.save', input, '/repo', { contextSessionId: 'ses_caller' });
 
     await call({ kind: 'note', body: 'New', planId: 'plan-1' });
-    expect(runtime.createNote).toHaveBeenCalledWith(owner, { body: 'New', source: 'agent', origin: { sessionId: 'ses_caller' }, planId: 'plan-1' });
+    expect(runtime.createNote).toHaveBeenCalledWith({ body: 'New', source: 'agent', origin: { sessionId: 'ses_caller' }, planId: 'plan-1' });
     await call({ kind: 'note', id: 'note-1', planId: null, expected: 'Note' });
-    expect(runtime.updateNote).toHaveBeenLastCalledWith(owner, 'note-1', { planId: null }, { expectedBody: 'Note' });
+    expect(runtime.updateNote).toHaveBeenLastCalledWith('note-1', { planId: null }, { expectedBody: 'Note' });
 
     await call({ kind: 'todo', body: 'Step', planId: 'plan-1', dependsOn: ['todo-1'] });
-    expect(runtime.createTodo).toHaveBeenCalledWith(owner, { text: 'Step', completed: false, planId: 'plan-1', dependsOn: ['todo-1'] });
+    expect(runtime.createTodo).toHaveBeenCalledWith({ text: 'Step', completed: false, planId: 'plan-1', dependsOn: ['todo-1'] });
     await call({ kind: 'todo', id: 'todo-1', dependsOn: [] });
-    expect(runtime.updateTodo).toHaveBeenLastCalledWith(owner, 'todo-1', { dependsOn: [] });
+    expect(runtime.updateTodo).toHaveBeenLastCalledWith('todo-1', { dependsOn: [] });
     await call({ kind: 'todo', id: 'todo-1', planId: null });
-    expect(runtime.updateTodo).toHaveBeenLastCalledWith(owner, 'todo-1', { planId: null });
+    expect(runtime.updateTodo).toHaveBeenLastCalledWith('todo-1', { planId: null });
   });
 
   it('lists one plan with its notes and todos, and the todos ready to start', async () => {
@@ -187,7 +148,7 @@ describe('project knowledge control actions', () => {
       ...context,
       notes: [{ id: 'n1', body: 'In plan', planId: 'plan-1' }, { id: 'n2', body: 'Standalone' }],
       todos,
-      plans: [{ ...context.plans[0], session: { sessionId: 'ses_w', linkedAt: 5 } }, { id: 'plan-2', title: 'Other', file: 'other.md', source: 'personal', createdAt: 2 }],
+      plans: [{ ...context.plans[0], session: { sessionId: 'ses_w', linkedAt: 5 } }, { id: 'plan-2', title: 'Other', file: 'other.md', createdAt: 2 }],
     }));
     const list = async (input) => {
       const result = await service.execute('knowledge.list', input, '/repo');
@@ -209,14 +170,13 @@ describe('project knowledge control actions', () => {
 
   it('sets, replaces and clears a plan session in a call of its own', async () => {
     const { service, runtime } = setup();
-    const owner = createProjectIdFromPath('/repo');
     const call = (input) => service.execute('knowledge.save', { kind: 'plan', ...input }, '/repo', { contextSessionId: 'ses_caller' });
 
     const linked = await call({ id: 'plan-1', sessionId: 'ses_worker' });
-    expect(runtime.setPlanSession).toHaveBeenLastCalledWith(owner, 'plan-1', { sessionId: 'ses_worker' });
-    expect(linked).toEqual({ projectId: owner, plan: { id: 'plan-1', title: 'Plan', source: 'personal', createdAt: 1, path: '/data/plans/plan.md', session: { sessionId: 'ses_worker', linkedAt: 5 } } });
+    expect(runtime.setPlanSession).toHaveBeenLastCalledWith('plan-1', { sessionId: 'ses_worker' });
+    expect(linked).toEqual({ plan: { id: 'plan-1', title: 'Plan', createdAt: 1, path: '/data/plans/plan.md', session: { sessionId: 'ses_worker', linkedAt: 5 } } });
     expect(await call({ id: 'plan-1', sessionId: null })).not.toHaveProperty('plan.session');
-    expect(runtime.setPlanSession).toHaveBeenLastCalledWith(owner, 'plan-1', { sessionId: null });
+    expect(runtime.setPlanSession).toHaveBeenLastCalledWith('plan-1', { sessionId: null });
     expect(runtime.updatePlan).not.toHaveBeenCalled();
 
     runtime.setPlanSession.mockResolvedValue(null);
@@ -289,9 +249,17 @@ describe('project knowledge control actions', () => {
   it('shows an existing plan to every connected window and says when nobody is there', async () => {
     const showPlan = vi.fn(() => 2);
     const { service, runtime } = setup({ showPlan });
+    // The window opens the plan beside a folder, so it needs an absolute one.
+    for (const [input, callingDirectory] of [[{}, undefined], [{ directory: 'relative' }, '/repo']]) {
+      await expect(service.execute('knowledge.show', { kind: 'plan', id: 'plan-1', ...input }, callingDirectory))
+        .rejects.toMatchObject({ statusCode: 400 });
+    }
+    expect(runtime.readPlan).not.toHaveBeenCalled();
     expect(await service.execute('knowledge.show', { kind: 'plan', id: 'plan-1' }, '/repo/sub', { contextSessionId: 'ses_1' }))
-      .toEqual({ projectId: createProjectIdFromPath('/repo'), planId: 'plan-1', shown: true });
-    expect(showPlan).toHaveBeenCalledWith({ projectId: createProjectIdFromPath('/repo'), planId: 'plan-1', title: 'Plan', directory: '/repo/sub', sessionId: 'ses_1' });
+      .toEqual({ planId: 'plan-1', shown: true });
+    expect(showPlan).toHaveBeenCalledWith({ projectId: 'knowledge', planId: 'plan-1', title: 'Plan', directory: '/repo/sub', sessionId: 'ses_1' });
+    await service.execute('knowledge.show', { kind: 'plan', id: 'plan-1', directory: '/other' }, '/repo/sub');
+    expect(showPlan).toHaveBeenLastCalledWith(expect.objectContaining({ directory: '/other', sessionId: null }));
     showPlan.mockReturnValue(0);
     await expect(service.execute('knowledge.show', { kind: 'plan', id: 'plan-1' }, '/repo')).rejects.toMatchObject({ statusCode: 503 });
     runtime.readPlan.mockResolvedValue(null);
@@ -318,7 +286,7 @@ describe('project knowledge control actions', () => {
     await expect(service.execute('knowledge.save', { kind: 'note', id: 'note-1', body: 'New', expected: 'Note' }, '/repo')).rejects.toMatchObject({ statusCode: 409 });
     runtime.deleteTodo.mockRejectedValue(Object.assign(new Error('Dependencies cannot form a cycle'), { status: 409 }));
     await expect(service.execute('knowledge.delete', { kind: 'todo', id: 'todo-1' }, '/repo')).rejects.toMatchObject({ statusCode: 409 });
-    runtime.readContext.mockRejectedValue(new Error('Stored project context is malformed'));
-    await expect(service.execute('knowledge.list', {}, '/repo')).rejects.toMatchObject({ statusCode: 500, message: 'Stored project context is malformed' });
+    runtime.readContext.mockRejectedValue(new Error('Stored knowledge is malformed'));
+    await expect(service.execute('knowledge.list', {}, '/repo')).rejects.toMatchObject({ statusCode: 500, message: 'Stored knowledge is malformed' });
   });
 });

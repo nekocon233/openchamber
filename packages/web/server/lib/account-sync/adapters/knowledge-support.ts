@@ -41,6 +41,7 @@ export const mergeJsonFields = (input: MergeInput): MergeResult => {
   return value ? { type: 'merged', item: jsonItem(value) } : { type: 'take-remote' };
 };
 
+export const KNOWLEDGE_SCOPE = 'knowledge';
 export const portableProject = (scope: string) => isGitIdentityId(scope);
 export const projectsFor = (identity: AccountSyncServices['projectIdentityRuntime'], scope: string) =>
   identity.projectIdsWithIdentity(scope).sort();

@@ -32,7 +32,6 @@ const emptyPersonal = {
   draftStarters: [],
   hiddenSharedActionIds: [],
   sharedTrust: null,
-  notesTodosInRepository: false,
 };
 
 const createRuntime = async (deps = {}) => {
@@ -135,7 +134,6 @@ describe('project setup sanitizers', () => {
       draftStarters: [{ type: 'skill', name: 's' }],
       hiddenSharedActionIds: ['dev'],
       sharedTrust: { hash: 'sha256:abc', trustedAt: 5 },
-      notesTodosInRepository: true,
     });
     expect(projectSetupViewOf(null)).toEqual(emptyPersonal);
   });
@@ -167,10 +165,6 @@ describe('project setup sanitizers', () => {
     expect(() => projectSetupPatchToStored({ setupWorktreeMode: 'merge' })).toThrow('setupWorktreeMode must be');
     expect(() => projectSetupPatchToStored({ sharedTrustHash: '' })).toThrow('sharedTrustHash must be');
     expect(projectSetupPatchToStored({ sharedTrustHash: null })).toEqual({ sharedTrust: undefined });
-    expect(projectSetupPatchToStored({ notesTodosInRepository: true })).toEqual({ notesTodosInRepository: true });
-    // Off removes the key: the personal file holds only what the user turned on.
-    expect(projectSetupPatchToStored({ notesTodosInRepository: false })).toEqual({ notesTodosInRepository: undefined });
-    expect(() => projectSetupPatchToStored({ notesTodosInRepository: 'yes' })).toThrow('notesTodosInRepository must be');
     expect(projectSetupPatchToStored({ sharedTrustHash: 'sha256:x' }).sharedTrust).toMatchObject({ hash: 'sha256:x' });
     expect(() => projectSetupPatchToStored([])).toThrow('patch must be');
   });
@@ -446,38 +440,20 @@ describe('project setup runtime', () => {
     }
   });
 
-  it('turns repository notes and todos on per project through the switch, which commits the option', async () => {
-    const switched = [];
-    const { runtime, tempRoot, cleanup } = await createRuntime({
-      switchNotesTodosStorage: async (id, { enabled, file, commit }) => {
-        switched.push({ id, enabled, file });
-        await commit();
-      },
-    });
+  it('finds the repository notes file of a checkout an older build kept its notes in, for the knowledge migration', async () => {
+    const { runtime, tempRoot, cleanup } = await createRuntime();
     try {
       const projectID = createProjectIdFromPath(path.join(tempRoot, 'repo'));
+      const otherID = createProjectIdFromPath(path.join(tempRoot, 'other'));
       const file = path.join(tempRoot, 'repo', '.openchamber', 'notes-todos.json');
-      expect(await runtime.resolveNotesTodosFile(projectID)).toBeNull();
-      await runtime.updateProjectSetup(projectID, { notesTodosInRepository: true });
-      expect((await runtime.readProjectSetup(projectID)).personal.notesTodosInRepository).toBe(true);
+      await mkdir(path.join(tempRoot, 'projects'), { recursive: true });
+      await writeFile(path.join(tempRoot, 'projects', `${projectID}.json`), JSON.stringify({ version: 1, notesTodosInRepository: true }));
+      await writeFile(path.join(tempRoot, 'projects', `${otherID}.json`), JSON.stringify({ version: 1 }));
       expect(await runtime.resolveNotesTodosFile(projectID)).toBe(file);
-      await runtime.updateProjectSetup(projectID, { notesTodosInRepository: true });
-      await runtime.updateProjectSetup(projectID, { notesTodosInRepository: false });
-      expect(await runtime.resolveNotesTodosFile(projectID)).toBeNull();
-      expect(switched).toEqual([{ id: projectID, enabled: true, file }, { id: projectID, enabled: false, file }]);
-    } finally {
-      await cleanup();
-    }
-  });
-
-  it('keeps the option when the switch fails', async () => {
-    const { runtime, tempRoot, cleanup } = await createRuntime({
-      switchNotesTodosStorage: async () => { throw new Error('move failed'); },
-    });
-    try {
-      const projectID = createProjectIdFromPath(path.join(tempRoot, 'repo'));
-      await expect(runtime.updateProjectSetup(projectID, { notesTodosInRepository: true })).rejects.toThrow('move failed');
-      expect((await runtime.readProjectSetup(projectID)).personal.notesTodosInRepository).toBe(false);
+      expect(await runtime.resolveNotesTodosFile(otherID)).toBeNull();
+      // A migration that failed retries at the next start; a setup save in between keeps the option it reads.
+      await runtime.updateProjectSetup(projectID, { setupWorktree: ['bun install'] });
+      expect(await runtime.resolveNotesTodosFile(projectID)).toBe(file);
     } finally {
       await cleanup();
     }

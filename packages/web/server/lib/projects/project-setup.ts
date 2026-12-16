@@ -130,7 +130,6 @@ export const projectSetupViewOf = z.unknown().transform((raw): PersonalProjectSe
     draftStarters: sanitizeDraftStarters(document.draftStarters),
     hiddenSharedActionIds: sanitizeIdList(document.hiddenSharedActionIds),
     sharedTrust: sharedTrustOf(document.sharedTrust),
-    notesTodosInRepository: document.notesTodosInRepository === true,
   };
 }).parse;
 
@@ -187,12 +186,6 @@ export const projectSetupPatchToStored = z.unknown().transform((patch): StoredPr
     const hash = patch.sharedTrustHash;
     if (hash !== null && (!isText(hash) || !hash.trim())) throw new Error('sharedTrustHash must be a non-empty string or null');
     stored.sharedTrust = hash === null ? undefined : { hash: hash.trim(), trustedAt: Date.now() };
-  }
-  if ('notesTodosInRepository' in patch) {
-    if (patch.notesTodosInRepository !== true && patch.notesTodosInRepository !== false) {
-      throw new Error('notesTodosInRepository must be a boolean');
-    }
-    stored.notesTodosInRepository = patch.notesTodosInRepository || undefined;
   }
   if ('projectPath' in patch) {
     if (!isText(patch.projectPath)) throw new Error('projectPath must be a string');

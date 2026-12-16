@@ -11,7 +11,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAgentToolRuntime, managedPermissionRules } from './runtime.js';
 import { createOpenChamberControlService } from '../openchamber-control/service.js';
 import { createProjectContextRuntime } from '../project-context/runtime.js';
-import { createProjectIdFromPath } from '../projects/project-id.js';
 import { AGENT_TOOL_ACTION_TITLES, OPENCHAMBER_AGENT_TOOL_ACTION_DEFINITIONS, OPENCHAMBER_CONTROL_ACTION_DEFINITIONS } from '../openchamber-control/actions.js';
 
 const temporaryDirectories = [];
@@ -168,22 +167,17 @@ describe('agent tool action allowlist', () => {
 });
 
 describe('managed agent tool runtime', () => {
-  it('rejects a stale note replacement from a second session without a write or event', async () => {
-    const owner = createProjectIdFromPath('/repo');
+  it('rejects a stale note replacement from a session in another project without a write or event', async () => {
     const onChanged = vi.fn();
     const { runtime, dataDir } = await createRuntime({
-      resolveSessionDirectory: async (id) => ['ses_A', 'ses_B'].includes(id) ? '/repo' : null,
+      resolveSessionDirectory: async (id) => ({ ses_A: '/repo-a', ses_B: '/repo-b' })[id] ?? null,
       executeAction: (...args) => service.execute(...args),
     });
     const projectContextRuntime = createProjectContextRuntime({
-      fsPromises: fs, path, projectsDirPath: path.join(dataDir, 'projects'),
+      fsPromises: fs, path, knowledgeDirPath: path.join(dataDir, 'knowledge'),
       createId: () => 'note-1', onChanged,
     });
-    const service = createOpenChamberControlService({
-      projectContextRuntime,
-      resolveProjectContextId: async (directory) => directory === '/repo' ? owner : '',
-      sessionService: { resolveDirectory: async () => '/repo' },
-    });
+    const service = createOpenChamberControlService({ projectContextRuntime });
     const call = (sessionID, action, parameters = {}) => runtime.execute({
       tool: 'openchamber_knowledge', sessionID, input: { action, ...parameters },
     });
@@ -193,14 +187,14 @@ describe('managed agent tool runtime', () => {
     expect(a.body).toBe('v1');
     expect(b.body).toBe('v1');
     expect(await call('ses_A', 'save', { kind: 'note', id: a.id, body: 'v2', expected: a.body }))
-      .toMatchObject({ ok: true, action: 'knowledge.save', data: { projectId: owner, note: { body: 'v2' } } });
-    const committed = await fs.readFile(projectContextRuntime.contextPathFor(owner), 'utf8');
+      .toMatchObject({ ok: true, action: 'knowledge.save', data: { note: { body: 'v2' } } });
+    const committed = await fs.readFile(projectContextRuntime.contextPath, 'utf8');
     const events = onChanged.mock.calls.length;
     expect(await call('ses_B', 'save', { kind: 'note', id: b.id, body: 'v3', expected: b.body }))
       .toEqual({ schemaVersion: 1, ok: false, action: 'knowledge.save', error: {
-        kind: 'usage', message: 'Project note changed; reload before saving',
+        kind: 'usage', message: 'Note changed; reload before saving',
       } });
-    expect(await fs.readFile(projectContextRuntime.contextPathFor(owner), 'utf8')).toBe(committed);
+    expect(await fs.readFile(projectContextRuntime.contextPath, 'utf8')).toBe(committed);
     expect(onChanged).toHaveBeenCalledTimes(events);
     const reread = (await call('ses_B', 'list')).data.notes[0];
     expect(reread).toMatchObject({ body: 'v2', origin: { sessionId: 'ses_A' } });
@@ -210,7 +204,6 @@ describe('managed agent tool runtime', () => {
 
   it('runs generated knowledge calls through authenticated HTTP and persistent storage', async () => {
     const directory = '/repo';
-    const owner = createProjectIdFromPath(directory);
     const onChanged = vi.fn();
     const showPlan = vi.fn(() => 1);
     const { runtime, dataDir } = await createRuntime({
@@ -218,16 +211,10 @@ describe('managed agent tool runtime', () => {
       executeAction: (...args) => service.execute(...args),
     });
     const projectContextRuntime = createProjectContextRuntime({
-      fsPromises: fs, path, projectsDirPath: path.join(dataDir, 'projects'),
+      fsPromises: fs, path, knowledgeDirPath: path.join(dataDir, 'knowledge'),
       createId: () => crypto.randomUUID(), onChanged,
-      resolveSharedPlansDir: async () => path.join(dataDir, 'shared-plans'),
     });
-    const service = createOpenChamberControlService({
-      projectContextRuntime,
-      resolveProjectContextId: async (resolved) => resolved === directory ? owner : '',
-      sessionService: { resolveDirectory: async () => directory },
-      showPlan,
-    });
+    const service = createOpenChamberControlService({ projectContextRuntime, showPlan });
     const prepared = await prepareManagedEnv(runtime, { includeControl: false, includeWeb: false, includeMemory: false, includeKnowledge: true });
     const tools = await loadTools(dataDir, 'persistent-knowledge');
     const app = express();
@@ -247,20 +234,20 @@ describe('managed agent tool runtime', () => {
         .toMatchObject({ ok: false, error: { kind: 'usage', message: expect.stringContaining('"origin"') } });
       expect(onChanged).not.toHaveBeenCalled();
       const created = await call('save', { kind: 'note', body: 'Agent note' });
-      expect(created).toMatchObject({ ok: true, schemaVersion: 1, data: { projectId: owner, note: { body: 'Agent note', source: 'agent', origin: { sessionId: 'ses_caller' } } } });
+      expect(created).toMatchObject({ ok: true, schemaVersion: 1, data: { note: { body: 'Agent note', source: 'agent', origin: { sessionId: 'ses_caller' } } } });
       const noteId = created.data.note.id;
       const note = (await call('list')).data.notes.find((entry) => entry.id === noteId);
       expect((await call('save', { kind: 'note', id: noteId, body: 'Edited note', expected: note.body })).ok).toBe(true);
       const beforeNoteConflict = onChanged.mock.calls.length;
-      const beforeNoteWrite = await fs.readFile(projectContextRuntime.contextPathFor(owner), 'utf8');
+      const beforeNoteWrite = await fs.readFile(projectContextRuntime.contextPath, 'utf8');
       expect(await call('save', { kind: 'note', id: noteId, body: 'Stale note', expected: note.body })).toMatchObject({
         ok: false, error: { kind: 'usage', message: expect.stringContaining('reload before saving') },
       });
       expect(onChanged).toHaveBeenCalledTimes(beforeNoteConflict);
-      expect(await fs.readFile(projectContextRuntime.contextPathFor(owner), 'utf8')).toBe(beforeNoteWrite);
+      expect(await fs.readFile(projectContextRuntime.contextPath, 'utf8')).toBe(beforeNoteWrite);
 
       const todoId = (await call('save', { kind: 'todo', body: 'First' })).data.todo.id;
-      await projectContextRuntime.createTodo(owner, { text: 'UI item' });
+      await projectContextRuntime.createTodo({ text: 'UI item' });
       expect((await call('save', { kind: 'todo', id: todoId, completed: true })).data.todo).toMatchObject({ id: todoId, completed: true });
 
       const createdPlan = (await call('save', { kind: 'plan', body: '# Agent plan\n\n- [ ] Original' })).data.plan;
@@ -274,8 +261,8 @@ describe('managed agent tool runtime', () => {
       const beforeConflict = onChanged.mock.calls.length;
       expect(await call('save', { kind: 'plan', id: planId, body: '# Stale', expected: original })).toMatchObject({ ok: false, error: { kind: 'usage' } });
       expect(onChanged).toHaveBeenCalledTimes(beforeConflict);
-      expect((await call('show', { kind: 'plan', id: planId })).data).toEqual({ projectId: owner, planId, shown: true });
-      expect(showPlan).toHaveBeenCalledWith({ projectId: owner, planId, title: 'Agent plan', directory, sessionId: 'ses_caller' });
+      expect((await call('show', { kind: 'plan', id: planId })).data).toEqual({ planId, shown: true });
+      expect(showPlan).toHaveBeenCalledWith({ projectId: 'knowledge', planId, title: 'Agent plan', directory, sessionId: 'ses_caller' });
 
       const listed = (await call('list')).data;
       expect(listed.notes[0]).toMatchObject({ id: noteId, body: 'Edited note', source: 'agent' });
@@ -312,9 +299,9 @@ describe('managed agent tool runtime', () => {
 
       expect((await call('save', { kind: 'plan', id: planId, sessionId: 'ses_worker' })).data.plan)
         .toMatchObject({ id: planId, path: createdPlan.path, session: { sessionId: 'ses_worker' } });
-      const beforeMixed = await fs.readFile(projectContextRuntime.contextPathFor(owner), 'utf8');
+      const beforeMixed = await fs.readFile(projectContextRuntime.contextPath, 'utf8');
       expect(await call('save', { kind: 'plan', id: planId, sessionId: 'ses_other', body: '# Mixed' })).toMatchObject({ ok: false, error: { kind: 'usage' } });
-      expect(await fs.readFile(projectContextRuntime.contextPathFor(owner), 'utf8')).toBe(beforeMixed);
+      expect(await fs.readFile(projectContextRuntime.contextPath, 'utf8')).toBe(beforeMixed);
       expect(await fs.readFile(createdPlan.path, 'utf8')).toBe(raw);
       expect((await call('save', { kind: 'plan', id: planId, sessionId: null })).data.plan).not.toHaveProperty('session');
 
@@ -324,17 +311,11 @@ describe('managed agent tool runtime', () => {
       expect((await call('list', { planId })).data.todos).toEqual([expect.not.objectContaining({ dependsOn: expect.anything() })]);
       expect((await call('delete', { kind: 'todo', id: two.id })).ok).toBe(true);
 
-      await fs.mkdir(path.join(dataDir, 'shared-plans'));
-      await fs.writeFile(path.join(dataDir, 'shared-plans', 'team.md'), '# Team\n');
-      const sharedId = 'shared:team.md';
-      expect((await call('save', { kind: 'plan', id: sharedId, body: '# Team edited\n', expected: '# Team\n' })).ok).toBe(true);
-      expect(await fs.readFile(path.join(dataDir, 'shared-plans', 'team.md'), 'utf8')).toBe('# Team edited\n');
-      for (const [kind, id] of [['plan', sharedId], ['note', noteId], ['todo', todoId], ['plan', planId]]) {
+      for (const [kind, id] of [['note', noteId], ['todo', todoId], ['plan', planId]]) {
         expect((await call('delete', { kind, id })).ok).toBe(true);
       }
       expect((await call('show', { kind: 'plan', id: planId })).ok).toBe(false);
-      expect(await projectContextRuntime.readContext(owner)).toMatchObject({ notes: [], plans: [], todos: [{ text: 'UI item' }] });
-      expect(onChanged.mock.calls.every(([projectId]) => projectId === owner)).toBe(true);
+      expect(await projectContextRuntime.readContext()).toMatchObject({ notes: [], plans: [], todos: [{ text: 'UI item' }] });
       process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = 'wrong-token';
       expect(await call('list')).toMatchObject({
         ok: false, error: { status: 401, message: expect.stringContaining("did not accept this tool's credentials") },
@@ -348,16 +329,18 @@ describe('managed agent tool runtime', () => {
     }
   });
 
-  it('exposes project knowledge as its own tool carrying only its own inputs', async () => {
+  it('exposes knowledge as its own tool carrying only its own inputs', async () => {
     const { runtime, dataDir } = await createRuntime();
     await prepareManagedEnv(runtime, { includeKnowledge: true });
     const tools = await loadTools(dataDir, 'knowledge-schema');
     const knowledge = tools.openchamber_knowledge;
-    expect(knowledge.description).toContain('Project knowledge panel');
+    // Every project shares the entries, so the agent is told one may be about another repository.
+    expect(knowledge.description).toContain('Knowledge panel');
+    expect(knowledge.description).toContain('may concern another repository');
     const actions = knowledge.input.properties.action.enum;
     expect(actions).toEqual(['knowledge.list', 'knowledge.save', 'knowledge.delete', 'knowledge.show']);
     const parameters = knowledge.input.properties.parameters.properties;
-    expect(Object.keys(parameters).sort()).toEqual(['body', 'completed', 'dependsOn', 'directory', 'expected', 'id', 'kind', 'planId', 'projectId', 'ready', 'sessionId']);
+    expect(Object.keys(parameters).sort()).toEqual(['body', 'completed', 'dependsOn', 'expected', 'id', 'kind', 'planId', 'ready', 'sessionId']);
     expect(parameters.kind.enum).toEqual(['note', 'todo', 'plan']);
     expect(parameters.completed.type).toBe('boolean');
     expect(parameters.ready.type).toBe('boolean');

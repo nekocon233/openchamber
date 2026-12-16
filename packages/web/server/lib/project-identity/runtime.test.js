@@ -3,7 +3,6 @@ import fsPromises from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createProjectConfigRuntime } from '../projects/project-config.js';
-import { createProjectContextRuntime } from '../project-context/runtime.js';
 import { createAgentMemoryRuntime } from '../agent-memory/runtime.js';
 import { createEnvironmentStore } from '../environment/store.js';
 import { createProjectIdFromPath, projectConfigFileStemOf } from '../projects/project-id.js';
@@ -28,12 +27,7 @@ const createStack = async () => {
   let identity;
   const storageIdOf = (projectId) => identity.storageIdOf(projectId);
   const failures = { adopt: 0 };
-  const config = createProjectConfigRuntime({ fsPromises, path, projectsDirPath, storageIdOf, switchNotesTodosStorage: (id, change) => context.switchNotesTodosStorage(id, change) });
-  const context = createProjectContextRuntime({
-    fsPromises, path, projectsDirPath, storageIdOf,
-    resolveNotesTodosFile: (id) => config.resolveNotesTodosFile(id),
-    isStorageShared: (id) => identity.projectIdsWithIdentity(storageIdOf(id)).length > 1,
-  });
+  const config = createProjectConfigRuntime({ fsPromises, path, projectsDirPath, storageIdOf });
   const memory = createAgentMemoryRuntime({ fsPromises, path, projectsDirPath, userConfigRoot: root, storageIdOf });
   const environment = createEnvironmentStore({ filePath: path.join(root, 'environment.json'), storageIdOf });
   const gitConfigs = new Map();
@@ -59,7 +53,6 @@ const createStack = async () => {
         }
       },
       ({ projectId, source, target }) => config.adoptPersonalSetup({ projectID: projectId, sourceStorageID: source, targetStorageID: target }),
-      ({ projectId, source, target }) => context.adoptProjectContext(source, target, projectId),
       ({ source, target }) => memory.adoptProjectMemory(source, target),
       ({ source, target }) => environment.adoptProject(source, target),
     ],
@@ -69,22 +62,16 @@ const createStack = async () => {
     const projectPath = path.join(root, name);
     return { id: createProjectIdFromPath(projectPath), path: projectPath };
   };
+  // Knowledge is one store for every project, so what follows an identity is memory and environment.
   const remember = async (p, label) => {
-    await context.createNote(p.id, { body: `${label} note` });
-    await context.createPlan(p.id, { title: `${label} plan`, body: '- step' });
     await memory.create({ scope: 'project', projectId: p.id }, { title: `${label} fact`, body: `${label} remembers this` });
     await environment.updateProject(p.id, { variables: { [`${label.toUpperCase()}_VAR`]: label } });
   };
-  const seen = async (p) => {
-    const read = await context.readContext(p.id);
-    return {
-      notes: read.notes.map((note) => note.body).sort(),
-      plans: read.plans.map((plan) => plan.title).sort(),
-      memory: (await memory.read({ scope: 'project', projectId: p.id })).entries.map((entry) => entry.title).sort(),
-      variables: environment.projectEntry(p.id).variables,
-    };
-  };
-  return { failures, root, projectsDirPath, remotes, probes, gitConfigs, identity, config, context, memory, environment, project, remember, seen };
+  const seen = async (p) => ({
+    memory: (await memory.read({ scope: 'project', projectId: p.id })).entries.map((entry) => entry.title).sort(),
+    variables: environment.projectEntry(p.id).variables,
+  });
+  return { failures, root, projectsDirPath, remotes, probes, gitConfigs, identity, config, memory, environment, project, remember, seen };
 };
 
 describe('project identity runtime', () => {
@@ -128,8 +115,6 @@ describe('project identity runtime', () => {
     await stack.identity.reconcile([a, b]);
 
     const expected = {
-      notes: ['a note', 'b note'],
-      plans: ['a plan', 'b plan'],
       memory: ['a fact', 'b fact'],
       variables: { A_VAR: 'a', B_VAR: 'b' },
     };
@@ -137,8 +122,8 @@ describe('project identity runtime', () => {
     expect(await stack.seen(b)).toEqual(expected);
     expect(stack.identity.projectIdsWithIdentity(gitIdentity().id).sort()).toEqual([a.id, b.id]);
 
-    await stack.context.createNote(b.id, { body: 'written in b' });
-    expect((await stack.seen(a)).notes).toContain('written in b');
+    await stack.memory.create({ scope: 'project', projectId: b.id }, { title: 'written in b', body: 'b remembers this' });
+    expect((await stack.seen(a)).memory).toContain('written in b');
   });
 
   it('starts a checkout whose remote changed on the new identity and leaves the old data with the other checkout', async () => {
@@ -154,8 +139,8 @@ describe('project identity runtime', () => {
     await stack.identity.reconcile([a, b]);
 
     expect(stack.identity.storageIdOf(a.id)).toBe(gitIdentity('github.com/me/fork').id);
-    expect((await stack.seen(a)).notes).toEqual([]);
-    expect((await stack.seen(b)).notes).toEqual(['shared note']);
+    expect((await stack.seen(a)).memory).toEqual([]);
+    expect((await stack.seen(b)).memory).toEqual(['shared fact']);
   });
 
   it('carries the data along when the only checkout\'s remote changes', async () => {
@@ -169,7 +154,7 @@ describe('project identity runtime', () => {
     await stack.identity.reconcile([a]);
 
     expect(stack.identity.storageIdOf(a.id)).toBe(gitIdentity('github.com/openchamber/renamed').id);
-    expect((await stack.seen(a)).notes).toEqual(['a note']);
+    expect((await stack.seen(a)).memory).toEqual(['a fact']);
   });
 
   it('keeps what it knew when git fails, and skips git while the repository config is unchanged', async () => {
@@ -213,7 +198,7 @@ describe('project identity runtime', () => {
     expect(fresh.storageIdOf(a.id)).toBe(a.id);
     await fresh.reconcile([a]);
     expect(fresh.storageIdOf(a.id)).toBe(gitIdentity().id);
-    expect((await stack.context.readContext(a.id)).notes.map((note) => note.body)).toEqual(['a note']);
+    expect((await stack.seen(a)).memory).toEqual(['a fact']);
   });
 
   it('leaves a repository\'s data with a checkout added in the same pass when another checkout moves away', async () => {
@@ -228,8 +213,8 @@ describe('project identity runtime', () => {
     stack.remotes.set(b.path, REPO);
     await stack.identity.reconcile([a, b]);
 
-    expect((await stack.seen(b)).notes).toEqual(['a note']);
-    expect((await stack.seen(a)).notes).toEqual([]);
+    expect((await stack.seen(b)).memory).toEqual(['a fact']);
+    expect((await stack.seen(a)).memory).toEqual([]);
   });
 
   it('finishes a failed move before following a second remote change', async () => {
@@ -245,17 +230,16 @@ describe('project identity runtime', () => {
     await stack.identity.reconcile([a]);
 
     expect(stack.identity.storageIdOf(a.id)).toBe(gitIdentity('github.com/openchamber/renamed').id);
-    expect((await stack.seen(a)).notes).toEqual(['a note']);
+    expect((await stack.seen(a)).memory).toEqual(['a fact']);
   });
 
-  it('imports a second checkout\'s pre-context notes and keeps the losing setup value in the backup', async () => {
+  it('keeps the losing setup value in the backup when a second checkout joins', async () => {
     const stack = await createStack();
     const a = stack.project('a');
     const b = stack.project('b');
     await stack.remember(a, 'a');
     await stack.config.updateProjectSetup(a.id, { createWorktreeCommand: 'wt-a' });
     await fsPromises.writeFile(path.join(stack.projectsDirPath, `${projectConfigFileStemOf(b.id)}.json`), JSON.stringify({
-      projectNotes: 'old note in b',
       createWorktreeCommand: 'wt-b',
     }));
     stack.remotes.set(a.path, REPO);
@@ -263,29 +247,10 @@ describe('project identity runtime', () => {
 
     await stack.identity.reconcile([a, b]);
 
-    expect((await stack.seen(a)).notes).toEqual(['a note', 'old note in b']);
     expect((await stack.config.readProjectSetup(b.id)).personal.createWorktreeCommand).toBe('wt-a');
     const backups = await fsPromises.readdir(path.join(stack.projectsDirPath, '.identity-backup'));
     const kept = await Promise.all(backups.map((dir) => fsPromises.readFile(path.join(stack.projectsDirPath, '.identity-backup', dir, 'setup.json'), 'utf8').catch(() => '')));
     expect(kept.join('\n')).toContain('wt-b');
-  });
-
-  it('keeps the other checkout\'s notes when one checkout moves its notes into the repository', async () => {
-    const stack = await createStack();
-    const a = stack.project('a');
-    const b = stack.project('b');
-    await fsPromises.mkdir(a.path, { recursive: true });
-    stack.remotes.set(a.path, REPO);
-    stack.remotes.set(b.path, REPO);
-    await stack.identity.reconcile([a, b]);
-    await stack.context.createNote(b.id, { body: 'shared note' });
-
-    await stack.config.updateProjectSetup(a.id, { notesTodosInRepository: true });
-
-    expect((await stack.config.readProjectSetup(a.id)).personal.notesTodosInRepository).toBe(true);
-    expect((await stack.config.readProjectSetup(b.id)).personal.notesTodosInRepository).toBe(false);
-    expect((await stack.seen(b)).notes).toEqual(['shared note']);
-    expect((await stack.seen(a)).notes).toEqual(['shared note']);
   });
 
   it('leaves an environment entry under its old key when the joined one would break the limits', async () => {
@@ -321,7 +286,7 @@ describe('project identity runtime', () => {
     stack.remotes.set(b.path, REPO);
     await stack.identity.reconcile([a, b]);
 
-    expect((await stack.seen(b)).notes).toEqual(['a note']);
+    expect((await stack.seen(b)).memory).toEqual(['a fact']);
     expect(stack.identity.storageIdOf(a.id)).toBe(gitIdentity('github.com/me/fork').id);
   });
 });

@@ -214,33 +214,36 @@ choice does not rewrite memory before it reconciled the account copy.
 
 ### notes
 
-`<P>/<id>` holds a personal note, including its original `origin.sessionId`.
-`importPersonalEntry` preserves the ID and timestamps. Fields merge
-independently, and the context subscription makes panel edits upload immediately.
-When all local checkouts use `.openchamber/notes-todos.json`, the scope is
-incomplete and incoming notes wait. Git carries the repository copies.
+Knowledge has no project, so notes, todos and plans use one scope,
+`knowledge`. `knowledge/<id>` holds a note, including its original
+`origin.sessionId`. `importPersonalEntry` preserves the ID and timestamps.
+Fields merge independently, and the context subscription makes panel edits
+upload immediately. A key under another scope, the project identity scope an
+older device still writes, is deferred, so the engine holds it without
+applying or deleting it. Entries from projects without a Git remote, which
+used to stay on the machine, sync like any other.
 
 ### todos
 
-`<P>/<id>` holds a personal todo with its creation timestamp, completion and
-links. It uses the same store import, repository exclusion and upload
-schedule as notes. A todo whose plan or predecessor is missing waits for the
-target. The store checks the dependency graph before publishing an import.
+`knowledge/<id>` holds a todo with its creation timestamp, completion and
+links. It uses the same store import and upload schedule as notes. A todo
+whose plan or predecessor is missing waits for the target. The store checks
+the dependency graph before publishing an import.
 
 ### plans
 
-`<P>/<planId>` holds exact markdown bytes and the personal plan's manifest
+`knowledge/<planId>` holds exact markdown bytes and the plan's manifest
 fields. Manifest fields merge independently; `diff3` merges markdown and
-reports overlapping lines. Linked sessions, computed progress, shared
-markdown and checkout paths stay local. `importPersonalPlan` checks the
-manifest and raw-text revision under the context lock, then writes both.
+reports overlapping lines. Linked sessions and computed progress stay local.
+`importPersonalPlan` checks the manifest and raw-text revision under the
+knowledge write lock, then writes both.
 Panel writes use the context subscription, and the plan folder watcher
 detects edits outside OpenChamber. Both use the idle upload schedule.
 
 `GET /api/openchamber-account/sync/plan-conflict?key=…` returns ordered `chunks`.
 Clean chunks include the surrounding lines needed to assemble the file;
 conflict chunks contain the three versions of each overlap. The picker saves
-through `PUT /api/project-context/:projectId/plans/:planId` with `raw` and
+through `PUT /api/knowledge/plans/:planId` with `raw` and
 the current `expectedRaw`. The plan write advances its manifest edit time, so
 choosing the existing local text counts as a resolution. The wrapper records
 the plan's edit revision when it detects the conflict. It compares against

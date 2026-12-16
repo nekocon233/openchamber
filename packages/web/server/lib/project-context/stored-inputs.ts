@@ -167,18 +167,15 @@ export const planLinksInput = z.tuple([z.unknown(), z.number()]).transform(([val
     const id = asNonEmptyString(entry.id);
     const file = asNonEmptyString(entry.file);
     if (!id || !file || !PLAN_FILE_PATTERN.test(file)) continue;
-    const shared = entry.shared === true;
-    const fileKey = `${shared ? 'shared' : 'personal'}/${file}`;
-    if (seenIds.has(id) || seenFiles.has(fileKey)) continue;
+    if (seenIds.has(id) || seenFiles.has(file)) continue;
     seenIds.add(id);
-    seenFiles.add(fileKey);
+    seenFiles.add(file);
     const plan: StoredPlan = {
       id,
       file,
       title: planTitleInput.parse(entry.title) || 'Plan',
       createdAt: isTimestamp(entry.createdAt) ? entry.createdAt : now,
       pinned: entry.pinned === true,
-      shared,
     };
     if (isTimestamp(entry.updatedAt)) plan.updatedAt = entry.updatedAt;
     result.push(plan);

@@ -732,6 +732,7 @@ const { projectIdentityRuntime, projectConfigRuntime, projectContextRuntime, age
   dataDir: OPENCHAMBER_USER_CONFIG_ROOT,
   projectsDirPath: OPENCHAMBER_PROJECTS_CONFIG_DIR,
   onContextChanged: (projectId) => broadcastOpenChamberUiEvent({ type: 'openchamber:project-context-changed', properties: { projectId } }),
+  knowledgeOwnerPaths: async () => [OPENCHAMBER_CHATS_DIR, ...sanitizeProjectList((await readSettingsFromDiskMigrated()).projects).map((project) => project.path)],
   adoptEnvironment: (source, target) => environmentStore.adoptProject(source, target),
 });
 
@@ -2208,7 +2209,6 @@ const openChamberControlService = createOpenChamberControlService({
   browserUploads: browserUploadStore,
   fileOpen: fileOpenRequester,
   projectContextRuntime,
-  resolveProjectContextId: resolveMemoryProjectId,
   showPlan: (request) => writeToUiSseClients({ type: 'openchamber:plan-open-request', properties: request }),
   isKnowledgeToolEnabled: async () => (await readSettingsFromDiskMigrated().catch(() => null))?.agentKnowledgeToolEnabled !== false,
   isRenderToolEnabled: async () => (await readSettingsFromDiskMigrated().catch(() => null))?.agentRenderToolEnabled !== false,

@@ -8,7 +8,6 @@ import { asNonEmptyString, isBoolean, isRecord, isString } from '../shared/objec
 import type { promises as fsPromises } from 'node:fs';
 import type { PlatformPath } from 'node:path';
 import type { JsonObject, JsonValue } from '../magic-prompts/runtime.js';
-import type { StorageSwitch } from '../project-context/contracts.js';
 import { isLoopCheckApproved, type DiscoveredLoop, type LoopDefinition } from '../scheduled-tasks/loops.js';
 import type { ScheduledTask, ScheduledTaskInput, ScheduledTaskSchedule, ScheduledTaskState, ScheduledTaskStatePatch, ScheduledTaskWriteOptions, ScheduledWorktreeCleanup, SharedProjectDocument, SharedProjectRead } from './contracts.js';
 
@@ -56,7 +55,6 @@ export interface ProjectConfigDependencies {
   path: PlatformPath;
   projectsDirPath: string;
   createTaskID?: () => string;
-  switchNotesTodosStorage?: (projectID: string, change: StorageSwitch) => Promise<void>;
   storageIdOf?: (projectID: string) => string;
 }
 
@@ -366,7 +364,7 @@ const readLoopApprovals = (raw: JsonObject) => (
 
 export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
   const {
-    fsPromises, path, projectsDirPath, createTaskID, switchNotesTodosStorage,
+    fsPromises, path, projectsDirPath, createTaskID,
     storageIdOf = (projectID: string) => projectID,
   } = deps;
 
@@ -976,28 +974,12 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
     const safeProjectID = sanitizeProjectID(projectID);
     return withSetupWriteLock(safeProjectID, (storageID) => withProjectWriteLock(safeProjectID, async () => {
       const existing = await readSetupOfStorage(storageID, safeProjectID);
-      const checkout = await readRawProjectConfigFromDisk(safeProjectID);
       const merged: SharedProjectDocument = { ...existing.document, ...stored };
       for (const [key, value] of Object.entries(stored)) {
         if (value === undefined) delete merged[key];
       }
-      const wasEnabled = checkout.notesTodosInRepository === true;
-      const enabled = Object.hasOwn(stored, 'notesTodosInRepository') ? stored.notesTodosInRepository === true : wasEnabled;
-      if (enabled) merged.notesTodosInRepository = true;
-      else delete merged.notesTodosInRepository;
-      const commit = async () => {
-        await writeSetupOfStorage(storageID, merged);
-        if (existing.inCheckout || enabled !== wasEnabled) {
-          const { notesTodosInRepository: _previous, ...rest } = checkout;
-          await writeRawProjectConfigToDisk(safeProjectID, enabled ? { ...rest, notesTodosInRepository: true } : rest);
-          if (existing.inCheckout) await removeSetupFromCheckoutUnlocked(safeProjectID);
-        }
-      };
-      if (wasEnabled !== enabled && switchNotesTodosStorage) {
-        await switchNotesTodosStorage(safeProjectID, { enabled, file: notesTodosFileOf(safeProjectID, merged), commit });
-      } else {
-        await commit();
-      }
+      await writeSetupOfStorage(storageID, merged);
+      if (existing.inCheckout) await removeSetupFromCheckoutUnlocked(safeProjectID);
       return mergedProjectSetupOf(safeProjectID, merged);
     }));
   };
@@ -1025,7 +1007,6 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
       else delete personalNext.sharedTrust;
       await writeSetupOfStorage(storageID, personalNext);
       if (personal.inCheckout) await removeSetupFromCheckoutUnlocked(sanitizeProjectID(projectID));
-      if ((await readRawProjectConfigFromDisk(projectID)).notesTodosInRepository === true) personalNext.notesTodosInRepository = true;
       return mergedProjectSetupOf(projectID, personalNext);
     }))
   );

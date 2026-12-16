@@ -4,6 +4,7 @@ import type { PlanProgress } from './plan-progress.js';
 import { isRecord } from '../shared/guards.js';
 
 export const PROJECT_CONTEXT_VERSION = 2;
+export const KNOWLEDGE_CHANGE_ID = 'knowledge';
 export const PROJECT_NOTE_BODY_MAX_LENGTH = 3000;
 export const PROJECT_NOTE_MAX_ITEMS = 200;
 export const PROJECT_TODO_TEXT_MAX_LENGTH = 1000;
@@ -11,9 +12,6 @@ export const PROJECT_PLAN_TITLE_MAX_LENGTH = 160;
 export const PROJECT_PLAN_BODY_MAX_LENGTH = 200_000;
 export const PROJECT_TODO_MAX_ITEMS = 500;
 export const PROJECT_PLAN_MAX_ITEMS = 500;
-export const NOTES_TODOS_STORE_LOCAL = 'local';
-export const NOTES_TODOS_STORE_REPOSITORY = 'repository';
-export const MALFORMED_NOTES_TODOS_FILE = 'MALFORMED_NOTES_TODOS_FILE';
 export const PROJECT_ID_PATTERN = /^[a-zA-Z0-9._:-]+$/;
 export const PLAN_FILE_PATTERN = /^[a-zA-Z0-9._-]+\.md$/;
 
@@ -70,7 +68,6 @@ export interface StoredPlan {
   createdAt: number;
   updatedAt?: number;
   pinned: boolean;
-  shared?: boolean;
 }
 
 export interface PlanSession {
@@ -91,23 +88,15 @@ export interface StoredContext extends NotesTodos {
   planSessions: PlanSessions;
 }
 
-export interface PublicPlan extends Omit<StoredPlan, 'shared'> {
-  source: 'shared' | 'personal';
+export interface PublicPlan extends StoredPlan {
   progress?: PlanProgress;
   session?: PlanSession;
 }
 
-export interface ProjectContext extends NotesTodos {
+export interface KnowledgeContext extends NotesTodos {
   version: number;
   plans: PublicPlan[];
-  notesTodosStore: string;
-  sharedPlansDir: string | null;
-  sharedPlansError?: string | undefined;
 }
-
-export type SharedPlansListing = { dir: string | null; plans: PublicPlan[]; error?: string | undefined };
-
-export const sharedPlansUnavailable = (error: Error): SharedPlansListing => ({ dir: null, plans: [], error: error.message });
 
 export interface ReadPlan {
   id: string;
@@ -117,7 +106,6 @@ export interface ReadPlan {
   title: string;
   body: string;
   raw: string;
-  source: 'shared' | 'personal';
 }
 
 export interface TodoInput {
@@ -181,20 +169,10 @@ export interface PlanSessionInput {
   linkedAt?: unknown;
 }
 
-export interface StorageSwitch {
-  enabled: boolean;
-  file: string | null;
-  commit: () => Promise<void>;
-}
-
 export interface ProjectContextDependencies {
   fsPromises: Pick<typeof fs, 'readFile' | 'writeFile' | 'mkdir' | 'rename' | 'rm' | 'readdir' | 'stat' | 'access' | 'copyFile' | 'open' | 'lstat'>;
   path: Pick<typeof path, 'join' | 'dirname' | 'basename'>;
-  projectsDirPath: string;
+  knowledgeDirPath: string;
   createId?: () => string;
-  resolveSharedPlansDir?: (projectId: string) => Promise<string | null>;
-  resolveNotesTodosFile?: (projectId: string) => Promise<string | null>;
-  onChanged?: ((projectId: string) => void) | undefined;
-  storageIdOf?: (projectId: string) => string;
-  isStorageShared?: (projectId: string) => boolean;
+  onChanged?: (() => void) | undefined;
 }

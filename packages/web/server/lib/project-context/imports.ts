@@ -8,18 +8,16 @@ import { notesInput, planLinksInput, todosInput, withPlanUnlinked, withoutKey } 
 type PersonalPlan = { plan: StoredPlan; raw: string };
 type ContextEntry = ProjectNote | ProjectTodo;
 type ContextKind = 'notes' | 'todos';
-type ImportResult = 'changed' | 'applied' | 'unavailable' | 'invalid' | 'missing-dependency';
+type ImportResult = 'changed' | 'applied' | 'invalid' | 'missing-dependency';
 type Condition<Entry> = (entry: Entry | null) => boolean;
 
 type Dependencies = {
   fsPromises: ProjectContextDependencies['fsPromises'];
-  readLocalContext(projectId: string): Promise<StoredContext>;
-  notesTodosFileFor(projectId: string): Promise<string | null | undefined>;
-  plansDirFor(projectId: string): string;
-  withWriteLock<T>(projectId: string, run: () => Promise<T>): Promise<T>;
-  withContextLock<T>(projectId: string, run: () => Promise<T>): Promise<T>;
-  writePersonalContext(projectId: string, context: StoredContext): Promise<void>;
-  planExists(projectId: string, context: StoredContext, planId: string): Promise<boolean>;
+  plansDir: string;
+  readStoredContext(): Promise<StoredContext>;
+  withWriteLock<T>(run: () => Promise<T>): Promise<T>;
+  writePersonalContext(context: StoredContext): Promise<void>;
+  planExists(context: StoredContext, planId: string): boolean;
   assertTodoGraph(previous: ProjectTodo[], next: ProjectTodo[]): void;
 };
 
@@ -40,21 +38,17 @@ export const createContextImports = (deps: Dependencies) => {
       await deps.fsPromises.rm(temporary, { force: true });
     }
   };
-  const loadPlan = async (projectId: string, plan: StoredPlan): Promise<PersonalPlan> => {
-    const raw = await readPlanFile(deps.fsPromises, path.join(deps.plansDirFor(projectId), plan.file));
+  const loadPlan = async (plan: StoredPlan): Promise<PersonalPlan> => {
+    const raw = await readPlanFile(deps.fsPromises, path.join(deps.plansDir, plan.file));
     if (raw === null) throw new Error('Personal plan file is unavailable');
     return { plan, raw };
   };
-  const readPersonalEntries = (projectId: string, kind: ContextKind) => deps.withWriteLock(projectId, async () => {
-    if (await deps.notesTodosFileFor(projectId)) return null;
-    return (await deps.readLocalContext(projectId))[kind];
-  });
-  const listPersonalPlans = (projectId: string) => deps.withContextLock(projectId, async () => {
-    const { plans } = await deps.readLocalContext(projectId);
-    const dir = deps.plansDirFor(projectId);
-    return Promise.all(plans.filter((plan) => !plan.shared).map(async (plan) => {
+  const readPersonalEntries = (kind: ContextKind) => deps.withWriteLock(async () => (await deps.readStoredContext())[kind]);
+  const listPersonalPlans = () => deps.withWriteLock(async () => {
+    const { plans } = await deps.readStoredContext();
+    return Promise.all(plans.map(async (plan) => {
       try {
-        const stat = await deps.fsPromises.lstat(path.join(dir, plan.file), { bigint: true });
+        const stat = await deps.fsPromises.lstat(path.join(deps.plansDir, plan.file), { bigint: true });
         const stamp = stat.isFile() ? `${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.size}` : null;
         return { plan, stamp };
       } catch {
@@ -62,15 +56,14 @@ export const createContextImports = (deps: Dependencies) => {
       }
     }));
   });
-  const readPersonalPlan = (projectId: string, id: string) => deps.withContextLock(projectId, async () => {
-    const { plans } = await deps.readLocalContext(projectId);
-    const plan = plans.find((entry) => entry.id === id && !entry.shared);
-    return plan ? loadPlan(projectId, plan) : null;
+  const readPersonalPlan = (id: string) => deps.withWriteLock(async () => {
+    const { plans } = await deps.readStoredContext();
+    const plan = plans.find((entry) => entry.id === id);
+    return plan ? loadPlan(plan) : null;
   });
-  const importPersonalEntry = (projectId: string, kind: ContextKind, id: string, value: ContextEntry | null,
-    matches: Condition<ContextEntry>, targetStillMatches: () => boolean): Promise<ImportResult> => deps.withWriteLock(projectId, async () => {
-    if (!targetStillMatches() || await deps.notesTodosFileFor(projectId)) return 'unavailable';
-    const current = await deps.readLocalContext(projectId);
+  const importPersonalEntry = (kind: ContextKind, id: string, value: ContextEntry | null,
+    matches: Condition<ContextEntry>): Promise<ImportResult> => deps.withWriteLock(async () => {
+    const current = await deps.readStoredContext();
     const entries: ContextEntry[] = current[kind];
     if (!matches(entries.find((entry) => entry.id === id) ?? null)) return 'changed';
     if (value && value.id !== id) return 'invalid';
@@ -78,12 +71,12 @@ export const createContextImports = (deps: Dependencies) => {
     if (kind === 'notes') {
       const notes = notesInput.parse([input, 0]);
       if (input.length > PROJECT_NOTE_MAX_ITEMS || notes.length !== input.length) return 'invalid';
-      await deps.writePersonalContext(projectId, { ...current, notes });
+      await deps.writePersonalContext({ ...current, notes });
     } else {
       const todos = todosInput.parse([input, 0]);
       if (input.length > PROJECT_TODO_MAX_ITEMS || todos.length !== input.length) return 'invalid';
       const entry = todos.find((todo) => todo.id === id);
-      if (entry?.planId && !await deps.planExists(projectId, current, entry.planId)) return 'missing-dependency';
+      if (entry?.planId && !deps.planExists(current, entry.planId)) return 'missing-dependency';
       if (entry?.dependsOn?.some((target) => !todos.some((todo) => todo.id === target))) return 'missing-dependency';
       if (!entry && todos.some((todo) => todo.dependsOn?.includes(id))) return 'missing-dependency';
       try {
@@ -91,30 +84,28 @@ export const createContextImports = (deps: Dependencies) => {
       } catch {
         return 'invalid';
       }
-      await deps.writePersonalContext(projectId, { ...current, todos });
+      await deps.writePersonalContext({ ...current, todos });
     }
     return 'applied';
   });
-  const importPersonalPlan = (projectId: string, id: string, value: PersonalPlan | null,
-    matches: Condition<PersonalPlan>, targetStillMatches: () => boolean): Promise<ImportResult> => deps.withContextLock(projectId, async () => {
-    if (!targetStillMatches()) return 'unavailable';
-    const current = await deps.readLocalContext(projectId);
+  const importPersonalPlan = (id: string, value: PersonalPlan | null,
+    matches: Condition<PersonalPlan>): Promise<ImportResult> => deps.withWriteLock(async () => {
+    const current = await deps.readStoredContext();
     const existing = current.plans.find((entry) => entry.id === id);
-    if (existing?.shared || id.startsWith('shared:')) return 'unavailable';
-    const previous = existing ? await loadPlan(projectId, existing) : null;
+    const previous = existing ? await loadPlan(existing) : null;
     if (!matches(previous)) return 'changed';
-    if (value && (value.plan.id !== id || value.plan.shared)) return 'invalid';
+    if (value && value.plan.id !== id) return 'invalid';
     const input = replace(current.plans, id, value?.plan ?? null);
     const plans = planLinksInput.parse([input, 0]);
     if (input.length > PROJECT_PLAN_MAX_ITEMS || plans.length !== input.length) return 'invalid';
     if (!value) {
       if (!existing) return 'applied';
-      await deps.writePersonalContext(projectId, { ...withPlanUnlinked(current, id), plans, planSessions: withoutKey(current.planSessions, id) });
-      await deps.fsPromises.rm(path.join(deps.plansDirFor(projectId), existing.file), { force: true });
+      await deps.writePersonalContext({ ...withPlanUnlinked(current, id), plans, planSessions: withoutKey(current.planSessions, id) });
+      await deps.fsPromises.rm(path.join(deps.plansDir, existing.file), { force: true });
       return 'applied';
     }
 
-    const file = path.join(deps.plansDirFor(projectId), value.plan.file);
+    const file = path.join(deps.plansDir, value.plan.file);
     const content = await readPlanFile(deps.fsPromises, file);
     if (existing?.file === value.plan.file && content !== previous?.raw) return 'changed';
     if (existing?.file !== value.plan.file && content !== value.raw) {
@@ -126,7 +117,7 @@ export const createContextImports = (deps: Dependencies) => {
     }
     if (content !== value.raw) await atomicPlanWrite(file, value.raw);
     try {
-      await deps.writePersonalContext(projectId, { ...current, plans });
+      await deps.writePersonalContext({ ...current, plans });
     } catch (error) {
       if (content !== value.raw && await readPlanFile(deps.fsPromises, file) === value.raw) {
         if (content === null) await deps.fsPromises.rm(file, { force: true });

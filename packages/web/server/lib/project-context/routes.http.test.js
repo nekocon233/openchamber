@@ -29,18 +29,18 @@ const createApp = (overrides = {}) => {
   const received = {};
   const runtime = {
     readContext: async () => emptyContext,
-    saveTodos: async (_projectId, todos) => {
+    saveTodos: async (todos) => {
       received.todos = todos;
       return { ...emptyContext, todos };
     },
-    createNote: async (_projectId, value) => {
+    createNote: async (value) => {
       received.note = value;
       return {
         note: { id: 'n1', body: value.body, createdAt: 1, updatedAt: 1, source: value.source ?? 'manual', pinned: false },
         context: emptyContext,
       };
     },
-    updateNote: async (_projectId, _noteId, patch) => {
+    updateNote: async (_noteId, patch) => {
       received.notePatch = patch;
       return {
         note: { id: 'n1', body: 'x', createdAt: 1, updatedAt: 2, source: 'manual', pinned: patch.pinned === true },
@@ -49,21 +49,19 @@ const createApp = (overrides = {}) => {
     },
     deleteNote: async () => ({ deleted: true, context: emptyContext }),
     readPlan: async () => null,
-    createPlan: async (_projectId, value) => {
+    createPlan: async (value) => {
       received.plan = value;
       return { plan: { id: 'p1', file: 'a.md', title: value.title, createdAt: 1, pinned: false }, context: emptyContext };
     },
-    updatePlan: async (_projectId, _planId, value) => {
+    updatePlan: async (_planId, value) => {
       received.planRaw = value;
       return { plan: { id: 'p1', file: 'a.md', title: 'A', createdAt: 1, pinned: false }, context: emptyContext, title: 'A', body: 'x', raw: value.raw };
     },
-    setPlanPinned: async (_projectId, _planId, pinned) => ({
+    setPlanPinned: async (_planId, pinned) => ({
       plan: { id: 'p1', file: 'a.md', title: 'A', createdAt: 1, pinned },
       context: emptyContext,
     }),
     deletePlan: async () => ({ deleted: true, context: emptyContext }),
-    sharePlan: async (_projectId, planId) => (planId === 'p1' ? { plan: { id: 'shared:a.md', file: 'a.md', title: 'A', createdAt: 1, pinned: false, source: 'shared' }, context: emptyContext } : null),
-    unsharePlan: async (_projectId, planId) => (planId === 'shared:a.md' ? { plan: { id: 'p2', file: 'a.md', title: 'A', createdAt: 1, pinned: false, source: 'personal' }, context: emptyContext } : null),
     ...overrides,
   };
 
@@ -75,16 +73,16 @@ const createApp = (overrides = {}) => {
   return { app, received };
 };
 
-const BASE = '/api/project-context/path_dGVzdA';
+const BASE = '/api/knowledge';
 
 const withRuntime = async (run) => {
-  const projectsDirPath = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-context-todos-http-'));
+  const knowledgeDirPath = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-context-todos-http-'));
   try {
     let counter = 0;
-    const runtime = createProjectContextRuntime({ fsPromises, path, projectsDirPath, createId: () => `item-${++counter}` });
+    const runtime = createProjectContextRuntime({ fsPromises, path, knowledgeDirPath, createId: () => `item-${++counter}` });
     await run({ runtime, app: createApp(runtime).app });
   } finally {
-    await fsPromises.rm(projectsDirPath, { recursive: true, force: true });
+    await fsPromises.rm(knowledgeDirPath, { recursive: true, force: true });
   }
 };
 
@@ -92,7 +90,7 @@ describe('todo item routes', () => {
   it('keeps a todo an agent added after the panel read when the panel changes another one', () => withRuntime(async ({ runtime, app }) => {
     const created = await request(app).post(`${BASE}/todos`).send({ text: 'A' }).expect(201);
     const a = created.body.todos[0].id;
-    await runtime.createTodo('path_dGVzdA', { text: 'agent' });
+    await runtime.createTodo({ text: 'agent' });
 
     const completed = await request(app).patch(`${BASE}/todos/${a}`).send({ completed: true }).expect(200);
     expect(completed.body.todos.map((todo) => [todo.text, todo.completed])).toEqual([['agent', false], ['A', true]]);
@@ -114,7 +112,7 @@ describe('todo item routes', () => {
   it('edits text without changing completion, order, timestamps or peer todos', () => withRuntime(async ({ runtime, app }) => {
     await request(app).post(`${BASE}/todos`).send({ id: 'mine', text: 'Original' }).expect(201);
     await request(app).patch(`${BASE}/todos/mine`).send({ completed: true }).expect(200);
-    await runtime.createTodo('path_dGVzdA', { text: 'Agent addition' });
+    await runtime.createTodo({ text: 'Agent addition' });
     const before = (await request(app).get(BASE).expect(200)).body;
     const edited = await request(app).patch(`${BASE}/todos/mine`).send({ text: 'Updated\ncontext' }).expect(200);
     expect(edited.body.todos).toEqual(before.todos.map(todo => todo.id === 'mine' ? { ...todo, text: 'Updated\ncontext' } : todo));
@@ -132,32 +130,39 @@ describe('todo item routes', () => {
     await request(app).patch(`${BASE}/todos/x`).send({}).expect(400);
     expect((await request(app).get(BASE).expect(200)).body.todos).toEqual([]);
   }));
+});
 
-  it('refuses a whole list read from the other store with 409', () => withRuntime(async ({ app }) => {
+describe('routes for clients built before the store became global', () => {
+  it('read and write the one store under any project id, the same as /api/knowledge', () => withRuntime(async ({ app }) => {
     await request(app).post(`${BASE}/todos`).send({ id: 'a', text: 'A' }).expect(201);
-    const read = (await request(app).get(BASE).expect(200)).body;
-    expect(read.notesTodosStore).toMatch(/^local:/);
-    await request(app).put(`${BASE}/todos`).send({ todos: [], store: 'repository:other.0' }).expect(409);
-    await request(app).put(`${BASE}/todos`).send({ todos: [], store: 'elsewhere' }).expect(400);
-    expect((await request(app).get(BASE).expect(200)).body.todos.map((todo) => todo.id)).toEqual(['a']);
-    await request(app).put(`${BASE}/todos`).send({ todos: [], store: read.notesTodosStore }).expect(200);
+    await request(app).post('/api/project-context/path_one/todos').send({ id: 'b', text: 'B' }).expect(201);
+    const { note } = (await request(app).post('/api/project-context/git_two/notes').send({ body: 'N' }).expect(201)).body;
+    // Such a client still sends the store it read from with a whole-list write.
+    await request(app).put('/api/project-context/git_two/todos')
+      .send({ todos: [{ id: 'b', text: 'B' }, { id: 'a', text: 'A' }], store: 'local:run1.0' }).expect(200);
+    await request(app).patch(`/api/project-context/path_one/notes/${note.id}`).send({ body: 'Edited' }).expect(200);
+
+    const knowledge = (await request(app).get(BASE).expect(200)).body;
+    expect(knowledge.todos.map((todo) => todo.id)).toEqual(['b', 'a']);
+    expect(knowledge.notes.map((entry) => entry.body)).toEqual(['Edited']);
+    for (const projectId of ['path_one', 'git_two']) {
+      expect((await request(app).get(`/api/project-context/${projectId}`).expect(200)).body).toEqual(knowledge);
+    }
   }));
 
-  it('checks the original store value after the route coerces it for its prefix check', () => withRuntime(async ({ app }) => {
-    await request(app).post(`${BASE}/todos`).send({ id: 'a', text: 'A' }).expect(201);
-    const read = (await request(app).get(BASE).expect(200)).body;
-    await request(app).put(`${BASE}/todos`).send({ todos: [], store: [read.notesTodosStore] }).expect(409);
-    await request(app).put(`${BASE}/todos`).send({ todos: [], store: ['elsewhere'] }).expect(400);
-    expect((await request(app).get(BASE).expect(200)).body.todos.map((todo) => todo.id)).toEqual(['a']);
+  it('refuse a project id with unsupported characters, writing nothing', () => withRuntime(async ({ app }) => {
+    const refused = await request(app).get('/api/project-context/..%2Fescape').expect(400);
+    expect(refused.body).toEqual({ error: 'projectId contains unsupported characters' });
+    await request(app).post('/api/project-context/bad%20id/todos').send({ text: 'A' }).expect(400);
+    expect((await request(app).get(BASE).expect(200)).body.todos).toEqual([]);
   }));
 });
 
 describe('plan links over HTTP', () => {
-  const PROJECT_ID = 'path_dGVzdA';
   const todoOf = (response, id) => response.body.todos.find((todo) => todo.id === id);
 
   it('forwards todo plan links and dependencies; omission keeps them, null and [] clear them', () => withRuntime(async ({ runtime, app }) => {
-    const { plan } = await runtime.createPlan(PROJECT_ID, { title: 'Plan', body: '' });
+    const { plan } = await runtime.createPlan({ title: 'Plan', body: '' });
     await request(app).post(`${BASE}/todos`).send({ id: 'a', text: 'A', planId: plan.id }).expect(201);
     const created = await request(app).post(`${BASE}/todos`).send({ id: 'b', text: 'B', planId: plan.id, dependsOn: ['a'] }).expect(201);
     expect(todoOf(created, 'b')).toMatchObject({ planId: plan.id, dependsOn: ['a'] });
@@ -175,7 +180,7 @@ describe('plan links over HTTP', () => {
   }));
 
   it('deletes a referenced todo or a linked plan by unlinking what pointed at it', () => withRuntime(async ({ runtime, app }) => {
-    const { plan } = await runtime.createPlan(PROJECT_ID, { title: 'Plan', body: '' });
+    const { plan } = await runtime.createPlan({ title: 'Plan', body: '' });
     await request(app).post(`${BASE}/todos`).send({ id: 'a', text: 'A', planId: plan.id }).expect(201);
     await request(app).post(`${BASE}/todos`).send({ id: 'b', text: 'B', planId: plan.id, dependsOn: ['a'] }).expect(201);
     await request(app).post(`${BASE}/todos`).send({ id: 'c', text: 'C', planId: plan.id, dependsOn: ['b'] }).expect(201);
@@ -185,11 +190,11 @@ describe('plan links over HTTP', () => {
     const saved = await request(app).put(`${BASE}/todos`).send({ todos: [{ id: 'c', text: 'C' }] }).expect(200);
     expect(saved.body.todos).toEqual([{ id: 'c', text: 'C', completed: false, createdAt: expect.any(Number), planId: plan.id }]);
     await request(app).delete(`${BASE}/plans/${plan.id}`).expect(200);
-    expect((await runtime.readContext(PROJECT_ID)).todos).toEqual([{ id: 'c', text: 'C', completed: false, createdAt: expect.any(Number) }]);
+    expect((await runtime.readContext()).todos).toEqual([{ id: 'c', text: 'C', completed: false, createdAt: expect.any(Number) }]);
   }));
 
   it('links a note to a plan, keeps the link through a pin and unlinks it with null', () => withRuntime(async ({ runtime, app }) => {
-    const { plan } = await runtime.createPlan(PROJECT_ID, { title: 'Plan', body: '' });
+    const { plan } = await runtime.createPlan({ title: 'Plan', body: '' });
     const created = await request(app).post(`${BASE}/notes`).send({ body: 'N', planId: plan.id }).expect(201);
     expect(created.body.note.planId).toBe(plan.id);
     const pinned = await request(app).patch(`${BASE}/notes/${created.body.note.id}`).send({ pinned: true }).expect(200);
@@ -199,7 +204,7 @@ describe('plan links over HTTP', () => {
   }));
 
   it('sets and clears the plan session, refusing a body without a string or null', () => withRuntime(async ({ runtime, app }) => {
-    const { plan } = await runtime.createPlan(PROJECT_ID, { title: 'Plan', body: '' });
+    const { plan } = await runtime.createPlan({ title: 'Plan', body: '' });
     const linked = await request(app).put(`${BASE}/plans/${plan.id}/session`).send({ sessionId: 'ses_1' }).expect(200);
     expect(linked.body.plan.session).toMatchObject({ sessionId: 'ses_1' });
     const cleared = await request(app).put(`${BASE}/plans/${plan.id}/session`).send({ sessionId: null }).expect(200);
@@ -208,7 +213,7 @@ describe('plan links over HTTP', () => {
   }));
 });
 
-describe('project context routes over HTTP', () => {
+describe('knowledge routes over HTTP', () => {
   it('reads the context', async () => {
     const { app } = createApp();
     const res = await request(app).get(BASE).expect(200);
@@ -324,7 +329,7 @@ describe('project context routes over HTTP', () => {
     for (const status of [400, 404, 409]) {
       const { app } = createApp({ readContext: async () => { throw Object.create({ status }); } });
       const response = await request(app).get(BASE).expect(status);
-      expect(response.body).toEqual({ error: 'Failed to read project context' });
+      expect(response.body).toEqual({ error: 'Failed to read knowledge' });
     }
   });
 
@@ -355,22 +360,6 @@ describe('project context routes over HTTP', () => {
       .expect(400);
   });
 
-  it('shares and unshares a plan, and answers 404 for an unknown one', async () => {
-    const { app } = createApp();
-    const shared = await request(app).post('/api/project-context/proj/plans/p1/share');
-    expect(shared.status).toBe(200);
-    expect(shared.body.plan.id).toBe('shared:a.md');
-    const back = await request(app).post('/api/project-context/proj/plans/shared%3Aa.md/unshare');
-    expect(back.status).toBe(200);
-    expect(back.body.plan.source).toBe('personal');
-    expect((await request(app).post('/api/project-context/proj/plans/nope/share')).status).toBe(404);
-  });
-
-  it('answers 400 when sharing without a shared plans folder', async () => {
-    const { app } = createApp({ sharePlan: async () => { throw new Error('shared plans folder is required'); } });
-    expect((await request(app).post('/api/project-context/proj/plans/p1/share')).status).toBe(400);
-  });
-
   it('returns 404 for an unknown plan', async () => {
     const { app } = createApp();
     await request(app).get(`${BASE}/plans/nope`).expect(404);
@@ -379,7 +368,7 @@ describe('project context routes over HTTP', () => {
   it('answers a listed plan file over the size limit with its own code, and other read failures with 500', async () => {
     await withRuntime(async ({ runtime, app }) => {
       const created = await request(app).post(`${BASE}/plans`).send({ title: 'Huge', body: 'x' }).expect(201);
-      const plan = await runtime.readPlan('path_dGVzdA', created.body.plan.id);
+      const plan = await runtime.readPlan(created.body.plan.id);
       await fsPromises.writeFile(plan.path, `# Huge\n${'x'.repeat(PLAN_FILE_MAX_BYTES)}`);
       const res = await request(app).get(`${BASE}/plans/${created.body.plan.id}`).expect(413);
       expect(res.body).toEqual({ error: expect.stringContaining('larger than'), code: PLAN_FILE_TOO_LARGE });
@@ -417,22 +406,12 @@ describe('project context routes over HTTP', () => {
   it('surfaces malformed stored context as a server error, not empty data', async () => {
     const { app } = createApp({
       readContext: async () => {
-        throw new Error('Stored project context is malformed');
+        throw new Error('Stored knowledge is malformed');
       },
     });
 
     const res = await request(app).get(BASE).expect(500);
-    expect(res.body).toEqual({ error: 'Stored project context is malformed' });
-  });
-
-  it('rejects a traversal projectId as a client error', async () => {
-    const { app } = createApp({
-      readContext: async () => {
-        throw new Error('projectId contains unsupported characters');
-      },
-    });
-
-    await request(app).get('/api/project-context/..%2Fescape').expect(400);
+    expect(res.body).toEqual({ error: 'Stored knowledge is malformed' });
   });
 });
 
@@ -440,7 +419,7 @@ describe('plan session route', () => {
   it('reads the session id from a JSON body and answers with the plan', async () => {
     const seen = [];
     const { app } = createApp({
-      setPlanSession: async (_projectId, planId, value) => {
+      setPlanSession: async (planId, value) => {
         seen.push({ planId, ...value });
         return { plan: { id: planId, file: 'a.md', title: 'A', createdAt: 1, pinned: false, session: { sessionId: value.sessionId, linkedAt: 1 } }, context: emptyContext };
       },

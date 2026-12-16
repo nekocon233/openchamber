@@ -12,18 +12,21 @@ Portable data, stored under the identity:
 
 | Data | Owner | Where |
 |---|---|---|
-| Notes, todos, plans | `../project-context` | `<projectsDir>/<identity stem>/context.json`, `plans/` |
 | Project memory and its dreaming state | `../agent-memory` | `<projectsDir>/<identity stem>/memory.json`, `memory-dream.json` |
 | Personal project setup (worktree setup, actions, draft starters, shared-setup trust) | `../projects` | `<projectsDir>/<identity stem>/setup.json` |
 | Project environment variables and secrets | `../environment` | `environment.json`, `projects[<identity>]` |
 
-Data that stays with one checkout, under the path id: the notes-in-repository
-switch, scheduled tasks, scheduled worktree cleanups and loop approvals (`<projectsDir>/<path stem>.json`), the
+Data that stays with one checkout, under the path id: scheduled tasks,
+scheduled worktree cleanups and loop approvals (`<projectsDir>/<path stem>.json`), the
 project's label, icon and color in settings, and the team file
 `<repo>/.openchamber/project.json`.
 
 Each store owns its format: this module calls their `adopt*` functions and
 never reads or writes their files itself, except to set a moved folder aside.
+Notes, todos and plans are no longer per project (`../project-context`); their
+adopter is a no-op that keeps its position, because `pendingStep` counts
+adopters by position and an unfinished move would otherwise resume on the
+wrong store.
 
 ## Identity format
 

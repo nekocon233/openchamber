@@ -96,11 +96,11 @@ export interface GuidanceOptions {
 
 export interface SessionKnowledgeDependencies {
   projectContextRuntime: {
-    readContext: (projectId: string) => Promise<{
+    readContext: () => Promise<{
       notes: KnowledgeNote[];
       plans: Pick<KnowledgePlan, 'id' | 'title'>[];
     }>;
-    readPlan: (projectId: string, planId: string) => Promise<{ body: string } | null>;
+    readPlan: (planId: string) => Promise<{ body: string } | null>;
   };
   agentMemoryRuntime: {
     readAll: (projectId: string | null) => Promise<{

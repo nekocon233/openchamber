@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 
+import { createProjectContextRuntime } from '../project-context/runtime.js';
 import { DISPATCH_GUIDANCE, KNOWLEDGE_ENTRY_KEYS, RENDER_PAGE_GUIDANCE, REPLY_COMMAND_GUIDANCE, SECRET_REQUEST_GUIDANCE, SESSION_LINK_GUIDANCE, WAKE_REPLY_GUIDANCE, WORK_NAME_GUIDANCE, WORKFLOW_GUIDANCE, PROJECT_ACTIONS_GUIDANCE, MACHINES_GUIDANCE, WORKFLOW_MACHINES_GUIDANCE, buildKnowledgeEntries, createSessionKnowledgeRuntime, directToolsGuidance } from './runtime.js';
 import { UI_BLOCKS_GUIDANCE } from './ui-blocks-guidance.js';
 import { createManagedSessionKnowledgeRuntime } from './managed-runtime.js';
@@ -648,6 +652,32 @@ describe('what the session carries', () => {
   test('unpinned notes and plans stay out', async () => {
     const entries = await entriesFor(createRuntime(), NO_PINS);
     expect(entries[PINNED]).toBe('');
+  });
+
+  test('pins come from the one knowledge store, also in a directory no project claims', async () => {
+    const knowledgeDirPath = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-session-knowledge-'));
+    try {
+      const store = createProjectContextRuntime({ fsPromises: fs, path, knowledgeDirPath });
+      const { note } = await store.createNote({ body: 'Shared note.' });
+      const { plan } = await store.createPlan({ title: 'Shared plan', body: '## Steps\n- [ ] ship it' });
+      const pins = { notes: [note.id], plans: [plan.id] };
+      const runtime = createSessionKnowledgeRuntime({
+        resolveProjectId: async () => null,
+        projectContextRuntime: store,
+        agentMemoryRuntime: { readAll: async () => ({ global: [], project: [], globalFailed: false, projectFailed: false }) },
+      });
+
+      const entries = await entriesFor(runtime, pins);
+      expect(entries[PINNED]).toContain('Shared note.');
+      expect(entries[PINNED]).toContain('Shared plan');
+      expect(entries[PINNED]).toContain('- [ ] ship it');
+      expect(await runtime.collectSummary(DIRECTORY, pins)).toMatchObject({
+        notes: [{ id: note.id, body: 'Shared note.' }],
+        plans: [{ id: plan.id, title: 'Shared plan' }],
+      });
+    } finally {
+      await fs.rm(knowledgeDirPath, { recursive: true, force: true });
+    }
   });
 
   test('nothing pinned with memory off carries nothing', async () => {

@@ -88,7 +88,7 @@ const MEMORY_SAVE_GUIDANCE = 'The openchamber_memory tool keeps memory across se
   + ' user. Memory takes project knowledge only when the project has no such place or it'
   + ' must stay out of the repository: people, business, private setups. What the code,'
   + ' docs, skills or the current commit already hold needs no entry, and unfinished'
-  + ' work goes to the project\'s todos and plans. A decision is saved once it is made,'
+  + ' work goes to the todos and plans in Knowledge. A decision is saved once it is made,'
   + ' never while it is still being discussed. Save before your final reply and'
   + ' mention the save there briefly: the app shows only the text after a turn\'s last'
   + ' tool call as the reply.';
@@ -346,16 +346,16 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
     if (!pins) {
       notes = undefined;
       plans = undefined;
-    } else if (projectId && (pins.notes.length > 0 || pins.plans.length > 0)) {
+    } else if (pins.notes.length > 0 || pins.plans.length > 0) {
       try {
-        const context = await projectContextRuntime.readContext(projectId);
+        const context = await projectContextRuntime.readContext();
         const noteIds = new Set(pins.notes);
         const planIds = new Set(pins.plans);
         notes = (context.notes || []).filter((note) => noteIds.has(note.id));
         const pinnedPlans = (context.plans || []).filter((plan) => planIds.has(plan.id));
         plans = await Promise.all(pinnedPlans.map(async (plan) => {
           try {
-            const content = await projectContextRuntime.readPlan(projectId, plan.id);
+            const content = await projectContextRuntime.readPlan(plan.id);
             return { id: plan.id, title: plan.title, body: content?.body?.trim() || '' };
           } catch {
             return { id: plan.id, title: plan.title, body: '' };
@@ -421,13 +421,11 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
 
   const collectSummary = async (directory: string, pins: SessionPins = { notes: [], plans: [] }): Promise<KnowledgeSummary> => {
     const projectId = directory ? await resolveProjectId(directory) : '';
-    const empty = { notes: [], plans: [], memory: { global: 0, project: 0 } };
-    if (!projectId) return empty;
 
     let notes: KnowledgeSummary['notes'] = [];
     let plans: KnowledgeSummary['plans'] = [];
     try {
-      const context = await projectContextRuntime.readContext(projectId);
+      const context = await projectContextRuntime.readContext();
       const noteIds = new Set(pins.notes);
       const planIds = new Set(pins.plans);
       notes = (context.notes || []).filter((note) => noteIds.has(note.id))
@@ -440,9 +438,9 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
     }
 
     let memory = { global: 0, project: 0 };
-    const memoryEnabled = isAgentMemoryEnabled
+    const memoryEnabled = projectId !== '' && (isAgentMemoryEnabled
       ? await isAgentMemoryEnabled().catch(() => false)
-      : true;
+      : true);
     if (memoryEnabled) {
       try {
         const stored = await agentMemoryRuntime.readAll(projectId);

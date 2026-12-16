@@ -4,20 +4,16 @@ import { readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { createProjectIdFromPath, projectConfigFileStemOf } from '../projects/project-id.js';
-import { PLAN_FILE_MAX_BYTES } from './plan-file.js';
 import { createProjectContextRuntime } from './runtime.js';
 import { parsePlanMarkdown } from './stored-inputs.js';
 
-const PROJECT_ID = 'path_dGVzdA';
-
-let projectsDirPath;
+let dataDir;
+let knowledgeDirPath;
 let runtime;
 let idCounter;
 
-const legacyConfigPath = () => path.join(projectsDirPath, `${PROJECT_ID}.json`);
-const contextPath = () => path.join(projectsDirPath, PROJECT_ID, 'context.json');
-const plansDir = () => path.join(projectsDirPath, PROJECT_ID, 'plans');
+const contextPath = () => path.join(knowledgeDirPath, 'context.json');
+const plansDir = () => path.join(knowledgeDirPath, 'plans');
 
 const writeJson = async (filePath, value) => {
   await fsPromises.mkdir(path.dirname(filePath), { recursive: true });
@@ -26,19 +22,35 @@ const writeJson = async (filePath, value) => {
 
 const readJson = async (filePath) => JSON.parse(await fsPromises.readFile(filePath, 'utf8'));
 
+beforeEach(async () => {
+  dataDir = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-project-context-'));
+  knowledgeDirPath = path.join(dataDir, 'knowledge');
+  idCounter = 0;
+  runtime = createProjectContextRuntime({
+    fsPromises,
+    path,
+    knowledgeDirPath,
+    createId: () => `plan-${++idCounter}`,
+  });
+});
+
+afterEach(async () => {
+  await fsPromises.rm(dataDir, { recursive: true, force: true });
+});
+
 describe('atomic todo mutations', () => {
   test('returns actual created items and matching snapshots for concurrent identical text', async () => {
     const changes = [];
     const announcing = createProjectContextRuntime({
-      fsPromises, path, projectsDirPath, createId: () => `todo-${++idCounter}`,
-      onChanged: (id) => changes.push(id),
+      fsPromises, path, knowledgeDirPath, createId: () => `todo-${++idCounter}`,
+      onChanged: () => changes.push('changed'),
     });
-    await announcing.saveTodos(PROJECT_ID, [{ id: 'completed', text: 'same', completed: true, createdAt: 1 }]);
+    await announcing.saveTodos([{ id: 'completed', text: 'same', completed: true, createdAt: 1 }]);
     changes.length = 0;
     const [first, second, third] = await Promise.all([
-      announcing.createTodo(PROJECT_ID, { text: ' same ' }),
-      announcing.createTodo(PROJECT_ID, { text: 'same' }),
-      announcing.createTodo(PROJECT_ID, { text: 'same' }),
+      announcing.createTodo({ text: ' same ' }),
+      announcing.createTodo({ text: 'same' }),
+      announcing.createTodo({ text: 'same' }),
     ]);
     expect(first.todo).toEqual({ id: 'todo-1', text: 'same', completed: false, createdAt: expect.any(Number) });
     expect(first.context.todos).toEqual([first.todo, { id: 'completed', text: 'same', completed: true, createdAt: 1 }]);
@@ -46,84 +58,84 @@ describe('atomic todo mutations', () => {
     expect(third.todo.id).toBe('todo-3');
     expect(third.context.todos.map((todo) => todo.id)).toEqual(['todo-1', 'todo-2', 'todo-3', 'completed']);
     expect(third.context.todos.find((todo) => todo.id === third.todo.id)).toEqual(third.todo);
-    expect((await announcing.readContext(PROJECT_ID)).todos).toEqual(third.context.todos);
-    expect(changes).toEqual([PROJECT_ID, PROJECT_ID, PROJECT_ID]);
+    expect((await announcing.readContext()).todos).toEqual(third.context.todos);
+    expect(changes).toHaveLength(3);
   });
 
   test('a todo created as done goes to the end', async () => {
-    await runtime.createTodo(PROJECT_ID, { text: 'open' });
-    const { todo, context } = await runtime.createTodo(PROJECT_ID, { text: 'logged', completed: true });
-    await runtime.createTodo(PROJECT_ID, { text: 'next' });
+    await runtime.createTodo({ text: 'open' });
+    const { todo, context } = await runtime.createTodo({ text: 'logged', completed: true });
+    await runtime.createTodo({ text: 'next' });
     expect(todo.completed).toBe(true);
     expect(context.todos.at(-1)).toEqual(todo);
-    expect((await runtime.readContext(PROJECT_ID)).todos.map((entry) => entry.text)).toEqual(['open', 'next', 'logged']);
+    expect((await runtime.readContext()).todos.map((entry) => entry.text)).toEqual(['open', 'next', 'logged']);
   });
 
   test('a failed or refused create writes nothing and announces nothing', async () => {
     const changes = [];
     const guarded = createProjectContextRuntime({
       fsPromises: { ...fsPromises, rename: async () => { throw new Error('commit failed'); } },
-      path, projectsDirPath, createId: () => `todo-${++idCounter}`, onChanged: (id) => changes.push(id),
+      path, knowledgeDirPath, createId: () => `todo-${++idCounter}`, onChanged: () => changes.push('changed'),
     });
-    await expect(guarded.createTodo(PROJECT_ID, { text: 'new' })).rejects.toThrow('commit failed');
-    expect((await guarded.readContext(PROJECT_ID)).todos).toEqual([]);
+    await expect(guarded.createTodo({ text: 'new' })).rejects.toThrow('commit failed');
+    expect((await guarded.readContext()).todos).toEqual([]);
     expect(changes).toEqual([]);
-    await expect(guarded.createTodo(PROJECT_ID, { text: '' })).rejects.toMatchObject({ status: 400 });
-    await runtime.saveTodos(PROJECT_ID, Array.from({ length: 500 }, (_, index) => ({ id: `t${index}`, text: 'todo', createdAt: 1 })));
-    await expect(guarded.createTodo(PROJECT_ID, { text: 'overflow' })).rejects.toMatchObject({ status: 400 });
+    await expect(guarded.createTodo({ text: '' })).rejects.toMatchObject({ status: 400 });
+    await runtime.saveTodos(Array.from({ length: 500 }, (_, index) => ({ id: `t${index}`, text: 'todo', createdAt: 1 })));
+    await expect(guarded.createTodo({ text: 'overflow' })).rejects.toMatchObject({ status: 400 });
   });
 
   test('stores original completion, reopening and creation order while preserving peers', async () => {
-    const initial = await runtime.saveTodos(PROJECT_ID, [
+    const initial = await runtime.saveTodos([
       { id: 'a', text: 'A', completed: false, createdAt: 1 },
       { id: 'b', text: 'B', completed: false, createdAt: 2 },
       { id: 'c', text: 'C', completed: true, createdAt: 3 },
       { id: 'd', text: 'D', completed: true, createdAt: 4 },
     ]);
-    const completed = await runtime.updateTodo(PROJECT_ID, 'a', { completed: true });
+    const completed = await runtime.updateTodo('a', { completed: true });
     expect(completed.todos.map((todo) => todo.id)).toEqual(['b', 'c', 'd', 'a']);
-    expect((await runtime.updateTodo(PROJECT_ID, 'c', { completed: true })).todos).toEqual(completed.todos);
-    const edited = await runtime.updateTodo(PROJECT_ID, 'c', { text: 'edited' });
+    expect((await runtime.updateTodo('c', { completed: true })).todos).toEqual(completed.todos);
+    const edited = await runtime.updateTodo('c', { text: 'edited' });
     expect(edited.todos.map((todo) => todo.id)).toEqual(['b', 'c', 'd', 'a']);
-    const reopened = await runtime.updateTodo(PROJECT_ID, 'a', { text: 'reopened', completed: false });
+    const reopened = await runtime.updateTodo('a', { text: 'reopened', completed: false });
     expect(reopened.todos.map((todo) => todo.id)).toEqual(['b', 'a', 'c', 'd']);
     await Promise.all([
-      runtime.createTodo(PROJECT_ID, { text: 'peer' }),
-      runtime.updateTodo(PROJECT_ID, 'd', { completed: false }),
+      runtime.createTodo({ text: 'peer' }),
+      runtime.updateTodo('d', { completed: false }),
     ]);
-    const current = (await runtime.readContext(PROJECT_ID)).todos;
+    const current = (await runtime.readContext()).todos;
     expect(current.map((todo) => todo.text)).toEqual(['B', 'reopened', 'peer', 'D', 'edited']);
     expect(current.find((todo) => todo.id === 'a')).toEqual({ ...initial.todos[0], text: 'reopened' });
-    await runtime.updateTodo(PROJECT_ID, 'c', { completed: false });
-    const allOpen = await runtime.updateTodo(PROJECT_ID, 'b', { completed: true });
+    await runtime.updateTodo('c', { completed: false });
+    const allOpen = await runtime.updateTodo('b', { completed: true });
     expect(allOpen.todos.at(-1).id).toBe('b');
-    expect((await runtime.updateTodo(PROJECT_ID, 'b', { completed: false })).todos.at(-1).id).toBe('b');
+    expect((await runtime.updateTodo('b', { completed: false })).todos.at(-1).id).toBe('b');
   });
   test('creates stable server ids, patches fields, reopens and deletes one item', async () => {
-    const { todo: item } = await runtime.createTodo(PROJECT_ID, { text: ' one ' });
-    await runtime.createTodo(PROJECT_ID, { text: 'two' });
-    await runtime.updateTodo(PROJECT_ID, item.id, { completed: true });
-    const edited = await runtime.updateTodo(PROJECT_ID, item.id, { text: 'edited' });
+    const { todo: item } = await runtime.createTodo({ text: ' one ' });
+    await runtime.createTodo({ text: 'two' });
+    await runtime.updateTodo(item.id, { completed: true });
+    const edited = await runtime.updateTodo(item.id, { text: 'edited' });
     expect(edited.todos.at(-1)).toEqual({ ...item, text: 'edited', completed: true });
-    await runtime.updateTodo(PROJECT_ID, item.id, { completed: false });
-    const deleted = await runtime.deleteTodo(PROJECT_ID, item.id);
+    await runtime.updateTodo(item.id, { completed: false });
+    const deleted = await runtime.deleteTodo(item.id);
     expect(deleted.todos.map((todo) => todo.text)).toEqual(['two']);
-    expect((await runtime.readContext(PROJECT_ID)).todos).toEqual(deleted.todos);
-    await expect(runtime.updateTodo(PROJECT_ID, item.id, { completed: true })).rejects.toMatchObject({ status: 404 });
-    await expect(runtime.deleteTodo(PROJECT_ID, item.id)).rejects.toMatchObject({ status: 404 });
+    expect((await runtime.readContext()).todos).toEqual(deleted.todos);
+    await expect(runtime.updateTodo(item.id, { completed: true })).rejects.toMatchObject({ status: 404 });
+    await expect(runtime.deleteTodo(item.id)).rejects.toMatchObject({ status: 404 });
   });
 
   test('serializes parallel creates and field patches without losing unrelated data', async () => {
-    await runtime.createNote(PROJECT_ID, { body: 'keep note', source: 'agent', origin: { sessionId: 'ses_1' } });
-    await Promise.all(Array.from({ length: 20 }, (_, index) => runtime.createTodo(PROJECT_ID, { text: `todo ${index}` })));
-    const before = await runtime.readContext(PROJECT_ID);
+    await runtime.createNote({ body: 'keep note', source: 'agent', origin: { sessionId: 'ses_1' } });
+    await Promise.all(Array.from({ length: 20 }, (_, index) => runtime.createTodo({ text: `todo ${index}` })));
+    const before = await runtime.readContext();
     const id = before.todos[0].id;
     await Promise.all([
-      runtime.updateTodo(PROJECT_ID, id, { text: 'edited' }),
-      runtime.updateTodo(PROJECT_ID, id, { completed: true }),
-      runtime.deleteTodo(PROJECT_ID, before.todos[1].id),
+      runtime.updateTodo(id, { text: 'edited' }),
+      runtime.updateTodo(id, { completed: true }),
+      runtime.deleteTodo(before.todos[1].id),
     ]);
-    const after = await runtime.readContext(PROJECT_ID);
+    const after = await runtime.readContext();
     expect(after.todos).toHaveLength(19);
     expect(after.todos.at(-1)).toEqual({ ...before.todos[0], text: 'edited', completed: true });
     expect(after.notes).toEqual(before.notes);
@@ -131,13 +143,14 @@ describe('atomic todo mutations', () => {
 
   test('rejects invalid items and capacity overflow', async () => {
     for (const text of ['', '   ', 12, 'x'.repeat(1001)]) {
-      await expect(runtime.createTodo(PROJECT_ID, { text })).rejects.toMatchObject({ status: 400 });
+      await expect(runtime.createTodo({ text })).rejects.toMatchObject({ status: 400 });
     }
-    await expect(runtime.updateTodo(PROJECT_ID, 'x', {})).rejects.toMatchObject({ status: 400 });
-    await expect(runtime.updateTodo(PROJECT_ID, 'x', { completed: 'yes' })).rejects.toMatchObject({ status: 400 });
-    await runtime.saveTodos(PROJECT_ID, Array.from({ length: 500 }, (_, index) => ({ id: `t${index}`, text: 'todo', createdAt: 1 })));
-    await expect(runtime.createTodo(PROJECT_ID, { text: 'overflow' })).rejects.toMatchObject({ status: 400 });
-    expect((await runtime.readContext(PROJECT_ID)).todos).toHaveLength(500);
+    await expect(runtime.updateTodo('x', {})).rejects.toMatchObject({ status: 400 });
+    await expect(runtime.updateTodo('x', { completed: 'yes' })).rejects.toMatchObject({ status: 400 });
+    await runtime.saveTodos(Array.from({ length: 500 }, (_, index) => ({ id: `t${index}`, text: 'todo', createdAt: 1 })));
+    await expect(runtime.createTodo({ text: 'overflow' }))
+      .rejects.toMatchObject({ status: 400, message: 'Knowledge can hold at most 500 todos' });
+    expect((await runtime.readContext()).todos).toHaveLength(500);
   });
 
   test('failed commits and malformed reads emit no change', async () => {
@@ -148,15 +161,15 @@ describe('atomic todo mutations', () => {
         if (failRename) throw new Error('commit failed');
         return fsPromises.rename(...args);
       } },
-      path, projectsDirPath, createId: () => 'todo-1', onChanged: (id) => changes.push(id),
+      path, knowledgeDirPath, createId: () => 'todo-1', onChanged: () => changes.push('changed'),
     });
-    const { context: initial } = await guarded.createTodo(PROJECT_ID, { text: 'keep' });
+    const { context: initial } = await guarded.createTodo({ text: 'keep' });
     changes.length = 0;
     failRename = true;
-    await expect(guarded.updateTodo(PROJECT_ID, 'todo-1', { completed: true })).rejects.toThrow('commit failed');
-    expect((await guarded.readContext(PROJECT_ID)).todos).toEqual(initial.todos);
+    await expect(guarded.updateTodo('todo-1', { completed: true })).rejects.toThrow('commit failed');
+    expect((await guarded.readContext()).todos).toEqual(initial.todos);
     await fsPromises.writeFile(contextPath(), '{ malformed', 'utf8');
-    await expect(guarded.createTodo(PROJECT_ID, { text: 'new' })).rejects.toThrow('malformed');
+    await expect(guarded.createTodo({ text: 'new' })).rejects.toThrow('malformed');
     expect(changes).toEqual([]);
   });
 });
@@ -165,65 +178,51 @@ describe('conditional plan updates', () => {
   test('refuses capacity overflow before creating a file', async () => {
     await writeJson(contextPath(), { version: 2, notes: [], todos: [],
       plans: Array.from({ length: 500 }, (_, index) => ({ id: `p${index}`, file: `${index}.md`, title: 'Plan', createdAt: 1 })) });
-    await expect(runtime.createPlan(PROJECT_ID, { title: 'overflow', body: 'new' })).rejects.toMatchObject({ status: 400 });
+    await expect(runtime.createPlan({ title: 'overflow', body: 'new' }))
+      .rejects.toMatchObject({ status: 400, message: 'Knowledge can hold at most 500 plans' });
     expect((await readJson(contextPath())).plans).toHaveLength(500);
     await expect(fsPromises.access(plansDir())).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   test('preserves raw markdown and legacy calls; rejects stale replacement', async () => {
-    const { plan } = await runtime.createPlan(PROJECT_ID, { title: 'A', body: 'original' });
-    const original = await runtime.readPlan(PROJECT_ID, plan.id);
+    const { plan } = await runtime.createPlan({ title: 'A', body: 'original' });
+    const original = await runtime.readPlan(plan.id);
     const raw = '# B\r\n\r\n  keep formatting\n';
-    await runtime.updatePlan(PROJECT_ID, plan.id, { raw }, { expectedRaw: original.raw });
-    await expect(runtime.updatePlan(PROJECT_ID, plan.id, { raw: '# stale' }, { expectedRaw: original.raw })).rejects.toMatchObject({ status: 409 });
-    expect((await runtime.readPlan(PROJECT_ID, plan.id)).raw).toBe(raw);
-    await runtime.updatePlan(PROJECT_ID, plan.id, { raw: '# Legacy\n' });
-    expect((await runtime.readPlan(PROJECT_ID, plan.id)).raw).toBe('# Legacy\n');
+    await runtime.updatePlan(plan.id, { raw }, { expectedRaw: original.raw });
+    await expect(runtime.updatePlan(plan.id, { raw: '# stale' }, { expectedRaw: original.raw })).rejects.toMatchObject({ status: 409 });
+    expect((await runtime.readPlan(plan.id)).raw).toBe(raw);
+    await runtime.updatePlan(plan.id, { raw: '# Legacy\n' });
+    expect((await runtime.readPlan(plan.id)).raw).toBe('# Legacy\n');
   });
 
-  test('checks raw shared plans under the lock and does not announce conflicts', async () => {
-    const sharedDir = path.join(projectsDirPath, 'shared');
-    await fsPromises.mkdir(sharedDir);
-    await fsPromises.writeFile(path.join(sharedDir, 'team.md'), '# Team\n');
+  test('checks the raw text under the lock and does not announce a conflict', async () => {
     const changes = [];
-    const shared = createProjectContextRuntime({ fsPromises, path, projectsDirPath,
-      resolveSharedPlansDir: async () => sharedDir, onChanged: (id) => changes.push(id) });
+    const announcing = createProjectContextRuntime({ fsPromises, path, knowledgeDirPath, onChanged: () => changes.push('changed') });
+    const { plan } = await announcing.createPlan({ title: 'Team', body: '' });
+    const { raw } = await announcing.readPlan(plan.id);
+    changes.length = 0;
     const results = await Promise.allSettled([
-      shared.updatePlan(PROJECT_ID, 'shared:team.md', { raw: '# First\n' }, { expectedRaw: '# Team\n' }),
-      shared.updatePlan(PROJECT_ID, 'shared:team.md', { raw: '# Second\n' }, { expectedRaw: '# Team\n' }),
+      announcing.updatePlan(plan.id, { raw: '# First\n' }, { expectedRaw: raw }),
+      announcing.updatePlan(plan.id, { raw: '# Second\n' }, { expectedRaw: raw }),
     ]);
+    expect(results[0].status).toBe('fulfilled');
     expect(results[1]).toMatchObject({ status: 'rejected', reason: { status: 409 } });
-    expect((await shared.readPlan(PROJECT_ID, 'shared:team.md')).raw).toBe('# First\n');
-    expect(changes).toEqual([PROJECT_ID]);
+    expect((await announcing.readPlan(plan.id)).raw).toBe('# First\n');
+    expect(changes).toHaveLength(1);
   });
-});
-
-beforeEach(async () => {
-  projectsDirPath = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-project-context-'));
-  idCounter = 0;
-  runtime = createProjectContextRuntime({
-    fsPromises,
-    path,
-    projectsDirPath,
-    createId: () => `plan-${++idCounter}`,
-  });
-});
-
-afterEach(async () => {
-  await fsPromises.rm(projectsDirPath, { recursive: true, force: true });
 });
 
 test('personal import preserves note ids, times, and provenance and refuses stale writes', async () => {
   const note = { id: 'preserved', body: 'A note', source: 'selection', createdAt: 10, updatedAt: 20, pinned: false, origin: { sessionId: 'original' } };
   const insert = (current) => current === null;
-  expect(await runtime.importPersonalEntry(PROJECT_ID, 'notes', note.id, note, insert, () => true)).toBe('applied');
-  expect(await runtime.importPersonalEntry(PROJECT_ID, 'notes', note.id, null, insert, () => true)).toBe('changed');
-  expect(await runtime.readPersonalEntries(PROJECT_ID, 'notes')).toEqual([note]);
+  expect(await runtime.importPersonalEntry('notes', note.id, note, insert)).toBe('applied');
+  expect(await runtime.importPersonalEntry('notes', note.id, null, insert)).toBe('changed');
+  expect(await runtime.readPersonalEntries('notes')).toEqual([note]);
 });
 
 test('a failed plan manifest import restores the previous markdown and publishes nothing', async () => {
-  const { plan } = await runtime.createPlan(PROJECT_ID, { title: 'Original', body: 'Body' });
-  const original = await runtime.readPersonalPlan(PROJECT_ID, plan.id);
+  const { plan } = await runtime.createPlan({ title: 'Original', body: 'Body' });
+  const original = await runtime.readPersonalPlan(plan.id);
   const changes = [];
   const refusing = createProjectContextRuntime({
     fsPromises: {
@@ -233,72 +232,25 @@ test('a failed plan manifest import restores the previous markdown and publishes
         return fsPromises.rename(from, to);
       },
     },
-    path, projectsDirPath,
+    path, knowledgeDirPath,
   });
   const stop = refusing.subscribe((hint) => changes.push(hint));
-  await expect(refusing.importPersonalPlan(PROJECT_ID, plan.id, { plan: { ...original.plan, pinned: true }, raw: '# New text' },
-    (current) => current?.raw === original.raw, () => true)).rejects.toThrow('test manifest write refused');
-  expect(await runtime.readPersonalPlan(PROJECT_ID, plan.id)).toEqual(original);
+  await expect(refusing.importPersonalPlan(plan.id, { plan: { ...original.plan, pinned: true }, raw: '# New text' },
+    (current) => current?.raw === original.raw)).rejects.toThrow('test manifest write refused');
+  expect(await runtime.readPersonalPlan(plan.id)).toEqual(original);
   stop();
   expect(changes).toEqual([]);
 });
 
-describe('projectId validation', () => {
-  test('rejects traversal and empty ids', async () => {
-    await expect(runtime.readContext('../escape')).rejects.toThrow('unsupported characters');
-    await expect(runtime.readContext('a/b')).rejects.toThrow('unsupported characters');
-    await expect(runtime.readContext('')).rejects.toThrow('projectId is required');
-  });
-});
-
 describe('readContext', () => {
   test('missing file is authoritative empty', async () => {
-    expect(await runtime.readContext(PROJECT_ID)).toEqual({
-      version: 2,
-      notes: [],
-      todos: [],
-      plans: [],
-      sharedPlansDir: null,
-      notesTodosStore: expect.stringMatching(/^local:/),
-    });
-  });
-
-  test('an unknown shared plans folder is reported apart from the notes, todos and personal plans', async () => {
-    const sharedDir = path.join(projectsDirPath, 'shared');
-    let broken = false;
-    const shared = createProjectContextRuntime({
-      fsPromises, path, projectsDirPath, createId: () => `plan-${++idCounter}`,
-      resolveSharedPlansDir: async () => {
-        if (broken) throw new Error('.openchamber/project.json is invalid: invalid JSON');
-        return sharedDir;
-      },
-    });
-    await shared.createNote(PROJECT_ID, { body: 'Keep me' });
-    const { plan: moved } = await shared.createPlan(PROJECT_ID, { title: 'Moved', body: '- step' });
-    await shared.sharePlan(PROJECT_ID, moved.id);
-    await shared.saveTodos(PROJECT_ID, [{ id: 't1', text: 'Linked', completed: false, createdAt: 1, planId: moved.id }]);
-    broken = true;
-
-    const context = await shared.readContext(PROJECT_ID);
-    expect(context.notes.map((note) => note.body)).toEqual(['Keep me']);
-    expect(context.plans).toEqual([]);
-    expect(context.sharedPlansDir).toBeNull();
-    expect(context.sharedPlansError).toBe('.openchamber/project.json is invalid: invalid JSON');
-
-    const { plan: personal } = await shared.createPlan(PROJECT_ID, { title: 'Personal', body: '' });
-    expect(personal.title).toBe('Personal');
-
-    // Deleting the moved plan cannot reach its file, so its links stay.
-    await expect(shared.deletePlan(PROJECT_ID, moved.id)).rejects.toThrow('invalid JSON');
-    broken = false;
-    expect((await shared.readContext(PROJECT_ID)).todos).toMatchObject([{ id: 't1', planId: moved.id }]);
-    expect((await shared.readContext(PROJECT_ID)).plans.map((plan) => plan.id)).toContain(moved.id);
+    expect(await runtime.readContext()).toEqual({ version: 2, notes: [], todos: [], plans: [] });
   });
 
   test('malformed stored context fails instead of reading as empty', async () => {
     await fsPromises.mkdir(path.dirname(contextPath()), { recursive: true });
     await fsPromises.writeFile(contextPath(), '{ not json', 'utf8');
-    await expect(runtime.readContext(PROJECT_ID)).rejects.toThrow('malformed');
+    await expect(runtime.readContext()).rejects.toThrow('Stored knowledge is malformed');
   });
 
   test('drops malformed todo and plan entries without failing the read', async () => {
@@ -313,7 +265,7 @@ describe('readContext', () => {
       ],
     });
 
-    const context = await runtime.readContext(PROJECT_ID);
+    const context = await runtime.readContext();
     expect(context.notes.map((note) => note.body)).toEqual(['kept']);
     expect(context.todos.map((todo) => todo.id)).toEqual(['a']);
     expect(context.plans.map((plan) => plan.id)).toEqual(['p1']);
@@ -326,13 +278,13 @@ describe('readContext', () => {
       todos: [],
       plans: [],
     });
-    expect((await runtime.readContext(PROJECT_ID)).notes[0].body).toHaveLength(3000);
+    expect((await runtime.readContext()).notes[0].body).toHaveLength(3000);
   });
 
   test('converts a version 1 string note into a single entry', async () => {
     await writeJson(contextPath(), { version: 1, notes: 'legacy blob', todos: [], plans: [] });
 
-    const notes = (await runtime.readContext(PROJECT_ID)).notes;
+    const notes = (await runtime.readContext()).notes;
     expect(notes).toHaveLength(1);
     expect(notes[0].body).toBe('legacy blob');
     expect(notes[0].source).toBe('manual');
@@ -341,7 +293,7 @@ describe('readContext', () => {
 
   test('an empty version 1 string converts to no notes at all', async () => {
     await writeJson(contextPath(), { version: 1, notes: '   ', todos: [], plans: [] });
-    expect((await runtime.readContext(PROJECT_ID)).notes).toEqual([]);
+    expect((await runtime.readContext()).notes).toEqual([]);
   });
 
   test('newest note is listed first', async () => {
@@ -354,214 +306,80 @@ describe('readContext', () => {
       todos: [],
       plans: [],
     });
-    expect((await runtime.readContext(PROJECT_ID)).notes.map((note) => note.id)).toEqual(['new', 'old']);
-  });
-});
-
-describe('legacy migration', () => {
-  test('moves the three keys out of the client-owned config and preserves the rest', async () => {
-    await fsPromises.mkdir(plansDir(), { recursive: true });
-    await fsPromises.writeFile(path.join(plansDir(), '10-old.md'), '# Old plan\n\nbody here', 'utf8');
-    await writeJson(legacyConfigPath(), {
-      projectPath: '/tmp/test',
-      'setup-worktree': ['bun install'],
-      projectActions: [{ id: 'a', name: 'Dev', command: 'bun dev' }],
-      projectNotes: 'legacy notes',
-      projectTodos: [{ id: 't1', text: 'legacy todo', completed: true, createdAt: 5 }],
-      projectPlanFiles: [{ id: 'p1', path: path.join(plansDir(), '10-old.md'), createdAt: 10 }],
-    });
-
-    const context = await runtime.readContext(PROJECT_ID);
-    expect(context.notes.map((note) => note.body)).toEqual(['legacy notes']);
-    expect(context.todos).toEqual([{ id: 't1', text: 'legacy todo', completed: true, createdAt: 5 }]);
-    expect(context.plans).toEqual([{ id: 'p1', file: '10-old.md', title: 'Old plan', createdAt: 10, pinned: false, source: 'personal' }]);
-
-    const remaining = await readJson(legacyConfigPath());
-    expect(remaining).toEqual({
-      projectPath: '/tmp/test',
-      'setup-worktree': ['bun install'],
-      projectActions: [{ id: 'a', name: 'Dev', command: 'bun dev' }],
-    });
-  });
-
-  test('recovers a plan whose recorded path points outside the plans directory', async () => {
-    const strayPath = path.join(projectsDirPath, 'stray.md');
-    await fsPromises.writeFile(strayPath, '# Stray\n\nrecovered', 'utf8');
-    await writeJson(legacyConfigPath(), {
-      projectPlanFiles: [{ id: 'p1', path: strayPath, createdAt: 10 }],
-    });
-
-    const context = await runtime.readContext(PROJECT_ID);
-    expect(context.plans).toEqual([{ id: 'p1', file: 'stray.md', title: 'Stray', createdAt: 10, pinned: false, source: 'personal' }]);
-    expect(await fsPromises.readFile(path.join(plansDir(), 'stray.md'), 'utf8')).toContain('recovered');
-  });
-
-  test('drops a link whose markdown no longer exists anywhere', async () => {
-    await writeJson(legacyConfigPath(), {
-      projectNotes: 'kept',
-      projectPlanFiles: [{ id: 'gone', path: path.join(plansDir(), 'missing.md'), createdAt: 10 }],
-    });
-
-    const context = await runtime.readContext(PROJECT_ID);
-    expect(context.notes.map((note) => note.body)).toEqual(['kept']);
-    expect(context.plans).toEqual([]);
-  });
-
-  test('does not run when the legacy config holds no context keys', async () => {
-    await writeJson(legacyConfigPath(), { 'setup-worktree': ['bun install'] });
-
-    expect(await runtime.readContext(PROJECT_ID)).toEqual({ version: 2, notes: [], todos: [], plans: [], sharedPlansDir: null, notesTodosStore: expect.stringMatching(/^local:/) });
-    await expect(fsPromises.access(contextPath())).rejects.toThrow();
-    expect(await readJson(legacyConfigPath())).toEqual({ 'setup-worktree': ['bun install'] });
-  });
-
-  test('is idempotent across repeated reads', async () => {
-    await writeJson(legacyConfigPath(), { projectNotes: 'once', projectTodos: [] });
-
-    const first = await runtime.readContext(PROJECT_ID);
-    const second = await runtime.readContext(PROJECT_ID);
-    expect(second).toEqual(first);
-    expect(await readJson(legacyConfigPath())).toEqual({});
-  });
-
-  test('concurrent reads converge on the same migrated content', async () => {
-    await writeJson(legacyConfigPath(), { projectNotes: 'concurrent', projectTodos: [] });
-
-    const results = await Promise.all([
-      runtime.readContext(PROJECT_ID),
-      runtime.readContext(PROJECT_ID),
-      runtime.readContext(PROJECT_ID),
-    ]);
-    for (const result of results) {
-      expect(result.notes.map((note) => note.body)).toEqual(['concurrent']);
-    }
-    expect((await readJson(contextPath())).notes[0].body).toBe('concurrent');
-  });
-});
-
-describe('long project ids', () => {
-  // A checkout nested deep enough that its `path_<base64url>` id is longer
-  // than a file or folder name may be; the storage lands under the bounded
-  // stem instead of failing with ENAMETOOLONG.
-  const longProjectId = createProjectIdFromPath(`/private/tmp/claude-501/${'segment-'.repeat(18)}/scratchpad/evidence/demo-repo`);
-  const stem = projectConfigFileStemOf(longProjectId);
-
-  test('the id maps to a bounded folder name', () => {
-    expect(longProjectId.length).toBeGreaterThan(240);
-    expect(stem.startsWith('path_sha256_')).toBe(true);
-    expect(stem.length).toBeLessThan(100);
-    expect(runtime.contextPathFor(longProjectId)).toBe(path.join(projectsDirPath, stem, 'context.json'));
-    expect(runtime.plansDirFor(longProjectId)).toBe(path.join(projectsDirPath, stem, 'plans'));
-    // A short id keeps naming its folder itself.
-    expect(runtime.contextPathFor(PROJECT_ID)).toBe(contextPath());
-  });
-
-  test('a missing context reads as empty instead of failing on the legacy config lookup', async () => {
-    expect(await runtime.readContext(longProjectId)).toEqual({ version: 2, notes: [], todos: [], plans: [], sharedPlansDir: null, notesTodosStore: expect.stringMatching(/^local:/) });
-  });
-
-  test('context and plans round-trip through the bounded folder', async () => {
-    await runtime.saveTodos(longProjectId, [{ id: 't1', text: 'do it', completed: false, createdAt: 1 }]);
-    const { note } = await runtime.createNote(longProjectId, { body: 'kept' });
-    const { plan } = await runtime.createPlan(longProjectId, { title: 'Deep plan', body: 'step one' });
-
-    const context = await runtime.readContext(longProjectId);
-    expect(context.todos).toEqual([{ id: 't1', text: 'do it', completed: false, createdAt: 1 }]);
-    expect(context.notes.map((entry) => entry.id)).toEqual([note.id]);
-    expect(context.plans.map((entry) => entry.id)).toEqual([plan.id]);
-    expect((await runtime.readPlan(longProjectId, plan.id)).body).toBe('step one');
-
-    expect((await readJson(path.join(projectsDirPath, stem, 'context.json'))).todos).toHaveLength(1);
-    await fsPromises.access(path.join(projectsDirPath, stem, 'plans', plan.file));
-    expect(await fsPromises.readdir(projectsDirPath)).toEqual([stem]);
-  });
-
-  test('legacy keys are migrated out of the bounded config file', async () => {
-    const boundedConfigPath = path.join(projectsDirPath, `${stem}.json`);
-    await writeJson(boundedConfigPath, {
-      'setup-worktree': ['bun install'],
-      projectNotes: 'legacy notes',
-      projectTodos: [{ id: 't1', text: 'legacy todo', completed: true, createdAt: 5 }],
-    });
-
-    const context = await runtime.readContext(longProjectId);
-    expect(context.notes.map((entry) => entry.body)).toEqual(['legacy notes']);
-    expect(context.todos).toEqual([{ id: 't1', text: 'legacy todo', completed: true, createdAt: 5 }]);
-    expect(await readJson(boundedConfigPath)).toEqual({ 'setup-worktree': ['bun install'] });
-    expect((await readJson(path.join(projectsDirPath, stem, 'context.json'))).notes[0].body).toBe('legacy notes');
+    expect((await runtime.readContext()).notes.map((note) => note.id)).toEqual(['new', 'old']);
   });
 });
 
 describe('todos', () => {
   test('round-trips through disk', async () => {
-    await runtime.saveTodos(PROJECT_ID, [{ id: 't1', text: 'do it', completed: false, createdAt: 1 }]);
+    await runtime.saveTodos([{ id: 't1', text: 'do it', completed: false, createdAt: 1 }]);
 
-    expect((await runtime.readContext(PROJECT_ID)).todos).toEqual([
+    expect((await runtime.readContext()).todos).toEqual([
       { id: 't1', text: 'do it', completed: false, createdAt: 1 },
     ]);
   });
 
   test('preserves notes and plans it does not write', async () => {
-    const { note } = await runtime.createNote(PROJECT_ID, { body: 'keep me' });
-    const { plan } = await runtime.createPlan(PROJECT_ID, { title: 'Keep me', body: 'x' });
+    const { note } = await runtime.createNote({ body: 'keep me' });
+    const { plan } = await runtime.createPlan({ title: 'Keep me', body: 'x' });
 
-    await runtime.saveTodos(PROJECT_ID, [{ id: 't1', text: 'todo', createdAt: 1 }]);
+    await runtime.saveTodos([{ id: 't1', text: 'todo', createdAt: 1 }]);
 
-    const context = await runtime.readContext(PROJECT_ID);
+    const context = await runtime.readContext();
     expect(context.notes.map((entry) => entry.id)).toEqual([note.id]);
     expect(context.plans.map((entry) => entry.id)).toEqual([plan.id]);
   });
 
   test('clamps oversized todo text', async () => {
-    await runtime.saveTodos(PROJECT_ID, [{ id: 't1', text: 'z'.repeat(1500), createdAt: 1 }]);
-    expect((await runtime.readContext(PROJECT_ID)).todos[0].text).toHaveLength(1000);
+    await runtime.saveTodos([{ id: 't1', text: 'z'.repeat(1500), createdAt: 1 }]);
+    expect((await runtime.readContext()).todos[0].text).toHaveLength(1000);
   });
 });
 
 describe('committed changes', () => {
-  test('announces the owner only after note and todo changes reach disk', async () => {
+  test('announces only after note and todo changes reach disk', async () => {
     const changes = [];
     const announcing = createProjectContextRuntime({
       fsPromises,
       path,
-      projectsDirPath,
+      knowledgeDirPath,
       createId: () => `note-${++idCounter}`,
-      onChanged: (projectId) => {
-        changes.push({ projectId, context: JSON.parse(readFileSync(announcing.contextPathFor(projectId), 'utf8')) });
+      onChanged: () => {
+        changes.push(JSON.parse(readFileSync(announcing.contextPath, 'utf8')));
       },
     });
-    await announcing.readContext(PROJECT_ID);
+    await announcing.readContext();
     expect(changes).toEqual([]);
-    const { note } = await announcing.createNote(PROJECT_ID, { body: 'peer note' });
-    expect(changes.map(change => change.projectId)).toEqual([PROJECT_ID]);
-    expect(changes[0].context.notes[0].body).toBe('peer note');
+    const { note } = await announcing.createNote({ body: 'peer note' });
+    expect(changes).toHaveLength(1);
+    expect(changes[0].notes[0].body).toBe('peer note');
 
-    await announcing.updateNote(PROJECT_ID, note.id, { body: 'peer edit' });
-    await announcing.saveTodos(PROJECT_ID, [{ id: 't1', text: 'peer todo', completed: true, createdAt: 1 }]);
-    expect(changes.map(change => change.projectId)).toEqual([PROJECT_ID, PROJECT_ID, PROJECT_ID]);
-    expect(changes[1].context.notes[0].body).toBe('peer edit');
-    expect(changes[2].context.todos[0].completed).toBe(true);
+    await announcing.updateNote(note.id, { body: 'peer edit' });
+    await announcing.saveTodos([{ id: 't1', text: 'peer todo', completed: true, createdAt: 1 }]);
+    expect(changes).toHaveLength(3);
+    expect(changes[1].notes[0].body).toBe('peer edit');
+    expect(changes[2].todos[0].completed).toBe(true);
 
-    await announcing.deleteNote(PROJECT_ID, note.id);
-    expect(changes.at(-1).context.notes).toEqual([]);
+    await announcing.deleteNote(note.id);
+    expect(changes.at(-1).notes).toEqual([]);
     const count = changes.length;
-    await announcing.deleteNote(PROJECT_ID, 'missing');
-    await expect(announcing.createNote(PROJECT_ID, { body: ' ' })).rejects.toThrow('body is required');
+    await announcing.deleteNote('missing');
+    await expect(announcing.createNote({ body: ' ' })).rejects.toThrow('body is required');
     expect(changes).toHaveLength(count);
   });
 
   test('a failed atomic write does not announce or replace the last committed context', async () => {
-    await runtime.createNote(PROJECT_ID, { body: 'kept' });
+    await runtime.createNote({ body: 'kept' });
     const changes = [];
     const failing = createProjectContextRuntime({
       fsPromises: { ...fsPromises, rename: async () => { throw new Error('disk full'); } },
       path,
-      projectsDirPath,
-      onChanged: (projectId) => changes.push(projectId),
+      knowledgeDirPath,
+      onChanged: () => changes.push('changed'),
     });
-    await expect(failing.saveTodos(PROJECT_ID, [{ id: 't1', text: 'not saved' }])).rejects.toThrow('disk full');
+    await expect(failing.saveTodos([{ id: 't1', text: 'not saved' }])).rejects.toThrow('disk full');
     expect(changes).toEqual([]);
-    const context = await runtime.readContext(PROJECT_ID);
+    const context = await runtime.readContext();
     expect(context.notes[0].body).toBe('kept');
     expect(context.todos).toEqual([]);
   });
@@ -571,27 +389,27 @@ describe('notes', () => {
   test('serializes conditional writers in both directions without stale writes or events', async () => {
     const changes = [];
     const announcing = createProjectContextRuntime({
-      fsPromises, path, projectsDirPath, createId: () => `note-${++idCounter}`,
-      onChanged: (id) => changes.push(id),
+      fsPromises, path, knowledgeDirPath, createId: () => `note-${++idCounter}`,
+      onChanged: () => changes.push('changed'),
     });
     for (const [first, second] of [['agent', 'ui'], ['ui', 'agent']]) {
-      const { note } = await announcing.createNote(PROJECT_ID, { body: 'original' });
-      const peer = await announcing.createNote(PROJECT_ID, { body: 'peer' });
-      await announcing.createTodo(PROJECT_ID, { text: 'peer todo' });
+      const { note } = await announcing.createNote({ body: 'original' });
+      const peer = await announcing.createNote({ body: 'peer' });
+      await announcing.createTodo({ text: 'peer todo' });
       changes.length = 0;
       const results = await Promise.allSettled([
-        announcing.updateNote(PROJECT_ID, note.id, { body: first }, { expectedBody: note.body }),
-        announcing.updateNote(PROJECT_ID, note.id, { body: second }, { expectedBody: note.body }),
+        announcing.updateNote(note.id, { body: first }, { expectedBody: note.body }),
+        announcing.updateNote(note.id, { body: second }, { expectedBody: note.body }),
       ]);
       expect(results[0].status).toBe('fulfilled');
       expect(results[1]).toMatchObject({ status: 'rejected', reason: { status: 409 } });
-      expect(changes).toEqual([PROJECT_ID]);
+      expect(changes).toHaveLength(1);
       const committed = await fsPromises.readFile(contextPath(), 'utf8');
-      await expect(announcing.updateNote(PROJECT_ID, note.id, { pinned: true }, { expectedBody: 'original' }))
+      await expect(announcing.updateNote(note.id, { pinned: true }, { expectedBody: 'original' }))
         .rejects.toMatchObject({ status: 409 });
       expect(await fsPromises.readFile(contextPath(), 'utf8')).toBe(committed);
-      expect(changes).toEqual([PROJECT_ID]);
-      const current = await announcing.readContext(PROJECT_ID);
+      expect(changes).toHaveLength(1);
+      const current = await announcing.readContext();
       expect(current.notes.find((entry) => entry.id === note.id).body).toBe(first);
       expect(current.notes.find((entry) => entry.id === peer.note.id)).toEqual(peer.note);
       expect(current.todos.some((todo) => todo.text === 'peer todo')).toBe(true);
@@ -599,30 +417,30 @@ describe('notes', () => {
   });
 
   test('checks exact bodies and preserves matching, legacy, missing and invalid patch behavior', async () => {
-    const { note } = await runtime.createNote(PROJECT_ID, { body: 'original' });
-    await expect(runtime.updateNote(PROJECT_ID, note.id, { body: 'new' }, { expectedBody: ' original ' }))
+    const { note } = await runtime.createNote({ body: 'original' });
+    await expect(runtime.updateNote(note.id, { body: 'new' }, { expectedBody: ' original ' }))
       .rejects.toMatchObject({ status: 409 });
     for (const expectedBody of [null, 1, false, {}]) {
-      await expect(runtime.updateNote(PROJECT_ID, note.id, { body: 'new' }, { expectedBody }))
+      await expect(runtime.updateNote(note.id, { body: 'new' }, { expectedBody }))
         .rejects.toMatchObject({ status: 400 });
     }
-    await expect(runtime.updateNote(PROJECT_ID, '', { body: 'new' }, { expectedBody: note.body }))
+    await expect(runtime.updateNote('', { body: 'new' }, { expectedBody: note.body }))
       .rejects.toThrow('noteId is required');
-    await expect(runtime.updateNote(PROJECT_ID, note.id, {}, { expectedBody: note.body }))
+    await expect(runtime.updateNote(note.id, {}, { expectedBody: note.body }))
       .rejects.toThrow('body, pinned or planId is required');
-    await expect(runtime.updateNote(PROJECT_ID, note.id, { body: ' ' }, { expectedBody: note.body }))
+    await expect(runtime.updateNote(note.id, { body: ' ' }, { expectedBody: note.body }))
       .rejects.toThrow('body is required');
-    expect(await runtime.updateNote(PROJECT_ID, 'gone', { body: 'new' }, { expectedBody: note.body })).toBeNull();
-    const pinned = await runtime.updateNote(PROJECT_ID, note.id, { pinned: true }, { expectedBody: note.body });
+    expect(await runtime.updateNote('gone', { body: 'new' }, { expectedBody: note.body })).toBeNull();
+    const pinned = await runtime.updateNote(note.id, { pinned: true }, { expectedBody: note.body });
     expect(pinned.note.updatedAt).toBe(note.updatedAt);
     await new Promise((resolve) => setTimeout(resolve, 2));
-    const same = await runtime.updateNote(PROJECT_ID, note.id, { body: note.body }, { expectedBody: note.body });
+    const same = await runtime.updateNote(note.id, { body: note.body }, { expectedBody: note.body });
     expect(same.note.body).toBe(note.body);
     expect(same.note.updatedAt).toBeGreaterThan(note.updatedAt);
     expect(same.note.pinned).toBe(true);
-    const clamped = await runtime.updateNote(PROJECT_ID, note.id, { body: 'x'.repeat(4000) }, { expectedBody: note.body });
+    const clamped = await runtime.updateNote(note.id, { body: 'x'.repeat(4000) }, { expectedBody: note.body });
     expect(clamped.note.body).toHaveLength(3000);
-    expect((await runtime.updateNote(PROJECT_ID, note.id, { body: 'legacy' })).note.body).toBe('legacy');
+    expect((await runtime.updateNote(note.id, { body: 'legacy' })).note.body).toBe('legacy');
   });
 
   test('conditional same-body writes announce but missing, malformed and failed writes do not', async () => {
@@ -633,28 +451,28 @@ describe('notes', () => {
         if (failRename) throw new Error('commit failed');
         return fsPromises.rename(...args);
       } },
-      path, projectsDirPath, createId: () => 'n1', onChanged: (id) => changes.push(id),
+      path, knowledgeDirPath, createId: () => 'n1', onChanged: () => changes.push('changed'),
     });
-    const { note } = await guarded.createNote(PROJECT_ID, { body: 'keep' });
+    const { note } = await guarded.createNote({ body: 'keep' });
     changes.length = 0;
-    await guarded.updateNote(PROJECT_ID, note.id, { body: 'keep' }, { expectedBody: 'keep' });
-    expect(changes).toEqual([PROJECT_ID]);
+    await guarded.updateNote(note.id, { body: 'keep' }, { expectedBody: 'keep' });
+    expect(changes).toHaveLength(1);
     changes.length = 0;
-    expect(await guarded.updateNote(PROJECT_ID, 'gone', { body: 'new' }, { expectedBody: 'keep' })).toBeNull();
+    expect(await guarded.updateNote('gone', { body: 'new' }, { expectedBody: 'keep' })).toBeNull();
     const committed = await fsPromises.readFile(contextPath(), 'utf8');
     failRename = true;
-    await expect(guarded.updateNote(PROJECT_ID, note.id, { body: 'new' }, { expectedBody: 'keep' }))
+    await expect(guarded.updateNote(note.id, { body: 'new' }, { expectedBody: 'keep' }))
       .rejects.toThrow('commit failed');
     expect(await fsPromises.readFile(contextPath(), 'utf8')).toBe(committed);
     await fsPromises.writeFile(contextPath(), '{ malformed', 'utf8');
-    await expect(guarded.updateNote(PROJECT_ID, note.id, { body: 'new' }, { expectedBody: 'keep' }))
+    await expect(guarded.updateNote(note.id, { body: 'new' }, { expectedBody: 'keep' }))
       .rejects.toThrow('malformed');
     expect(changes).toEqual([]);
   });
 
   test('create returns the stored note and prepends it', async () => {
-    const first = await runtime.createNote(PROJECT_ID, { body: 'first' });
-    const second = await runtime.createNote(PROJECT_ID, { body: 'second' });
+    const first = await runtime.createNote({ body: 'first' });
+    const second = await runtime.createNote({ body: 'second' });
 
     expect(first.note.source).toBe('manual');
     expect(first.note.pinned).toBe(false);
@@ -662,7 +480,7 @@ describe('notes', () => {
   });
 
   test('create records provenance for a note distilled from a chat selection', async () => {
-    const { note } = await runtime.createNote(PROJECT_ID, {
+    const { note } = await runtime.createNote({
       body: 'insight',
       source: 'selection',
       origin: { sessionId: 'ses_1', messageId: 'msg_1' },
@@ -673,63 +491,63 @@ describe('notes', () => {
   });
 
   test('create drops an origin with no session', async () => {
-    const { note } = await runtime.createNote(PROJECT_ID, { body: 'x', origin: { messageId: 'msg_1' } });
+    const { note } = await runtime.createNote({ body: 'x', origin: { messageId: 'msg_1' } });
     expect(note.origin).toBeUndefined();
   });
 
   test('create rejects an empty body', async () => {
-    await expect(runtime.createNote(PROJECT_ID, { body: '   ' })).rejects.toThrow('body is required');
+    await expect(runtime.createNote({ body: '   ' })).rejects.toThrow('body is required');
   });
 
   test('create clamps an oversized body', async () => {
-    const { note } = await runtime.createNote(PROJECT_ID, { body: 'y'.repeat(4000) });
+    const { note } = await runtime.createNote({ body: 'y'.repeat(4000) });
     expect(note.body).toHaveLength(3000);
   });
 
   test('update patches the body and bumps updatedAt without touching createdAt', async () => {
-    const { note } = await runtime.createNote(PROJECT_ID, { body: 'before' });
+    const { note } = await runtime.createNote({ body: 'before' });
     await new Promise((resolve) => setTimeout(resolve, 2));
 
-    const result = await runtime.updateNote(PROJECT_ID, note.id, { body: 'after' });
+    const result = await runtime.updateNote(note.id, { body: 'after' });
     expect(result.note.body).toBe('after');
     expect(result.note.createdAt).toBe(note.createdAt);
     expect(result.note.updatedAt).toBeGreaterThan(note.updatedAt);
   });
 
   test('pinning alone leaves the body and updatedAt untouched', async () => {
-    const { note } = await runtime.createNote(PROJECT_ID, { body: 'body' });
+    const { note } = await runtime.createNote({ body: 'body' });
 
-    const result = await runtime.updateNote(PROJECT_ID, note.id, { pinned: true });
+    const result = await runtime.updateNote(note.id, { pinned: true });
     expect(result.note.pinned).toBe(true);
     expect(result.note.body).toBe('body');
     expect(result.note.updatedAt).toBe(note.updatedAt);
   });
 
   test('update rejects an empty patch', async () => {
-    const { note } = await runtime.createNote(PROJECT_ID, { body: 'body' });
-    await expect(runtime.updateNote(PROJECT_ID, note.id, {})).rejects.toThrow('body, pinned or planId is required');
+    const { note } = await runtime.createNote({ body: 'body' });
+    await expect(runtime.updateNote(note.id, {})).rejects.toThrow('body, pinned or planId is required');
   });
 
   test('update rejects blanking the body', async () => {
-    const { note } = await runtime.createNote(PROJECT_ID, { body: 'body' });
-    await expect(runtime.updateNote(PROJECT_ID, note.id, { body: '  ' })).rejects.toThrow('body is required');
+    const { note } = await runtime.createNote({ body: 'body' });
+    await expect(runtime.updateNote(note.id, { body: '  ' })).rejects.toThrow('body is required');
   });
 
   test('update returns null for an unknown note', async () => {
-    expect(await runtime.updateNote(PROJECT_ID, 'missing', { body: 'x' })).toBeNull();
+    expect(await runtime.updateNote('missing', { body: 'x' })).toBeNull();
   });
 
   test('delete removes only the requested note', async () => {
-    const keep = await runtime.createNote(PROJECT_ID, { body: 'keep' });
-    const drop = await runtime.createNote(PROJECT_ID, { body: 'drop' });
+    const keep = await runtime.createNote({ body: 'keep' });
+    const drop = await runtime.createNote({ body: 'drop' });
 
-    const result = await runtime.deleteNote(PROJECT_ID, drop.note.id);
+    const result = await runtime.deleteNote(drop.note.id);
     expect(result.deleted).toBe(true);
     expect(result.context.notes.map((note) => note.id)).toEqual([keep.note.id]);
   });
 
   test('deleting an unknown note reports no deletion', async () => {
-    const result = await runtime.deleteNote(PROJECT_ID, 'missing');
+    const result = await runtime.deleteNote('missing');
     expect(result.deleted).toBe(false);
   });
 
@@ -742,27 +560,27 @@ describe('notes', () => {
     }));
     await writeJson(contextPath(), { version: 2, notes, todos: [], plans: [] });
 
-    await expect(runtime.createNote(PROJECT_ID, { body: 'one too many' })).rejects.toThrow('at most 200 notes');
+    await expect(runtime.createNote({ body: 'one too many' })).rejects.toThrow('Knowledge can hold at most 200 notes');
   });
 
   test('concurrent creates all survive', async () => {
     await Promise.all([
-      runtime.createNote(PROJECT_ID, { body: 'a' }),
-      runtime.createNote(PROJECT_ID, { body: 'b' }),
-      runtime.createNote(PROJECT_ID, { body: 'c' }),
+      runtime.createNote({ body: 'a' }),
+      runtime.createNote({ body: 'b' }),
+      runtime.createNote({ body: 'c' }),
     ]);
 
-    const bodies = (await runtime.readContext(PROJECT_ID)).notes.map((note) => note.body);
+    const bodies = (await runtime.readContext()).notes.map((note) => note.body);
     expect(bodies.sort()).toEqual(['a', 'b', 'c']);
   });
 });
 
 describe('plans', () => {
   test('create writes markdown and returns a readable plan', async () => {
-    const { plan } = await runtime.createPlan(PROJECT_ID, { title: 'My Plan', body: 'step one' });
+    const { plan } = await runtime.createPlan({ title: 'My Plan', body: 'step one' });
     expect(plan.file).toMatch(/^\d+-my-plan\.md$/);
 
-    const read = await runtime.readPlan(PROJECT_ID, plan.id);
+    const read = await runtime.readPlan(plan.id);
     expect(read.title).toBe('My Plan');
     expect(read.body).toBe('step one');
     expect(read.raw).toBe('# My Plan\n\nstep one');
@@ -771,299 +589,147 @@ describe('plans', () => {
   });
 
   test('newest plan is listed first', async () => {
-    const first = await runtime.createPlan(PROJECT_ID, { title: 'First', body: 'a' });
+    const first = await runtime.createPlan({ title: 'First', body: 'a' });
     await new Promise((resolve) => setTimeout(resolve, 2));
-    const second = await runtime.createPlan(PROJECT_ID, { title: 'Second', body: 'b' });
+    const second = await runtime.createPlan({ title: 'Second', body: 'b' });
 
-    const context = await runtime.readContext(PROJECT_ID);
+    const context = await runtime.readContext();
     expect(context.plans.map((entry) => entry.id)).toEqual([second.plan.id, first.plan.id]);
   });
 
   test('reading an unknown plan returns null rather than throwing', async () => {
-    expect(await runtime.readPlan(PROJECT_ID, 'nope')).toBeNull();
+    expect(await runtime.readPlan('nope')).toBeNull();
   });
 
   test('reading a plan whose markdown was deleted returns null', async () => {
-    const { plan } = await runtime.createPlan(PROJECT_ID, { title: 'Doomed', body: 'x' });
+    const { plan } = await runtime.createPlan({ title: 'Doomed', body: 'x' });
     await fsPromises.rm(path.join(plansDir(), plan.file));
 
-    expect(await runtime.readPlan(PROJECT_ID, plan.id)).toBeNull();
+    expect(await runtime.readPlan(plan.id)).toBeNull();
+  });
+
+  test('a plan file replaced by a symbolic link is neither read nor written through', async () => {
+    const outside = path.join(dataDir, 'outside.md');
+    const secret = '# Private\n\n## Steps\n- [x] kept\n';
+    await fsPromises.writeFile(outside, secret);
+    const { plan } = await runtime.createPlan({ title: 'Linked', body: '' });
+    const file = path.join(plansDir(), plan.file);
+    await fsPromises.rm(file);
+    await fsPromises.symlink(outside, file);
+
+    expect(await runtime.readPlan(plan.id)).toBeNull();
+    expect(await runtime.updatePlan(plan.id, { raw: '# Overwritten\n' })).toBeNull();
+    const context = await runtime.readContext();
+    expect(context.plans.map((entry) => entry.id)).toEqual([plan.id]);
+    expect(context.plans[0]).not.toHaveProperty('progress');
+    expect(await fsPromises.readFile(outside, 'utf8')).toBe(secret);
   });
 
   test('delete removes both the entry and the markdown', async () => {
-    const { plan } = await runtime.createPlan(PROJECT_ID, { title: 'Bye', body: 'x' });
+    const { plan } = await runtime.createPlan({ title: 'Bye', body: 'x' });
 
-    const result = await runtime.deletePlan(PROJECT_ID, plan.id);
+    const result = await runtime.deletePlan(plan.id);
     expect(result.deleted).toBe(true);
     expect(result.context.plans).toEqual([]);
     await expect(fsPromises.access(path.join(plansDir(), plan.file))).rejects.toThrow();
   });
 
   test('deleting an unknown plan reports no deletion and keeps state', async () => {
-    const { plan } = await runtime.createPlan(PROJECT_ID, { title: 'Stay', body: 'x' });
+    const { plan } = await runtime.createPlan({ title: 'Stay', body: 'x' });
 
-    const result = await runtime.deletePlan(PROJECT_ID, 'missing');
+    const result = await runtime.deletePlan('missing');
     expect(result.deleted).toBe(false);
     expect(result.context.plans.map((entry) => entry.id)).toEqual([plan.id]);
   });
 
   test('plans created in the same millisecond do not collide on a file name', async () => {
     const created = await Promise.all([
-      runtime.createPlan(PROJECT_ID, { title: 'Same', body: 'a' }),
-      runtime.createPlan(PROJECT_ID, { title: 'Same', body: 'b' }),
+      runtime.createPlan({ title: 'Same', body: 'a' }),
+      runtime.createPlan({ title: 'Same', body: 'b' }),
     ]);
 
     const files = new Set(created.map((entry) => entry.plan.file));
     expect(files.size).toBe(2);
-    const context = await runtime.readContext(PROJECT_ID);
+    const context = await runtime.readContext();
     expect(context.plans).toHaveLength(2);
   });
 
   test('update rewrites the markdown verbatim and re-derives the manifest title', async () => {
-    const { plan } = await runtime.createPlan(PROJECT_ID, { title: 'Old', body: 'first' });
+    const { plan } = await runtime.createPlan({ title: 'Old', body: 'first' });
 
-    const result = await runtime.updatePlan(PROJECT_ID, plan.id, { raw: '# New title\n\n- step\n- step two\n' });
+    const result = await runtime.updatePlan(plan.id, { raw: '# New title\n\n- step\n- step two\n' });
     expect(result.plan.title).toBe('New title');
     expect(result.plan.file).toBe(plan.file);
 
     expect(await fsPromises.readFile(path.join(plansDir(), plan.file), 'utf8')).toBe('# New title\n\n- step\n- step two\n');
-    expect((await runtime.readContext(PROJECT_ID)).plans[0].title).toBe('New title');
+    expect((await runtime.readContext()).plans[0].title).toBe('New title');
   });
 
   test('update keeps the file name when the title changes', async () => {
-    const { plan } = await runtime.createPlan(PROJECT_ID, { title: 'Original', body: 'x' });
+    const { plan } = await runtime.createPlan({ title: 'Original', body: 'x' });
 
-    await runtime.updatePlan(PROJECT_ID, plan.id, { raw: '# Totally different\n\nx' });
+    await runtime.updatePlan(plan.id, { raw: '# Totally different\n\nx' });
 
-    const context = await runtime.readContext(PROJECT_ID);
+    const context = await runtime.readContext();
     expect(context.plans[0].file).toBe(plan.file);
     expect(context.plans).toHaveLength(1);
   });
 
   test('update returns null for an unknown plan without writing anything', async () => {
-    expect(await runtime.updatePlan(PROJECT_ID, 'missing', { raw: '# X' })).toBeNull();
+    expect(await runtime.updatePlan('missing', { raw: '# X' })).toBeNull();
     await expect(fsPromises.readdir(plansDir())).rejects.toThrow();
   });
 
   test('update refuses to recreate markdown deleted underneath it', async () => {
-    const { plan } = await runtime.createPlan(PROJECT_ID, { title: 'Gone', body: 'x' });
+    const { plan } = await runtime.createPlan({ title: 'Gone', body: 'x' });
     await fsPromises.rm(path.join(plansDir(), plan.file));
 
-    expect(await runtime.updatePlan(PROJECT_ID, plan.id, { raw: '# Resurrected' })).toBeNull();
+    expect(await runtime.updatePlan(plan.id, { raw: '# Resurrected' })).toBeNull();
     await expect(fsPromises.access(path.join(plansDir(), plan.file))).rejects.toThrow();
   });
 
   test('update rejects a non-string payload', async () => {
-    const { plan } = await runtime.createPlan(PROJECT_ID, { title: 'A', body: 'x' });
-    await expect(runtime.updatePlan(PROJECT_ID, plan.id, {})).rejects.toThrow('raw is required');
+    const { plan } = await runtime.createPlan({ title: 'A', body: 'x' });
+    await expect(runtime.updatePlan(plan.id, {})).rejects.toThrow('raw is required');
   });
 
   test('update does not disturb notes or todos', async () => {
-    await runtime.createNote(PROJECT_ID, { body: 'keep me' });
-    await runtime.saveTodos(PROJECT_ID, [{ id: 't1', text: 'keep', completed: false, createdAt: 1 }]);
-    const { plan } = await runtime.createPlan(PROJECT_ID, { title: 'A', body: 'x' });
+    await runtime.createNote({ body: 'keep me' });
+    await runtime.saveTodos([{ id: 't1', text: 'keep', completed: false, createdAt: 1 }]);
+    const { plan } = await runtime.createPlan({ title: 'A', body: 'x' });
 
-    await runtime.updatePlan(PROJECT_ID, plan.id, { raw: '# B\n\ny' });
+    await runtime.updatePlan(plan.id, { raw: '# B\n\ny' });
 
-    const context = await runtime.readContext(PROJECT_ID);
+    const context = await runtime.readContext();
     expect(context.notes.map((note) => note.body)).toEqual(['keep me']);
     expect(context.todos).toHaveLength(1);
   });
 
   test('pinning a plan leaves its title and file alone', async () => {
-    const { plan } = await runtime.createPlan(PROJECT_ID, { title: 'Pin me', body: 'x' });
+    const { plan } = await runtime.createPlan({ title: 'Pin me', body: 'x' });
 
-    const result = await runtime.setPlanPinned(PROJECT_ID, plan.id, true);
+    const result = await runtime.setPlanPinned(plan.id, true);
     expect(result.plan).toEqual({ ...plan, pinned: true });
-    expect((await runtime.readContext(PROJECT_ID)).plans[0].pinned).toBe(true);
+    expect((await runtime.readContext()).plans[0].pinned).toBe(true);
   });
 
   test('pinning an unknown plan returns null', async () => {
-    expect(await runtime.setPlanPinned(PROJECT_ID, 'missing', true)).toBeNull();
+    expect(await runtime.setPlanPinned('missing', true)).toBeNull();
   });
 
   test('editing a plan preserves its pin state', async () => {
-    const { plan } = await runtime.createPlan(PROJECT_ID, { title: 'A', body: 'x' });
-    await runtime.setPlanPinned(PROJECT_ID, plan.id, true);
+    const { plan } = await runtime.createPlan({ title: 'A', body: 'x' });
+    await runtime.setPlanPinned(plan.id, true);
 
-    const result = await runtime.updatePlan(PROJECT_ID, plan.id, { raw: '# B\n\ny' });
+    const result = await runtime.updatePlan(plan.id, { raw: '# B\n\ny' });
     expect(result.plan.pinned).toBe(true);
   });
 
   test('an untitled body still produces a titled markdown file', async () => {
-    const { plan } = await runtime.createPlan(PROJECT_ID, { title: '', body: '' });
-    const read = await runtime.readPlan(PROJECT_ID, plan.id);
+    const { plan } = await runtime.createPlan({ title: '', body: '' });
+    const read = await runtime.readPlan(plan.id);
     expect(read.title).toBe('Plan');
     expect(read.body).toBe('');
-  });
-});
-
-describe('shared plans', () => {
-  let sharedDir;
-  let sharedRuntime;
-
-  beforeEach(async () => {
-    sharedDir = path.join(projectsDirPath, 'repo', 'docs', 'plans');
-    sharedRuntime = createProjectContextRuntime({
-      fsPromises,
-      path,
-      projectsDirPath,
-      createId: () => `plan-${++idCounter}`,
-      resolveSharedPlansDir: async () => sharedDir,
-    });
-  });
-
-  test('lists the shared folder\'s markdown files after the personal plans, marked shared, and reads them by file', async () => {
-    await fsPromises.mkdir(sharedDir, { recursive: true });
-    await fsPromises.writeFile(path.join(sharedDir, 'roadmap.md'), '# Roadmap\n\n- ship it\n');
-    await fsPromises.writeFile(path.join(sharedDir, 'notes.txt'), 'not a plan');
-    await fsPromises.writeFile(path.join(sharedDir, 'untitled.md'), 'first line only');
-    const mine = await sharedRuntime.createPlan(PROJECT_ID, { title: 'Mine', body: 'x' });
-
-    const context = await sharedRuntime.readContext(PROJECT_ID);
-    expect(context.sharedPlansDir).toBe(sharedDir);
-    expect(context.plans.map((plan) => `${plan.id}:${plan.source}`)).toEqual(expect.arrayContaining([
-      `${mine.plan.id}:personal`, 'shared:roadmap.md:shared', 'shared:untitled.md:shared',
-    ]));
-    expect(context.plans[0].id).toBe(mine.plan.id);
-    expect(context.plans.find((plan) => plan.id === 'shared:untitled.md').title).toBe('first line only');
-
-    const read = await sharedRuntime.readPlan(PROJECT_ID, 'shared:roadmap.md');
-    expect(read.title).toBe('Roadmap');
-    expect(read.raw).toBe('# Roadmap\n\n- ship it\n');
-    expect(read.path).toBe(path.join(sharedDir, 'roadmap.md'));
-    expect(await sharedRuntime.readPlan(PROJECT_ID, 'shared:missing.md')).toBeNull();
-    expect(await sharedRuntime.readPlan(PROJECT_ID, 'shared:../escape.md')).toBeNull();
-  });
-
-  test('a shared plan replaced by a symbolic link is neither read nor written through', async () => {
-    const outside = path.join(projectsDirPath, 'outside.md');
-    await fsPromises.mkdir(sharedDir, { recursive: true });
-    await fsPromises.writeFile(outside, '# Private\n');
-    await fsPromises.writeFile(path.join(sharedDir, 'team.md'), '# Team\n');
-    const { plan } = await sharedRuntime.createPlan(PROJECT_ID, { title: 'Moved', body: '' });
-    const moved = await sharedRuntime.sharePlan(PROJECT_ID, plan.id);
-    const movedFile = path.join(sharedDir, moved.plan.file);
-    for (const file of [path.join(sharedDir, 'team.md'), movedFile]) {
-      await fsPromises.rm(file);
-      await fsPromises.symlink(outside, file);
-    }
-
-    expect(await sharedRuntime.readPlan(PROJECT_ID, 'shared:team.md')).toBeNull();
-    expect(await sharedRuntime.readPlan(PROJECT_ID, plan.id)).toBeNull();
-    expect(await sharedRuntime.updatePlan(PROJECT_ID, 'shared:team.md', { raw: '# Overwritten\n' })).toBeNull();
-    expect(await sharedRuntime.updatePlan(PROJECT_ID, plan.id, { raw: '# Overwritten\n' })).toBeNull();
-    expect(await sharedRuntime.unsharePlan(PROJECT_ID, 'shared:team.md')).toBeNull();
-    const context = await sharedRuntime.readContext(PROJECT_ID);
-    expect(context.plans.map((entry) => entry.id)).toEqual([plan.id]);
-    expect(context.plans[0].progress).toBeUndefined();
-    expect(await fsPromises.readFile(outside, 'utf8')).toBe('# Private\n');
-  });
-
-  test('sharing never writes through a dangling link in the shared folder', async () => {
-    const outside = path.join(projectsDirPath, 'created-outside.md');
-    await fsPromises.mkdir(sharedDir, { recursive: true });
-    const { plan } = await sharedRuntime.createPlan(PROJECT_ID, { title: 'Plan', body: '' });
-    const file = (await sharedRuntime.readContext(PROJECT_ID)).plans[0].file;
-    await fsPromises.symlink(outside, path.join(sharedDir, file));
-
-    const moved = await sharedRuntime.sharePlan(PROJECT_ID, plan.id);
-    expect(moved.plan.file).not.toBe(file);
-    await expect(fsPromises.access(outside)).rejects.toMatchObject({ code: 'ENOENT' });
-  });
-
-  test('opening a shared plan larger than the limit fails instead of loading all of it', async () => {
-    await fsPromises.mkdir(sharedDir, { recursive: true });
-    await fsPromises.writeFile(path.join(sharedDir, 'huge.md'), `# Huge\n${'x'.repeat(PLAN_FILE_MAX_BYTES)}`);
-    await expect(sharedRuntime.readPlan(PROJECT_ID, 'shared:huge.md')).rejects.toThrow('larger than');
-    expect((await sharedRuntime.readContext(PROJECT_ID)).plans.map((entry) => entry.title)).toEqual(['Huge']);
-  });
-
-  test('a missing shared folder lists nothing; no folder configured lists nothing', async () => {
-    expect((await sharedRuntime.readContext(PROJECT_ID)).plans).toEqual([]);
-    expect((await runtime.readContext(PROJECT_ID)).sharedPlansDir).toBeNull();
-  });
-
-  test('updates and deletes a shared plan in place, verbatim', async () => {
-    await fsPromises.mkdir(sharedDir, { recursive: true });
-    await fsPromises.writeFile(path.join(sharedDir, 'a.md'), '# A\n');
-    const updated = await sharedRuntime.updatePlan(PROJECT_ID, 'shared:a.md', { raw: '# Renamed\n\nbody\n' });
-    expect(updated.plan.title).toBe('Renamed');
-    expect(updated.plan.source).toBe('shared');
-    expect(await fsPromises.readFile(path.join(sharedDir, 'a.md'), 'utf8')).toBe('# Renamed\n\nbody\n');
-    expect(await sharedRuntime.updatePlan(PROJECT_ID, 'shared:gone.md', { raw: 'x' })).toBeNull();
-    expect(await sharedRuntime.setPlanPinned(PROJECT_ID, 'shared:a.md', true)).toBeNull();
-
-    const deleted = await sharedRuntime.deletePlan(PROJECT_ID, 'shared:a.md');
-    expect(deleted.deleted).toBe(true);
-    await expect(fsPromises.access(path.join(sharedDir, 'a.md'))).rejects.toThrow();
-    expect((await sharedRuntime.deletePlan(PROJECT_ID, 'shared:a.md')).deleted).toBe(false);
-  });
-
-  test('announces shared plan updates and deletes, and stays quiet for missing files', async () => {
-    const changes = [];
-    const notifyingRuntime = createProjectContextRuntime({
-      fsPromises,
-      path,
-      projectsDirPath,
-      createId: () => `plan-${++idCounter}`,
-      resolveSharedPlansDir: async () => sharedDir,
-      onChanged: (projectId) => changes.push(projectId),
-    });
-    await fsPromises.mkdir(sharedDir, { recursive: true });
-    await fsPromises.writeFile(path.join(sharedDir, 'a.md'), '# A\n');
-
-    await notifyingRuntime.updatePlan(PROJECT_ID, 'shared:a.md', { raw: '# Renamed\n' });
-    expect(changes).toEqual([PROJECT_ID]);
-    await notifyingRuntime.deletePlan(PROJECT_ID, 'shared:a.md');
-    expect(changes).toEqual([PROJECT_ID, PROJECT_ID]);
-
-    await notifyingRuntime.updatePlan(PROJECT_ID, 'shared:a.md', { raw: 'x' });
-    await notifyingRuntime.deletePlan(PROJECT_ID, 'shared:a.md');
-    expect(changes).toEqual([PROJECT_ID, PROJECT_ID]);
-  });
-
-  test('share moves a personal plan into the shared folder and unshare brings it back, avoiding name collisions', async () => {
-    const { plan } = await sharedRuntime.createPlan(PROJECT_ID, { title: 'Mine', body: 'body' });
-    const shared = await sharedRuntime.sharePlan(PROJECT_ID, plan.id);
-    // The id survives the move: a session that attached the plan still finds it.
-    expect(shared.plan.id).toBe(plan.id);
-    expect(shared.plan.source).toBe('shared');
-    expect(shared.context.plans.map((entry) => `${entry.id}:${entry.source}`)).toEqual([`${plan.id}:shared`]);
-    await expect(fsPromises.access(path.join(plansDir(), plan.file))).rejects.toThrow();
-    expect(await fsPromises.readFile(path.join(sharedDir, plan.file), 'utf8')).toBe('# Mine\n\nbody');
-    expect((await readJson(path.join(projectsDirPath, PROJECT_ID, 'context.json'))).plans[0]).toMatchObject({ id: plan.id, shared: true });
-    const readMoved = await sharedRuntime.readPlan(PROJECT_ID, plan.id);
-    expect(readMoved.source).toBe('shared');
-    expect(readMoved.raw).toBe('# Mine\n\nbody');
-    expect((await sharedRuntime.updatePlan(PROJECT_ID, plan.id, { raw: '# Mine v2\n' })).plan).toMatchObject({ id: plan.id, title: 'Mine v2', source: 'shared' });
-    expect(await fsPromises.readFile(path.join(sharedDir, plan.file), 'utf8')).toBe('# Mine v2\n');
-
-    // A personal file with the same name already exists: the returning plan gets a suffix, same id.
-    await fsPromises.mkdir(plansDir(), { recursive: true });
-    await fsPromises.writeFile(path.join(plansDir(), plan.file), 'squatter');
-    const back = await sharedRuntime.unsharePlan(PROJECT_ID, plan.id);
-    expect(back.plan.id).toBe(plan.id);
-    expect(back.plan.source).toBe('personal');
-    expect(back.plan.file).toBe(plan.file.replace(/\.md$/, '-1.md'));
-    expect(back.plan.title).toBe('Mine v2');
-    expect(back.context.plans.map((entry) => `${entry.id}:${entry.source}`)).toEqual([`${plan.id}:personal`]);
-    await expect(fsPromises.access(path.join(sharedDir, plan.file))).rejects.toThrow();
-    expect(await sharedRuntime.unsharePlan(PROJECT_ID, plan.id)).toBeNull();
-    expect(await sharedRuntime.sharePlan(PROJECT_ID, 'nope')).toBeNull();
-
-    // A plan that only ever lived in the team's folder gets an id of its own on the way in.
-    await fsPromises.writeFile(path.join(sharedDir, 'foreign.md'), '# Foreign\n');
-    const adopted = await sharedRuntime.unsharePlan(PROJECT_ID, 'shared:foreign.md');
-    expect(adopted.plan.id).not.toMatch(/^shared:/);
-    expect(adopted.plan.title).toBe('Foreign');
-    expect(adopted.plan.source).toBe('personal');
-  });
-
-  test('share is refused without a shared plans folder', async () => {
-    const { plan } = await runtime.createPlan(PROJECT_ID, { title: 'Mine', body: 'x' });
-    await expect(runtime.sharePlan(PROJECT_ID, plan.id)).rejects.toThrow('shared plans folder is required');
-    expect((await runtime.readContext(PROJECT_ID)).plans.map((entry) => entry.id)).toEqual([plan.id]);
   });
 });
 
@@ -1087,59 +753,44 @@ describe('parsePlanMarkdown', () => {
 
 describe('plan progress and session', () => {
   test('the list carries each plan\'s step counts, and a change to the file shows on the next read', async () => {
-    const { plan } = await runtime.createPlan(PROJECT_ID, { title: 'Ship', body: '## Steps\n- [ ] one\n- [ ] two' });
-    const { plan: loose } = await runtime.createPlan(PROJECT_ID, { title: 'Loose', body: 'no checklist' });
+    const { plan } = await runtime.createPlan({ title: 'Ship', body: '## Steps\n- [ ] one\n- [ ] two' });
+    const { plan: loose } = await runtime.createPlan({ title: 'Loose', body: 'no checklist' });
     expect(plan.progress).toEqual({ done: 0, total: 2 });
 
     // An agent ticks a step with its own file tools, outside the API.
     const file = path.join(plansDir(), (await readJson(contextPath())).plans.find((entry) => entry.id === plan.id).file);
     await fsPromises.writeFile(file, '# Ship\n\n## Steps\n- [x] one\n- [ ] two\n');
 
-    const context = await runtime.readContext(PROJECT_ID);
+    const context = await runtime.readContext();
     expect(context.plans.find((entry) => entry.id === plan.id).progress).toEqual({ done: 1, total: 2 });
     expect(context.plans.find((entry) => entry.id === loose.id)).not.toHaveProperty('progress');
   });
 
   test('a plan whose file is missing still lists, without progress', async () => {
-    const { plan } = await runtime.createPlan(PROJECT_ID, { title: 'Gone', body: '## Steps\n- [ ] one' });
+    const { plan } = await runtime.createPlan({ title: 'Gone', body: '## Steps\n- [ ] one' });
     await fsPromises.rm(plansDir(), { recursive: true, force: true });
-    const listed = (await runtime.readContext(PROJECT_ID)).plans.find((entry) => entry.id === plan.id);
+    const listed = (await runtime.readContext()).plans.find((entry) => entry.id === plan.id);
     expect(listed).toBeDefined();
     expect(listed).not.toHaveProperty('progress');
   });
 
   test('a plan remembers the session it was sent to until it is deleted', async () => {
-    const { plan } = await runtime.createPlan(PROJECT_ID, { title: 'Ship', body: 'x' });
-    const linked = await runtime.setPlanSession(PROJECT_ID, plan.id, { sessionId: 'ses_1' });
+    const { plan } = await runtime.createPlan({ title: 'Ship', body: 'x' });
+    const linked = await runtime.setPlanSession(plan.id, { sessionId: 'ses_1' });
     expect(linked.plan.session).toEqual({ sessionId: 'ses_1', linkedAt: expect.any(Number) });
 
-    await runtime.setPlanSession(PROJECT_ID, plan.id, { sessionId: 'ses_2' });
-    const pinned = await runtime.setPlanPinned(PROJECT_ID, plan.id, true);
+    await runtime.setPlanSession(plan.id, { sessionId: 'ses_2' });
+    const pinned = await runtime.setPlanPinned(plan.id, true);
     expect(pinned.plan.session.sessionId).toBe('ses_2');
 
-    await runtime.deletePlan(PROJECT_ID, plan.id);
+    await runtime.deletePlan(plan.id);
     expect((await readJson(contextPath())).planSessions).toEqual({});
   });
 
   test('linking an unknown plan changes nothing, and a session id is required', async () => {
-    expect(await runtime.setPlanSession(PROJECT_ID, 'missing', { sessionId: 'ses_1' })).toBeNull();
-    const { plan } = await runtime.createPlan(PROJECT_ID, { title: 'Ship', body: 'x' });
-    await expect(runtime.setPlanSession(PROJECT_ID, plan.id, {})).rejects.toMatchObject({ status: 400 });
-  });
-
-  test('a shared plan carries progress and keeps its session when it becomes personal', async () => {
-    const sharedDir = path.join(projectsDirPath, 'repo', 'plans');
-    const shared = createProjectContextRuntime({
-      fsPromises, path, projectsDirPath, createId: () => `plan-${++idCounter}`, resolveSharedPlansDir: async () => sharedDir,
-    });
-    await fsPromises.mkdir(sharedDir, { recursive: true });
-    await fsPromises.writeFile(path.join(sharedDir, 'team.md'), '# Team\n\n## Steps\n- [x] a\n- [x] b\n');
-    expect((await shared.readContext(PROJECT_ID)).plans[0].progress).toEqual({ done: 2, total: 2 });
-
-    await shared.setPlanSession(PROJECT_ID, 'shared:team.md', { sessionId: 'ses_team' });
-    const moved = await shared.unsharePlan(PROJECT_ID, 'shared:team.md');
-    expect(moved.plan.session.sessionId).toBe('ses_team');
-    expect(moved.plan.progress).toEqual({ done: 2, total: 2 });
+    expect(await runtime.setPlanSession('missing', { sessionId: 'ses_1' })).toBeNull();
+    const { plan } = await runtime.createPlan({ title: 'Ship', body: 'x' });
+    await expect(runtime.setPlanSession(plan.id, {})).rejects.toMatchObject({ status: 400 });
   });
 });
 
@@ -1152,11 +803,11 @@ describe('plan links and todo dependencies', () => {
   beforeEach(async () => {
     changes = [];
     linked = createProjectContextRuntime({
-      fsPromises, path, projectsDirPath, createId: () => `id-${++idCounter}`,
-      onChanged: (id) => changes.push(id),
+      fsPromises, path, knowledgeDirPath, createId: () => `id-${++idCounter}`,
+      onChanged: () => changes.push('changed'),
     });
-    planId = (await linked.createPlan(PROJECT_ID, { title: 'Ship', body: 'x' })).plan.id;
-    otherPlanId = (await linked.createPlan(PROJECT_ID, { title: 'Other', body: 'x' })).plan.id;
+    planId = (await linked.createPlan({ title: 'Ship', body: 'x' })).plan.id;
+    otherPlanId = (await linked.createPlan({ title: 'Other', body: 'x' })).plan.id;
   });
 
   /** Runs a refused mutation and checks that nothing was written or announced. */
@@ -1169,95 +820,95 @@ describe('plan links and todo dependencies', () => {
   };
 
   test('links survive a reload, omitted fields are kept, null and [] clear them', async () => {
-    const { note } = await linked.createNote(PROJECT_ID, { body: 'context', planId });
-    await linked.createTodo(PROJECT_ID, { id: 'a', text: 'A', planId });
-    await linked.createTodo(PROJECT_ID, { id: 'b', text: 'B', planId, dependsOn: ['a', 'a'] });
-    await linked.updateTodo(PROJECT_ID, 'b', { text: 'B2', completed: true });
-    await linked.updateNote(PROJECT_ID, note.id, { body: 'edited' });
+    const { note } = await linked.createNote({ body: 'context', planId });
+    await linked.createTodo({ id: 'a', text: 'A', planId });
+    await linked.createTodo({ id: 'b', text: 'B', planId, dependsOn: ['a', 'a'] });
+    await linked.updateTodo('b', { text: 'B2', completed: true });
+    await linked.updateNote(note.id, { body: 'edited' });
 
-    const reloaded = createProjectContextRuntime({ fsPromises, path, projectsDirPath });
-    const context = await reloaded.readContext(PROJECT_ID);
+    const reloaded = createProjectContextRuntime({ fsPromises, path, knowledgeDirPath });
+    const context = await reloaded.readContext();
     expect(context.notes[0]).toMatchObject({ body: 'edited', planId });
     expect(context.todos.find((todo) => todo.id === 'b')).toMatchObject({ text: 'B2', completed: true, planId, dependsOn: ['a'] });
 
-    const cleared = await linked.updateTodo(PROJECT_ID, 'b', { dependsOn: [] });
+    const cleared = await linked.updateTodo('b', { dependsOn: [] });
     expect(cleared.todos.find((todo) => todo.id === 'b')).not.toHaveProperty('dependsOn');
-    expect((await linked.updateTodo(PROJECT_ID, 'b', { planId: null })).todos.find((todo) => todo.id === 'b')).not.toHaveProperty('planId');
-    expect((await linked.updateNote(PROJECT_ID, note.id, { planId: null })).note).not.toHaveProperty('planId');
-    await expectRefused(() => linked.updateTodo(PROJECT_ID, 'a', { planId: '' }), 400);
-    await expectRefused(() => linked.updateTodo(PROJECT_ID, 'a', { dependsOn: 'b' }), 400);
-    await expectRefused(() => linked.createNote(PROJECT_ID, { body: 'x', planId: 'missing' }), 400);
+    expect((await linked.updateTodo('b', { planId: null })).todos.find((todo) => todo.id === 'b')).not.toHaveProperty('planId');
+    expect((await linked.updateNote(note.id, { planId: null })).note).not.toHaveProperty('planId');
+    await expectRefused(() => linked.updateTodo('a', { planId: '' }), 400);
+    await expectRefused(() => linked.updateTodo('a', { dependsOn: 'b' }), 400);
+    await expectRefused(() => linked.createNote({ body: 'x', planId: 'missing' }), 400);
   });
 
   test('the whole-list write keeps omitted links and enforces the same rules', async () => {
-    await linked.saveTodos(PROJECT_ID, [
+    await linked.saveTodos([
       { id: 'a', text: 'A', planId },
       { id: 'b', text: 'B', planId, dependsOn: ['a'] },
       { id: 'c', text: 'C', planId: otherPlanId },
     ]);
     // A client that knows nothing of links reorders the list.
-    const reordered = await linked.saveTodos(PROJECT_ID, [{ id: 'c', text: 'C' }, { id: 'b', text: 'B' }, { id: 'a', text: 'A' }]);
+    const reordered = await linked.saveTodos([{ id: 'c', text: 'C' }, { id: 'b', text: 'B' }, { id: 'a', text: 'A' }]);
     expect(reordered.todos).toEqual([
       { id: 'c', text: 'C', completed: false, createdAt: expect.any(Number), planId: otherPlanId },
       { id: 'b', text: 'B', completed: false, createdAt: expect.any(Number), planId, dependsOn: ['a'] },
       { id: 'a', text: 'A', completed: false, createdAt: expect.any(Number), planId },
     ]);
     // Removing a todo, as Clear completed does, drops it from the todos that depended on it.
-    const cleared = await linked.saveTodos(PROJECT_ID, [{ id: 'c', text: 'C' }, { id: 'b', text: 'B' }]);
+    const cleared = await linked.saveTodos([{ id: 'c', text: 'C' }, { id: 'b', text: 'B' }]);
     expect(cleared.todos[1]).toEqual({ id: 'b', text: 'B', completed: false, createdAt: expect.any(Number), planId });
-    await expectRefused(() => linked.saveTodos(PROJECT_ID, [{ id: 'a', text: 'A', dependsOn: ['b'] }, { id: 'b', text: 'B' }, { id: 'c', text: 'C' }]), 400);
-    await expectRefused(() => linked.saveTodos(PROJECT_ID, [{ id: 'a', text: 'A', planId: 7 }]), 400);
+    await expectRefused(() => linked.saveTodos([{ id: 'a', text: 'A', dependsOn: ['b'] }, { id: 'b', text: 'B' }, { id: 'c', text: 'C' }]), 400);
+    await expectRefused(() => linked.saveTodos([{ id: 'a', text: 'A', planId: 7 }]), 400);
     // A batch may move a connected group to another plan together.
-    const moved = await linked.saveTodos(PROJECT_ID, [
+    const moved = await linked.saveTodos([
       { id: 'a', text: 'A', planId: otherPlanId }, { id: 'b', text: 'B', planId: otherPlanId }, { id: 'c', text: 'C', planId: null },
     ]);
     expect(moved.todos.map((todo) => todo.planId ?? null)).toEqual([otherPlanId, otherPlanId, null]);
   });
 
   test('refuses missing, self, cyclic, cross-plan and standalone dependencies', async () => {
-    await linked.createTodo(PROJECT_ID, { id: 'a', text: 'A', planId });
-    await linked.createTodo(PROJECT_ID, { id: 'b', text: 'B', planId, dependsOn: ['a'] });
-    await linked.createTodo(PROJECT_ID, { id: 'c', text: 'C', planId, dependsOn: ['b'] });
-    await linked.createTodo(PROJECT_ID, { id: 'loose', text: 'Loose' });
-    await linked.createTodo(PROJECT_ID, { id: 'other', text: 'Other', planId: otherPlanId });
+    await linked.createTodo({ id: 'a', text: 'A', planId });
+    await linked.createTodo({ id: 'b', text: 'B', planId, dependsOn: ['a'] });
+    await linked.createTodo({ id: 'c', text: 'C', planId, dependsOn: ['b'] });
+    await linked.createTodo({ id: 'loose', text: 'Loose' });
+    await linked.createTodo({ id: 'other', text: 'Other', planId: otherPlanId });
 
-    await expectRefused(() => linked.createTodo(PROJECT_ID, { text: 'X', planId, dependsOn: ['missing'] }), 400);
-    await expectRefused(() => linked.updateTodo(PROJECT_ID, 'a', { dependsOn: ['a'] }), 400);
-    await expectRefused(() => linked.updateTodo(PROJECT_ID, 'a', { dependsOn: ['c'] }), 400);
-    await expectRefused(() => linked.updateTodo(PROJECT_ID, 'other', { dependsOn: ['a'] }), 400);
-    await expectRefused(() => linked.updateTodo(PROJECT_ID, 'loose', { dependsOn: ['a'] }), 400);
-    await expectRefused(() => linked.createTodo(PROJECT_ID, { text: 'X', planId: 'missing' }), 400);
+    await expectRefused(() => linked.createTodo({ text: 'X', planId, dependsOn: ['missing'] }), 400);
+    await expectRefused(() => linked.updateTodo('a', { dependsOn: ['a'] }), 400);
+    await expectRefused(() => linked.updateTodo('a', { dependsOn: ['c'] }), 400);
+    await expectRefused(() => linked.updateTodo('other', { dependsOn: ['a'] }), 400);
+    await expectRefused(() => linked.updateTodo('loose', { dependsOn: ['a'] }), 400);
+    await expectRefused(() => linked.createTodo({ text: 'X', planId: 'missing' }), 400);
     // Moving or unlinking a todo would leave an edge across plans.
-    await expectRefused(() => linked.updateTodo(PROJECT_ID, 'b', { planId: otherPlanId }), 400);
-    await expectRefused(() => linked.updateTodo(PROJECT_ID, 'a', { planId: null }), 400);
+    await expectRefused(() => linked.updateTodo('b', { planId: otherPlanId }), 400);
+    await expectRefused(() => linked.updateTodo('a', { planId: null }), 400);
   });
 
   test('opposite dependencies requested together cannot both commit', async () => {
-    await linked.createTodo(PROJECT_ID, { id: 'a', text: 'A', planId });
-    await linked.createTodo(PROJECT_ID, { id: 'b', text: 'B', planId });
+    await linked.createTodo({ id: 'a', text: 'A', planId });
+    await linked.createTodo({ id: 'b', text: 'B', planId });
     const results = await Promise.allSettled([
-      linked.updateTodo(PROJECT_ID, 'a', { dependsOn: ['b'] }),
-      linked.updateTodo(PROJECT_ID, 'b', { dependsOn: ['a'] }),
+      linked.updateTodo('a', { dependsOn: ['b'] }),
+      linked.updateTodo('b', { dependsOn: ['a'] }),
     ]);
     expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected']);
-    const { todos } = await linked.readContext(PROJECT_ID);
+    const { todos } = await linked.readContext();
     expect(todos.filter((todo) => todo.dependsOn)).toHaveLength(1);
   });
 
   test('deleting a referenced todo drops it from the todos that depended on it', async () => {
-    await linked.createTodo(PROJECT_ID, { id: 'a', text: 'A', planId });
-    await linked.createTodo(PROJECT_ID, { id: 'b', text: 'B', planId, dependsOn: ['a'] });
-    const { todos } = await linked.deleteTodo(PROJECT_ID, 'a');
+    await linked.createTodo({ id: 'a', text: 'A', planId });
+    await linked.createTodo({ id: 'b', text: 'B', planId, dependsOn: ['a'] });
+    const { todos } = await linked.deleteTodo('a');
     expect(todos).toEqual([{ id: 'b', text: 'B', completed: false, createdAt: expect.any(Number), planId }]);
   });
 
   test('deleting a linked plan unlinks its notes and todos', async () => {
-    const { note } = await linked.createNote(PROJECT_ID, { body: 'context', planId });
-    await linked.createTodo(PROJECT_ID, { id: 'a', text: 'A', planId });
-    await linked.createTodo(PROJECT_ID, { id: 'b', text: 'B', planId, dependsOn: ['a'] });
-    await linked.createTodo(PROJECT_ID, { id: 'other', text: 'Other', planId: otherPlanId });
-    expect((await linked.deletePlan(PROJECT_ID, planId)).deleted).toBe(true);
-    const context = await linked.readContext(PROJECT_ID);
+    const { note } = await linked.createNote({ body: 'context', planId });
+    await linked.createTodo({ id: 'a', text: 'A', planId });
+    await linked.createTodo({ id: 'b', text: 'B', planId, dependsOn: ['a'] });
+    await linked.createTodo({ id: 'other', text: 'Other', planId: otherPlanId });
+    expect((await linked.deletePlan(planId)).deleted).toBe(true);
+    const context = await linked.readContext();
     expect(context.notes.find((entry) => entry.id === note.id).planId).toBeUndefined();
     expect(context.todos.map(({ id, planId: link, dependsOn }) => ({ id, link, dependsOn }))).toEqual([
       { id: 'a', link: undefined, dependsOn: undefined },
@@ -1270,385 +921,34 @@ describe('plan links and todo dependencies', () => {
     // More vanished ids than the todo limit, so a cap on the list would cut them.
     const missing = Array.from({ length: 501 }, (_, index) => `gone-${index}`);
     await writeJson(contextPath(), { version: 2, notes: [], plans: [], todos: [
-      { id: 'real', text: 'Real', createdAt: 1, planId: 'shared:gone.md' },
-      { id: 'a', text: 'A', createdAt: 1, planId: 'shared:gone.md', dependsOn: missing },
+      { id: 'real', text: 'Real', createdAt: 1, planId: 'gone-plan' },
+      { id: 'a', text: 'A', createdAt: 1, planId: 'gone-plan', dependsOn: missing },
     ] });
-    const { todos } = await linked.updateTodo(PROJECT_ID, 'a', { text: 'edited' });
-    expect(todos[1]).toMatchObject({ text: 'edited', planId: 'shared:gone.md', dependsOn: missing });
-    await linked.updateTodo(PROJECT_ID, 'a', { dependsOn: [...missing, 'real'] });
-    await linked.saveTodos(PROJECT_ID, [{ id: 'real', text: 'Real' }, { id: 'a', text: 'A' }]);
-    const reloaded = createProjectContextRuntime({ fsPromises, path, projectsDirPath });
-    expect((await reloaded.readContext(PROJECT_ID)).todos[1]).toMatchObject({ planId: 'shared:gone.md', dependsOn: [...missing, 'real'] });
+    const { todos } = await linked.updateTodo('a', { text: 'edited' });
+    expect(todos[1]).toMatchObject({ text: 'edited', planId: 'gone-plan', dependsOn: missing });
+    await linked.updateTodo('a', { dependsOn: [...missing, 'real'] });
+    await linked.saveTodos([{ id: 'real', text: 'Real' }, { id: 'a', text: 'A' }]);
+    const reloaded = createProjectContextRuntime({ fsPromises, path, knowledgeDirPath });
+    expect((await reloaded.readContext()).todos[1]).toMatchObject({ planId: 'gone-plan', dependsOn: [...missing, 'real'] });
   });
 
   test('a todo with a dependency on a vanished todo keeps its plan until that dependency is cleared', async () => {
     const stored = await readJson(contextPath());
     await writeJson(contextPath(), { ...stored, todos: [{ id: 'b', text: 'B', createdAt: 1, planId, dependsOn: ['deleted'] }] });
-    await expectRefused(() => linked.updateTodo(PROJECT_ID, 'b', { planId: null }), 400);
-    await expectRefused(() => linked.updateTodo(PROJECT_ID, 'b', { planId: otherPlanId }), 400);
-    await expectRefused(() => linked.saveTodos(PROJECT_ID, [{ id: 'b', text: 'B', planId: otherPlanId }]), 400);
-    const { todos } = await linked.updateTodo(PROJECT_ID, 'b', { dependsOn: [], planId: otherPlanId });
+    await expectRefused(() => linked.updateTodo('b', { planId: null }), 400);
+    await expectRefused(() => linked.updateTodo('b', { planId: otherPlanId }), 400);
+    await expectRefused(() => linked.saveTodos([{ id: 'b', text: 'B', planId: otherPlanId }]), 400);
+    const { todos } = await linked.updateTodo('b', { dependsOn: [], planId: otherPlanId });
     expect(todos[0]).toEqual({ id: 'b', text: 'B', completed: false, createdAt: 1, planId: otherPlanId });
   });
 
-  test('a shared plan keeps its links when it becomes personal and unlinks them when deleted', async () => {
-    const sharedDir = path.join(projectsDirPath, 'repo', 'plans');
-    const shared = createProjectContextRuntime({
-      fsPromises, path, projectsDirPath, createId: () => `id-${++idCounter}`, resolveSharedPlansDir: async () => sharedDir,
-    });
-    await fsPromises.mkdir(sharedDir, { recursive: true });
-    await fsPromises.writeFile(path.join(sharedDir, 'team.md'), '# Team\n');
-    const sharedId = 'shared:team.md';
-    await shared.createNote(PROJECT_ID, { body: 'context', planId: sharedId });
-    await shared.createTodo(PROJECT_ID, { id: 'a', text: 'A', planId: sharedId });
-    await shared.createTodo(PROJECT_ID, { id: 'b', text: 'B', planId: sharedId, dependsOn: ['a'] });
-
-    const { plan, context } = await shared.unsharePlan(PROJECT_ID, sharedId);
-    expect(context.notes[0].planId).toBe(plan.id);
-    expect(context.todos.map((todo) => todo.planId)).toEqual([plan.id, plan.id]);
-    expect(context.todos[1].dependsOn).toEqual(['a']);
-
-    await fsPromises.writeFile(path.join(sharedDir, 'later.md'), '# Later\n');
-    await shared.createTodo(PROJECT_ID, { id: 'c', text: 'C', planId: 'shared:later.md' });
-    expect((await shared.deletePlan(PROJECT_ID, 'shared:later.md')).deleted).toBe(true);
-    expect((await shared.readContext(PROJECT_ID)).todos.find((todo) => todo.id === 'c').planId).toBeUndefined();
-  });
-
   test('a plan session is cleared only by an explicit null', async () => {
-    await linked.setPlanSession(PROJECT_ID, planId, { sessionId: 'ses_1' });
-    await expect(linked.setPlanSession(PROJECT_ID, planId, {})).rejects.toMatchObject({ status: 400 });
+    await linked.setPlanSession(planId, { sessionId: 'ses_1' });
+    await expect(linked.setPlanSession(planId, {})).rejects.toMatchObject({ status: 400 });
     expect((await readJson(contextPath())).planSessions[planId].sessionId).toBe('ses_1');
-    const cleared = await linked.setPlanSession(PROJECT_ID, planId, { sessionId: null });
+    const cleared = await linked.setPlanSession(planId, { sessionId: null });
     expect(cleared.plan).not.toHaveProperty('session');
     expect((await readJson(contextPath())).planSessions).toEqual({});
-    expect(await linked.setPlanSession(PROJECT_ID, 'missing', { sessionId: null })).toBeNull();
-  });
-});
-
-describe('notes and todos in the repository', () => {
-  const repoFile = () => path.join(projectsDirPath, 'checkout', '.openchamber', 'notes-todos.json');
-  const repoRuntime = (overrides = {}) => {
-    const options = { inRepository: true, ...overrides };
-    return createProjectContextRuntime({
-      fsPromises: options.fsPromises ?? fsPromises,
-      path,
-      projectsDirPath: options.projectsDirPath ?? projectsDirPath,
-      createId: () => `id-${++idCounter}`,
-      resolveNotesTodosFile: options.resolveNotesTodosFile ?? (async () => (options.inRepository ? repoFile() : null)),
-      onChanged: options.onChanged,
-    });
-  };
-
-  test('the option chooses the store and leaves the other one as it was', async () => {
-    await writeJson(contextPath(), { version: 2, notes: 'old local note', todos: [{ id: 'local', text: 'Local', createdAt: 1 }], plans: [] });
-    const localBefore = readFileSync(contextPath(), 'utf8');
-    const repo = repoRuntime();
-
-    expect(await repo.readContext(PROJECT_ID)).toMatchObject({ notes: [], todos: [] });
-    const { plan } = await repo.createPlan(PROJECT_ID, { title: 'Plan', body: '' });
-    // A plan change alone writes no repository file.
-    await expect(fsPromises.access(repoFile())).rejects.toThrow();
-    const { todo: first } = await repo.createTodo(PROJECT_ID, { text: 'First', planId: plan.id });
-    await repo.createTodo(PROJECT_ID, { text: 'Second', planId: plan.id, dependsOn: [first.id] });
-    await repo.createNote(PROJECT_ID, { body: 'Shared note' });
-
-    const stored = await readJson(repoFile());
-    expect(Object.keys(stored)).toEqual(['version', 'notes', 'todos']);
-    expect(stored.todos.map((todo) => todo.text)).toEqual(['First', 'Second']);
-    expect(stored.todos[1].dependsOn).toEqual([first.id]);
-    expect(stored.notes.map((note) => note.body)).toEqual(['Shared note']);
-    const local = await readJson(contextPath());
-    expect(local.notes).toBe('old local note');
-    expect(local.todos).toEqual(JSON.parse(localBefore).todos);
-    expect(local.plans.map((entry) => entry.id)).toEqual([plan.id]);
-
-    const back = await repoRuntime({ inRepository: false }).readContext(PROJECT_ID);
-    expect(back.todos.map((todo) => todo.id)).toEqual(['local']);
-    expect(back.notes.map((note) => note.body)).toEqual(['old local note']);
-    expect((await readJson(repoFile())).todos).toHaveLength(2);
-  });
-
-  test('another checkout with its own app data reads the same entries', async () => {
-    const repo = repoRuntime();
-    const { todo: first } = await repo.createTodo(PROJECT_ID, { text: 'First' });
-    await repo.createNote(PROJECT_ID, { body: 'Note' });
-    const written = await repo.readContext(PROJECT_ID);
-
-    const otherDataDir = path.join(projectsDirPath, 'other-machine');
-    const elsewhere = await repoRuntime({ projectsDirPath: otherDataDir }).readContext(PROJECT_ID);
-    expect(elsewhere.todos).toEqual(written.todos);
-    expect(elsewhere.notes).toEqual(written.notes);
-    expect(elsewhere.todos[0].id).toBe(first.id);
-  });
-
-  test.each([
-    ['a Git conflict', '{\n<<<<<<< HEAD\n  "todos": []\n=======\n  "todos": [{"id":"a","text":"A"}]\n>>>>>>> theirs\n}\n'],
-    ['lists of the wrong shape', JSON.stringify({ version: 1, notes: { body: 'secret' }, todos: 'nope' })],
-  ])('a file with %s fails reads and writes and keeps its bytes', async (_label, broken) => {
-    await fsPromises.mkdir(path.dirname(repoFile()), { recursive: true });
-    await fsPromises.writeFile(repoFile(), broken, 'utf8');
-    const changes = [];
-    const repo = repoRuntime({ onChanged: (id) => changes.push(id) });
-
-    await expect(repo.readContext(PROJECT_ID)).rejects.toThrow('malformed');
-    await expect(repo.createTodo(PROJECT_ID, { text: 'New' })).rejects.toThrow('malformed');
-    await expect(repo.createPlan(PROJECT_ID, { title: 'Plan', body: '' })).rejects.toThrow('malformed');
-    expect(readFileSync(repoFile(), 'utf8')).toBe(broken);
-    expect(changes).toEqual([]);
-  });
-
-  test('a note or todo write commits to the repository file alone', async () => {
-    await writeJson(contextPath(), { version: 2, notes: [], todos: [{ id: 'local', text: 'Local', createdAt: 1 }], plans: [] });
-    const localBefore = readFileSync(contextPath(), 'utf8');
-    // context.json cannot be replaced: a write that needed it would fail.
-    const repo = repoRuntime({
-      fsPromises: { ...fsPromises, rename: async (from, to) => {
-        if (to === contextPath()) throw new Error('context.json commit failed');
-        return fsPromises.rename(from, to);
-      } },
-    });
-    await repo.createTodo(PROJECT_ID, { text: 'Team' });
-    await repo.createNote(PROJECT_ID, { body: 'Note' });
-    expect((await readJson(repoFile())).todos.map((todo) => todo.text)).toEqual(['Team']);
-    expect(readFileSync(contextPath(), 'utf8')).toBe(localBefore);
-  });
-
-  test('deleting a linked plan survives a failure at either step and can be repeated', async () => {
-    const repo = repoRuntime();
-    const { plan } = await repo.createPlan(PROJECT_ID, { title: 'Plan', body: '' });
-    const { todo } = await repo.createTodo(PROJECT_ID, { text: 'Linked', planId: plan.id });
-    const planFile = path.join(plansDir(), (await readJson(contextPath())).plans[0].file);
-    const failingOn = (target, changes) => repoRuntime({
-      fsPromises: { ...fsPromises, rename: async (from, to) => {
-        if (to === target) throw new Error('commit failed');
-        return fsPromises.rename(from, to);
-      } },
-      onChanged: (id) => changes.push(id),
-    });
-    const listed = async () => (await repo.readContext(PROJECT_ID)).plans.map((entry) => entry.id);
-
-    // The unlink fails: nothing changed and nothing is announced.
-    const repoBefore = readFileSync(repoFile(), 'utf8');
-    const first = [];
-    await expect(failingOn(repoFile(), first).deletePlan(PROJECT_ID, plan.id)).rejects.toThrow('commit failed');
-    expect(readFileSync(repoFile(), 'utf8')).toBe(repoBefore);
-    expect(await listed()).toEqual([plan.id]);
-    expect(first).toEqual([]);
-
-    // The unlink lands and is announced; the plan stays listed with its file.
-    const second = [];
-    await expect(failingOn(contextPath(), second).deletePlan(PROJECT_ID, plan.id)).rejects.toThrow('commit failed');
-    expect((await readJson(repoFile())).todos).toEqual([{ id: todo.id, text: 'Linked', completed: false, createdAt: todo.createdAt }]);
-    expect(await listed()).toEqual([plan.id]);
-    expect(readFileSync(planFile, 'utf8')).toContain('# Plan');
-    expect(second).toEqual([PROJECT_ID]);
-
-    // Deleting again completes it.
-    expect((await repo.deletePlan(PROJECT_ID, plan.id)).deleted).toBe(true);
-    expect(await listed()).toEqual([]);
-    await expect(fsPromises.access(planFile)).rejects.toThrow();
-  });
-
-  test('a failed repository write keeps the file and announces nothing', async () => {
-    await repoRuntime().createTodo(PROJECT_ID, { text: 'Kept' });
-    const before = readFileSync(repoFile(), 'utf8');
-    const changes = [];
-    const failing = repoRuntime({
-      fsPromises: { ...fsPromises, rename: async () => { throw new Error('disk full'); } },
-      onChanged: (id) => changes.push(id),
-    });
-    await expect(failing.createTodo(PROJECT_ID, { text: 'Lost' })).rejects.toThrow('disk full');
-    expect(readFileSync(repoFile(), 'utf8')).toBe(before);
-    expect(changes).toEqual([]);
-  });
-
-  test('a write keeps the store it read from when the option changes meanwhile', async () => {
-    await writeJson(contextPath(), { version: 2, notes: [], todos: [{ id: 'private', text: 'Private', createdAt: 1 }], plans: [] });
-    let answers = 0;
-    // On for the first lookup, off for every later one.
-    const repo = repoRuntime({ resolveNotesTodosFile: async () => (answers++ === 0 ? repoFile() : null) });
-    await repo.createTodo(PROJECT_ID, { text: 'Team' });
-    expect((await readJson(repoFile())).todos.map((todo) => todo.text)).toEqual(['Team']);
-    expect((await readJson(contextPath())).todos.map((todo) => todo.id)).toEqual(['private']);
-  });
-});
-
-describe('switching where notes and todos live', () => {
-  const repoFile = () => path.join(projectsDirPath, 'checkout', '.openchamber', 'notes-todos.json');
-  let inRepository;
-  let changes;
-  let switching;
-  const switchTo = (enabled, { commit } = {}) => switching.switchNotesTodosStorage(PROJECT_ID, {
-    enabled,
-    file: repoFile(),
-    commit: commit ?? (async () => { inRepository = enabled; }),
-  });
-  const todoIds = (todos) => todos.map((todo) => todo.id);
-
-  beforeEach(() => {
-    inRepository = false;
-    changes = [];
-    switching = createProjectContextRuntime({
-      fsPromises,
-      path,
-      projectsDirPath,
-      createId: () => `id-${++idCounter}`,
-      resolveNotesTodosFile: async () => (inRepository ? repoFile() : null),
-      onChanged: (id) => changes.push(id),
-    });
-  });
-
-  const seed = async () => {
-    await writeJson(contextPath(), {
-      version: 2,
-      notes: [{ id: 'local-note', body: 'Mine', createdAt: 1 }],
-      todos: [{ id: 'local-a', text: 'A', createdAt: 1 }, { id: 'local-b', text: 'B', createdAt: 2 }],
-      plans: [{ id: 'plan', file: 'plan.md', title: 'Plan', createdAt: 1 }],
-    });
-    await writeJson(repoFile(), { version: 1, notes: [], todos: [{ id: 'team', text: 'Team', createdAt: 3 }] });
-  };
-
-  test('turning it on moves this machine\'s entries after the repository\'s and keeps the plans', async () => {
-    await seed();
-    await switchTo(true);
-
-    const context = await switching.readContext(PROJECT_ID);
-    expect(context.notesTodosStore).toMatch(/^repository:/);
-    expect(todoIds(context.todos)).toEqual(['team', 'local-a', 'local-b']);
-    expect(context.notes.map((note) => note.id)).toEqual(['local-note']);
-    const local = await readJson(contextPath());
-    expect(local.notes).toEqual([]);
-    expect(local.todos).toEqual([]);
-    expect(local.plans.map((plan) => plan.id)).toEqual(['plan']);
-    expect(changes).toEqual([PROJECT_ID]);
-  });
-
-  test('turning it off copies the repository entries back and leaves the file as it is', async () => {
-    await seed();
-    await switchTo(true);
-    const fileBefore = readFileSync(repoFile(), 'utf8');
-    await switchTo(false);
-
-    const context = await switching.readContext(PROJECT_ID);
-    expect(context.notesTodosStore).toMatch(/^local:/);
-    expect(todoIds(context.todos)).toEqual(['team', 'local-a', 'local-b']);
-    expect(readFileSync(repoFile(), 'utf8')).toBe(fileBefore);
-    // Back on: nothing is added twice.
-    await switchTo(true);
-    expect(todoIds((await readJson(repoFile())).todos)).toEqual(['team', 'local-a', 'local-b']);
-  });
-
-  test('a failed option write keeps the option and a retry finishes the move once', async () => {
-    await seed();
-    const localBefore = readFileSync(contextPath(), 'utf8');
-    await expect(switchTo(true, { commit: async () => { throw new Error('config write failed'); } })).rejects.toThrow('config write failed');
-    expect(inRepository).toBe(false);
-    expect(readFileSync(contextPath(), 'utf8')).toBe(localBefore);
-    expect(todoIds((await switching.readContext(PROJECT_ID)).todos)).toEqual(['local-a', 'local-b']);
-
-    await switchTo(true);
-    expect(todoIds((await switching.readContext(PROJECT_ID)).todos)).toEqual(['team', 'local-a', 'local-b']);
-  });
-
-  test('turning it off works with a conflicted file and leaves the file for repair', async () => {
-    await seed();
-    await switchTo(true);
-    const broken = '{\n<<<<<<< HEAD\n}\n';
-    await fsPromises.writeFile(repoFile(), broken, 'utf8');
-    await expect(switchTo(true)).resolves.toBeUndefined();
-    await switchTo(false);
-    expect(inRepository).toBe(false);
-    expect(readFileSync(repoFile(), 'utf8')).toBe(broken);
-    expect((await switching.readContext(PROJECT_ID)).notesTodosStore).toMatch(/^local:/);
-  });
-
-  test('turning it on over a conflicted file fails and changes nothing', async () => {
-    await seed();
-    await fsPromises.writeFile(repoFile(), '{ broken', 'utf8');
-    const localBefore = readFileSync(contextPath(), 'utf8');
-    await expect(switchTo(true)).rejects.toThrow('malformed');
-    expect(inRepository).toBe(false);
-    expect(readFileSync(contextPath(), 'utf8')).toBe(localBefore);
-  });
-
-  test('a whole list read before switching on is refused and neither store changes', async () => {
-    await seed();
-    const read = await switching.readContext(PROJECT_ID);
-    expect(read.notesTodosStore).toMatch(/^local:/);
-    await switchTo(true);
-    const repoBefore = readFileSync(repoFile(), 'utf8');
-    const localBefore = readFileSync(contextPath(), 'utf8');
-
-    // The reorder the panel sent from the list it showed before the switch.
-    const stale = [...read.todos].reverse();
-    await expect(switching.saveTodos(PROJECT_ID, stale, { store: read.notesTodosStore })).rejects.toMatchObject({ status: 409 });
-    expect(readFileSync(repoFile(), 'utf8')).toBe(repoBefore);
-    expect(readFileSync(contextPath(), 'utf8')).toBe(localBefore);
-  });
-
-  test('a whole list read before switching off is refused and neither store changes', async () => {
-    await seed();
-    await switchTo(true);
-    const read = await switching.readContext(PROJECT_ID);
-    expect(read.notesTodosStore).toMatch(/^repository:/);
-    await switchTo(false);
-    const repoBefore = readFileSync(repoFile(), 'utf8');
-    const localBefore = readFileSync(contextPath(), 'utf8');
-
-    // Clear completed, sent with only the entries the repository showed.
-    const stale = read.todos.filter((todo) => todo.id !== 'local-a');
-    await expect(switching.saveTodos(PROJECT_ID, stale, { store: read.notesTodosStore })).rejects.toMatchObject({ status: 409 });
-    expect(readFileSync(repoFile(), 'utf8')).toBe(repoBefore);
-    expect(readFileSync(contextPath(), 'utf8')).toBe(localBefore);
-  });
-
-  test('a whole list read from the selected store is saved', async () => {
-    await seed();
-    await switchTo(true);
-    const read = await switching.readContext(PROJECT_ID);
-    const saved = await switching.saveTodos(PROJECT_ID, [...read.todos].reverse(), { store: read.notesTodosStore });
-    expect(todoIds(saved.todos)).toEqual(['local-b', 'local-a', 'team']);
-    expect(todoIds((await readJson(repoFile())).todos)).toEqual(['local-b', 'local-a', 'team']);
-  });
-
-  test('edits made while it was off survive turning it on again', async () => {
-    await seed();
-    await switchTo(true);
-    await switchTo(false);
-    await switching.updateTodo(PROJECT_ID, 'local-a', { text: 'A edited', completed: true });
-    const note = (await switching.readContext(PROJECT_ID)).notes[0];
-    await switching.updateNote(PROJECT_ID, note.id, { body: 'Mine edited' });
-    await switchTo(true);
-
-    const context = await switching.readContext(PROJECT_ID);
-    expect(todoIds(context.todos)).toEqual(['team', 'local-a', 'local-b']);
-    expect(context.todos.find((todo) => todo.id === 'local-a')).toMatchObject({ text: 'A edited', completed: true });
-    expect(context.notes.map((entry) => entry.body)).toEqual(['Mine edited']);
-  });
-
-  test('edits made between a failed switch and its retry survive', async () => {
-    await seed();
-    // The repository file is written, then the option write fails.
-    await expect(switchTo(true, { commit: async () => { throw new Error('config write failed'); } })).rejects.toThrow('config write failed');
-    await switching.updateTodo(PROJECT_ID, 'local-b', { text: 'B edited', completed: true });
-    await switchTo(true);
-    expect((await switching.readContext(PROJECT_ID)).todos.find((todo) => todo.id === 'local-b')).toMatchObject({ text: 'B edited', completed: true });
-  });
-
-  test('a whole list read before two switches is still refused', async () => {
-    await seed();
-    const fromLocal = await switching.readContext(PROJECT_ID);
-    await switchTo(true);
-    const fromRepository = await switching.readContext(PROJECT_ID);
-    await switching.createTodo(PROJECT_ID, { id: 'added', text: 'Added in the repository' });
-    await switchTo(false);
-    // local → repository → local: the delayed Clear completed from the first read.
-    await expect(switching.saveTodos(PROJECT_ID, fromLocal.todos, { store: fromLocal.notesTodosStore })).rejects.toMatchObject({ status: 409 });
-    expect(todoIds((await switching.readContext(PROJECT_ID)).todos)).toContain('added');
-
-    // repository → local → repository: the delayed reorder from the second read.
-    await switchTo(true);
-    await expect(switching.saveTodos(PROJECT_ID, fromRepository.todos, { store: fromRepository.notesTodosStore })).rejects.toMatchObject({ status: 409 });
-    expect(todoIds((await readJson(repoFile())).todos)).toContain('added');
+    expect(await linked.setPlanSession('missing', { sessionId: null })).toBeNull();
   });
 });

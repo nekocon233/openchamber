@@ -30,17 +30,17 @@ describe('paired session tool viewers', () => {
     const client = pairedClient();
     const close = registerToolView(client, 'ses_a', 'hub-a');
     const event = { type: 'openchamber:plan-open-request', properties: {
-      projectId: 'node-project', planId: 'plan', title: 'Plan', directory: '/project', sessionId: 'ses_a',
+      projectId: 'knowledge', planId: 'plan', title: 'Plan', directory: '/project', sessionId: 'ses_a',
     } };
     const app = express();
     app.use((req, _res, next) => { markHubRequest(req, req.get('hub')); next(); });
-    registerViewedPlanRoute(app, async (project, plan) => ({ raw: `${project}/${plan}` }));
+    registerViewedPlanRoute(app, async (planId) => ({ raw: `read ${planId}` }));
     const redeem = (grant, session = 'ses_a', hub = 'hub-a') => request(app)
-      .post(`/api/openchamber/sessions/${session}/tool-plan`).set('hub', hub).send({ grant, projectId: 'ignored' });
+      .post(`/api/openchamber/sessions/${session}/tool-plan`).set('hub', hub).send({ grant, planId: 'other-plan' });
     const { grant } = grantViewedPlan(client, event).properties;
     await redeem(grant, 'ses_b').expect(403);
     await redeem(grant, 'ses_a', 'hub-b').expect(403);
-    await redeem(grant).expect(200, { raw: 'node-project/plan' });
+    await redeem(grant).expect(200, { raw: 'read plan' });
     await redeem(grant).expect(403);
     const second = grantViewedPlan(client, event).properties.grant;
     close();

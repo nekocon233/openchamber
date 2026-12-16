@@ -126,10 +126,10 @@ constructor retains its existing `Object.assign` behavior.
 - `project-knowledge.js` runs the `knowledge.*` actions of the
   `openchamber_knowledge` agent tool (`list`, `save`, `delete`, `show`;
   `kind` names note, todo or plan) against
-  `../project-context/runtime.js`. The owner is the session directory (or the
-  given `projectId` / `directory`) resolved by the same resolver session
-  knowledge and memory use, so what an agent writes is what the next session
-  is given. Notes it creates are `source: agent` with the calling session as
+  `../project-context/runtime.js`. Knowledge is one global store, so every
+  session reads and writes the same entries; `projectId` and `directory`,
+  which older callers still send, are checked as strings and ignored, except
+  that `show` opens the plan for the calling session's directory. Notes it creates are `source: agent` with the calling session as
   origin; payload provenance is ignored. Plans are handed out as file paths
   (`list`, and the answer to `save`), never as text: the agent reads a plan
   and makes small edits, such as ticking a step, with its own file tools, and
@@ -138,8 +138,8 @@ constructor retains its existing `Object.assign` behavior.
   conflict check. Notes and todos carry `planId`, todos `dependsOn`, under
   the storage rules of `../project-context/DOCUMENTATION.md`; an update may
   send only those fields. `list` with `kind` fills only that list and
-  returns the other two empty, so a project with many long notes still
-  fits its todos in one tool result. `list` narrows notes, todos and plans to one `planId`; `ready: true`
+  returns the other two empty, so many long notes still leave room for the
+  todos in one tool result. `list` narrows notes, todos and plans to one `planId`; `ready: true`
   keeps only unfinished todos whose dependencies all exist and are completed,
   judged on the whole stored list before the plan filter. Readiness is never
   stored. A plan save with `sessionId` sets or replaces (`null` clears) the

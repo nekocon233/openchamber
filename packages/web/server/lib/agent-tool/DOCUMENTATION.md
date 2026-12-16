@@ -34,8 +34,9 @@ the user can want independently:
   `POST /api/notifications/emit`). Off by default: enabled only while
   `agentNotifyToolEnabled` is `true`, and the control service refuses the
   action when the setting is off, so a stale plugin cannot keep paging.
-- `openchamber_knowledge` — the project's Notes, Todos and Plans, the items of
-  the Project knowledge panel (`knowledge.list`, `save`, `delete`, `show`,
+- `openchamber_knowledge` — the user's Notes, Todos and Plans, the items of
+  the Knowledge panel, one store shared by every project, so its description
+  tells agents an entry may concern another repository (`knowledge.list`, `save`, `delete`, `show`,
   with `kind` naming note, todo or plan; plans are files, so list and save
   give their path and the agent reads and edits them with its own file tools;
   dispatched by
@@ -504,7 +505,7 @@ past the 2048-character cut.
 ### Why the place to save a plan is in the catalog line, the description and a note after the reminder
 
 OpenCode's Plan mode reminder names `~/.opencode/plan` as the only place for
-plan files, and the Project knowledge panel does not read it. An agent asked to
+plan files, and the Knowledge panel does not read it. An agent asked to
 save a plan followed the reminder with its file tools and never opened the
 knowledge tool's description (#7465). So the destination sits in the tool's
 `CODE_MODE_CATALOG_LINES` entry, in view before a tool is chosen and shared by
@@ -513,7 +514,7 @@ repeats it for an agent without `execute`, which sees no catalog. The catalog
 alone was not enough: the reminder says "write them only in", and
 `glm-5.3-flash` still wrote a file in two of five saves. So both plugins' session
 `context`, `compaction` and `generate` hooks put a short note after each Plan mode reminder in the request
-(eight of eight saves went to Project knowledge, and eight of eight requests for
+(eight of eight saves went to the knowledge store, and eight of eight requests for
 a file to the folder). In the system prompt the same note missed one of eight.
 The note follows reminders in history whichever agent runs now, so leaving Plan
 mode keeps the cached prefix, and OpenCode's compaction and `generate` requests,

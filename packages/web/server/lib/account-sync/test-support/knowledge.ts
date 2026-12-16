@@ -31,21 +31,16 @@ const makeMachine = (root: string, name: string) => {
   const projectFolder = path.join(homeDir, 'checkout');
   const deviceId = `device_knowledge_${name}_0000`;
   const dataDir = path.join(homeDir, 'data');
-  let repoMode = false;
-  let localOnly = false;
   const projectIdentityRuntime = createProjectIdentityRuntime({
     fsPromises, path, projectsDirPath, registryFilePath: path.join(homeDir, 'project-identities.json'),
     probe: async () => ({
       status: 'resolved', gitConfig: null,
-      identity: localOnly ? { kind: 'path', id: project } : { kind: 'git', id: projectScope, remote: { name: 'origin', url: 'github.com/example/knowledge' }, subpath: '' },
+      identity: { kind: 'git', id: projectScope, remote: { name: 'origin', url: 'github.com/example/knowledge' }, subpath: '' },
     }),
     adopters: [], storageStemOf: projectConfigFileStemOf, statGitConfig: async () => null,
   });
   const { storageIdOf } = projectIdentityRuntime;
-  const projectContextRuntime = createProjectContextRuntime({
-    fsPromises, path, projectsDirPath, storageIdOf,
-    resolveNotesTodosFile: async () => repoMode ? path.join(projectFolder, '.openchamber', 'notes-todos.json') : null,
-  });
+  const projectContextRuntime = createProjectContextRuntime({ fsPromises, path, knowledgeDirPath: path.join(homeDir, 'knowledge') });
   const projectConfigRuntime = createProjectConfigRuntime({ fsPromises, path, projectsDirPath, storageIdOf });
   const agentMemoryRuntime = createAgentMemoryRuntime({ fsPromises, path, projectsDirPath, userConfigRoot: homeDir, storageIdOf });
   const cancelledPrompts: string[] = [];
@@ -56,11 +51,7 @@ const makeMachine = (root: string, name: string) => {
   return {
     homeDir, project, projectFolder, deviceId, dataDir, projectIdentityRuntime, projectContextRuntime, projectConfigRuntime, agentMemoryRuntime, cancelledPrompts,
     scheduledTasksRuntime,
-    attach: (pathOnly = false) => {
-      localOnly = pathOnly;
-      return projectIdentityRuntime.reconcile([{ id: project, path: projectFolder }]);
-    },
-    repoMode: (enabled: boolean) => { repoMode = enabled; },
+    attach: () => projectIdentityRuntime.reconcile([{ id: project, path: projectFolder }]),
   };
 };
 export type KnowledgeMachine = ReturnType<typeof makeMachine>;
