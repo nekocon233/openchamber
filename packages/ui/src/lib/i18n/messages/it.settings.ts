@@ -3101,7 +3101,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.conciseTranscriptInfo': "Ogni chiamata a uno strumento occupa una riga con un breve risultato sotto; fai clic per i dettagli. Il modello, la durata e l'ora di completamento restano visibili sotto le risposte e vanno a capo sugli schermi stretti.",
   'settings.openchamber.visual.field.transcriptFileChangesOnly': "Raggruppa le chiamate di routine agli strumenti",
   'settings.openchamber.visual.field.transcriptFileChangesOnlyAria': "Raggruppa le chiamate di routine agli strumenti in gruppi di attività espandibili nella trascrizione in stile Claude Code",
-  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': "Letture, ricerche e comandi di routine finiscono in gruppi espandibili che riassumono cosa hanno fatto, mentre le modifiche ai file restano nell'elenco. Un gruppo in corso mostra i suoi ultimi passaggi.",
+  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': "Letture, ricerche e comandi di routine finiscono in gruppi espandibili che riassumono cosa hanno fatto. Modifiche ai file, build e test restano nell'elenco. Un gruppo in corso mostra i suoi ultimi passaggi.",
   'settings.openchamber.visual.field.transcriptHideFileOperations': "Raggruppa anche le operazioni sui file",
   'settings.openchamber.visual.field.transcriptHideFileOperationsAria': "Raggruppa anche le singole righe di modifica, scrittura e patch dei file nella trascrizione in stile Claude Code",
   'settings.openchamber.visual.field.transcriptHideFileOperationsInfo': "Anche modifiche, scritture e patch finiscono nei gruppi. Il riepilogo dei file modificati resta visibile a fine turno.",

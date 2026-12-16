@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import type { Metadata, ToolPart } from '@/lib/opencode/model';
 import { hasShellEdit, shellEditTargets } from './shellEdits';
-import { isExpandableTool, isStandaloneTool, isStaticTool, showsWithFileChangesOnly } from './toolRenderUtils';
+import { attributedFileChanges, isExpandableTool, isStandaloneTool, isStaticTool, showsWithFileChangesOnly } from './toolRenderUtils';
 
 const finished = (tool: string, metadata: Metadata = {}): Pick<ToolPart, 'tool' | 'state'> => ({
     tool,
@@ -103,6 +103,23 @@ describe('tool rendering classification', () => {
         expect(showsWithFileChangesOnly(finished('grep', recorded({ withoutDiff: ['/work/project/Big.cs'], unnamed: 0 })))).toBe(false);
     });
 
+    test('leaves a CLI record to the command unless a git step replaced work tree files', () => {
+        const metadata = recorded({ withoutDiff: [], unnamed: 0 }, [aDiff]);
+        expect(attributedFileChanges('bash', { command: 'python3 tools/bump.py' }, metadata)).toMatchObject({ hasDiffs: true });
+        expect(attributedFileChanges('bash', { command: 'git commit -am "merge notes"' }, metadata)).toMatchObject({ hasDiffs: true });
+        for (const command of [
+            'git worktree prune; git fetch -q origin main && git merge --ff-only origin/main',
+            'git stash && python3 tools/bump.py && git stash pop',
+            'git switch main && git pull --ff-only',
+        ]) {
+            expect(attributedFileChanges('bash', { command }, metadata)).toBeNull();
+        }
+        // Restoring named files is the command's own change, so its record stays.
+        expect(attributedFileChanges('bash', { command: 'git checkout -- src/a.cs' }, metadata)).toMatchObject({ hasDiffs: true });
+        const pulled = { tool: 'bash', state: { status: 'completed', input: { command: 'git stash && git stash pop' }, output: '', metadata, time: { start: 1, end: 2 } } } as const;
+        expect(showsWithFileChangesOnly(pulled)).toBe(false);
+    });
+
     test('keeps shell edits in another worktree when the CLI omitted the change record', () => {
         const scratch = '/tmp/claude-1000/s/abc123/scratchpad';
         const visible = (command: string) => showsWithFileChangesOnly({
@@ -155,8 +172,6 @@ describe('tool rendering classification', () => {
             'git rm --cached notes.txt',
             'git rm --dry-run notes.txt',
             'git mv -n src.ts dst.ts',
-            'npm test >/dev/null 2>&1 | tail -20',
-            'npm run test > /tmp/build.log 2>&1; tail /tmp/build.log',
             'git status | tee -a /tmp/verify.log',
             `cd ${scratch}/ops && for run in 1 2; do gh run view $run --log > inspect-$run.log 2>/dev/null; grep event inspect-$run.log; done`,
             `cd ${scratch} && gh run view 42 --log | tee run.log | head`,
@@ -178,6 +193,11 @@ describe('tool rendering classification', () => {
         ]) {
             expect(visible(command)).toBe(false);
         }
+        // A check that sends its output to /dev/null or a temp log is a check, not a file edit.
+        for (const command of ['npm test >/dev/null 2>&1 | tail -20', 'npm run test > /tmp/build.log 2>&1; tail /tmp/build.log']) {
+            expect(hasShellEdit({ command })).toBe(false);
+            expect(visible(command)).toBe(true);
+        }
         // Quoted email angle brackets in a git commit message do not count as a shell file edit,
         // while the git commit itself still survives as a state-changing milestone.
         const quotedCommit = 'git commit -m "Document the CLI\n\nExample <user@example.org>" && git status --short';
@@ -185,7 +205,7 @@ describe('tool rendering classification', () => {
         expect(visible(quotedCommit)).toBe(true);
     });
 
-    test('keeps state-changing shell milestones while hiding routine checks and read-only queries', () => {
+    test('keeps state-changing shell milestones and checks while hiding read-only queries', () => {
         const visible = (command: string) => showsWithFileChangesOnly({
             tool: 'bash',
             state: { status: 'completed', input: { command }, output: '', time: { start: 1, end: 2 } },
@@ -208,16 +228,18 @@ describe('tool rendering classification', () => {
             'docker compose up -d',
             'psql -c "UPDATE users SET active = true WHERE id = 1"',
             'lark-cli docs +update --doc doccn123 --markdown "# Hi"',
-        ]) {
-            expect(visible(command)).toBe(true);
-        }
-        for (const command of [
             'bun test src/app.test.ts',
             'npx vitest run',
             'pytest tests/test_api.py',
             'bun run check:changed',
             'bun run type-check',
             'bun run build:web',
+            'node scripts/check-changed.mjs',
+            'node ./node_modules/vitest/vitest.mjs run',
+        ]) {
+            expect(visible(command)).toBe(true);
+        }
+        for (const command of [
             'git status --short',
             'git diff --stat',
             'git commit --dry-run -m "check"',
@@ -289,7 +311,6 @@ describe('tool rendering classification', () => {
         const snapshots = 'cd /work/merge && f=docs/README.md; git show :1:$f > /tmp/check/doc-base.md; git show :2:$f > /tmp/check/doc-ours.md; git show :3:$f > /tmp/check/doc-theirs.md';
         for (const scratchOnly of [
             node(snap + 'await client.connect();'),
-            report,
             `curl -fsS -X POST http://localhost:4000/api/session > "${temp}/session.json"`,
             `D=${temp}; curl -fsS -X POST http://localhost:4000/api/session | tee "$D/session.json"`,
             node(snap + 'await snap("before")'),
@@ -311,25 +332,32 @@ describe('tool rendering classification', () => {
             `${reports}; gh api repos/org/repo/actions/runs > "$REPORTS/runs.json" 2>"$REPORTS/gh-hint"`,
             `${reports}; gh api jobs | tee "\${REPORTS}/jobs-$id.json"`,
             `${reports}; if gh api jobs > "$REPORTS/latest.json"; then cp "$REPORTS/latest.json" "$REPORTS/jobs-$id.json"; rm "$REPORTS/jobs-$id.json"; fi`,
-            `${reports}; node --test >"$REPORTS/workflows.log" 2>&1`,
             'gh run view 42 > /private/tmp/check-42.X5cZK69f/status.json',
             'note=$(mktemp); echo done > "$note"; rm "$note"',
             'D=$(mktemp -d); gh run view 42 > "$D/status.json"; rm -rf "$D"',
             `${reports}; cat > "$REPORTS/body.md" <<'EOF'\nnotes\nEOF`,
             'D="$(mktemp -d)"; gh run view 42 > "$D/run.json"',
-            'D=$(mktemp -d); bun test > "$D/test.log"',
-            'D=$(mktemp -d); pnpm test > "$D/check.json"',
             'D=$(mktemp -d); gh api jobs > "$D/jobs.json"; rm "$D/jobs.json"',
             'D=$(mktemp -d /var/tmp/check.XXXXXX); gh api jobs | tee "$D/jobs.json"',
             'L=/tmp/claude-0/-tmp-magpie-claude-work-0/69265505-5c48-4690-b16c-dd73d5403774/scratchpad/promote.log; gh run view 1 > "$L" 2>"$L.err"',
             'S=/tmp/claude-0/-opt-perohub/adfdca26-b34a-4bce-87c3-0a57033a727a/scratchpad; D=$S/ui; rm -rf $D; mkdir -p $D',
             "S=/tmp/claude-0/-tmp-magpie-claude-work-0/3f38351f-2fa9-4fc1-af54-bf78fae48593/scratchpad; cat > \"$S/body.md\" <<'EOF'\nhello\nEOF",
-            'node scripts/check.mjs >/tmp/claude-0/pn.txt 2>&1',
             'cp src/App.tsx /tmp/claude-0/App.tsx.keep',
             'mkdir -p /tmp/claude-0/preflight && gh api repos/a/b > /tmp/claude-0/preflight/vars.json',
         ]) {
             expect(shellEditTargets({ command: scratchOnly })).toEqual([]);
             expect(showsWithFileChangesOnly({ tool: 'bash', state: { status: 'completed', input: { command: scratchOnly }, output: '', metadata: {}, time: { start: 1, end: 2 } } })).toBe(false);
+        }
+        // A check whose output lands in a scratch file stays listed as a check and edits nothing.
+        for (const check of [
+            report,
+            `${reports}; node --test >"$REPORTS/workflows.log" 2>&1`,
+            'D=$(mktemp -d); bun test > "$D/test.log"',
+            'D=$(mktemp -d); pnpm test > "$D/check.json"',
+            'node scripts/check.mjs >/tmp/claude-0/pn.txt 2>&1',
+        ]) {
+            expect(shellEditTargets({ command: check })).toEqual([]);
+            expect(showsWithFileChangesOnly({ tool: 'bash', state: { status: 'completed', input: { command: check }, output: '', metadata: {}, time: { start: 1, end: 2 } } })).toBe(true);
         }
 
         // Moving a workspace file into Claude's temp directory records the workspace removal without leaking the temp path.

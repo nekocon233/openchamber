@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { classifyShellCommand, hasMutatingShellCommand } from './shellCommands';
+import { classifyShellCommand, endsWithVerificationCommand, hasMutatingShellCommand, hasVerificationCommand, movesWorkTreeWithGit } from './shellCommands';
 
 describe('shell command intent classification', () => {
     test('classifies git write milestones and extracts commit, branch, remote, worktree and tag details', () => {
@@ -191,8 +191,95 @@ describe('shell command intent classification', () => {
             errors: 2,
         });
 
+        const nodeTest = classifyShellCommand({ command: 'npm test' }, 'not ok 3 - multiplies\n# tests 3\n# pass 2\n# fail 1\n# skipped 0\n# duration_ms 41.2');
+        expect(nodeTest).toMatchObject({ category: 'verification', kind: 'test', passed: 2, failed: 1, skipped: 0, failing: true });
+        const tapFailure = classifyShellCommand({ command: 'node --test' }, "not ok 1 - adds\n  ---\n  failureType: 'testCodeFailure'\n  error: |-\n    Expected values to be strictly equal\n# pass 2\n# fail 1");
+        expect(tapFailure?.category === 'verification' ? tapFailure.failureLines : []).toEqual(['not ok 1 - adds']);
+
         const build = classifyShellCommand({ command: 'bun run build:web' }, 'built in 4.21s');
         expect(build).toMatchObject({ category: 'verification', mutatesState: false, kind: 'build' });
+    });
+
+    test('recognizes checks run through runner scripts, script names and other build tools', () => {
+        const kindOf = (command: string) => {
+            const insight = classifyShellCommand({ command });
+            return insight?.category === 'verification' ? [insight.kind, insight.runner] : null;
+        };
+        expect(kindOf('cd packages/web && node ./node_modules/vitest/vitest.mjs run --reporter=dot')).toEqual(['test', 'vitest']);
+        expect(kindOf('env -u OPENCODE_CONFIG_DIR NODE_ENV=development timeout 600 node ../../scripts/run-isolated-tests.mjs src')).toEqual(['test', 'scripts/run-isolated-tests.mjs']);
+        expect(kindOf('node scripts/verify/run.mjs chat.draft.first-prompt > /tmp/verify.log 2>&1')).toEqual(['test', 'verify/run.mjs']);
+        expect(kindOf('node --test opencode-server/*.test.mjs')).toEqual(['test', 'node --test']);
+        expect(kindOf('node scripts/check-changed.mjs')).toEqual(['check', 'scripts/check-changed.mjs']);
+        expect(kindOf('bun run check:changed')).toEqual(['check', 'check:changed']);
+        expect(kindOf('bun run verify -- --changed')).toEqual(['test', 'verify']);
+        expect(kindOf('bun x vitest run src')).toEqual(['test', 'vitest']);
+        expect(kindOf('bunx tsc --noEmit -p tsconfig.json')).toEqual(['typecheck', 'tsc']);
+        expect(kindOf('bun --conditions=openchamber-source scripts/build-builtin-extensions.mjs')).toEqual(['build', 'scripts/build-builtin-extensions.mjs']);
+        expect(kindOf('bun run extensions:build')).toEqual(['build', 'extensions:build']);
+        expect(kindOf('python3 -I -m pytest tests/')).toEqual(['test', 'pytest']);
+        expect(kindOf('python3 tests/test_api.py')).toEqual(['test', 'tests/test_api.py']);
+        expect(kindOf('deno test --allow-read')).toEqual(['test', 'deno test']);
+        expect(kindOf('dotnet test Perohub.sln')).toEqual(['test', 'dotnet test']);
+        expect(kindOf('make -j 4 build')).toEqual(['build', 'make build']);
+        expect(kindOf('npx playwright test')).toEqual(['test', 'playwright']);
+        expect(kindOf('cd /tmp/oc-baseline && node scripts/check-changed.mjs')).toEqual(['check', 'scripts/check-changed.mjs']);
+        expect(kindOf('node /tmp/browser-check.X5cZK69f/node_modules/vitest/vitest.mjs run')).toEqual(['test', 'vitest']);
+        // A probe written to Claude's scratchpad or a mktemp folder is not the project's check, whatever its name.
+        expect(kindOf('S=/tmp/claude-1000/s/abc/scratchpad; node "$S/check.js"')).toBeNull();
+        expect(kindOf('cd /tmp/browser-check.X5cZK69f; node test-display.mjs')).toBeNull();
+        for (const command of [
+            'node -e "console.log(1)"',
+            'node /tmp/probe/ui-load.mjs http://localhost:3000',
+            'python3 -I - <<\'EOF\'\nprint(1)\nEOF',
+            'python3 -I /tmp/scripts/cc-i18n.py packages/ui',
+            'python3 -m http.server',
+            'node scripts/latest.mjs',
+            'bun scripts/attest.ts',
+            'npx playwright install chromium',
+            'bun run dev',
+            'make install',
+            'ps aux | grep -E "vitest|bun test"',
+        ]) {
+            expect(kindOf(command)).toBeNull();
+        }
+        expect(hasVerificationCommand({ command: 'git add -A && node scripts/check-changed.mjs > log; tail -3 log' })).toBe(true);
+        expect(hasVerificationCommand({ command: 'tail -5 /tmp/ui-tests.log' })).toBe(false);
+        expect(endsWithVerificationCommand({ command: 'cd packages/ui && bun test src > /tmp/log 2>&1' })).toBe(true);
+        expect(endsWithVerificationCommand({ command: 'bun run lint | grep error' })).toBe(false);
+        expect(endsWithVerificationCommand({ command: 'npm test; echo "exit $?"' })).toBe(false);
+        expect(kindOf('node tests/login.spec.mjs')).toEqual(['test', 'tests/login.spec.mjs']);
+        expect(kindOf('python3 scripts/generate_openapi_spec.py')).toBeNull();
+    });
+
+    test('tells which commands replace work tree files with content from Git', () => {
+        for (const command of [
+            'git fetch -q origin main && git merge --ff-only origin/main',
+            'for w in /tmp/a /tmp/b; do git worktree remove --force $w; done; git -C /repo pull --ff-only',
+            'git rebase origin/main',
+            'git checkout -b fix/demo origin/main',
+            'git switch feature',
+            'git stash && python3 edit.py && git stash pop',
+            'git checkout main',
+            'git reset --hard origin/main',
+            'git cherry-pick abc1234',
+        ]) {
+            expect(movesWorkTreeWithGit({ command })).toBe(true);
+        }
+        for (const command of [
+            'git commit -m "merge the checkout fixes"',
+            'echo "git merge --ff-only origin/main"',
+            'git reset --soft HEAD~1',
+            'git status --short && git diff --stat',
+            'git apply change.patch',
+            'git checkout -- src/app.ts',
+            'git restore src/app.ts',
+            'git checkout -b topic && python3 gen.py',
+            'git stash list && python3 gen.py',
+            'git stash show -p',
+            'sed -i s/merge/join/ docs.md',
+        ]) {
+            expect(movesWorkTreeWithGit({ command })).toBe(false);
+        }
     });
 
     test('classifies native memory CLI read vs save and parses JSON output', () => {

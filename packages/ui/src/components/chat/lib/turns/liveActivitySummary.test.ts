@@ -69,6 +69,21 @@ describe('summarizeLiveActivity', () => {
         ]);
     });
 
+    test('counts a command\'s recorded changes only when no git step brought them in', () => {
+        const record = {
+            files: [{ filePath: '/opt/openchamber/src/app.ts', diff: '--- a\n+++ b\n@@ -1 +1,2 @@\n-old\n+new\n+more\n' }],
+            recordedFileChanges: { withoutDiff: [], unnamed: 0 },
+        };
+        const command = (id: string, line: string) => tool(id, 'bash', {
+            status: 'completed', input: { command: line }, output: '', title: 'bash', metadata: record, time: { start: 1, end: 2 },
+        });
+        const edited = summarizeLiveActivity([makeAssistant([command('t1', 'python3 tools/bump.py')])]);
+        expect(edited.changedFiles).toEqual([{ path: '/opt/openchamber/src/app.ts', additions: 2, deletions: 1 }]);
+        const merged = summarizeLiveActivity([makeAssistant([command('t2', 'git worktree prune; git fetch -q origin main && git merge --ff-only origin/main')])]);
+        expect(merged.files).toBe(0);
+        expect(merged.changedFiles).toEqual([]);
+    });
+
     test('tracks latest checklist progress from update_steps and todowrite', () => {
         const steps = tool('s1', 'update_steps', {
             status: 'completed',

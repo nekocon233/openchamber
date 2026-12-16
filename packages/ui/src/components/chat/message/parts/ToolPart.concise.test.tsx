@@ -914,6 +914,43 @@ test('the concise transcript shows a call as Name(argument) over one result line
     expect(container.textContent).toContain('Create new.ts');
     expect(container.textContent).toContain('Delete old.ts');
 
+    // Files a git merge brought in are not the command's own edits.
+    await render(toolPart('ff-merge', 'bash', {
+      ...completed, input: { command: 'git worktree prune; git fetch -q origin main && git merge --ff-only origin/main' },
+      metadata: { files: recordedFiles, recordedFileChanges: { withoutDiff: [], unnamed: 0 } },
+    }));
+    expect(container.textContent).not.toContain('new.ts');
+    expect(container.textContent).not.toContain('old.ts');
+    expect(row()?.textContent).not.toContain('Patch');
+
+    // A check says what it counted; a failed one shows its first failures too.
+    await render(toolPart('check', 'bash', {
+      ...completed, input: { command: 'node ./node_modules/vitest/vitest.mjs run' },
+      output: ' FAIL  src/app.test.ts > rejects a bad payload\n Tests  2 failed | 27 passed (29)\n',
+    }));
+    expect(row()?.textContent).toBe('Tests(vitest)27 passed·2 failed');
+    expect(container.textContent).toContain('FAIL  src/app.test.ts > rejects a bad payload');
+    // After a reload the output stays on the server; the exit code still tells a failed check from a passed one.
+    for (const [exit, outcome] of [[1, 'Failed'], [0, 'Passed']] as const) {
+      await render(toolPart(`check-${exit}`, 'bash', {
+        status: 'completed', time: { start: 1, end: 2 }, input: { command: 'npm test' }, output: '',
+        metadata: { exit, openchamberContentShell: { chars: 900 } },
+      }));
+      expect(row()?.textContent).toBe(`Tests(npm test)${outcome}`);
+    }
+    // A pipe's exit code belongs to its last command, so it says nothing about the check.
+    await render(toolPart('check-piped', 'bash', {
+      status: 'completed', time: { start: 1, end: 2 }, input: { command: 'bun run lint | grep error' }, output: '',
+      metadata: { exit: 1, openchamberContentShell: { chars: 0 } },
+    }));
+    expect(row()?.textContent).toBe('Lint(lint)');
+    // Claude Code saw the tests fail behind the pipe, so the check failed whatever the exit code says.
+    await render(toolPart('check-hidden-failure', 'bash', {
+      status: 'completed', time: { start: 1, end: 2 }, input: { command: 'bun test 2>&1 | grep -E "pass|fail"' }, output: '',
+      metadata: { hiddenRunFailure: 'tests', openchamberContentShell: { chars: 20 } },
+    }));
+    expect(row()?.textContent).toBe('Tests(bun test)Failed');
+
     // A file without a diff shows by name, and the row gives no partial total.
     await render(commandNamesOnly);
     expect(row()?.textContent).toBe('Patch(/p/src/Big.cs)');

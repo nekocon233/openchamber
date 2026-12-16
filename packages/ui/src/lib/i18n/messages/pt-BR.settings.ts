@@ -2727,7 +2727,7 @@ export const settingsDict = {
   "settings.openchamber.visual.field.conciseTranscriptInfo": "Cada chamada de ferramenta ocupa uma linha, com um resultado curto abaixo; clique para ver os detalhes. O modelo, a duração e o horário de conclusão ficam sempre visíveis abaixo das respostas e passam para a linha seguinte em telas estreitas.",
   "settings.openchamber.visual.field.transcriptFileChangesOnly": "Agrupar chamadas rotineiras de ferramentas",
   "settings.openchamber.visual.field.transcriptFileChangesOnlyAria": "Agrupar chamadas rotineiras de ferramentas em grupos de atividade expansíveis na transcrição no estilo Claude Code",
-  "settings.openchamber.visual.field.transcriptFileChangesOnlyInfo": "Leituras, buscas e comandos rotineiros vão para grupos expansíveis que resumem o que fizeram, enquanto as alterações de arquivos ficam na lista. Um grupo em andamento mostra seus últimos passos.",
+  "settings.openchamber.visual.field.transcriptFileChangesOnlyInfo": "Leituras, buscas e comandos rotineiros vão para grupos expansíveis que resumem o que fizeram. Alterações de arquivos, builds e testes ficam na lista. Um grupo em andamento mostra seus últimos passos.",
   "settings.openchamber.visual.field.transcriptHideFileOperations": "Agrupar também as operações de arquivo",
   "settings.openchamber.visual.field.transcriptHideFileOperationsAria": "Agrupar também as linhas individuais de edição, gravação e patch de arquivos na transcrição no estilo Claude Code",
   "settings.openchamber.visual.field.transcriptHideFileOperationsInfo": "Edições, gravações e patches também vão para os grupos. A lista de arquivos alterados continua visível no fim do turno.",

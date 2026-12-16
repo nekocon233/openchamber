@@ -2730,7 +2730,7 @@ export const settingsDict = {
   "settings.openchamber.visual.field.conciseTranscriptInfo": "Кожен виклик інструмента займає один рядок із коротким результатом нижче; натисніть, щоб переглянути подробиці. Модель, тривалість і час завершення завжди видно під відповідями, а на вузьких екранах текст переноситься на наступні рядки.",
   "settings.openchamber.visual.field.transcriptFileChangesOnly": "Групувати звичайні виклики інструментів",
   "settings.openchamber.visual.field.transcriptFileChangesOnlyAria": "Групувати звичайні виклики інструментів у розгортані групи активності в журналі у стилі Claude Code",
-  "settings.openchamber.visual.field.transcriptFileChangesOnlyInfo": "Читання, пошуки та звичайні команди потрапляють у розгортані групи, що підсумовують зроблене, а зміни файлів лишаються в списку. Група, що виконується, показує свої останні кроки.",
+  "settings.openchamber.visual.field.transcriptFileChangesOnlyInfo": "Читання, пошуки та звичайні команди потрапляють у розгортані групи, що підсумовують зроблене. Зміни файлів, збирання та тести лишаються в списку. Група, що виконується, показує свої останні кроки.",
   "settings.openchamber.visual.field.transcriptHideFileOperations": "Групувати також операції з файлами",
   "settings.openchamber.visual.field.transcriptHideFileOperationsAria": "Групувати також окремі рядки редагування, запису та патчів файлів у журналі у стилі Claude Code",
   "settings.openchamber.visual.field.transcriptHideFileOperationsInfo": "Редагування, записи й патчі також потрапляють у групи. Список змінених файлів залишається видимим наприкінці ходу.",

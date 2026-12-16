@@ -286,7 +286,18 @@ depends on:
   by default records only in `auto` and `bypassPermissions` modes while its
   bash-first mode steers the model to edit through the shell. A `bash` part
   without the metadata has no record, which never means it changed nothing.
-  Codex reports no such record.
+  Codex reports no such record. The UI does not show a record as the
+  command's own change when the command also ran a git step that replaced
+  work tree files, such as a merge or pull
+  (`packages/ui/src/components/chat/message/parts/DOCUMENTATION.md`).
+- A Claude Bash result carries no exit code. A command that exits non-zero
+  arrives as an error result, so a result that finished in the foreground,
+  was not interrupted and was not a non-zero exit the CLI read as success
+  (`returnCodeInterpretation`) gets `exit: 0`, the key OpenCode and Codex
+  results use. A run sent to the background (`backgroundTaskId`) gets none:
+  it returns at once, before the command ends. `hiddenRunFailure`, the CLI
+  finding failed tests behind a masked exit code, passes through as is.
+  History keeps these fields when it slims the result.
 
 Claude gotchas:
 

@@ -1,7 +1,7 @@
-import type { Metadata, ToolPart } from '@/lib/opencode/model';
-import { OPENCODE_TOOLS, isChecklistTool, isNavigationTool, isTodoWriteTool, normalizeToolName, recordedFileChanges, type ToolName } from '@/lib/opencode/tools';
+import type { Metadata, ToolInput, ToolPart } from '@/lib/opencode/model';
+import { OPENCODE_TOOLS, isChecklistTool, isNavigationTool, isTodoWriteTool, normalizeToolName, recordedFileChanges, type RecordedFileChanges, type ToolName } from '@/lib/opencode/tools';
 import { hasShellEdit } from './shellEdits';
-import { hasMutatingShellCommand } from './shellCommands';
+import { hasMutatingShellCommand, hasVerificationCommand, movesWorkTreeWithGit } from './shellCommands';
 import { isManageTaskTool, isMutatingManageTask } from './toolRow/taskAndChecklistModel';
 import { isCoordinationTool } from './toolRow/coordinationToolModel';
 
@@ -30,6 +30,11 @@ export const isStandaloneTool = (toolName: ToolName, metadata?: Metadata): boole
 export const isStaticTool = (toolName: ToolName, metadata?: Metadata): boolean => {
     if (metadata?.nativeImageView === true) return false;
     return metadata?.openchamberToolSource !== 'mcp' && isNavigationTool(toolName);
+};
+
+export const attributedFileChanges = (toolName: ToolName, input: ToolInput | undefined, metadata: Metadata | undefined): RecordedFileChanges | null => {
+    const recorded = recordedFileChanges(toolName, metadata);
+    return recorded && !movesWorkTreeWithGit(input) ? recorded : null;
 };
 
 type FileChangesOnlyFilterOptions = {
@@ -61,12 +66,9 @@ export const showsWithFileChangesOnly = (
         return isMutatingManageTask(part.state.input);
     }
     if (tool === OPENCODE_TOOLS.shell) {
-        if (hideFileOperations) {
-            return hasMutatingShellCommand(part.state.input);
-        }
-        return recordedFileChanges(tool, metadata) !== null
-            || hasShellEdit(part.state.input)
-            || hasMutatingShellCommand(part.state.input);
+        const { input } = part.state;
+        if (hasMutatingShellCommand(input) || hasVerificationCommand(input)) return true;
+        return !hideFileOperations && (attributedFileChanges(tool, input, metadata) !== null || hasShellEdit(input));
     }
     return false;
 };

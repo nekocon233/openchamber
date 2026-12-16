@@ -2663,7 +2663,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.conciseTranscriptInfo': 'Jeder Tool-Aufruf belegt eine Zeile mit einem kurzen Ergebnis darunter; ein Klick zeigt die Details. Modell, Dauer und Abschlusszeit bleiben unter den Antworten sichtbar und werden auf schmalen Bildschirmen umgebrochen.',
   'settings.openchamber.visual.field.transcriptFileChangesOnly': 'Gewöhnliche Tool-Aufrufe gruppieren',
   'settings.openchamber.visual.field.transcriptFileChangesOnlyAria': 'Gewöhnliche Tool-Aufrufe im Claude-Code-Stil in aufklappbare Aktivitätsgruppen zusammenfassen',
-  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': 'Lesezugriffe, Suchen und gewöhnliche Befehle landen in aufklappbaren Gruppen, die zusammenfassen, was sie getan haben, während Dateiänderungen in der Liste bleiben. Eine laufende Gruppe zeigt ihre letzten Schritte.',
+  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': 'Lesezugriffe, Suchen und gewöhnliche Befehle landen in aufklappbaren Gruppen, die zusammenfassen, was sie getan haben. Dateiänderungen, Builds und Tests bleiben in der Liste. Eine laufende Gruppe zeigt ihre letzten Schritte.',
   'settings.openchamber.visual.field.transcriptHideFileOperations': 'Auch Dateioperationen gruppieren',
   'settings.openchamber.visual.field.transcriptHideFileOperationsAria': 'Auch einzelne Zeilen für Dateibearbeitungen, Schreibvorgänge und Patches im Claude-Code-Stil gruppieren',
   'settings.openchamber.visual.field.transcriptHideFileOperationsInfo': 'Bearbeitungen, Schreibvorgänge und Patches kommen ebenfalls in die Gruppen. Die Liste der geänderten Dateien bleibt am Ende der Runde sichtbar.',

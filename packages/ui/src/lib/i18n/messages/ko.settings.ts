@@ -2727,7 +2727,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.conciseTranscriptInfo': '각 도구 호출은 한 줄로, 짧은 결과는 그 아래에 표시되며 클릭하면 자세한 내용을 볼 수 있습니다. 답변 아래에는 모델, 소요 시간, 종료 시간이 항상 표시되며 좁은 화면에서는 줄바꿈됩니다.',
   'settings.openchamber.visual.field.transcriptFileChangesOnly': '일반 도구 호출을 그룹으로 묶기',
   'settings.openchamber.visual.field.transcriptFileChangesOnlyAria': 'Claude Code 스타일 대화 기록에서 일반 도구 호출을 펼칠 수 있는 활동 그룹으로 묶기',
-  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': '읽기, 검색, 일반 명령은 무엇을 했는지 요약하는 펼칠 수 있는 그룹으로 묶이고, 파일 변경은 목록에 그대로 남습니다. 실행 중인 그룹은 최근 단계를 보여 줍니다.',
+  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': '읽기, 검색, 일반 명령은 무엇을 했는지 요약하는 펼칠 수 있는 그룹으로 묶입니다. 파일 변경, 빌드, 테스트는 목록에 그대로 남습니다. 실행 중인 그룹은 최근 단계를 보여 줍니다.',
   'settings.openchamber.visual.field.transcriptHideFileOperations': '파일 작업도 그룹으로 묶기',
   'settings.openchamber.visual.field.transcriptHideFileOperationsAria': 'Claude Code 스타일 대화 기록에서 단일 단계 파일 편집, 쓰기, 패치 행도 그룹으로 묶기',
   'settings.openchamber.visual.field.transcriptHideFileOperationsInfo': '편집, 쓰기, 패치도 그룹에 들어갑니다. 턴이 끝날 때 변경된 파일 목록은 계속 표시합니다.',

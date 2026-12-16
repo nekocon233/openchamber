@@ -2760,7 +2760,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.conciseTranscriptInfo': 'ツール呼び出しは1行、その下に短い結果を表示し、クリックすると詳細を確認できます。返信の下にはモデル、所要時間、終了時刻を常に表示し、狭い画面では折り返します。',
   'settings.openchamber.visual.field.transcriptFileChangesOnly': '通常のツール呼び出しをグループにまとめる',
   'settings.openchamber.visual.field.transcriptFileChangesOnlyAria': 'Claude Code 風トランスクリプトで、通常のツール呼び出しを展開できるアクティビティグループにまとめる',
-  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': '読み取り、検索、通常のコマンドは、何をしたかを要約する展開可能なグループにまとめられ、ファイルの変更は一覧に残ります。実行中のグループは最新のステップを表示します。',
+  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': '読み取り、検索、通常のコマンドは、何をしたかを要約する展開可能なグループにまとめられます。ファイルの変更、ビルド、テストは一覧に残ります。実行中のグループは最新のステップを表示します。',
   'settings.openchamber.visual.field.transcriptHideFileOperations': 'ファイル操作もグループにまとめる',
   'settings.openchamber.visual.field.transcriptHideFileOperationsAria': 'Claude Code 風トランスクリプトで、単一ステップのファイル編集・書き込み・パッチの行もグループにまとめる',
   'settings.openchamber.visual.field.transcriptHideFileOperationsInfo': '編集、書き込み、パッチもグループに入ります。ターン終了時の変更ファイル一覧は表示されたままです。',

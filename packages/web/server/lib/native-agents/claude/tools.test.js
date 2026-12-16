@@ -68,6 +68,7 @@ describe('file changes Claude Code recorded for a Bash command', () => {
       files: [{ filePath: path('src/Service.cs'), type: 'update', diff, additions: 1, deletions: 2 }],
       diff,
       recordedFileChanges: { withoutDiff: [], unnamed: 0 },
+      exit: 0,
     });
   });
 
@@ -85,6 +86,7 @@ describe('file changes Claude Code recorded for a Bash command', () => {
   it('names a file whose change was too large to keep, with no diff', () => {
     expect(bashMetadata({ files: [], moreFiles: 1, changedFiles: [path('src/Big.cs')] })).toEqual({
       recordedFileChanges: { withoutDiff: [path('src/Big.cs')], unnamed: 0 },
+      exit: 0,
     });
   });
 
@@ -125,13 +127,24 @@ describe('file changes Claude Code recorded for a Bash command', () => {
     ['a record that names nothing', { files: [], moreFiles: 0, unavailable: true }],
     ['a malformed record', { files: 'src/a.cs', moreFiles: 1 }],
     ['a negative count', { files: [], moreFiles: -1, changedFiles: [path('a.cs')] }],
-  ])('adds nothing for %s', (_name, record) => {
-    expect(bashMetadata(record)).toEqual({});
+  ])('adds no change record for %s', (_name, record) => {
+    expect(bashMetadata(record)).toEqual({ exit: 0 });
   });
 
-  it('adds nothing when the command has no record or failed', () => {
-    expect(mapClaudeToolResult('bash', 'done', { stdout: 'done', stderr: '', interrupted: false, isImage: false }).metadata).toEqual({});
+  it('gives a finished foreground run exit code 0 and a failed command nothing', () => {
+    expect(mapClaudeToolResult('bash', 'done', { stdout: 'done', stderr: '', interrupted: false, isImage: false }).metadata).toEqual({ exit: 0 });
     expect(mapClaudeToolResult('bash', 'Exit code 1', 'Error: Exit code 1').metadata).toEqual({});
+  });
+
+  it.each([
+    ['an interrupted run', { interrupted: true }, {}],
+    ['a run sent to the background', { backgroundTaskId: 'b3fh1k1k9', backgroundOutputPath: '/tmp/claude-0/tasks/b3fh1k1k9.output' }, {}],
+    ['a non-zero exit the CLI read as success', { returnCodeInterpretation: 'No matches found' }, {}],
+    ['tests that failed behind a masked exit code', { hiddenRunFailure: 'tests' }, { hiddenRunFailure: 'tests' }],
+  ])('claims no clean exit for %s, live and from history', (_name, fields, expected) => {
+    const raw = { stdout: ' 6 pass\n 1 fail', stderr: '', interrupted: false, isImage: false, noOutputExpected: false, ...fields };
+    expect(mapClaudeToolResult('bash', 'done', raw).metadata).toEqual(expected);
+    expect(mapClaudeToolResult('bash', 'done', slimToolResult(raw)).metadata).toEqual(expected);
   });
 
   it('reads the record only on a Bash call', () => {
@@ -142,7 +155,7 @@ describe('file changes Claude Code recorded for a Bash command', () => {
   it('keeps the record and drops the output when history slims the result, and projects it the same way', () => {
     const record = { files: [file('a.cs', [oneLine])], moreFiles: 1, changedFiles: [path('a.cs'), path('b.cs')] };
     const slim = slimToolResult(commandResult(record));
-    expect(slim).toEqual({ bashEditDiff: record });
+    expect(slim).toEqual({ interrupted: false, bashEditDiff: record });
     expect(mapClaudeToolResult('bash', 'done', slim)).toEqual(mapClaudeToolResult('bash', 'done', commandResult(record)));
   });
 
@@ -153,9 +166,9 @@ describe('file changes Claude Code recorded for a Bash command', () => {
     });
   });
 
-  it('keeps nothing of a command that recorded no change', () => {
-    expect(slimToolResult(commandResult({ files: [], moreFiles: 0, skipped: true }))).toBeNull();
-    expect(slimToolResult({ stdout: 'done', stderr: '', interrupted: false, isImage: false })).toBeNull();
+  it('keeps only how a command without a change record ended', () => {
+    expect(slimToolResult(commandResult({ files: [], moreFiles: 0, skipped: true }))).toEqual({ interrupted: false });
+    expect(slimToolResult({ stdout: 'done', stderr: '', interrupted: false, isImage: false })).toEqual({ interrupted: false });
   });
 
   it('preserves lightweight metadata for TaskCreate, TaskUpdate and TaskStop across history slimming', () => {

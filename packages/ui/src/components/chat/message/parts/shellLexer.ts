@@ -1,6 +1,8 @@
 import { isAbsoluteFilePath, toAbsoluteFilePath } from '@/lib/path-utils';
 
 export const generatedTempDir = /^\/(?:private\/|var\/)?tmp\/[\w.-]+\.([a-zA-Z0-9]{6,12})$/;
+export const claudeScratchpad = /^\/(?:private\/|var\/)?tmp\/claude-\d+(?:\/|$)/;
+const tempRootDirectory = /^\/(?:private\/|var\/)?tmp\/[^/]+/;
 
 export const isBrowserRunDirectory = (path: string): boolean => {
     const suffix = generatedTempDir.exec(path)?.[1];
@@ -91,6 +93,13 @@ const resolveShellPath = (targetPath: string, directory: string): string => {
     if (targetPath.startsWith('$') && !/^\$(?:\{\w+\}|\w+)[.-][^/]*$/.test(targetPath)) return targetPath;
     if (isAbsoluteFilePath(directory)) return toAbsoluteFilePath(directory, targetPath);
     return `${directory.replace(/\/$/, '')}/${targetPath.replace(/^\.\//, '')}`;
+};
+
+export const isThrowawayScriptPath = (path: string, directory: string): boolean => {
+    const location = resolveShellPath(path, directory);
+    if (claudeScratchpad.test(location)) return true;
+    const root = tempRootDirectory.exec(location)?.[0];
+    return root !== undefined && generatedTempDir.test(root);
 };
 
 const expandAssignedVariable = (rawToken: string, vars: ReadonlyMap<string, string>): string => {

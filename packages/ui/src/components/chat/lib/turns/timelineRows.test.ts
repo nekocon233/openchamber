@@ -182,6 +182,21 @@ describe('buildTimelineRows', () => {
         expect(fileGroup?.kind === 'turn-group' && fileGroup.parts.map((part) => part.id)).toEqual(['read', 'edit-1']);
     });
 
+    test('claude-code style lists a build or test run between the routine groups around it', () => {
+        const checkPart: ToolPart = {
+            type: 'tool', tool: 'bash', id: 'check-1', callID: 'check-1', sessionID: 'session', messageID: 'step-check',
+            state: { status: 'completed', input: { command: 'bun test src/app.test.ts' }, output: ' 27 pass\n 0 fail', metadata: {}, time: { start: 1, end: 2 } },
+        };
+        const entry = turnEntry([
+            assistant('step-read', [readPart], 'tool-calls'),
+            assistant('step-check', [checkPart], 'tool-calls'),
+            assistant('step-read-2', [{ ...readPart, id: 'read-2', callID: 'read-2', messageID: 'step-read-2' }], 'tool-calls'),
+            assistant('answer', [textPart('final', 'Done')], 'stop'),
+        ]);
+        const rows = buildTimelineRows([entry], { ...summary, chatTranscriptStyle: 'claude-code', transcriptFileChangesOnly: true }, []);
+        expect(rows.map((row) => row.key)).toEqual(['turn:user', 'group:read', 'step:step-check', 'group:read-2', 'step:answer']);
+    });
+
     test('a running claude-code group previews its latest rows and stays a line once work stops', () => {
         const working: TimelineRowsOptions = { ...summary, working: true, chatTranscriptStyle: 'claude-code', transcriptFileChangesOnly: true };
         const running = { ...readPart, id: 'running', state: { status: 'running', input: {}, time: { start: 1 } } } satisfies ToolPart;

@@ -41,10 +41,11 @@ height estimates.
   that the turn finishes.
 - Claude Code style hides no call. With `transcriptFileChangesOnly` off it
   lists every part in order (`claudeCodeRows`). With it on, the calls it lists
-  are those `isClaudeCodeListed` keeps (file changes, milestones, checklists,
-  MCP calls, pages, notices, plans), and every run of the other calls between
-  them is a group from `groupedRows` with the same phases, keys, live preview
-  and header control as OpenChamber style, a run of one call included
+  are those `isClaudeCodeListed` keeps (file changes, milestones, checks,
+  checklists, MCP calls, pages, notices, plans), and every run of the other
+  calls between them is a group from `groupedRows` with the same phases,
+  keys, live preview and header control as OpenChamber style, a run of one
+  call included
   (`groupEveryRun`). `transcriptHideFileOperations` moves file operations into
   the groups too. The turn has no fold header and no six-item window, so its
   lists and group lines stay where they ran once it settles. Both renderers

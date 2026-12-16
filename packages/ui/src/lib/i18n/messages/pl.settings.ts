@@ -1587,7 +1587,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.conciseTranscriptInfo': 'Każde wywołanie narzędzia zajmuje jeden wiersz z krótkim wynikiem poniżej; kliknij je, aby zobaczyć szczegóły. Model, czas trwania i godzina zakończenia pozostają widoczne pod odpowiedziami, a na wąskich ekranach tekst zawija się do kolejnych wierszy.',
   'settings.openchamber.visual.field.transcriptFileChangesOnly': 'Grupuj zwykłe wywołania narzędzi',
   'settings.openchamber.visual.field.transcriptFileChangesOnlyAria': 'Grupuj zwykłe wywołania narzędzi w rozwijane grupy aktywności w zapisie w stylu Claude Code',
-  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': 'Odczyty, wyszukiwania i zwykłe polecenia trafiają do rozwijanych grup, które podsumowują, co zrobiły, a zmiany plików zostają na liście. Trwająca grupa pokazuje swoje ostatnie kroki.',
+  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': 'Odczyty, wyszukiwania i zwykłe polecenia trafiają do rozwijanych grup, które podsumowują, co zrobiły. Zmiany plików, budowania i testy zostają na liście. Trwająca grupa pokazuje swoje ostatnie kroki.',
   'settings.openchamber.visual.field.transcriptHideFileOperations': 'Grupuj też operacje na plikach',
   'settings.openchamber.visual.field.transcriptHideFileOperationsAria': 'Grupuj też pojedyncze wiersze edycji, zapisu i łatek plików w zapisie w stylu Claude Code',
   'settings.openchamber.visual.field.transcriptHideFileOperationsInfo': 'Edycje, zapisy i łatki również trafiają do grup. Lista zmienionych plików pozostaje widoczna na końcu tury.',

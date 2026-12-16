@@ -50,6 +50,18 @@ describe('concise tool rows', () => {
         expect(getConciseToolResult(call({ showsFileChanges: true, diffStats: { added: 0, removed: 0 } }))).toBeNull();
     });
 
+    test('show what a finished check counted, else how it ended when that is known, and a timer while it runs', () => {
+        expect(getConciseToolResult(call({ output: ' 27 pass\n 0 fail', checks: { passed: 27, failed: 0, outcome: null } }))).toEqual({ kind: 'checks', passed: 27, failed: 0, skipped: undefined, errors: undefined, outcome: null });
+        expect(getConciseToolResult(call({ phase: 'failed', error: 'exit 1', checks: { passed: 12, failed: 2, skipped: 1, outcome: 'failed' } }))).toEqual({ kind: 'checks', passed: 12, failed: 2, skipped: 1, errors: undefined, outcome: 'failed' });
+        // Without counts, as after a reload that left the output on the server, a known exit code says how the check ended.
+        expect(getConciseToolResult(call({ output: '', checks: { outcome: 'failed' } }))).toEqual({ kind: 'checks', outcome: 'failed' });
+        expect(getConciseToolResult(call({ output: '', suppressLineCount: true, checks: { outcome: 'passed' } }))).toEqual({ kind: 'checks', outcome: 'passed' });
+        // A check that never ran shows why, and one whose end is unknown claims nothing.
+        expect(getConciseToolResult(call({ phase: 'failed', error: 'bun: command not found', checks: { outcome: 'failed' } }))).toEqual({ kind: 'error', text: 'bun: command not found' });
+        expect(getConciseToolResult(call({ output: 'Command running in background', suppressLineCount: true, checks: { outcome: null } }))).toBeNull();
+        expect(getConciseToolResult(call({ phase: 'running', checks: { passed: 4, outcome: null } }))).toEqual({ kind: 'running' });
+    });
+
     test('show the first line of a failure', () => {
         expect(getConciseToolResult(call({ phase: 'failed', error: '\n  Command exited with code 1\nstack…' }))).toEqual({ kind: 'error', text: 'Command exited with code 1' });
         expect(getConciseToolResult(call({ phase: 'failed', error: '   ' }))).toBeNull();

@@ -45,9 +45,38 @@ type ConciseToolHeaderProps = {
     actions?: React.ReactNode;
 };
 
+const CheckCountsText: React.FC<{ result: Extract<ConciseToolResult, { kind: 'checks' }> }> = ({ result }) => {
+    const { t } = useI18n();
+    const counts: Array<{ key: string; text: string; failure: boolean }> = [];
+    if (result.passed !== undefined) counts.push({ key: 'passed', text: t('chat.toolVis.verify.passed', { count: result.passed }), failure: false });
+    if (result.failed) counts.push({ key: 'failed', text: t('chat.toolVis.verify.failed', { count: result.failed }), failure: true });
+    if (result.skipped) counts.push({ key: 'skipped', text: t('chat.toolVis.verify.skipped', { count: result.skipped }), failure: false });
+    if (result.errors) {
+        const text = t(result.errors === 1 ? 'chat.toolVis.verify.errorsOne' : 'chat.toolVis.verify.errors', { count: result.errors });
+        counts.push({ key: 'errors', text, failure: true });
+    }
+    if (counts.length === 0 && result.outcome) {
+        counts.push(result.outcome === 'failed'
+            ? { key: 'outcome', text: t('chat.toolVis.verify.fail'), failure: true }
+            : { key: 'outcome', text: t('chat.toolVis.verify.ok'), failure: false });
+    }
+    return (
+        <span className="inline-flex gap-1.5 tabular-nums">
+            {counts.map(({ key, text, failure }, index) => (
+                <React.Fragment key={key}>
+                    {index > 0 ? <span aria-hidden="true">·</span> : null}
+                    <span style={failure ? { color: 'var(--status-error)' } : undefined}>{text}</span>
+                </React.Fragment>
+            ))}
+        </span>
+    );
+};
+
 const ResultText: React.FC<{ result: ConciseToolResult; timer?: React.ReactNode }> = ({ result, timer }) => {
     const { t } = useI18n();
     switch (result.kind) {
+        case 'checks':
+            return <CheckCountsText result={result} />;
         case 'error':
             return <span style={{ color: 'var(--status-error)' }}>{result.text}</span>;
         case 'running':

@@ -11,7 +11,7 @@ import {
 } from '@/lib/opencode/tools';
 import { useCachedSessionNativeChecklist } from '@/sync/session-native-checklist';
 import { SyncRuntimeContext } from '@/sync/sync-runtime-context';
-import { classifyShellCommand, type ShellCommandInsight } from '../shellCommands';
+import { classifyShellCommand, endsWithVerificationCommand, type ShellCommandInsight } from '../shellCommands';
 import { analyzeFileLocation, type FileLocationMeta } from './fileLocationMeta';
 import {
     describeManageTaskRow,
@@ -45,6 +45,11 @@ import {
 import { shellInsightSummary } from './shellInsightModel';
 
 type Translate = ReturnType<typeof useI18n>['t'];
+
+const shellRunSchema = z.object({
+    exit: z.number().int().optional().catch(undefined),
+    hiddenRunFailure: z.string().optional().catch(undefined),
+});
 
 const rawPathInputSchema = z.object({
     filePath: z.string().min(1).optional().catch(undefined),
@@ -135,6 +140,7 @@ export const hasStructuredExpandedBody = (toolName: string): boolean => {
 interface StructuredToolRowState {
     shellInsight: ShellCommandInsight | null;
     primaryShellInsight: ShellCommandInsight | null;
+    checkOutcome: 'passed' | 'failed' | null;
     secondaryShellMilestone: ShellCommandInsight | null;
     rawFilePath: string | undefined;
     fileLocationMeta: FileLocationMeta | null;
@@ -180,11 +186,20 @@ export const useStructuredToolRow = ({
     checklistItems: ChecklistToolItem[] | null;
     t: Translate;
 }): StructuredToolRowState => {
+    const { exitCode, hiddenFailure } = React.useMemo(() => {
+        const run = shellRunSchema.safeParse(metadata).data;
+        const endsWithCheck = shellInput ? endsWithVerificationCommand(shellInput) : false;
+        return { exitCode: endsWithCheck ? run?.exit : undefined, hiddenFailure: Boolean(run?.hiddenRunFailure) };
+    }, [metadata, shellInput]);
+    const shellStatus = status === 'completed' && (hiddenFailure || (exitCode !== undefined && exitCode !== 0)) ? 'failed' : status;
     const shellInsight = React.useMemo(
-        () => (shellInput ? classifyShellCommand(shellInput, stateOutput, status) : null),
-        [shellInput, stateOutput, status],
+        () => (shellInput ? classifyShellCommand(shellInput, stateOutput, shellStatus) : null),
+        [shellInput, stateOutput, shellStatus],
     );
     const primaryShellInsight = !hasFileTool && !hasRecordedChanges ? shellInsight : null;
+    const check = primaryShellInsight?.category === 'verification' ? primaryShellInsight : null;
+    const checkOutcome = !check || rowPhase === 'running' ? null : check.failing ? 'failed' : exitCode === 0 ? 'passed' : null;
+    const insightPhase = checkOutcome === 'failed' ? 'failed' : checkOutcome === 'passed' ? 'done' : undefined;
     const secondaryShellMilestone = (hasFileTool || hasRecordedChanges) && shellInsight?.mutatesState ? shellInsight : null;
 
     const rawFilePath = React.useMemo(() => {
@@ -260,7 +275,7 @@ export const useStructuredToolRow = ({
                         : parsedSchedule ? describeScheduleRow(parsedSchedule, t)
                             : parsedSendMessage ? describeSendMessageRow(parsedSendMessage)
                                 : parsedPushNotification ? describePushNotificationRow(parsedPushNotification)
-                                    : primaryShellInsight ? shellInsightSummary(primaryShellInsight, t, rowPhase)
+                                    : primaryShellInsight ? shellInsightSummary(primaryShellInsight, t, insightPhase)
                                         : null;
 
     const suppressLineCount = Boolean(
@@ -279,6 +294,7 @@ export const useStructuredToolRow = ({
     return {
         shellInsight,
         primaryShellInsight,
+        checkOutcome,
         secondaryShellMilestone,
         rawFilePath,
         fileLocationMeta,

@@ -114,7 +114,7 @@ const programBase = (word: string | undefined): string => {
     return slash >= 0 ? word.slice(slash + 1) : word;
 };
 
-function classifyGit(stmt: ShellStatement, output?: string): GitMilestone | null {
+const gitSubcommand = (stmt: ShellStatement) => {
     const args = stmt.words.slice(1);
     let offset = 0;
     let repoDir: string | undefined;
@@ -130,8 +130,11 @@ function classifyGit(stmt: ShellStatement, output?: string): GitMilestone | null
             break;
         }
     }
-    const sub = args[offset];
-    const rest = args.slice(offset + 1);
+    return { sub: args[offset], rest: args.slice(offset + 1), repoDir };
+};
+
+function classifyGit(stmt: ShellStatement, output?: string): GitMilestone | null {
+    const { sub, rest, repoDir } = gitSubcommand(stmt);
     if (!sub || rest.includes('--dry-run') || rest.includes('-n') || rest.includes('--help')) return null;
 
     if (sub === 'commit') {
@@ -703,15 +706,17 @@ const INSIGHT_PRIORITY = {
     verification: 1,
 } satisfies Record<ShellCommandInsight['category'], number>;
 
+const shellStatementsOf = (input: ToolInput | undefined): ShellStatement[] => {
+    const command = commandText.parse(input?.command);
+    return command.trim() ? scanShellStatements(command, commandText.parse(input?.workdir)) : [];
+};
+
 export function classifyShellCommand(
     input: ToolInput | undefined,
     output?: string,
     status?: string,
 ): ShellCommandInsight | null {
-    const command = commandText.parse(input?.command);
-    if (!command.trim()) return null;
-    const workdir = commandText.parse(input?.workdir);
-    const statements = scanShellStatements(command, workdir);
+    const statements = shellStatementsOf(input);
 
     let best: ShellCommandInsight | null = null;
     const consider = (candidate: ShellCommandInsight | null) => {
@@ -749,3 +754,25 @@ export const hasMutatingShellCommand = (input: ToolInput | undefined): boolean =
     const insight = classifyShellCommand(input);
     return insight !== null && insight.mutatesState;
 };
+
+export const hasVerificationCommand = (input: ToolInput | undefined): boolean => (
+    shellStatementsOf(input).some((stmt) => stmt.words.length > 0 && classifyVerification(stmt) !== null)
+);
+
+export const endsWithVerificationCommand = (input: ToolInput | undefined): boolean => {
+    const last = shellStatementsOf(input).filter((stmt) => stmt.words.length > 0).at(-1);
+    return last !== undefined && classifyVerification(last) !== null;
+};
+
+const WORK_TREE_FROM_GIT = new Set(['merge', 'pull', 'rebase', 'cherry-pick', 'revert', 'am', 'switch']);
+const RESET_WORK_TREE = new Set(['--hard', '--merge', '--keep']);
+
+export const movesWorkTreeWithGit = (input: ToolInput | undefined): boolean => shellStatementsOf(input).some((stmt) => {
+    if (programBase(stmt.words[0]) !== 'git') return false;
+    const { sub, rest } = gitSubcommand(stmt);
+    if (!sub || rest.includes('--help')) return false;
+    if (sub === 'reset') return rest.some((arg) => RESET_WORK_TREE.has(arg));
+    if (sub === 'stash') return rest[0] !== 'list' && rest[0] !== 'show';
+    if (sub === 'checkout') return !rest.includes('--') && positionalArgs(rest, ['-b', '-B', '--orphan']).length > 0;
+    return WORK_TREE_FROM_GIT.has(sub);
+});

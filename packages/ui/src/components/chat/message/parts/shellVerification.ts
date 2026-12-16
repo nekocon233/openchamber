@@ -1,15 +1,16 @@
-import type { ShellStatement } from './shellLexer';
+import { isThrowawayScriptPath, type ShellStatement } from './shellLexer';
 
 export type VerificationInsight = {
     category: 'verification';
     mutatesState: false;
-    kind: 'test' | 'typecheck' | 'lint' | 'build';
+    kind: 'test' | 'typecheck' | 'lint' | 'build' | 'check';
     runner: string;
     passed?: number;
     failed?: number;
     skipped?: number;
     errors?: number;
     failureLines: string[];
+    failing: boolean;
 };
 
 const programBase = (word: string | undefined): string => {
@@ -17,6 +18,8 @@ const programBase = (word: string | undefined): string => {
     const slash = Math.max(word.lastIndexOf('/'), word.lastIndexOf('\\'));
     return slash >= 0 ? word.slice(slash + 1) : word;
 };
+
+const FAILURE_LINE = /^(?:FAIL(?:ED)?\b|not ok \d+|✗|×|error TS\d+|AssertionError|Error:(?!\s*[|>]-?\s*$)|E\s{3,}|●\s)/i;
 
 type VerificationMetrics = {
     passed?: number;
@@ -44,6 +47,9 @@ function parseVerificationMetrics(
         const genPass = /\b(\d+)\s+passed\b/i.exec(output);
         const genFail = /\b(\d+)\s+failed\b/i.exec(output);
         const genSkip = /\b(\d+)\s+skipped\b/i.exec(output);
+        const tapPass = /^# pass (\d+)$/m.exec(output);
+        const tapFail = /^# fail (\d+)$/m.exec(output);
+        const tapSkip = /^# skipped (\d+)$/m.exec(output);
 
         if (bunPass || bunFail) {
             passed = bunPass ? Number(bunPass[1]) : undefined;
@@ -53,8 +59,12 @@ function parseVerificationMetrics(
             passed = genPass ? Number(genPass[1]) : undefined;
             failed = genFail ? Number(genFail[1]) : undefined;
             skipped = genSkip ? Number(genSkip[1]) : undefined;
+        } else if (tapPass || tapFail) {
+            passed = tapPass ? Number(tapPass[1]) : undefined;
+            failed = tapFail ? Number(tapFail[1]) : undefined;
+            skipped = tapSkip ? Number(tapSkip[1]) : undefined;
         }
-    } else if (kind === 'typecheck' || kind === 'lint') {
+    } else if (kind === 'typecheck' || kind === 'lint' || kind === 'check') {
         const tsErrors = output.match(/\berror TS\d+:/g);
         const countMatch = /\bFound\s+(\d+)\s+errors?\b/i.exec(output);
         const oxlintMatch = /\bFound\s+\d+\s+warnings?\s+and\s+(\d+)\s+errors?\b/i.exec(output);
@@ -67,7 +77,7 @@ function parseVerificationMetrics(
     if (isError || (failed !== undefined && failed > 0) || (errors !== undefined && errors > 0)) {
         const lines = output.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
         for (const line of lines) {
-            if (/^(?:FAIL|FAILED|✗|×|error TS\d+|AssertionError|Error:|E\s{3,}|●\s)/i.test(line) || /\berror TS\d+:/.test(line)) {
+            if (FAILURE_LINE.test(line) || /\berror TS\d+:/.test(line)) {
                 failureLines.push(line.length > 140 ? `${line.slice(0, 140)}…` : line);
                 if (failureLines.length >= 3) break;
             }
@@ -82,66 +92,150 @@ function parseVerificationMetrics(
     return { passed, failed, skipped, errors, failureLines };
 }
 
+type CheckRun = { kind: VerificationInsight['kind']; runner: string };
+
+const runnerBinKind = (name: string): VerificationInsight['kind'] | null => {
+    switch (name) {
+        case 'vitest':
+        case 'jest':
+        case 'mocha':
+        case 'pytest':
+            return 'test';
+        case 'tsc':
+        case 'mypy':
+            return 'typecheck';
+        case 'eslint':
+        case 'oxlint':
+        case 'ruff':
+            return 'lint';
+        default:
+            return null;
+    }
+};
+const PACKAGE_MANAGERS = new Set(['bun', 'npm', 'pnpm', 'yarn', 'npx', 'bunx']);
+const SCRIPT_FILE = /\.(?:[cm]?[jt]sx?|py)$/;
+const INLINE_CODE_FLAGS = new Set(['-e', '--eval', '-p', '--print', '-c']);
+const SCRIPT_VALUE_FLAGS = new Set(['-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions', '--env-file']);
+const MAKE_VALUE_FLAGS = new Set(['-C', '-f', '-j', '-l', '--directory', '--file']);
+
+const isScriptPath = (word: string): boolean => word.includes('/') || SCRIPT_FILE.test(word);
+
+const nameKind = (name: string): VerificationInsight['kind'] | null => {
+    const words = name.toLowerCase().split(/[-_.:]+/).filter(Boolean);
+    if (words.some((word) => word === 'test' || word === 'tests') || /\.spec$/i.test(name)) return 'test';
+    if (words[0] === 'type' && words[1] === 'check') return 'typecheck';
+    for (const word of [words[0], words.at(-1)]) {
+        if (word === 'verify') return 'test';
+        if (word === 'typecheck') return 'typecheck';
+        if (word === 'lint') return 'lint';
+        if (word === 'check') return 'check';
+        if (word === 'build') return 'build';
+    }
+    return null;
+};
+
+const runnerKind = (bin: string, next: string | undefined): VerificationInsight['kind'] | null => (
+    bin === 'playwright' ? (next === 'test' ? 'test' : null) : runnerBinKind(bin)
+);
+
+const scriptRun = (path: string, directory: string): CheckRun | null => {
+    const segments = path.split(/[\\/]/).filter(Boolean);
+    const stem = (segments.at(-1) ?? '').replace(SCRIPT_FILE, '');
+    const bin = runnerBinKind(stem);
+    if (bin) return { kind: bin, runner: stem };
+    if (isThrowawayScriptPath(path, directory)) return null;
+    const kind = nameKind(stem) ?? (segments.at(-2) === 'verify' ? 'test' : null);
+    return kind ? { kind, runner: segments.slice(-2).join('/') } : null;
+};
+
+const scriptArgumentRun = (args: readonly string[], directory: string): CheckRun | null => {
+    for (let index = 0; index < args.length; index++) {
+        const arg = args[index];
+        if (arg === '--test') return { kind: 'test', runner: 'node --test' };
+        if (arg === '-m') return args[index + 1] === 'pytest' ? { kind: 'test', runner: 'pytest' } : null;
+        if (INLINE_CODE_FLAGS.has(arg)) return null;
+        if (SCRIPT_VALUE_FLAGS.has(arg)) {
+            index++;
+            continue;
+        }
+        if (arg.startsWith('-')) continue;
+        return scriptRun(arg, directory);
+    }
+    return null;
+};
+
+const packageScriptRun = (program: string, args: readonly string[], directory: string): CheckRun | null => {
+    const rest = args[0] === 'run' || args[0] === 'x' || args[0] === 'exec' ? args.slice(1) : args;
+    const index = rest.findIndex((arg) => !arg.startsWith('-'));
+    const first = rest[index];
+    if (!first) return null;
+    if (program === 'bun' && isScriptPath(first)) return scriptRun(first, directory);
+    if (first === 'vite') return rest.includes('build') ? { kind: 'build', runner: first } : null;
+    const kind = runnerKind(first, rest[index + 1]) ?? nameKind(first);
+    if (!kind) return null;
+    return { kind, runner: first === 'test' || first === 'build' ? `${program} ${first}` : first };
+};
+
+const makeRun = (args: readonly string[]): CheckRun | null => {
+    for (let index = 0; index < args.length; index++) {
+        const arg = args[index];
+        if (MAKE_VALUE_FLAGS.has(arg)) {
+            index++;
+            continue;
+        }
+        if (arg.startsWith('-') || arg.includes('=')) continue;
+        const kind = nameKind(arg);
+        return kind ? { kind, runner: `make ${arg}` } : null;
+    }
+    return null;
+};
+
+const subcommandRun = (program: string, subcommand: string | undefined, kinds: Readonly<Partial<Record<string, VerificationInsight['kind']>>>): CheckRun | null => {
+    const kind = subcommand ? kinds[subcommand] : undefined;
+    return kind && subcommand ? { kind, runner: `${program} ${subcommand}` } : null;
+};
+
+const checkRun = (program: string, args: readonly string[], directory: string): CheckRun | null => {
+    if (PACKAGE_MANAGERS.has(program)) return packageScriptRun(program, args, directory);
+    switch (program) {
+        case 'node':
+        case 'tsx':
+        case 'ts-node':
+        case 'python':
+        case 'python3':
+            return scriptArgumentRun(args, directory);
+        case 'deno':
+            return args[0] === 'run' ? scriptArgumentRun(args.slice(1), directory) : subcommandRun(program, args[0], { test: 'test', check: 'typecheck', lint: 'lint' });
+        case 'go':
+        case 'dotnet':
+            return subcommandRun(program, args[0], { test: 'test', build: 'build' });
+        case 'cargo':
+            return subcommandRun(program, args[0], { test: 'test', check: 'typecheck', build: 'build' });
+        case 'docker':
+        case 'vite':
+            return subcommandRun(program, args[0], { build: 'build' });
+        case 'make':
+            return makeRun(args);
+        default: {
+            const kind = runnerKind(program, args[0]);
+            return kind ? { kind, runner: program } : null;
+        }
+    }
+};
+
 export function classifyVerification(stmt: ShellStatement, output?: string, status?: string): VerificationInsight | null {
     const program = programBase(stmt.words[0]);
     const args = stmt.words.slice(1);
     if (!program || args.includes('--help') || args.includes('--version')) return null;
-
-    let kind: VerificationInsight['kind'] | null = null;
-    let runner = program;
-
-    if (program === 'bun' || program === 'npm' || program === 'pnpm' || program === 'yarn' || program === 'npx') {
-        const first = args[0] === 'run' ? args[1] : args[0];
-        if (!first) return null;
-        if (first === 'test' || first.startsWith('test:') || first === 'vitest' || first === 'jest' || first === 'playwright') {
-            kind = 'test';
-            runner = first === 'test' ? `${program} test` : first;
-        } else if (first === 'typecheck' || first === 'type-check' || first.startsWith('type-check:') || first === 'tsc') {
-            kind = 'typecheck';
-            runner = first;
-        } else if (first === 'lint' || first.startsWith('lint:') || first === 'check:changed' || first === 'oxlint' || first === 'eslint') {
-            kind = 'lint';
-            runner = first;
-        } else if (first === 'build' || first.startsWith('build:') || first === 'vite') {
-            if (first !== 'vite' || args.includes('build')) {
-                kind = 'build';
-                runner = first === 'build' ? `${program} build` : first;
-            }
-        }
-    } else if (program === 'vitest' || program === 'jest' || program === 'pytest') {
-        kind = 'test';
-        runner = program;
-    } else if ((program === 'python' || program === 'python3') && args[0] === '-m' && args[1] === 'pytest') {
-        kind = 'test';
-        runner = 'pytest';
-    } else if (program === 'go' && (args[0] === 'test' || args[0] === 'build')) {
-        kind = args[0] === 'test' ? 'test' : 'build';
-        runner = `go ${args[0]}`;
-    } else if (program === 'cargo' && (args[0] === 'test' || args[0] === 'build' || args[0] === 'check')) {
-        kind = args[0] === 'test' ? 'test' : args[0] === 'check' ? 'typecheck' : 'build';
-        runner = `cargo ${args[0]}`;
-    } else if (program === 'tsc' || program === 'mypy') {
-        kind = 'typecheck';
-        runner = program;
-    } else if (program === 'oxlint' || program === 'eslint' || program === 'ruff') {
-        kind = 'lint';
-        runner = program;
-    } else if (program === 'docker' && args[0] === 'build') {
-        kind = 'build';
-        runner = 'docker build';
-    } else if (program === 'vite' && args[0] === 'build') {
-        kind = 'build';
-        runner = 'vite build';
-    }
-
-    if (!kind) return null;
+    const run = checkRun(program, args, stmt.directory);
+    if (!run) return null;
     const isError = status === 'error' || status === 'failed';
-    const metrics = parseVerificationMetrics(output, kind, isError);
+    const metrics = parseVerificationMetrics(output, run.kind, isError);
     return {
         category: 'verification',
         mutatesState: false,
-        kind,
-        runner,
+        ...run,
         ...metrics,
+        failing: isError || Boolean(metrics.failed) || Boolean(metrics.errors),
     };
 }

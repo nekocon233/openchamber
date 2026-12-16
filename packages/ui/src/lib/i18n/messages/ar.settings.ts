@@ -3105,7 +3105,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.conciseTranscriptInfo': 'Each tool call takes one line with a short result below; click it for details. The model, duration and completion time stay visible below replies and wrap on narrow screens.',
   'settings.openchamber.visual.field.transcriptFileChangesOnly': 'تجميع استدعاءات الأدوات الروتينية',
   'settings.openchamber.visual.field.transcriptFileChangesOnlyAria': 'تجميع استدعاءات الأدوات الروتينية في مجموعات نشاط قابلة للتوسيع في السجل بنمط Claude Code',
-  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': 'تُجمع عمليات القراءة والبحث والأوامر الروتينية في مجموعات قابلة للتوسيع تلخّص ما فعلته، بينما تبقى تغييرات الملفات في القائمة. تعرض المجموعة الجارية خطواتها الأخيرة.',
+  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': 'تُجمع عمليات القراءة والبحث والأوامر الروتينية في مجموعات قابلة للتوسيع تلخّص ما فعلته. تبقى تغييرات الملفات وعمليات البناء والاختبارات في القائمة. تعرض المجموعة الجارية خطواتها الأخيرة.',
   'settings.openchamber.visual.field.transcriptHideFileOperations': 'تجميع عمليات الملفات أيضًا',
   'settings.openchamber.visual.field.transcriptHideFileOperationsAria': 'تجميع صفوف تعديل الملفات وكتابتها وتطبيق الرقع الفردية أيضًا في السجل بنمط Claude Code',
   'settings.openchamber.visual.field.transcriptHideFileOperationsInfo': 'تنضم التعديلات وعمليات الكتابة والرقع إلى المجموعات أيضًا. تبقى قائمة الملفات المعدّلة ظاهرة في نهاية الدور.',

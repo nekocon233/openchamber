@@ -2727,7 +2727,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.conciseTranscriptInfo': '工具调用以一行显示，下方附简短结果，点击可查看详情。回复下方常显模型、耗时和结束时间，窄屏自动换行。',
   'settings.openchamber.visual.field.transcriptFileChangesOnly': '将常规工具调用收进分组',
   'settings.openchamber.visual.field.transcriptFileChangesOnlyAria': '在 Claude Code 风格的对话记录中，将常规工具调用收进可展开的活动分组',
-  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': '读取、搜索和常规命令会收进可展开的分组，标题汇总它们做了什么，文件改动仍留在列表中。正在运行的分组会显示最近几步。',
+  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': '读取、搜索和常规命令会收进可展开的分组，标题汇总它们做了什么。文件改动、构建和测试仍留在列表中。正在运行的分组会显示最近几步。',
   'settings.openchamber.visual.field.transcriptHideFileOperations': '文件操作也收进分组',
   'settings.openchamber.visual.field.transcriptHideFileOperationsAria': '在 Claude Code 风格的对话记录中，把单步的文件编辑、写入和补丁也收进分组',
   'settings.openchamber.visual.field.transcriptHideFileOperationsInfo': '编辑、写入和补丁也会收进分组。回合末尾的文件变更列表仍会显示。',

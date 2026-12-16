@@ -1,4 +1,5 @@
-import { type ChecklistToolItem, recordedFileChanges } from "@/lib/opencode/tools";
+import { type ChecklistToolItem } from "@/lib/opencode/tools";
+import { attributedFileChanges } from "../toolRenderUtils";
 import { isReplacementPreview } from "../toolDiffUtils";
 import { writeInputOf } from "../conciseDiffRows";
 import { ConciseDiff } from "../ConciseDiff";
@@ -136,7 +137,7 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
     );
     const hasVisualDiffEntry = diffEntries.some((entry) => entry.renderMode === 'diff');
     // A command whose file changes its CLI recorded shows them under its output.
-    const recordedChanges = React.useMemo(() => recordedFileChanges(part.tool, metadata), [metadata, part.tool]);
+    const recordedChanges = React.useMemo(() => attributedFileChanges(part.tool, input, metadata), [input, metadata, part.tool]);
     const recordedPaths = React.useMemo(
         () => recordedChanges?.withoutDiff.map((path) => getRelativePath(path, currentDirectory)) ?? [],
         [currentDirectory, recordedChanges],

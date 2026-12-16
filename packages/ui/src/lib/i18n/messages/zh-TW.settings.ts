@@ -2596,7 +2596,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.conciseTranscriptInfo': '工具呼叫以一行顯示，下方附簡短結果，點擊可查看詳情。回覆下方常駐顯示模型、耗時和結束時間，窄螢幕自動換行。',
   'settings.openchamber.visual.field.transcriptFileChangesOnly': '將一般工具呼叫收進分組',
   'settings.openchamber.visual.field.transcriptFileChangesOnlyAria': '在 Claude Code 風格的對話紀錄中，將一般工具呼叫收進可展開的活動分組',
-  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': '讀取、搜尋和一般指令會收進可展開的分組，標題彙總它們做了什麼，檔案變更仍留在清單中。執行中的分組會顯示最近幾步。',
+  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': '讀取、搜尋和一般指令會收進可展開的分組，標題彙總它們做了什麼。檔案變更、建置和測試仍留在清單中。執行中的分組會顯示最近幾步。',
   'settings.openchamber.visual.field.transcriptHideFileOperations': '檔案操作也收進分組',
   'settings.openchamber.visual.field.transcriptHideFileOperationsAria': '在 Claude Code 風格的對話紀錄中，把單步的檔案編輯、寫入和修補也收進分組',
   'settings.openchamber.visual.field.transcriptHideFileOperationsInfo': '編輯、寫入和修補也會收進分組。回合結尾的檔案變更清單仍會顯示。',

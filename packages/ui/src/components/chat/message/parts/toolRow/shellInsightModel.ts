@@ -45,6 +45,7 @@ const VERIFY_TITLE_KEYS = {
     typecheck: 'chat.toolVis.verify.typecheck',
     lint: 'chat.toolVis.verify.lint',
     build: 'chat.toolVis.verify.build',
+    check: 'chat.toolVis.verify.check',
 } satisfies Record<VerificationInsight['kind'], I18nKey>;
 
 const MEMORY_TITLE_KEYS = {
@@ -143,7 +144,7 @@ export const shellInsightSummary = (
             if (insight.passed !== undefined) parts.push(t('chat.toolVis.verify.passed', { count: insight.passed }));
             if (insight.failed !== undefined && insight.failed > 0) parts.push(t('chat.toolVis.verify.failed', { count: insight.failed }));
             if (insight.skipped !== undefined && insight.skipped > 0) parts.push(t('chat.toolVis.verify.skipped', { count: insight.skipped }));
-            if (insight.errors !== undefined && insight.errors > 0) parts.push(t('chat.toolVis.verify.errors', { count: insight.errors }));
+            if (insight.errors !== undefined && insight.errors > 0) parts.push(t(insight.errors === 1 ? 'chat.toolVis.verify.errorsOne' : 'chat.toolVis.verify.errors', { count: insight.errors }));
             if (parts.length === 1 && phase === 'done') parts.push(t('chat.toolVis.verify.ok'));
             if (parts.length === 1 && phase === 'failed') parts.push(t('chat.toolVis.verify.fail'));
             return parts.join(' · ');

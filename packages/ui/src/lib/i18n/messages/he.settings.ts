@@ -3104,7 +3104,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.conciseTranscriptInfo': 'Each tool call takes one line with a short result below; click it for details. The model, duration and completion time stay visible below replies and wrap on narrow screens.',
   'settings.openchamber.visual.field.transcriptFileChangesOnly': 'קיבוץ קריאות כלים שגרתיות',
   'settings.openchamber.visual.field.transcriptFileChangesOnlyAria': 'קיבוץ קריאות כלים שגרתיות לקבוצות פעילות נפתחות בתמליל בסגנון Claude Code',
-  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': 'קריאות, חיפושים ופקודות שגרתיות נכנסים לקבוצות נפתחות שמסכמות מה הם עשו, ושינויי קבצים נשארים ברשימה. קבוצה שרצה מציגה את הצעדים האחרונים שלה.',
+  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': 'קריאות, חיפושים ופקודות שגרתיות נכנסים לקבוצות נפתחות שמסכמות מה הם עשו. שינויי קבצים, בניות ובדיקות נשארים ברשימה. קבוצה שרצה מציגה את הצעדים האחרונים שלה.',
   'settings.openchamber.visual.field.transcriptHideFileOperations': 'קיבוץ גם של פעולות קבצים',
   'settings.openchamber.visual.field.transcriptHideFileOperationsAria': 'קיבוץ גם של שורות בודדות של עריכה, כתיבה ותיקון קבצים בתמליל בסגנון Claude Code',
   'settings.openchamber.visual.field.transcriptHideFileOperationsInfo': 'עריכות, כתיבות ותיקונים נכנסים גם הם לקבוצות. רשימת הקבצים שהשתנו נשארת גלויה בסוף התור.',

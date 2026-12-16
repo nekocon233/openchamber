@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { ToolInput } from '@/lib/opencode/model';
 import { isAbsoluteFilePath, isFilePathWithinDirectory, toAbsoluteFilePath } from '@/lib/path-utils';
-import { advanceShellWrapper, generatedTempDir, isBrowserRunDirectory, scanShellStatements, type ShellWrapperState } from './shellLexer';
+import { advanceShellWrapper, claudeScratchpad, generatedTempDir, isBrowserRunDirectory, scanShellStatements, type ShellWrapperState } from './shellLexer';
 import { isToolDiffPreviewOversized } from './toolDiffPreview';
 import { literalOutput, patchInput, sedReplacement } from './shellInputPreview';
 import { scriptEdits, type ShellEdit } from './shellScriptEdits';
@@ -12,7 +12,6 @@ const commandText = z.string().catch('');
 const writers = new Set(['cp', 'mv', 'rm', 'unlink', 'touch', 'truncate', 'ln', 'chmod', 'chown', 'tee']);
 const interpreter = /^(?:python(?:\d+(?:\.\d+)?)?|node|nodejs|bun|deno)$/;
 const streamTarget = /^(?:\/dev\/(?:null|stdout|stderr|tty|fd\/\d+)|nul|&\d+|\/(?:private\/|var\/)?tmp\/.*\.log)$/i;
-const scratchpad = /^\/(?:private\/|var\/)?tmp\/claude-\d+(?:\/|$)/;
 const tempPath = /^\/(?:private\/|var\/)?tmp\//;
 const reportVariable = /^(?:reports?|logs?)(?:_?dir)?$/i;
 const reportFile = /\.(?:jsonl?|log|txt|out|err)$/i;
@@ -343,7 +342,7 @@ const unquote = (word: string) => word.replace(/^(['"])([\s\S]*)\1$/, '$2').repl
 const normalizeTempPath = (path: string) => tempPath.test(path) && path.includes('/..')
     ? toAbsoluteFilePath('/', path.slice(1)) : path;
 
-const isScratchPath = (path: string, scope: ShellScope) => scratchpad.test(normalizeTempPath(path))
+const isScratchPath = (path: string, scope: ShellScope) => claudeScratchpad.test(normalizeTempPath(path))
     || (path.startsWith('$') && scope.tempPaths.get(path.slice(1))?.generated !== undefined);
 
 const shellWord = (token: string, tempPaths: ReadonlyMap<string, TempBinding>) => {

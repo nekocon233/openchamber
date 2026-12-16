@@ -2593,7 +2593,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.conciseTranscriptInfo': 'Her araç çağrısı bir satırda, kısa sonucu ise altında gösterilir; ayrıntılar için tıklayın. Model, süre ve bitiş saati yanıtların altında her zaman görünür ve dar ekranlarda alt satıra geçer.',
   'settings.openchamber.visual.field.transcriptFileChangesOnly': 'Rutin araç çağrılarını grupla',
   'settings.openchamber.visual.field.transcriptFileChangesOnlyAria': 'Claude Code stili dökümde rutin araç çağrılarını genişletilebilir etkinlik gruplarında topla',
-  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': 'Okumalar, aramalar ve rutin komutlar ne yaptıklarını özetleyen genişletilebilir gruplarda toplanır, dosya değişiklikleri ise listede kalır. Çalışan bir grup son adımlarını gösterir.',
+  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': 'Okumalar, aramalar ve rutin komutlar ne yaptıklarını özetleyen genişletilebilir gruplarda toplanır. Dosya değişiklikleri, derlemeler ve testler listede kalır. Çalışan bir grup son adımlarını gösterir.',
   'settings.openchamber.visual.field.transcriptHideFileOperations': 'Dosya işlemlerini de grupla',
   'settings.openchamber.visual.field.transcriptHideFileOperationsAria': 'Claude Code stili dökümde tek adımlık dosya düzenleme, yazma ve yama satırlarını da grupla',
   'settings.openchamber.visual.field.transcriptHideFileOperationsInfo': 'Düzenlemeler, yazmalar ve yamalar da gruplara girer. Tur sonunda değişen dosyaların listesi görünür kalır.',

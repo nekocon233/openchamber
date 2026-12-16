@@ -8,7 +8,7 @@ import { type ConciseDiffFile, ConciseDiff } from "../ConciseDiff";
 import { TaskToolSummary } from "./TaskToolSummary";
 import { type ConciseToolStatus, ConciseToolHeader } from "../ConciseToolHeader";
 import { getConciseToolName, getConciseToolResult } from "../conciseToolRow";
-import { isTaskChange } from '../toolRenderUtils';
+import { attributedFileChanges, isTaskChange } from '../toolRenderUtils';
 import { hasMutatingShellCommand } from '../shellCommands';
 import { shellPreviewFiles } from '../shellInputPreview';
 import { ShellConflictPreview } from '../ShellConflictPreview';
@@ -49,7 +49,6 @@ import {
     isSubagentTool,
     isWriteTool,
     normalizeToolName,
-    recordedFileChanges,
     subagentAgent,
 } from '@/lib/opencode/tools';
 import { ApplyPatchFileButtons } from '../ApplyPatchFileButtons';
@@ -186,8 +185,8 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         [hideFileOperations, shellInput],
     );
     const recordedChanges = React.useMemo(
-        () => (suppressShellFileView ? null : recordedFileChanges(part.tool, metadata)),
-        [metadata, part.tool, suppressShellFileView],
+        () => (suppressShellFileView ? null : attributedFileChanges(part.tool, input, metadata)),
+        [input, metadata, part.tool, suppressShellFileView],
     );
     const fileMetadata = recordedChanges ? metadata : undefined;
     const shellFiles = React.useMemo(() => shellInput && !suppressShellFileView
@@ -256,6 +255,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
     const {
         shellInsight,
         primaryShellInsight,
+        checkOutcome,
         secondaryShellMilestone,
         rawFilePath,
         fileLocationMeta,
@@ -460,10 +460,11 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
     ) : null;
 
     if (isClaudeCodeStyle) {
-        const conciseStatus: ConciseToolStatus = isError
+        const check = primaryShellInsight?.category === 'verification' ? primaryShellInsight : null;
+        const conciseStatus: ConciseToolStatus = isError || checkOutcome === 'failed'
             ? 'failed'
             : !isFinalized ? 'running' : status === 'completed' ? 'completed' : 'stopped';
-        const argument = justificationText || description;
+        const argument = check?.runner ?? (justificationText || description);
         const tooltipArgument = fileLocationMeta?.location && rawFilePath ? rawFilePath : argument;
         const singleDisplayPath = descriptionPath ?? shellFiles?.single?.path ?? '';
         const argumentDisplay = shellFiles?.single && shellFiles.transfer && shellFiles.single.from
@@ -499,6 +500,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                         suppressLineCount,
                         writeLines: writeLineCount,
                         subagentToolCalls: metadataTaskSummaryEntries.length,
+                        checks: check ? { passed: check.passed, failed: check.failed, skipped: check.skipped, errors: check.errors, outcome: checkOutcome } : null,
                     })}
                     timer={effectiveTimeStart !== undefined ? (
                         <LiveDuration start={effectiveTimeStart} end={effectiveTimeEnd} active={isActive} />

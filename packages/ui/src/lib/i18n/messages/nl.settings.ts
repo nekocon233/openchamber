@@ -3109,7 +3109,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.conciseTranscriptInfo': 'Each tool call takes one line with a short result below; click it for details. The model, duration and completion time stay visible below replies and wrap on narrow screens.',
   'settings.openchamber.visual.field.transcriptFileChangesOnly': 'Routinematige toolaanroepen groeperen',
   'settings.openchamber.visual.field.transcriptFileChangesOnlyAria': 'Routinematige toolaanroepen groeperen in uitklapbare activiteitsgroepen in het Claude Code-stijl transcript',
-  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': "Leesacties, zoekopdrachten en routinematige commando's komen in uitklapbare groepen die samenvatten wat ze deden, terwijl bestandswijzigingen in de lijst blijven. Een lopende groep toont de laatste stappen.",
+  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': "Leesacties, zoekopdrachten en routinematige commando's komen in uitklapbare groepen die samenvatten wat ze deden. Bestandswijzigingen, builds en tests blijven in de lijst. Een lopende groep toont de laatste stappen.",
   'settings.openchamber.visual.field.transcriptHideFileOperations': 'Ook bestandsbewerkingen groeperen',
   'settings.openchamber.visual.field.transcriptHideFileOperationsAria': 'Ook losse rijen voor het bewerken, schrijven en patchen van bestanden groeperen in het Claude Code-stijl transcript',
   'settings.openchamber.visual.field.transcriptHideFileOperationsInfo': 'Bewerkingen, schrijfacties en patches komen ook in de groepen. De lijst met gewijzigde bestanden blijft aan het einde van de beurt zichtbaar.',

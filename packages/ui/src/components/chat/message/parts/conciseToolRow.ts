@@ -64,7 +64,10 @@ export const countOutputLines = (output: string): number => {
     return lines;
 };
 
+export type ConciseCheck = { passed?: number; failed?: number; skipped?: number; errors?: number; outcome: 'passed' | 'failed' | null };
+
 export type ConciseToolResult =
+    | ({ kind: 'checks' } & ConciseCheck)
     | { kind: 'error'; text: string }
     | { kind: 'running' }
     | { kind: 'diff'; added: number; removed: number }
@@ -86,12 +89,20 @@ export type ConciseToolCall = {
     writeLines: number | null;
     /** Calls a subagent has made so far. */
     subagentToolCalls: number;
+    checks?: ConciseCheck | null;
 };
 
 /** The line under a tool call, or null when the call gets none. */
+const firstErrorLine = (error: string | undefined): string | undefined => error?.split('\n').map((line) => line.trim()).find(Boolean);
+
 export const getConciseToolResult = (call: ConciseToolCall): ConciseToolResult | null => {
+    if (call.checks && call.phase !== 'running') {
+        const { passed, failed, skipped, errors, outcome } = call.checks;
+        if (passed !== undefined || failed || errors) return { kind: 'checks', passed, failed, skipped, errors, outcome };
+        if (outcome === 'passed' || (outcome === 'failed' && !firstErrorLine(call.error))) return { kind: 'checks', outcome };
+    }
     if (call.phase === 'failed') {
-        const text = call.error?.split('\n').map((line) => line.trim()).find(Boolean);
+        const text = firstErrorLine(call.error);
         return text ? { kind: 'error', text } : null;
     }
     if ((call.tool === 'task' || call.tool === 'subagent')) {

@@ -240,7 +240,21 @@ const bashEditDiff = z.object({
   shared: z.literal(true).optional(),
 });
 
-const bashResult = z.object({ bashEditDiff });
+const bashRun = z.object({
+  bashEditDiff: bashEditDiff.optional().catch(undefined),
+  interrupted: z.boolean().optional(),
+  backgroundTaskId: z.string().optional(),
+  returnCodeInterpretation: z.string().optional(),
+  hiddenRunFailure: z.string().optional(),
+});
+const rawBashResult = bashRun.extend({ stdout: z.string() });
+
+type BashRun = z.infer<typeof bashRun>;
+
+const bashRunMetadata = ({ interrupted, backgroundTaskId, returnCodeInterpretation, hiddenRunFailure }: BashRun): JsonObject => {
+  if (hiddenRunFailure) return { hiddenRunFailure };
+  return interrupted === false && !backgroundTaskId && !returnCodeInterpretation ? { exit: 0 } : {};
+};
 
 const taskCreateResult = z.object({
   task: z.object({
@@ -314,7 +328,7 @@ export type SlimTaskStopResult = {
 
 export type SlimClaudeToolResult =
   | { questions: z.infer<typeof questionInput>['questions']; answers: Record<string, string>; response: string | undefined }
-  | { bashEditDiff: BashEditDiffRecord }
+  | BashRun
   | SlimTaskCreateResult
   | SlimTaskUpdateResult
   | SlimTaskStopResult
@@ -323,8 +337,11 @@ export type SlimClaudeToolResult =
 export const slimToolResult = (toolUseResult?: JsonValue): SlimClaudeToolResult | null => {
   const question = questionResult.safeParse(toolUseResult);
   if (question.success) return { questions: question.data.questions, answers: question.data.answers, response: question.data.response };
-  const command = bashResult.safeParse(toolUseResult);
-  if (command.success) return recordsAChange(command.data.bashEditDiff) ? { bashEditDiff: command.data.bashEditDiff } : null;
+  const command = rawBashResult.safeParse(toolUseResult);
+  if (command.success) {
+    const { stdout: _stdout, bashEditDiff: record, ...run } = command.data;
+    return record && recordsAChange(record) ? { ...run, bashEditDiff: record } : run;
+  }
   const created = taskCreateResult.safeParse(toolUseResult);
   if (created.success) {
     const task: SlimTaskCreateResult['task'] = { id: created.data.task.id };
@@ -364,9 +381,11 @@ export const mapClaudeToolResult = (tool: string, content?: JsonValue, toolUseRe
     if (entry) metadata = { ...fileDiffMetadata([entry]) };
   }
   if (tool === 'bash') {
-    const parsed = bashResult.safeParse(toolUseResult);
-    const changes = parsed.success ? bashFileChanges(parsed.data.bashEditDiff) : null;
-    if (changes) metadata = changes;
+    const parsed = bashRun.safeParse(toolUseResult);
+    if (parsed.success) {
+      const changes = parsed.data.bashEditDiff ? bashFileChanges(parsed.data.bashEditDiff) : null;
+      metadata = { ...changes, ...bashRunMetadata(parsed.data) };
+    }
   }
   if (tool === 'TaskCreate') {
     const parsed = taskCreateResult.safeParse(toolUseResult);

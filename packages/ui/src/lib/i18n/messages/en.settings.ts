@@ -2818,7 +2818,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.conciseTranscriptInfo': 'Each tool call takes one line with a short result below; click it for details. The model, duration and completion time stay visible below replies and wrap on narrow screens.',
   'settings.openchamber.visual.field.transcriptFileChangesOnly': 'Group routine tool calls',
   'settings.openchamber.visual.field.transcriptFileChangesOnlyAria': 'Group routine tool calls into expandable activity groups in the Claude Code-style transcript',
-  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': 'Reads, searches and routine commands collapse into expandable groups that sum up what they did, while file changes stay in the list. A running group shows its latest steps.',
+  'settings.openchamber.visual.field.transcriptFileChangesOnlyInfo': 'Reads, searches and routine commands collapse into expandable groups that sum up what they did. File changes, builds and tests stay in the list. A running group shows its latest steps.',
   'settings.openchamber.visual.field.transcriptHideFileOperations': 'Group file operations too',
   'settings.openchamber.visual.field.transcriptHideFileOperationsAria': 'Also group single-step file edit, write, and patch rows in the Claude Code-style transcript',
   'settings.openchamber.visual.field.transcriptHideFileOperationsInfo': 'Edits, writes and patches go into the groups as well. The list of changed files stays visible at the end of the turn.',

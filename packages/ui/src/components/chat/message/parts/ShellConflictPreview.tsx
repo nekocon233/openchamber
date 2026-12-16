@@ -1,7 +1,8 @@
 import React from 'react';
 import { useStore } from 'zustand';
 
-import { isShellTool, recordedFileChanges } from '@/lib/opencode/tools';
+import { isShellTool } from '@/lib/opencode/tools';
+import { attributedFileChanges } from './toolRenderUtils';
 import type { Part, ToolPart } from '@/lib/opencode/model';
 import { useDirectoryStore } from '@/sync/directory-sync-hooks';
 import { isAbsoluteFilePath } from '@/lib/path-utils';
@@ -25,7 +26,7 @@ const conflictScript = (part: ToolPart, path: string, role: 'inspect' | 'resolve
     if (state.status !== 'completed' || !isShellTool(part.tool) || !isAbsoluteFilePath(path)) return null;
     const { metadata, input, output } = state;
     if (metadata?.nativeInputTruncated || metadata?.nativeOutputTruncated || metadata?.openchamberToolSource === 'mcp'
-        || metadata?.openchamberContentShell || recordedFileChanges(part.tool, metadata)) return null;
+        || metadata?.openchamberContentShell || attributedFileChanges(part.tool, input, metadata)) return null;
     const command = conflictCommand(input);
     if (!command) return null;
     const statements = scanShellStatements(command);

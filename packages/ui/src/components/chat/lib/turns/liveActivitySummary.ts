@@ -10,10 +10,10 @@ import {
     isSubagentTool,
     isTodoWriteTool,
     isWebTool,
-    recordedFileChanges,
     todoWriteItems,
 } from '@/lib/opencode/tools';
 import { shellEditTargets } from '../../message/parts/shellEdits';
+import { attributedFileChanges } from '../../message/parts/toolRenderUtils';
 import type { ChatMessageEntry } from './types';
 
 const patchTextSchema = z.string().regex(/\S/);
@@ -173,7 +173,7 @@ export function summarizeLiveActivity(messages: readonly ChatMessageEntry[]): Li
             }
             // A command changed files when its CLI recorded that it did, or when
             // explicit shell file operations name target paths (e.g. another worktree).
-            const recorded = recordedFileChanges(tool, state.metadata);
+            const recorded = attributedFileChanges(tool, state.input, state.metadata);
             if (!isFileChangeTool(tool) && !recorded) {
                 if (isShellTool(tool)) {
                     const inferredEdits = shellEditTargets(state.input);
