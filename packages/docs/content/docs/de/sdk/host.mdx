@@ -87,7 +87,7 @@ await host.openSurface("notes", { tab: "todos" });
 await host.openSurface("plugin:tasks-demo", { item: { kind: "link", identifier: "DEMO-12" } });
 ```
 
-`notes` öffnet das Projektwissen. `tab` wählt `notes`, `todos` oder `plans`, auch wenn das Panel schon offen ist. Die Auswahl gilt projektübergreifend und wird beim Neuladen der App zurückgesetzt.
+`notes` öffnet das Panel **Wissen**. `tab` wählt `notes`, `todos` oder `plans`, auch wenn das Panel schon offen ist. Die Auswahl gilt projektübergreifend und wird beim Neuladen der App zurückgesetzt.
 
 Verwende `plugin:<id>` mit der Manifest-ID deiner Erweiterung. Das Panel bekommt das `GuestItem` über `onItem`, genau wie bei einem Klick auf einen Eintrags-Chip, auch wenn das Panel schon offen ist. Auf dem Handy muss das Manifest `panel.mobile` für den Workspace-Tab der Erweiterung setzen.
 
@@ -211,24 +211,24 @@ Der Snapshot ist `{ kind: "shells", scope, shells, ended }`, wobei `scope` den B
 
 OpenCode behält die Ausgabe eines beendeten Befehls für seine letzten 25 beendeten Befehle pro Verzeichnis. Ein gestoppter Befehl verliert seine Ausgabe sofort. Eine Shell zu lesen, die OpenChamber nie gesehen hat, oder Ausgabe, die OpenCode nicht mehr hat, ist `NOT_FOUND`. Ebenso das Stoppen einer Shell, die nicht läuft. Eine nicht freigegebene Berechtigung `shells` ist `NOT_GRANTED`.
 
-## Projektwissen
+## Wissen
 
-Trage `knowledge` in `contributes.capabilities` ein. Der Freigabedialog sagt: „Sieh dir im Projektwissen die Pläne und Aufgaben aller Projekte an, die du hinzugefügt hast, einschließlich persönlicher Pläne, und öffne einen Plan. Notizen und das Gedächtnis der Agents bleiben privat. Änderungen sind nicht möglich.“ Verwende eine `projectId` aus `listProjects()`. Absolute Dateipfade und der Wissensbereich von Chats bleiben ebenfalls privat.
+Trage `knowledge` in `contributes.capabilities` ein. Der Freigabedialog sagt dem Nutzer, dass die Erweiterung die Pläne und Aufgaben im Panel **Wissen** sehen und einen Plan öffnen kann, dass Notizen und das Gedächtnis der Agents privat bleiben und dass sich nichts ändern lässt. Verwende eine `projectId` aus `listProjects()`. Der Inhalt des Panels **Wissen** ist eine Sammlung, die sich alle Projekte teilen, daher liest jede registrierte `projectId` dieselben Pläne und Aufgaben. Absolute Dateipfade bleiben ebenfalls privat.
 
 | Methode | Ergebnis |
 | --- | --- |
 | `listKnowledge(projectId, options?)` | Ein Snapshot mit bis zu 200 Plänen und 200 Aufgaben. Übergib `plansOffset` oder `todosOffset`, um spätere Seiten zu lesen |
 | `onKnowledge(projectId, listener)` | Die erste Seite und Änderungen an diesem Snapshot. Warte auf die Registrierung, um die Funktion zum Abmelden zu bekommen. Teilt sich die Grenze von 32 Abonnements pro Frame |
 | `readKnowledgePlan(projectId, planId)` | `{ id, title, body }`. Eine Plandatei über 800.000 Byte kann trotzdem in der Liste erscheinen. Lesen oder Öffnen liefert `FILE_TOO_LARGE` |
-| `openKnowledgePlan(projectId, planId)` | Zeigt einen bestimmten Plan in Notizen. Das Projekt muss bereits das sein, das Notizen für den Frame zeigt. Mit `openSurface('notes', { tab: 'plans' })` öffnest du nur den Tab |
+| `openKnowledgePlan(projectId, planId)` | Zeigt einen bestimmten Plan im Panel **Wissen**. Mit `openSurface('notes', { tab: 'plans' })` öffnest du nur den Tab |
 
-Offsets sind nichtnegative sichere Ganzzahlen, die in der aktuellen Reihenfolge jeder Liste bei 0 beginnen. Änderungen können Einträge zwischen Anfragen verschieben. Beobachte `onKnowledge` und vergleiche beim Blättern `plansTotal` und `todosTotal`. Die Summen zählen die verfügbaren Einträge vor der Aufteilung in Seiten. `complete` ist nur dann `true`, wenn der Snapshot bereit ist, beide vollständigen Listen enthält und kein Fehler im gemeinsamen Planordner vorliegt.
+Offsets sind nichtnegative sichere Ganzzahlen, die in der aktuellen Reihenfolge jeder Liste bei 0 beginnen. Änderungen können Einträge zwischen Anfragen verschieben. Beobachte `onKnowledge` und vergleiche beim Blättern `plansTotal` und `todosTotal`. Die Summen zählen die verfügbaren Einträge vor der Aufteilung in Seiten. `complete` ist nur dann `true`, wenn der Snapshot bereit ist und beide vollständigen Listen enthält.
 
-Die Liste wartet auf ein frisches Lesen. `loading` markiert das erste Laden eines Abonnements. Beim Aktualisieren geladener Daten bleibt der Status `ready`. `error` kann frühere Daten enthalten. Die Schrittzahlen von Plänen können nach Änderungen mit Dateitools hinterherhinken, bis sich das Projektwissen das nächste Mal ändert, das Fenster den Fokus bekommt oder die Verbindung neu aufgebaut wird.
+Die Liste wartet auf ein frisches Lesen. `loading` markiert das erste Laden eines Abonnements. Beim Aktualisieren geladener Daten bleibt der Status `ready`. `error` kann frühere Daten enthalten. Die Schrittzahlen von Plänen können nach Änderungen mit Dateitools hinterherhinken, bis sich im Panel **Wissen** das nächste Mal etwas ändert, das Fenster den Fokus bekommt oder die Verbindung neu aufgebaut wird.
 
-Die IDs von Plänen, die direkt aus dem gemeinsamen Ordner gelistet werden, enthalten ihren Dateinamen, etwa `shared:roadmap.md`. Die `sessionId` eines Plans ist die Session, an die der Plan zuletzt gesendet wurde, oder `null`.
+Die `sessionId` eines Plans ist die Session, an die der Plan zuletzt gesendet wurde, oder `null`.
 
-Ohne Freigabe liefern Aufrufe `NOT_GRANTED`. Ein nicht registriertes Projekt oder ein fehlender Plan oder eine fehlende Datei ist `NOT_FOUND`. Einen Plan in einem anderen registrierten Projekt zu öffnen liefert `HOST_REJECTED`; öffne zuerst eine Session in diesem Projekt. Öffnen ohne Verzeichnis ist `NO_DIRECTORY`. Electron Mini-Chat unterstützt Lesezugriffe, liefert beim Öffnen eines Plans aber `UNSUPPORTED`. VS Code lädt keine Erweiterungen.
+Ohne Freigabe liefern Aufrufe `NOT_GRANTED`. Ein nicht registriertes Projekt oder ein fehlender Plan oder eine fehlende Datei ist `NOT_FOUND`. Öffnen ohne Verzeichnis ist `NO_DIRECTORY`. Electron Mini-Chat unterstützt Lesezugriffe, liefert beim Öffnen eines Plans aber `UNSUPPORTED`. VS Code lädt keine Erweiterungen.
 
 ## Mikrofon
 

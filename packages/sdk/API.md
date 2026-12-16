@@ -6,7 +6,7 @@ What third-party guest authors import and call. Source of truth: `[packages/sdk/
 **API version:** manifest `apiVersion: 1`, wire envelope `v: 1`  
 **Runtimes that load guests:** web, desktop and the mobile app (hosted mobile web and the native app). VS Code marks the catalog `unsupported`. On the phone a panel, its live screen, attach and a full-screen page show only when the manifest opts in (`panel.mobile`, page `mobile`); Work Status sections, UI blocks, popovers, file editors, slash commands and background actions need no opt-in.
 
-Two entrypoints. For the `knowledge` capability, see [Project knowledge](./PROJECT_KNOWLEDGE.md).
+Two entrypoints. For the `knowledge` capability, see [Knowledge](./PROJECT_KNOWLEDGE.md).
 
 | Import                | Role                                                           |
 | --------------------- | -------------------------------------------------------------- |
@@ -231,7 +231,7 @@ await host.openSurface('notes', { tab: 'todos' });
 await host.openSurface('plugin:tasks-demo', { item: { kind: 'link', identifier: 'DEMO-12' } });
 ```
 
-`notes` opens Project Knowledge. `tab` accepts `notes`, `todos`, or `plans` and changes the current selection even if Project Knowledge is already open. The selection lasts until it changes again or the app reloads.
+`notes` opens Knowledge. `tab` accepts `notes`, `todos`, or `plans` and changes the current selection even if Knowledge is already open. The selection lasts until it changes again or the app reloads.
 
 Use `plugin:<id>` with your extension's manifest ID. The panel receives a `GuestItem` through `onItem`, just as it does when opened from an item chip. An open panel receives the new item without a reload. Leave `options` out to open a panel without changing its selection or item.
 
@@ -446,7 +446,7 @@ Use `mountPopoverAnchor` from `@openchamber/sdk/ui` for DOM anchors. It measures
 | `NO_SERVICE`         | No service, not approved, or not running        |
 | `NOT_GRANTED`      | The user has not approved this capability     |
 | `NO_DIRECTORY`     | Relative file path with no open project       |
-| `NOT_FOUND`        | A file, knowledge project, or plan is missing, a session link target is missing or outside the frame's project, or no matching link belongs to the extension |
+| `NOT_FOUND`        | A file or plan is missing, a project is not registered, a session link target is missing or outside the frame's project, or no matching link belongs to the extension |
 | `FILE_TOO_LARGE`   | File or content over 2 000 000 characters, a knowledge plan file over 800 000 bytes, or `serviceRequest` `bytes` over 64 MiB |
 | `DENIED`           | The operating system refused the file access  |
 | `NO_MODEL`         | `generate` with no usable Small Model         |

@@ -1,6 +1,6 @@
 ---
 title: Depo yapılandırması
-description: Proje eylemlerini, worktree kurulum komutlarını, başlatıcıları ve planları depoda tutun; depoyu çeken herkes aynısını alsın.
+description: Proje eylemlerini, worktree kurulum komutlarını ve başlatıcıları depoda tutun; depoyu çeken herkes aynısını alsın.
 ---
 
 # Depo yapılandırması
@@ -13,16 +13,15 @@ OpenChamber bunları deponun kökündeki `.openchamber/project.json` dosyasında
 
 | Ayarlarında kalır | Depoya taşınabilir |
 |---|---|
-| Notlar ve yapılacaklar | Proje eylemleri |
-| Zamanlanmış görevler | Worktree kurulum komutları |
-| Kendin için gizlediğin depo eylemleri | Taslak başlatıcıları (sabitlenmiş komutlar ve skill'ler) |
-| Depo komutları için güven yanıtın | Planlar |
+| Zamanlanmış görevler | Proje eylemleri |
+| Kendin için gizlediğin depo eylemleri | Worktree kurulum komutları |
+| Depo komutları için güven yanıtın | Taslak başlatıcıları (sabitlenmiş komutlar ve skill'ler) |
 
-Zamanlanmış görevler senindir ve asla depoya girmez. Notlar ve yapılacaklar da proje için **Notları ve yapılacakları depoda tut** seçeneğini açmadığın sürece ayarlarında kalır (bkz. [Proje notları, yapılacaklar ve planlar](/tr/notes-todos-plans/)).
+Zamanlanmış görevler senindir ve asla depoya girmez. Notlar, yapılacaklar ve planlar ise hiçbir projeye ait değildir. Tüm projeler, OpenChamber'ın kendi verilerinde tutulan tek bir seti paylaşır ve bunların hiçbiri depoya girmez (bkz. [Notlar, yapılacaklar ve planlar](/tr/notes-todos-plans/)).
 
 ## Bir öğeyi taşıma
 
-**Settings → Projects** bölümünü aç ve projeyi seç. Her eylemin ve her kurulum komutunun bir **Move to repository** düğmesi, depodan gelen her öğenin de **Move to my settings** düğmesi vardır. Yeni oturum ekranındaki başlatıcılar üzerine gelince aynı ikiliyi gösterir. Planlarda bu, Planlar sekmesindeki her satırda bulunur.
+**Settings → Projects** bölümünü aç ve projeyi seç. Her eylemin ve her kurulum komutunun bir **Move to repository** düğmesi, depodan gelen her öğenin de **Move to my settings** düğmesi vardır. Yeni oturum ekranındaki başlatıcılar üzerine gelince aynı ikiliyi gösterir.
 
 Taşımak tam olarak taşımaktır. Öğe bir yerden çıkar, diğerine gider; hiçbir şey çoğaltılmaz.
 
@@ -57,8 +56,7 @@ Depodan gelen öğeler **In repo** rozeti taşır. Depo eylemleri **Hide for me*
   ],
   "draftStarters": [
     { "type": "skill", "name": "triage-prs" }
-  ],
-  "plansDir": "docs/plans"
+  ]
 }
 ```
 
@@ -72,7 +70,7 @@ Yalnızca `version` zorunludur. Diğer tüm anahtarlar isteğe bağlıdır ve Op
 
 `draftStarters`, komutları ve skill'leri yeni oturum ekranına sabitler. Her giriş `{ "type": "command" | "skill", "name": "..." }` biçimindedir ve komutun ya da skill'in kendisi deponun OpenCode yapılandırmasında bulunmalıdır.
 
-`plansDir`, depo planlarının bulunduğu yerdir. `.openchamber/plans` kullanmak için atla. Aşağıya bak.
+`plansDir`, önceki sürümlerde depo planlarının klasörünü belirtiyordu. Başka araçlar onu hâlâ okuyabilir, bu yüzden kalabilir; ancak OpenChamber artık o klasördeki planları listelemez ve oraya plan yazmaz.
 
 Bu dosyayı elle yazabilirsin. Yanlış biçimli bir anahtar tüm dosyayı geçersiz kılar ve Projects sayfası sessizce yok saymak yerine nedenini söyler.
 
@@ -92,14 +90,8 @@ Yanıt komutların kendisine bağlıdır. Bir pull depodaki bir komutu değişti
 
 Kendi komutunu depoya taşımak ona güvenmek sayılır; onu az önce gördün.
 
-## Depodaki planlar
-
-Planlar sekmesindeki planlar da Markdown dosyaları olarak depoda yaşayabilir. Varsayılan klasör `.openchamber/plans`'tır. Ekibin planları zaten `docs/plans` gibi bir yerde tutuyorsa, proje ayarlarındaki **Plans folder** ile depo içinde başka bir klasör belirle. Özel bir klasör varsayılanı tamamen değiştirir: OpenChamber yalnızca o klasörü okur ve yazar, bu yüzden değiştirdiğinde mevcut dosyaları kendin taşı.
-
-O klasördeki her `.md` dosyası Planlar sekmesinde görünür; başka araçlarla yazılanlar da dahil. OpenChamber'da düzenlemek dosyayı yazdığın gibi kaydeder. Depoya taşıdığın bir plan kimliğini korur, böylece onu eklemiş oturumlar onu bulmaya devam eder.
-
 ## İlgili
 
 - [Proje işlemleri](/tr/project-actions/)
 - [Worktree'ler](/tr/worktrees/)
-- [Proje notları, yapılacaklar ve planlar](/tr/notes-todos-plans/)
+- [Notlar, yapılacaklar ve planlar](/tr/notes-todos-plans/)

@@ -87,7 +87,7 @@ await host.openSurface("notes", { tab: "todos" });
 await host.openSurface("plugin:tasks-demo", { item: { kind: "link", identifier: "DEMO-12" } });
 ```
 
-`notes` ouvre Connaissances du projet. `tab` sélectionne `notes`, `todos` ou `plans`, même quand le panneau est déjà ouvert. La sélection est partagée entre les projets et se réinitialise au rechargement de l'application.
+`notes` ouvre le panneau **Connaissances**. `tab` sélectionne `notes`, `todos` ou `plans`, même quand le panneau est déjà ouvert. La sélection est partagée entre les projets et se réinitialise au rechargement de l'application.
 
 Utilisez `plugin:<id>` avec l'identifiant de votre extension dans le manifeste. Le panneau reçoit le `GuestItem` via `onItem`, comme pour un clic sur une puce d'élément, y compris quand le panneau est déjà ouvert. Sur le téléphone, le manifeste doit définir `panel.mobile` pour l'onglet de l'extension dans l'espace de travail.
 
@@ -211,24 +211,24 @@ L'instantané est `{ kind: "shells", scope, shells, ended }`, où `scope` repren
 
 OpenCode garde la sortie des 25 dernières commandes terminées par dossier. Une commande arrêtée perd sa sortie immédiatement. Lire un shell qu'OpenChamber n'a jamais vu, ou une sortie qu'OpenCode n'a plus, donne `NOT_FOUND`. Arrêter un shell qui ne tourne pas aussi. Une capacité `shells` non approuvée donne `NOT_GRANTED`.
 
-## Connaissances du projet
+## Connaissances
 
-Déclarez `knowledge` dans `contributes.capabilities`. La boîte de dialogue d'approbation indique : « Consulte les plans et les tâches dans les connaissances de tous les projets que tu as ajoutés, y compris les plans personnels, et ouvre un plan. Les notes et la mémoire des agents restent privées. Rien ne peut être modifié. » Utilisez un `projectId` obtenu avec `listProjects()`. Les chemins absolus des fichiers et la racine des connaissances de Chats restent aussi privés.
+Déclarez `knowledge` dans `contributes.capabilities`. La boîte de dialogue d'approbation indique à l'utilisateur que l'extension peut voir les plans et les tâches du panneau **Connaissances** et ouvrir un plan, que les notes et la mémoire des agents restent privées, et que rien ne peut être modifié. Utilisez un `projectId` obtenu avec `listProjects()`. Les connaissances forment un seul ensemble partagé par tous les projets, donc chaque `projectId` enregistré lit les mêmes plans et tâches. Les chemins absolus des fichiers restent aussi privés.
 
 | Méthode | Résultat |
 | --- | --- |
 | `listKnowledge(projectId, options?)` | Un instantané avec jusqu'à 200 plans et 200 tâches. Passez `plansOffset` ou `todosOffset` pour lire les pages suivantes |
 | `onKnowledge(projectId, listener)` | La première page et les changements de cet instantané. Attendez l'inscription pour obtenir la fonction de désabonnement. Partage la limite de 32 abonnements par cadre |
 | `readKnowledgePlan(projectId, planId)` | `{ id, title, body }`. Un fichier de plan de plus de 800 000 octets peut quand même figurer dans la liste. Sa lecture ou son ouverture renvoie `FILE_TOO_LARGE` |
-| `openKnowledgePlan(projectId, planId)` | Affiche un plan précis dans Notes. Le projet doit déjà être celui que Notes affiche pour le cadre. Utilisez `openSurface('notes', { tab: 'plans' })` pour ouvrir seulement l'onglet |
+| `openKnowledgePlan(projectId, planId)` | Affiche un plan précis dans le panneau **Connaissances**. Utilisez `openSurface('notes', { tab: 'plans' })` pour ouvrir seulement l'onglet |
 
-Les indices sont des entiers sûrs positifs ou nuls, qui commencent à 0 dans l'ordre actuel de chaque liste. Des modifications entre deux requêtes peuvent déplacer des éléments. Suivez `onKnowledge` et comparez `plansTotal` et `todosTotal` en changeant de page. Ces totaux comptent les éléments disponibles avant pagination. `complete` vaut `true` seulement si l'instantané est prêt, contient les deux listes complètes et que le dossier des plans partagés ne présente aucune erreur.
+Les indices sont des entiers sûrs positifs ou nuls, qui commencent à 0 dans l'ordre actuel de chaque liste. Des modifications entre deux requêtes peuvent déplacer des éléments. Suivez `onKnowledge` et comparez `plansTotal` et `todosTotal` en changeant de page. Ces totaux comptent les éléments disponibles avant pagination. `complete` vaut `true` seulement si l'instantané est prêt et contient les deux listes complètes.
 
-La liste attend une lecture à jour. `loading` indique le premier chargement d'un abonnement. L'actualisation des données chargées conserve l'état `ready`. `error` peut conserver les données précédentes. Le nombre d'étapes d'un plan peut rester en retard après une édition par un outil de fichiers, jusqu'au prochain changement des connaissances du projet, retour du focus ou reconnexion.
+La liste attend une lecture à jour. `loading` indique le premier chargement d'un abonnement. L'actualisation des données chargées conserve l'état `ready`. `error` peut conserver les données précédentes. Le nombre d'étapes d'un plan peut rester en retard après une édition par un outil de fichiers, jusqu'au prochain changement dans le panneau **Connaissances**, retour du focus ou reconnexion.
 
-Les plans listés directement depuis le dossier partagé incluent leur nom de fichier dans leur identifiant, par exemple `shared:roadmap.md`. Le `sessionId` d'un plan désigne la dernière session à laquelle le plan a été envoyé, ou vaut `null`.
+Le `sessionId` d'un plan désigne la dernière session à laquelle le plan a été envoyé, ou vaut `null`.
 
-Sans approbation, les appels renvoient `NOT_GRANTED`. Un projet non enregistré, un plan manquant ou un fichier absent donne `NOT_FOUND`. Ouvrir un plan d'un autre projet enregistré renvoie `HOST_REJECTED` ; ouvrez d'abord une session de ce projet. Ouvrir sans dossier donne `NO_DIRECTORY`. Electron Mini Chat permet la lecture, mais renvoie `UNSUPPORTED` pour l'ouverture d'un plan. VS Code ne charge pas les extensions.
+Sans approbation, les appels renvoient `NOT_GRANTED`. Un projet non enregistré, un plan manquant ou un fichier absent donne `NOT_FOUND`. Ouvrir sans dossier donne `NO_DIRECTORY`. Electron Mini Chat permet la lecture, mais renvoie `UNSUPPORTED` pour l'ouverture d'un plan. VS Code ne charge pas les extensions.
 
 ## Microphone
 

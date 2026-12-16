@@ -1,6 +1,6 @@
 ---
 title: 仓库配置
-description: 把项目操作、工作树设置命令、启动项和计划放进仓库，让拉取仓库的每个人都能获得。
+description: 把项目操作、工作树设置命令和启动项放进仓库，让拉取仓库的每个人都能获得。
 ---
 
 # 仓库配置
@@ -13,16 +13,15 @@ OpenChamber 把它们存放在仓库根目录的 `.openchamber/project.json` 里
 
 | 留在你的设置里 | 可以移到仓库 |
 |---|---|
-| 笔记和待办 | 项目操作 |
-| 定时任务 | 工作树设置命令 |
-| 你为自己隐藏了哪些仓库操作 | 草稿启动项（固定的命令和技能） |
-| 你对仓库命令的信任回答 | 计划 |
+| 定时任务 | 项目操作 |
+| 你为自己隐藏了哪些仓库操作 | 工作树设置命令 |
+| 你对仓库命令的信任回答 | 草稿启动项（固定的命令和技能） |
 
-定时任务是你的，永远不会进入仓库。笔记和待办也会留在你的设置里，除非你为项目打开 **将笔记和待办事项保存在仓库中**（参见[项目笔记、待办与计划](/zh-cn/notes-todos-plans/)）。
+定时任务是你的，永远不会进入仓库。笔记、待办和计划根本不属于某个项目。所有项目共用一套，保存在 OpenChamber 自己的数据中，都不会进入仓库（参见[笔记、待办与计划](/zh-cn/notes-todos-plans/)）。
 
 ## 移动项目
 
-打开 **Settings → Projects** 并选择项目。每个操作和每条设置命令都有 **Move to repository** 按钮，每个来自仓库的项目都有 **Move to my settings**。新会话界面上的启动项在悬停时显示同样的一对按钮。计划则在“计划”标签的每一行里。
+打开 **Settings → Projects** 并选择项目。每个操作和每条设置命令都有 **Move to repository** 按钮，每个来自仓库的项目都有 **Move to my settings**。新会话界面上的启动项在悬停时显示同样的一对按钮。
 
 移动就是移动。项目离开一处，落到另一处，不会产生副本。
 
@@ -57,8 +56,7 @@ OpenChamber 把它们存放在仓库根目录的 `.openchamber/project.json` 里
   ],
   "draftStarters": [
     { "type": "skill", "name": "triage-prs" }
-  ],
-  "plansDir": "docs/plans"
+  ]
 }
 ```
 
@@ -72,7 +70,7 @@ OpenChamber 把它们存放在仓库根目录的 `.openchamber/project.json` 里
 
 `draftStarters` 把命令和技能固定到新会话界面。每一项形如 `{ "type": "command" | "skill", "name": "..." }`，命令或技能本身必须存在于仓库的 OpenCode 配置中。
 
-`plansDir` 是仓库计划所在的位置。省略则使用 `.openchamber/plans`。见下文。
+`plansDir` 在早期版本中指定仓库计划所在的文件夹。其他工具可能仍会读取它，所以它可以保留，但 OpenChamber 不再列出或写入该文件夹中的计划。
 
 这个文件可以手写。某个键的形状不对会使整个文件无效，Projects 页面会告诉你原因，而不是悄悄忽略它。
 
@@ -92,14 +90,8 @@ OpenChamber 把它们存放在仓库根目录的 `.openchamber/project.json` 里
 
 把你自己的命令移到仓库视为信任它，因为你刚刚看过它。
 
-## 仓库中的计划
-
-“计划”标签中的计划也可以作为 Markdown 文件放在仓库里。默认文件夹是 `.openchamber/plans`。如果团队已经把计划放在例如 `docs/plans` 中，可在项目设置里的 **Plans folder** 指定仓库内的另一个文件夹。自定义文件夹会完全替代默认值：OpenChamber 只读写该文件夹，所以更改时请自行移动现有文件。
-
-该文件夹中的每个 `.md` 文件都会显示在“计划”标签中，包括其他工具写的文件。在 OpenChamber 中编辑会按你输入的内容原样保存文件。移到仓库的计划保持其身份，之前附加了它的会话仍能找到它。
-
 ## 相关内容
 
 - [项目操作](/zh-cn/project-actions/)
 - [工作树](/zh-cn/worktrees/)
-- [项目笔记、待办与计划](/zh-cn/notes-todos-plans/)
+- [笔记、待办与计划](/zh-cn/notes-todos-plans/)

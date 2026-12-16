@@ -1,6 +1,6 @@
 ---
 title: Repository-Konfiguration
-description: Projektaktionen, Worktree-Setup-Befehle, Starter und Pläne im Repository ablegen, damit alle sie bekommen, die es pullen.
+description: Projektaktionen, Worktree-Setup-Befehle und Starter im Repository ablegen, damit alle sie bekommen, die es pullen.
 ---
 
 # Repository-Konfiguration
@@ -13,16 +13,15 @@ OpenChamber legt sie in `.openchamber/project.json` im Wurzelverzeichnis des Rep
 
 | Bleibt in deinen Einstellungen | Kann ins Repository |
 |---|---|
-| Notizen und Todos | Projektaktionen |
-| Geplante Aufgaben | Worktree-Setup-Befehle |
-| Welche Repository-Aktion du für dich ausgeblendet hast | Entwurfs-Starter (angeheftete Befehle und Skills) |
-| Deine Vertrauensantwort für Repository-Befehle | Pläne |
+| Geplante Aufgaben | Projektaktionen |
+| Welche Repository-Aktion du für dich ausgeblendet hast | Worktree-Setup-Befehle |
+| Deine Vertrauensantwort für Repository-Befehle | Entwurfs-Starter (angeheftete Befehle und Skills) |
 
-Geplante Aufgaben gehören dir und landen nie im Repository. Notizen und Todos bleiben ebenfalls in deinen Einstellungen, außer du schaltest für das Projekt **Notizen und Aufgaben im Repository speichern** ein (siehe [Projektnotizen, Todos und Pläne](/de/notes-todos-plans/)).
+Geplante Aufgaben gehören dir und landen nie im Repository. Notizen, Todos und Pläne gehören überhaupt zu keinem Projekt. Alle Projekte teilen sich eine Sammlung in den eigenen Daten von OpenChamber, und nichts davon landet im Repository; siehe [Notizen, Aufgaben und Pläne](/de/notes-todos-plans/).
 
 ## Einen Eintrag verschieben
 
-Öffne **Settings → Projects** und wähle das Projekt. Jede Aktion und jeder Setup-Befehl hat einen Button **Move to repository**, und jeder Eintrag aus dem Repository hat **Move to my settings**. Starter auf dem Bildschirm für neue Sitzungen zeigen dasselbe Paar beim Überfahren. Pläne haben es in jeder Zeile des Tabs „Pläne“.
+Öffne **Settings → Projects** und wähle das Projekt. Jede Aktion und jeder Setup-Befehl hat einen Button **Move to repository**, und jeder Eintrag aus dem Repository hat **Move to my settings**. Starter auf dem Bildschirm für neue Sitzungen zeigen dasselbe Paar beim Überfahren.
 
 Verschieben heißt verschieben. Der Eintrag verlässt den einen Ort und landet am anderen, nichts wird verdoppelt.
 
@@ -57,8 +56,7 @@ Einträge aus dem Repository tragen das Abzeichen **In repo**. Repository-Aktion
   ],
   "draftStarters": [
     { "type": "skill", "name": "triage-prs" }
-  ],
-  "plansDir": "docs/plans"
+  ]
 }
 ```
 
@@ -72,7 +70,7 @@ Nur `version` ist Pflicht. Alle anderen Schlüssel sind optional, und OpenChambe
 
 `draftStarters` heftet Befehle und Skills an den Bildschirm für neue Sitzungen. Jeder Eintrag hat die Form `{ "type": "command" | "skill", "name": "..." }`, und der Befehl oder Skill selbst muss in der OpenCode-Konfiguration des Repositorys existieren.
 
-`plansDir` ist der Ort der Repository-Pläne. Lass ihn weg, um `.openchamber/plans` zu verwenden. Siehe unten.
+`plansDir` hat in früheren Versionen den Ordner für Repository-Pläne angegeben. Andere Werkzeuge lesen ihn vielleicht noch, deshalb kann er bleiben, aber OpenChamber zeigt keine Pläne aus diesem Ordner mehr an und schreibt keine mehr hinein.
 
 Du kannst diese Datei von Hand schreiben. Ein Schlüssel mit falscher Form macht die ganze Datei ungültig, und die Seite Projects sagt dir warum, statt ihn stillschweigend zu ignorieren.
 
@@ -92,14 +90,8 @@ Die Antwort ist an die Befehle selbst gebunden. Wenn ein Pull einen Repository-B
 
 Einen eigenen Befehl ins Repository zu verschieben gilt als Vertrauen, denn du hast ihn gerade gesehen.
 
-## Pläne im Repository
-
-Pläne aus dem Tab „Pläne“ können ebenfalls im Repository liegen, als Markdown-Dateien. Der Standardordner ist `.openchamber/plans`. Setze **Plans folder** in den Projekteinstellungen, um einen anderen Ordner im Repository zu verwenden, etwa `docs/plans`, wenn das Team seine Pläne schon dort hat. Ein eigener Ordner ersetzt den Standard vollständig: OpenChamber liest und schreibt nur diesen Ordner, verschiebe vorhandene Dateien beim Wechsel also selbst.
-
-Jede `.md`-Datei in diesem Ordner erscheint im Tab „Pläne“, auch Dateien aus anderen Werkzeugen. Beim Bearbeiten in OpenChamber wird die Datei so gespeichert, wie du sie getippt hast. Ein Plan, den du ins Repository verschiebst, behält seine Identität, sodass Sitzungen, die ihn angehängt hatten, ihn weiterhin finden.
-
 ## Verwandt
 
 - [Projektaktionen](/de/project-actions/)
 - [Worktrees](/de/worktrees/)
-- [Projektnotizen, Todos und Pläne](/de/notes-todos-plans/)
+- [Notizen, Aufgaben und Pläne](/de/notes-todos-plans/)

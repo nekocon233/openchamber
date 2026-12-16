@@ -1,6 +1,6 @@
 ---
 title: Configurazione del repository
-description: Tieni azioni di progetto, comandi di preparazione dei worktree, starter e piani nel repository, così chiunque lo scarichi li riceve.
+description: Tieni azioni di progetto, comandi di preparazione dei worktree e starter nel repository, così chiunque lo scarichi li riceve.
 ---
 
 # Configurazione del repository
@@ -13,16 +13,15 @@ OpenChamber li salva in `.openchamber/project.json`, nella radice del repository
 
 | Resta nelle tue impostazioni | Può andare nel repository |
 |---|---|
-| Note e attività | Azioni di progetto |
-| Attività pianificate | Comandi di preparazione dei worktree |
-| Quali azioni del repository hai nascosto | Starter delle bozze (comandi e skill fissati) |
-| La tua risposta sulla fiducia nei comandi del repository | Piani |
+| Attività pianificate | Azioni di progetto |
+| Quali azioni del repository hai nascosto | Comandi di preparazione dei worktree |
+| La tua risposta sulla fiducia nei comandi del repository | Starter delle bozze (comandi e skill fissati) |
 
-Le attività pianificate sono tue e non finiscono mai nel repository. Anche note e attività restano nelle tue impostazioni, a meno che tu non attivi **Mantieni note e attività nel repository** per il progetto (vedi [Note, attività e piani del progetto](/it/notes-todos-plans/)).
+Le attività pianificate sono tue e non finiscono mai nel repository. Note, attività e piani non appartengono a nessun progetto. Tutti i progetti condividono un unico insieme, conservato nei dati di OpenChamber, e nulla di esso finisce nel repository. Vedi [Note, attività e piani](/it/notes-todos-plans/).
 
 ## Spostare un elemento
 
-Apri **Impostazioni → Progetti** e scegli il progetto. Ogni azione e ogni comando di preparazione ha un pulsante **Sposta nel repository**, e ogni elemento che arriva dal repository ha **Sposta nelle mie impostazioni**. Gli starter nella schermata della nuova sessione mostrano la stessa coppia al passaggio del mouse. I piani ce l'hanno su ogni riga della scheda Piani.
+Apri **Impostazioni → Progetti** e scegli il progetto. Ogni azione e ogni comando di preparazione ha un pulsante **Sposta nel repository**, e ogni elemento che arriva dal repository ha **Sposta nelle mie impostazioni**. Gli starter nella schermata della nuova sessione mostrano la stessa coppia al passaggio del mouse.
 
 Uno spostamento è solo questo: l'elemento lascia un posto e arriva nell'altro, senza duplicati.
 
@@ -57,8 +56,7 @@ Gli elementi che arrivano dal repository mostrano il badge **Nel repository**. P
   ],
   "draftStarters": [
     { "type": "skill", "name": "triage-prs" }
-  ],
-  "plansDir": "docs/plans"
+  ]
 }
 ```
 
@@ -72,7 +70,7 @@ Solo `version` è obbligatoria. Tutte le altre chiavi sono facoltative, e OpenCh
 
 `draftStarters` fissa comandi e skill nella schermata della nuova sessione. Ogni voce è `{ "type": "command" | "skill", "name": "..." }`, e il comando o la skill deve esistere nella configurazione OpenCode del repository.
 
-`plansDir` è dove vivono i piani del repository. Omettila per usare `.openchamber/plans`. Vedi più sotto.
+`plansDir` indicava la cartella dei piani del repository nelle versioni precedenti. Altri strumenti possono ancora leggerla, quindi può restare, ma OpenChamber non elenca più i piani di quella cartella e non ci scrive più.
 
 Puoi scrivere questo file a mano. Una chiave con la forma sbagliata rende non valido l'intero file, e la pagina Progetti ti dice perché invece di ignorarlo in silenzio.
 
@@ -92,14 +90,8 @@ La risposta è legata ai comandi stessi. Quando un pull cambia un comando del re
 
 Spostare un tuo comando nel repository vale come fidarsi di esso, dato che l'hai appena visto.
 
-## Piani nel repository
-
-Anche i piani della scheda Piani possono vivere nel repository, come file Markdown. La cartella predefinita è `.openchamber/plans`. Imposta **Cartella dei piani** nelle impostazioni del progetto per usare un'altra cartella dentro il repository, per esempio `docs/plans` se il tuo team tiene già lì i piani. Una cartella personalizzata sostituisce completamente quella predefinita: OpenChamber legge e scrive solo in quella cartella, quindi quando la cambi sposta tu i file esistenti.
-
-Ogni file `.md` in quella cartella compare nella scheda Piani, compresi i file scritti da altri strumenti. Modificarne uno in OpenChamber salva il file così come l'hai scritto. Un piano che sposti nel repository mantiene la sua identità, quindi le sessioni che lo avevano allegato lo trovano ancora.
-
 ## Correlati
 
 - [Azioni del progetto](/it/project-actions/)
 - [Sessioni nei worktree](/it/worktrees/)
-- [Note, attività e piani del progetto](/it/notes-todos-plans/)
+- [Note, attività e piani](/it/notes-todos-plans/)

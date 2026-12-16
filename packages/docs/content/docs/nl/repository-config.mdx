@@ -1,6 +1,6 @@
 ---
 title: Repositoryconfiguratie
-description: Bewaar projectacties, worktree-inrichtingsopdrachten, startopties en plannen in de repository zodat het hele team ze krijgt.
+description: Bewaar projectacties, worktree-inrichtingsopdrachten en startopties in de repository zodat het hele team ze krijgt.
 ---
 
 # Repositoryconfiguratie
@@ -13,16 +13,15 @@ OpenChamber bewaart ze in `.openchamber/project.json` in de hoofdmap van de repo
 
 | Blijft in uw instellingen | Kan naar de repository |
 |---|---|
-| Notities en taken | Projectacties |
-| Geplande taken | Worktree-inrichtingsopdrachten |
-| Welke repositoryacties u verbergt | Startopties voor nieuwe sessies: vastgezette opdrachten en skills |
-| Uw vertrouwensbeslissing voor repositoryopdrachten | Plannen |
+| Geplande taken | Projectacties |
+| Welke repositoryacties u verbergt | Worktree-inrichtingsopdrachten |
+| Uw vertrouwensbeslissing voor repositoryopdrachten | Startopties voor nieuwe sessies: vastgezette opdrachten en skills |
 
-Geplande taken zijn persoonlijk en komen nooit in de repository terecht. Notities en taken blijven ook in uw instellingen, tenzij u voor het project **Notities en taken in de repository bewaren** aanzet (zie [Projectnotities, taken en plannen](/nl/notes-todos-plans/)).
+Geplande taken zijn persoonlijk en komen nooit in de repository terecht. Notities, taken en plannen horen helemaal niet bij een project. Alle projecten delen één verzameling in de eigen gegevens van OpenChamber, en daarvan komt niets in de repository. Zie [Notities, taken en plannen](/nl/notes-todos-plans/).
 
 ## Een onderdeel verplaatsen
 
-Open **Instellingen → Projecten** en kies het project. Elke actie en inrichtingsopdracht heeft een knop **Naar repository verplaatsen**. Onderdelen uit de repository hebben **Naar mijn instellingen verplaatsen**. Bij startopties op het scherm voor nieuwe sessies verschijnen dezelfde knoppen als u erover beweegt. Bij plannen staan ze op elke rij van het tabblad Plannen.
+Open **Instellingen → Projecten** en kies het project. Elke actie en inrichtingsopdracht heeft een knop **Naar repository verplaatsen**. Onderdelen uit de repository hebben **Naar mijn instellingen verplaatsen**. Bij startopties op het scherm voor nieuwe sessies verschijnen dezelfde knoppen als u erover beweegt.
 
 Het onderdeel wordt echt verplaatst: het verdwijnt op de ene plek en verschijnt op de andere. Er wordt geen kopie gemaakt.
 
@@ -57,8 +56,7 @@ Onderdelen uit de repository krijgen het label **In repo**. Met **Voor mij verbe
   ],
   "draftStarters": [
     { "type": "skill", "name": "triage-prs" }
-  ],
-  "plansDir": "docs/plans"
+  ]
 }
 ```
 
@@ -72,7 +70,7 @@ Alleen `version` is verplicht. Alle andere sleutels zijn optioneel. OpenChamber 
 
 `draftStarters` zet opdrachten en skills vast op het scherm voor een nieuwe sessie. Elke vermelding heeft de vorm `{ "type": "command" | "skill", "name": "..." }`. De opdracht of skill zelf moet bestaan in de OpenCode-configuratie van de repository.
 
-`plansDir` bepaalt waar repositoryplannen staan. Zonder deze sleutel wordt `.openchamber/plans` gebruikt. Zie hieronder.
+`plansDir` noemde in eerdere versies de map voor repositoryplannen. Andere tools lezen de sleutel misschien nog, dus hij kan blijven staan, maar OpenChamber toont geen plannen uit die map meer en schrijft er ook geen plannen meer in.
 
 U kunt dit bestand ook zelf schrijven. Een sleutel met een onjuiste structuur maakt het hele bestand ongeldig. De projectenpagina toont dan de reden in plaats van het stilzwijgend te negeren.
 
@@ -92,14 +90,8 @@ Het antwoord hoort bij de opdrachttekst zelf. Als een pull een repositoryopdrach
 
 Een eigen opdracht naar de repository verplaatsen geldt als vertrouwen, omdat u die opdracht zojuist zelf hebt gezien.
 
-## Plannen in de repository
-
-Plannen in het tabblad Plannen kunnen ook als Markdown-bestanden in de repository staan. Standaard is de map `.openchamber/plans`. Stel **Plannenmap** in de projectinstellingen in op een andere map binnen de repository, bijvoorbeeld `docs/plans` als uw team die al gebruikt. Een eigen map vervangt de standaardmap volledig. OpenChamber leest en schrijft dan alleen die map, dus verplaats bestaande bestanden zelf wanneer u dit wijzigt.
-
-Elk `.md`-bestand in die map verschijnt in het tabblad Plannen, ook bestanden van andere tools. Bewerken in OpenChamber slaat de tekst op zoals u die hebt ingevoerd. Een plan behoudt zijn identiteit wanneer u het naar de repository verplaatst. Sessies waaraan het al was gekoppeld, kunnen het dus nog steeds vinden.
-
 ## Zie ook
 
 - [Projectacties](/nl/project-actions/)
 - [Worktrees](/nl/worktrees/)
-- [Projectnotities, taken en plannen](/nl/notes-todos-plans/)
+- [Notities, taken en plannen](/nl/notes-todos-plans/)

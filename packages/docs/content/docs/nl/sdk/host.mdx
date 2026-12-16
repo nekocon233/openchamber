@@ -87,7 +87,7 @@ await host.openSurface("notes", { tab: "todos" });
 await host.openSurface("plugin:tasks-demo", { item: { kind: "link", identifier: "DEMO-12" } });
 ```
 
-`notes` opent Projectkennis. `tab` kiest `notes`, `todos` of `plans`, ook als het paneel al openstaat. De keuze geldt voor alle projecten en wordt teruggezet als de app herlaadt.
+`notes` opent het paneel **Kennis**. `tab` kiest `notes`, `todos` of `plans`, ook als het paneel al openstaat. De keuze geldt voor alle projecten en wordt teruggezet als de app herlaadt.
 
 Gebruik `plugin:<id>` met de manifest-ID van uw extensie. Het paneel ontvangt het `GuestItem` via `onItem`, net als bij een klik op een gekoppeld item, ook als het paneel al openstaat. Op de telefoon moet het manifest `panel.mobile` instellen voor het werkruimtetabblad van de extensie.
 
@@ -211,24 +211,24 @@ De momentopname is `{ kind: "shells", scope, shells, ended }`, waarbij `scope` h
 
 OpenCode bewaart de uitvoer van beëindigde opdrachten voor de laatste 25 beëindigde opdrachten per map. Een gestopte opdracht verliest haar uitvoer meteen. Een shell lezen die OpenChamber nooit zag, of uitvoer die OpenCode niet meer heeft, geeft `NOT_FOUND`. Hetzelfde geldt voor het stoppen van een shell die niet draait. Een niet-goedgekeurd recht `shells` geeft `NOT_GRANTED`.
 
-## Projectkennis
+## Kennis
 
-Declareer `knowledge` in `contributes.capabilities`. Het goedkeuringsvenster zegt: "Bekijk de plannen en taken in Projectkennis voor elk project dat u hebt toegevoegd, inclusief persoonlijke plannen, en open een plan. Notities en het geheugen van agents blijven privé. Er kan niets worden gewijzigd." Gebruik een `projectId` uit `listProjects()`. Absolute bestandspaden en de kennismap van Chats blijven ook privé.
+Declareer `knowledge` in `contributes.capabilities`. Het goedkeuringsvenster vertelt de gebruiker dat de extensie de plannen en taken in het paneel **Kennis** kan bekijken en een plan kan openen, dat notities en het geheugen van agents privé blijven en dat er niets kan worden gewijzigd. Gebruik een `projectId` uit `listProjects()`. De inhoud van het paneel **Kennis** is één verzameling die alle projecten delen, dus elke geregistreerde `projectId` leest dezelfde plannen en taken. Absolute bestandspaden blijven ook privé.
 
 | Methode | Resultaat |
 | --- | --- |
 | `listKnowledge(projectId, options?)` | Een momentopname met maximaal 200 plannen en 200 taken. Geef `plansOffset` of `todosOffset` mee om volgende pagina's te lezen |
 | `onKnowledge(projectId, listener)` | De eerste pagina en wijzigingen in die momentopname. Wacht met `await` op de registratie voor de afmeldfunctie. Valt onder dezelfde limiet van 32 abonnementen per frame |
 | `readKnowledgePlan(projectId, planId)` | `{ id, title, body }`. Een planbestand groter dan 800.000 bytes kan toch in de lijst staan. Lezen of openen geeft dan `FILE_TOO_LARGE` |
-| `openKnowledgePlan(projectId, planId)` | Toont een specifiek plan in Notities. Het project moet al het project zijn dat Notities voor het frame toont. Gebruik `openSurface('notes', { tab: 'plans' })` om alleen het tabblad te openen |
+| `openKnowledgePlan(projectId, planId)` | Toont een specifiek plan in het paneel **Kennis**. Gebruik `openSurface('notes', { tab: 'plans' })` om alleen het tabblad te openen |
 
-Offsets zijn niet-negatieve veilige gehele getallen die bij 0 beginnen, in de huidige volgorde van elke lijst. Door wijzigingen tussen verzoeken kunnen items verschuiven. Volg `onKnowledge` en vergelijk `plansTotal` en `todosTotal` tijdens het bladeren. De totalen tellen de beschikbare items vóór het opdelen in pagina's. `complete` is alleen `true` als de momentopname `ready` is, beide volledige lijsten bevat en er geen fout is in de map met gedeelde plannen.
+Offsets zijn niet-negatieve veilige gehele getallen die bij 0 beginnen, in de huidige volgorde van elke lijst. Door wijzigingen tussen verzoeken kunnen items verschuiven. Volg `onKnowledge` en vergelijk `plansTotal` en `todosTotal` tijdens het bladeren. De totalen tellen de beschikbare items vóór het opdelen in pagina's. `complete` is alleen `true` als de momentopname `ready` is en beide volledige lijsten bevat.
 
-De lijst wacht op een verse leesactie. `loading` markeert de eerste keer laden van een abonnement. Bij het verversen van geladen gegevens blijft de status `ready`. `error` kan eerdere gegevens bevatten. Het aantal stappen van een plan kan na bewerkingen met een bestandstool achterlopen tot de volgende wijziging in Projectkennis, vensterfocus of herverbinding.
+De lijst wacht op een verse leesactie. `loading` markeert de eerste keer laden van een abonnement. Bij het verversen van geladen gegevens blijft de status `ready`. `error` kan eerdere gegevens bevatten. Het aantal stappen van een plan kan na bewerkingen met een bestandstool achterlopen tot de volgende wijziging in het paneel **Kennis**, vensterfocus of herverbinding.
 
-De ID van plannen die rechtstreeks uit de gedeelde map komen bevat hun bestandsnaam, bijvoorbeeld `shared:roadmap.md`. De `sessionId` van een plan is de sessie waarnaar het plan het laatst is gestuurd, of `null`.
+De `sessionId` van een plan is de sessie waarnaar het plan het laatst is gestuurd, of `null`.
 
-Zonder goedkeuring geven aanroepen `NOT_GRANTED`. Een niet-geregistreerd project of een ontbrekend plan of bestand geeft `NOT_FOUND`. Een plan openen in een ander geregistreerd project geeft `HOST_REJECTED`; open eerst een sessie in dat project. Openen zonder map geeft `NO_DIRECTORY`. Electron Mini Chat ondersteunt lezen, maar geeft `UNSUPPORTED` bij het openen van een plan. VS Code laadt geen extensies.
+Zonder goedkeuring geven aanroepen `NOT_GRANTED`. Een niet-geregistreerd project of een ontbrekend plan of bestand geeft `NOT_FOUND`. Openen zonder map geeft `NO_DIRECTORY`. Electron Mini Chat ondersteunt lezen, maar geeft `UNSUPPORTED` bij het openen van een plan. VS Code laadt geen extensies.
 
 ## Microfoon
 

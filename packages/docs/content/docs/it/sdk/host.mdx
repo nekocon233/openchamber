@@ -87,7 +87,7 @@ await host.openSurface("notes", { tab: "todos" });
 await host.openSurface("plugin:tasks-demo", { item: { kind: "link", identifier: "DEMO-12" } });
 ```
 
-`notes` apre Conoscenza del progetto. `tab` seleziona `notes`, `todos` o `plans`, anche quando il pannello è già aperto. La selezione è condivisa tra i progetti e si azzera quando l'app viene ricaricata.
+`notes` apre il pannello **Conoscenza**. `tab` seleziona `notes`, `todos` o `plans`, anche quando il pannello è già aperto. La selezione è condivisa tra i progetti e si azzera quando l'app viene ricaricata.
 
 Usa `plugin:<id>` con l'ID del manifest della tua estensione. Il pannello riceve il `GuestItem` tramite `onItem` come per un clic su un chip, anche quando il pannello è già aperto. Sul telefono il manifest deve impostare `panel.mobile` per la scheda dell'estensione nell'area di lavoro.
 
@@ -211,24 +211,24 @@ Lo snapshot è `{ kind: "shells", scope, shells, ended }`, con `scope` che ripet
 
 OpenCode conserva l'output dei comandi terminati per gli ultimi 25 per cartella. Un comando arrestato perde subito il suo output. Leggere una shell che OpenChamber non ha mai visto, o un output che OpenCode non ha più, dà `NOT_FOUND`. Lo stesso vale per arrestare una shell che non è in esecuzione. Una capability `shells` non approvata dà `NOT_GRANTED`.
 
-## Conoscenza del progetto
+## Conoscenza
 
-Dichiara `knowledge` in `contributes.capabilities`. La finestra di approvazione dice: "Vede i piani e le cose da fare in Conoscenza del progetto per ogni progetto che hai aggiunto, inclusi i piani personali, e può aprire un piano. Note e memoria degli agenti restano private. Non si può modificare nulla." Usa un `projectId` restituito da `listProjects()`. Anche i percorsi assoluti dei file e la radice della conoscenza delle Chat restano privati.
+Dichiara `knowledge` in `contributes.capabilities`. La finestra di approvazione dice all'utente che l'estensione può vedere i piani e le cose da fare nel pannello **Conoscenza** e aprire un piano, che le note e la memoria degli agenti restano private e che non si può modificare nulla. Usa un `projectId` restituito da `listProjects()`. La conoscenza è un unico insieme condiviso da tutti i progetti, quindi ogni `projectId` registrato legge gli stessi piani e le stesse cose da fare. Anche i percorsi assoluti dei file restano privati.
 
 | Metodo | Risultato |
 | --- | --- |
 | `listKnowledge(projectId, options?)` | Uno snapshot con fino a 200 piani e 200 cose da fare. Passa `plansOffset` o `todosOffset` per leggere le pagine successive |
 | `onKnowledge(projectId, listener)` | La prima pagina e le modifiche a quello snapshot. Attendi la registrazione per ottenere la funzione che annulla l'iscrizione. Condivide il limite di 32 sottoscrizioni per frame |
 | `readKnowledgePlan(projectId, planId)` | `{ id, title, body }`. Un file di piano oltre gli 800.000 byte può comparire comunque nell'elenco. Leggerlo o aprirlo restituisce `FILE_TOO_LARGE` |
-| `openKnowledgePlan(projectId, planId)` | Mostra un piano specifico in Note. Il progetto deve essere già quello che Note mostra per il frame. Usa `openSurface('notes', { tab: 'plans' })` per aprire solo la scheda |
+| `openKnowledgePlan(projectId, planId)` | Mostra un piano specifico nel pannello **Conoscenza**. Usa `openSurface('notes', { tab: 'plans' })` per aprire solo la scheda |
 
-Gli offset sono interi sicuri non negativi che partono da 0 nell'ordine corrente di ogni elenco. Le modifiche possono spostare le voci tra una richiesta e l'altra. Osserva `onKnowledge` e confronta `plansTotal` e `todosTotal` durante la paginazione. I totali contano le voci disponibili prima della paginazione. `complete` è `true` solo se lo snapshot è pronto, include entrambi gli elenchi completi e non ha errori della cartella condivisa dei piani.
+Gli offset sono interi sicuri non negativi che partono da 0 nell'ordine corrente di ogni elenco. Le modifiche possono spostare le voci tra una richiesta e l'altra. Osserva `onKnowledge` e confronta `plansTotal` e `todosTotal` durante la paginazione. I totali contano le voci disponibili prima della paginazione. `complete` è `true` solo se lo snapshot è pronto e include entrambi gli elenchi completi.
 
-L'elenco aspetta una lettura aggiornata. `loading` segna il primo caricamento di una sottoscrizione. L'aggiornamento di dati già caricati li mantiene `ready`. `error` può conservare i dati precedenti. Il conteggio dei passi di un piano può restare indietro dopo modifiche fatte con gli strumenti sui file, fino alla prossima modifica in Conoscenza del progetto, al focus della finestra o a una riconnessione.
+L'elenco aspetta una lettura aggiornata. `loading` segna il primo caricamento di una sottoscrizione. L'aggiornamento di dati già caricati li mantiene `ready`. `error` può conservare i dati precedenti. Il conteggio dei passi di un piano può restare indietro dopo modifiche fatte con gli strumenti sui file, fino alla prossima modifica nel pannello **Conoscenza**, al focus della finestra o a una riconnessione.
 
-I piani elencati direttamente dalla cartella condivisa includono il nome del file nell'ID, ad esempio `shared:roadmap.md`. Il `sessionId` di un piano è la sessione a cui il piano è stato inviato l'ultima volta, o `null`.
+Il `sessionId` di un piano è la sessione a cui il piano è stato inviato l'ultima volta, o `null`.
 
-Senza approvazione, le chiamate restituiscono `NOT_GRANTED`. Un progetto non registrato o un piano o file mancante dà `NOT_FOUND`. Aprire un piano in un altro progetto registrato restituisce `HOST_REJECTED`; apri prima una sessione in quel progetto. Aprire senza una cartella dà `NO_DIRECTORY`. La Mini Chat di Electron supporta le letture ma restituisce `UNSUPPORTED` per l'apertura di un piano. VS Code non carica le estensioni.
+Senza approvazione, le chiamate restituiscono `NOT_GRANTED`. Un progetto non registrato o un piano o file mancante dà `NOT_FOUND`. Aprire senza una cartella dà `NO_DIRECTORY`. La Mini Chat di Electron supporta le letture ma restituisce `UNSUPPORTED` per l'apertura di un piano. VS Code non carica le estensioni.
 
 ## Microfono
 

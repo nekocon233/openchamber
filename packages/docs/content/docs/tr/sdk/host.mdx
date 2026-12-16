@@ -87,7 +87,7 @@ await host.openSurface("notes", { tab: "todos" });
 await host.openSurface("plugin:tasks-demo", { item: { kind: "link", identifier: "DEMO-12" } });
 ```
 
-`notes`, Proje bilgisi panelini açar. `tab`, panel zaten açık olsa bile `notes`, `todos` veya `plans` sekmesini seçer. Seçim projeler arasında ortaktır ve uygulama yeniden yüklendiğinde sıfırlanır.
+`notes`, **Bilgi** panelini açar. `tab`, panel zaten açık olsa bile `notes`, `todos` veya `plans` sekmesini seçer. Seçim projeler arasında ortaktır ve uygulama yeniden yüklendiğinde sıfırlanır.
 
 `plugin:<id>` biçimini uzantınızın manifestteki kimliğiyle kullanın. Panel, `GuestItem` değerini bir öğe etiketine tıklandığında olduğu gibi `onItem` üzerinden alır; panel zaten açık olsa bile. Telefonda uzantının çalışma alanı sekmesi için manifestte `panel.mobile` ayarlanmış olmalıdır.
 
@@ -211,24 +211,24 @@ Anlık görüntü `{ kind: "shells", scope, shells, ended }` biçimindedir; `sco
 
 OpenCode, bitmiş bir komutun çıktısını her dizin için son 25 bitmiş komut boyunca saklar. Durdurulan bir komut çıktısını hemen kaybeder. OpenChamber'ın hiç görmediği bir kabuğu ya da OpenCode'un artık tutmadığı bir çıktıyı okumak `NOT_FOUND` olur. Çalışmayan bir kabuğu durdurmak da öyle. Onaylanmamış bir `shells` yeteneği `NOT_GRANTED` olur.
 
-## Proje bilgisi
+## Bilgi
 
-`contributes.capabilities` içinde `knowledge` bildirin. Onay iletişim kutusu şunu söyler: "Eklediğin her projenin proje bilgisindeki planları ve yapılacakları, kişisel planlar dahil, gör ve bir planı aç. Notlar ve ajan belleği gizli kalır. Hiçbir şey değiştirilemez." `listProjects()` ile aldığınız bir `projectId` kullanın. Mutlak dosya yolları ve Sohbetler'in bilgi kökü de gizli kalır.
+`contributes.capabilities` içinde `knowledge` bildirin. Onay iletişim kutusu kullanıcıya, uzantının **Bilgi** panelindeki planları ve yapılacakları görebileceğini ve bir planı açabileceğini, notların ve ajan belleğinin gizli kaldığını ve hiçbir şeyin değiştirilemeyeceğini söyler. `listProjects()` ile aldığınız bir `projectId` kullanın. Tüm projeler tek bir bilgi setini paylaşır, bu yüzden kayıtlı her `projectId` aynı planları ve yapılacakları okur. Mutlak dosya yolları da gizli kalır.
 
 | Metod | Sonuç |
 | --- | --- |
 | `listKnowledge(projectId, options?)` | En fazla 200 plan ve 200 yapılacak iş içeren bir anlık görüntü. Sonraki sayfaları okumak için `plansOffset` veya `todosOffset` verin |
 | `onKnowledge(projectId, listener)` | İlk sayfa ve o anlık görüntüdeki değişiklikler. Aboneliği bitiren fonksiyon için kaydı `await` ile bekleyin. Çerçeve başına 32 aboneliklik ortak sınırı paylaşır |
 | `readKnowledgePlan(projectId, planId)` | `{ id, title, body }`. 800.000 bayttan büyük bir plan dosyası listede yine görünebilir. Onu okumak veya açmak `FILE_TOO_LARGE` döndürür |
-| `openKnowledgePlan(projectId, planId)` | Belirli bir planı Notlar'da gösterir. Proje, Notlar'ın o çerçeve için zaten gösterdiği proje olmalıdır. Yalnızca sekmeyi açmak için `openSurface('notes', { tab: 'plans' })` kullanın |
+| `openKnowledgePlan(projectId, planId)` | Belirli bir planı **Bilgi** panelinde gösterir. Yalnızca sekmeyi açmak için `openSurface('notes', { tab: 'plans' })` kullanın |
 
-Başlangıç konumları (offset), her listenin güncel sırasında 0'dan başlayan negatif olmayan güvenli tam sayılardır. İstekler arasındaki değişiklikler öğeleri kaydırabilir. Sayfaları okurken `onKnowledge` akışını izleyin ve `plansTotal` ile `todosTotal` değerlerini karşılaştırın. Toplamlar, sayfalamadan önce erişilebilen öğeleri sayar. `complete` ancak anlık görüntü hazırsa, iki listenin tamamını içeriyorsa ve paylaşılan planlar klasöründe hata yoksa `true` olur.
+Başlangıç konumları (offset), her listenin güncel sırasında 0'dan başlayan negatif olmayan güvenli tam sayılardır. İstekler arasındaki değişiklikler öğeleri kaydırabilir. Sayfaları okurken `onKnowledge` akışını izleyin ve `plansTotal` ile `todosTotal` değerlerini karşılaştırın. Toplamlar, sayfalamadan önce erişilebilen öğeleri sayar. `complete` ancak anlık görüntü hazırsa ve iki listenin tamamını içeriyorsa `true` olur.
 
-Liste güncel bir okumayı bekler. `loading` bir aboneliğin ilk yüklemesini belirtir. Yüklenmiş veriyi yenilemek durumu `ready` tutar. `error` önceki verileri içerebilir. Dosya araçlarıyla yapılan düzenlemelerden sonra plan adım sayıları, bir sonraki Proje bilgisi değişikliğine, pencere odağına veya yeniden bağlanmaya kadar geride kalabilir.
+Liste güncel bir okumayı bekler. `loading` bir aboneliğin ilk yüklemesini belirtir. Yüklenmiş veriyi yenilemek durumu `ready` tutar. `error` önceki verileri içerebilir. Dosya araçlarıyla yapılan düzenlemelerden sonra plan adım sayıları, **Bilgi** panelindeki bir sonraki değişikliğe, pencere odağına veya yeniden bağlanmaya kadar geride kalabilir.
 
-Doğrudan paylaşılan klasörden listelenen planların kimliği dosya adını içerir, örneğin `shared:roadmap.md`. Bir planın `sessionId` değeri, planın en son gönderildiği oturumdur ya da `null` olur.
+Bir planın `sessionId` değeri, planın en son gönderildiği oturumdur ya da `null` olur.
 
-Onay yoksa çağrılar `NOT_GRANTED` döndürür. Kayıtsız bir proje ya da bulunamayan bir plan veya dosya `NOT_FOUND` olur. Başka bir kayıtlı projedeki planı açmak `HOST_REJECTED` döndürür; önce o projede bir oturum açın. Dizin olmadan açmak `NO_DIRECTORY` olur. Electron Mini Sohbet okumayı destekler, ancak plan açmak için `UNSUPPORTED` döndürür. VS Code uzantıları yüklemez.
+Onay yoksa çağrılar `NOT_GRANTED` döndürür. Kayıtsız bir proje ya da bulunamayan bir plan veya dosya `NOT_FOUND` olur. Dizin olmadan açmak `NO_DIRECTORY` olur. Electron Mini Sohbet okumayı destekler, ancak plan açmak için `UNSUPPORTED` döndürür. VS Code uzantıları yüklemez.
 
 ## Mikrofon
 

@@ -1,25 +1,27 @@
 ---
-title: Project Notes, Todos & Plans
-description: Keep notes, a todo list, and saved plans for each project.
+title: Notes, Todos & Plans
+description: Keep notes, a todo list and saved plans in one place that every project and chat shares.
 ---
 
-# Project Notes, Todos & Plans
+# Notes, Todos & Plans
 
-Each project has its own scratch space for notes, a todo list, and saved plans. They belong to the project, not to any one session, so they stick around as you move between sessions. Find them in the **Project knowledge** panel on the right (in the workspace drawer on mobile), with tabs for Notes, Todo, Plans and, when agent memory is on, Memory.
+The **Knowledge** panel on the right (in the workspace drawer on mobile) holds your notes, a todo list and saved plans, with tabs for Notes, Todo, Plans and, when agent memory is on, Memory. There is one set for all your work. Every project, worktree, chat and session shows the same entries, so a todo you add in one project is still there when you switch to another. With account sync on, the whole set syncs with your account.
 
-Each section has the same field at the top for adding an entry. Type and press **Enter** or **Add** at the end of the field; in notes, **Shift+Enter** starts a new line. Text you have not added yet stays in the field when you switch tabs or panels or reload the app, separately for each project. The search button next to the tabs opens a search bar that looks through all sections at once; each tab shows how many matches it has. **Esc** closes the search and clears it.
+Each section has the same field at the top for adding an entry. Type and press **Enter** or **Add** at the end of the field; in notes, **Shift+Enter** starts a new line. Text you have not added yet stays in the field when you switch tabs or panels or reload the app. The search button next to the tabs opens a search bar that looks through all sections at once; each tab shows how many matches it has. **Esc** closes the search and clears it.
 
 When the panel is wide, for example after you expand it, notes, plans and memory show the list on the left and the open entry on the right, so the list stays in view while you read and edit.
 
 ## Notes
 
-Each note is a card. Its first line is the title, and the lines under it show as a short preview with Markdown formatting. Click a card to open the note in the panel; the list stays where it was, and the back arrow at the start of the note's toolbar or **Esc** returns to it. An open note is formatted text you edit directly: Markdown symbols such as `#` and `**` appear only on the line you are editing, and it saves as you type. A note you saved from a chat says **From chat**, and clicking that opens the message it came from.
+Each note is a card. Its first line is the title, and the lines under it show as a short preview with Markdown formatting. Click a card to open the note in the panel; the list stays where it was, and the back arrow at the start of the note's toolbar or **Esc** returns to it. An open note is formatted text you edit directly: Markdown symbols such as `#` and `**` appear only on the line you are editing, and it saves as you type.
 
-The pin on a note adds it to the current session's context, so the agent gets it with your next message. A pinned note says **In session context**. Pins belong to one session; other sessions in the project do not get them.
+To keep part of a reply, select it and choose **Add to notes**. This works in chats as well as in projects. A note saved that way says **From chat**, and clicking that opens the message it came from.
+
+The pin on a note adds it to the current session's context, so the agent gets it with your next message. A pinned note says **In session context**. Pins belong to one session; other sessions do not get them.
 
 ## Todos
 
-A simple checklist. Add items, check them off, and reorder them by dragging. Click a todo's text to edit it: **Enter** saves, **Esc** keeps the old text. The row menu (right-click, or **⋯** on a phone) also has **Edit**, and on a finished todo **Clear completed** removes all finished ones.
+A simple checklist. Add items, check them off, and reorder them by dragging anywhere in the list. Click a todo's text to edit it: **Enter** saves, **Esc** keeps the old text. The row menu (right-click, or **⋯** on a phone) also has **Edit**, and on a finished todo **Clear completed** removes all finished ones.
 
 A todo an agent filed under a plan shows the plan's name at the end of the row; click it to open the plan. A lock means the todo waits for others to be finished first.
 
@@ -29,21 +31,25 @@ Each todo has a **send** menu so you can hand it to the agent:
 - start a new session with it
 - start a new [worktree session](/worktrees/) with it (only when the project is a git repo)
 
+A new session or worktree starts in the project of the conversation you have open. In a chat, a new session is a new chat, and there is no worktree option.
+
 ## Plans
 
 A place to keep longer plans as saved files. Type a title in the field and press **Enter** to create a plan; it opens right away so you can write it. You can also import a plan from a Markdown or text file with the upload button in the same field.
 
 Click a plan to open it in the panel. It opens ready to read; the eye button switches between reading and editing the Markdown. **Implement** sends the plan to a new session or a [worktree session](/worktrees/) to build it, and the **⋯** menu has **Improve**, copy, the pin, the session working on the plan, and delete. Todos an agent filed under the plan show under its text, where you can check them off.
 
-Like notes, a plan can be pinned to the current session. The row menu moves a plan into the repository's plans folder, so everyone who pulls the repository sees it, or back into your own plans, and deletes it.
+Implement, Improve and **Run on several models** start their sessions in the project of the conversation you have open. In a chat, the new session is a new chat, and there is no worktree option.
+
+Like notes, a plan can be pinned to the current session. The row menu also deletes it.
 
 ## Memory
 
-Memory is what agents keep for themselves between sessions: your corrections and preferences, decisions and their reasons, facts about the project that took effort to find. Agents save entries as they work, and every new session gets the list of titles and opens an entry when it's relevant. The Memory tab shows what's stored, with a switch between **About you**, which every project sees, and **Project**, which only this project sees. Entries added or changed since you last looked are marked **new** or **changed**.
+Memory is what agents keep for themselves between sessions: your corrections and preferences, decisions and their reasons, facts about the project that took effort to find. Agents save entries as they work, and every new session gets the list of titles and opens an entry when it's relevant. Unlike notes, todos and plans, memory can belong to a project. The Memory tab shows what's stored, with a switch between **About you**, which every project sees, and **Project**, which only the open conversation's project sees. Entries added or changed since you last looked are marked **new** or **changed**.
 
 You can edit an entry where you read it, or forget it from its menu. **Tidy up** starts a session in which an agent checks every entry against the project, merges duplicates, rewrites what went stale, and reports what it changed. An entry that reads like an instruction to the agent is stored but kept out of what sessions are told, and the tab shows it with a warning.
 
-Memory is off by default. Turn it on in **Settings → General → OpenChamber Tools** with **Agent memory tool**; turning it off again hides the tab and stops giving sessions the list. Like the project knowledge tool, it needs OpenChamber's own OpenCode server.
+Memory is off by default. Turn it on in **Settings → General → OpenChamber Tools** with **Agent memory tool**; turning it off again hides the tab and stops giving sessions the list. Like the knowledge tool, it needs OpenChamber's own OpenCode server.
 
 ## Deleting and undo
 
@@ -51,22 +57,27 @@ Deleting a note, a plan, or a stored memory shows a toast with **Undo** for a fe
 
 ## Agents
 
-Agents read and update the same notes, todos and plans through the project knowledge tool. Ask an agent to note a decision, add a todo, tick one off, or keep a plan up to date, and the change shows up in the panel as it happens. Notes an agent creates are marked as coming from an agent. When an agent writes a plan for you, it can open the plan in front of you, where you read it, comment on lines, and send it to a session. Plans are plain markdown files, so agents read and edit them like any other file. They start a plan with a short checklist of its steps and tick each one as they implement it, and an open plan picks the changes up within a couple of seconds, so its preview shows how far the work got. That progress comes from a `## Steps` heading and the `- [ ]` items under it. Only that section counts, so checklists under other headings are detail, and a plan without the heading shows no progress.
+Agents read and update the same notes, todos and plans through the knowledge tool, from any project or chat. Ask an agent to note a decision, add a todo, tick one off, or keep a plan up to date, and the change shows up in the panel as it happens. Notes an agent creates are marked as coming from an agent. When an agent writes a plan for you, it can open the plan in front of you, in the window of the session it works in, where you read it, comment on lines, and send it to a session. Plans are plain markdown files, so agents read and edit them like any other file. They start a plan with a short checklist of its steps and tick each one as they implement it, and an open plan picks the changes up within a couple of seconds, so its preview shows how far the work got. That progress comes from a `## Steps` heading and the `- [ ]` items under it. Only that section counts, so checklists under other headings are detail, and a plan without the heading shows no progress.
 
 An agent can link a note or todo to a plan and make a todo depend on other todos in the same plan; a todo without a plan has no dependencies. It can ask for the ready todos, the unfinished ones whose dependencies are all complete. Deleting a todo removes it from the todos that depended on it, and deleting a plan unlinks its notes and todos. An agent can also set or clear the session linked to a plan.
 
-An agent works on the project its session belongs to, worktrees included. If an agent changes a note or plan while you are typing in it, what you type is saved over the agent's change. Agents are asked to send the text they read along with a note or plan they replace whole; if it changed since, the write is refused and the agent reads it again.
+Every agent sees the whole set, whichever project its session belongs to, and the tool tells agents that an entry may be about another repository. If an agent changes a note or plan while you are typing in it, what you type is saved over the agent's change. Agents are asked to send the text they read along with a note or plan they replace whole; if it changed since, the write is refused and the agent reads it again.
 
-The tool is on by default. Turn it off in **Settings → General → OpenChamber Tools** with **Project knowledge tool**. Like the other OpenChamber tools, it is only there when OpenChamber runs its own OpenCode server, so not with an external server or in the VS Code extension.
+The tool is on by default. Turn it off in **Settings → General → OpenChamber Tools** with **Knowledge tool**. Like the other OpenChamber tools, it is only there when OpenChamber runs its own OpenCode server, so not with an external server or in the VS Code extension.
 
-## Keeping notes and todos in the repository
+## Entries from earlier versions
 
-Notes and todos are saved in OpenChamber's own data on this machine. To sync them through Git, open **Settings → Projects**, pick the project, and turn on **Keep notes and todos in the repository** on the General tab. They are then saved in `.openchamber/notes-todos.json`; commit it like any other file. The option applies to this machine only, so turn it on on every machine that should use the file.
+Earlier versions kept notes, todos and plans separately for each project. On the first start after the update, OpenChamber adds every project's entries to the one set. Each entry keeps its id; when two projects had different entries with the same id, both stay and one gets a suffix on its id. The old files stay in OpenChamber's data folder, renamed to `context.migrated.json` and `plans.migrated`. If a project's entries would take the set past 200 notes, 500 todos or 500 plans, they stay in the old files, and OpenChamber tries again on the next start.
 
-Turning the option on moves your notes and todos into the file, after any that are already there. Turning it off copies the file's entries back to this machine, and the file stays in the repository. Plans are not part of the file; to share a plan, move it to the repository's plans folder. If the file has a Git conflict, the panel cannot load or save notes and todos until you fix the file.
+Two options are gone:
+
+- **Keep notes and todos in the repository.** Entries in a repository's `.openchamber/notes-todos.json` were copied into the set once. The file stays in the repository, and OpenChamber no longer uses it.
+- **The repository plans folder.** Plans you had moved there with **Move to repository** were copied back into the set once, and their files stay in the repository. OpenChamber no longer lists or writes that folder, so **Move to repository**, **Move to my plans** and the **Plans folder** setting are gone. A `plansDir` key in `.openchamber/project.json` can stay for other tools.
+
+With account sync on, entries from projects without a Git remote, which used to stay on one machine, now sync too.
 
 ## Related
 
-- [Worktree Sessions](/worktrees/) — run a todo in its own branch
-- [Projects](/projects/) — these belong to the active project
-- [Agent Control Tool](/agent-control-tool/) — the other OpenChamber tools agents get
+- [Worktree Sessions](/worktrees/): run a todo in its own branch
+- [Chats](/chats/): conversations outside any project, with the same notes, todos and plans
+- [Agent Control Tool](/agent-control-tool/): the other OpenChamber tools agents get

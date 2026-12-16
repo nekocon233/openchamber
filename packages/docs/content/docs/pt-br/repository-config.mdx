@@ -1,6 +1,6 @@
 ---
 title: Configuração no repositório
-description: Guarde ações do projeto, comandos de configuração de worktree, iniciadores e planos no repositório para que todos que o baixarem os tenham.
+description: Guarde ações do projeto, comandos de configuração de worktree e iniciadores no repositório para que todos que o baixarem os tenham.
 ---
 
 # Configuração no repositório
@@ -13,16 +13,15 @@ O OpenChamber os guarda em `.openchamber/project.json` na raiz do repositório. 
 
 | Fica nas suas configurações | Pode ir para o repositório |
 |---|---|
-| Notas e tarefas | Ações do projeto |
-| Tarefas agendadas | Comandos de configuração de worktree |
-| Quais ações do repositório você ocultou para si | Iniciadores de rascunho (comandos e skills fixados) |
-| Sua resposta de confiança para os comandos do repositório | Planos |
+| Tarefas agendadas | Ações do projeto |
+| Quais ações do repositório você ocultou para si | Comandos de configuração de worktree |
+| Sua resposta de confiança para os comandos do repositório | Iniciadores de rascunho (comandos e skills fixados) |
 
-Tarefas agendadas são suas e nunca vão parar no repositório. Notas e tarefas também ficam nas suas configurações, a menos que você ative **Manter notas e tarefas pendentes no repositório** para o projeto (veja [Notas, tarefas e planos do projeto](/pt-br/notes-todos-plans/)).
+Tarefas agendadas são suas e nunca vão parar no repositório. Notas, tarefas e planos não pertencem a nenhum projeto. Todos os projetos compartilham um só conjunto, guardado nos dados do próprio OpenChamber, e nada dele vai para o repositório (veja [Notas, tarefas e planos](/pt-br/notes-todos-plans/)).
 
 ## Mover um item
 
-Abra **Settings → Projects** e escolha o projeto. Cada ação e cada comando de configuração tem um botão **Move to repository**, e cada item que veio do repositório tem **Move to my settings**. Os iniciadores da tela de nova sessão mostram o mesmo par ao passar o mouse. Os planos têm isso em cada linha da aba Planos.
+Abra **Settings → Projects** e escolha o projeto. Cada ação e cada comando de configuração tem um botão **Move to repository**, e cada item que veio do repositório tem **Move to my settings**. Os iniciadores da tela de nova sessão mostram o mesmo par ao passar o mouse.
 
 Mover é só isso. O item sai de um lugar e chega no outro, nada é duplicado.
 
@@ -57,8 +56,7 @@ Itens do repositório mostram o selo **In repo**. Ações do repositório també
   ],
   "draftStarters": [
     { "type": "skill", "name": "triage-prs" }
-  ],
-  "plansDir": "docs/plans"
+  ]
 }
 ```
 
@@ -72,7 +70,7 @@ Só `version` é obrigatório. Todas as outras chaves são opcionais, e o OpenCh
 
 `draftStarters` fixa comandos e skills na tela de nova sessão. Cada entrada é `{ "type": "command" | "skill", "name": "..." }`, e o comando ou skill precisa existir na configuração do OpenCode do repositório.
 
-`plansDir` é onde ficam os planos do repositório. Omita para usar `.openchamber/plans`. Veja abaixo.
+`plansDir` indicava nas versões anteriores a pasta dos planos do repositório. Outras ferramentas ainda podem ler essa chave, então ela pode ficar, mas o OpenChamber não lista mais nem grava planos nessa pasta.
 
 Você pode escrever esse arquivo à mão. Uma chave com formato errado invalida o arquivo inteiro, e a página Projects diz o motivo em vez de ignorar em silêncio.
 
@@ -92,14 +90,8 @@ A resposta fica presa aos comandos em si. Quando um pull muda um comando do repo
 
 Mover um comando seu para o repositório conta como confiar nele, já que você acabou de vê-lo.
 
-## Planos no repositório
-
-Os planos da aba Planos também podem ficar no repositório, como arquivos Markdown. A pasta padrão é `.openchamber/plans`. Defina **Plans folder** nas configurações do projeto para usar outra pasta dentro do repositório, por exemplo `docs/plans` se a equipe já guarda planos ali. Uma pasta própria substitui a padrão por completo: o OpenChamber lê e grava só nessa pasta, então mova você mesmo os arquivos existentes ao trocar.
-
-Todo arquivo `.md` dessa pasta aparece na aba Planos, inclusive os escritos por outras ferramentas. Editar um deles no OpenChamber salva o arquivo como você digitou. Um plano que você move para o repositório mantém a identidade, então as sessões que o tinham anexado continuam encontrando.
-
 ## Relacionado
 
 - [Ações do projeto](/pt-br/project-actions/)
 - [Worktrees](/pt-br/worktrees/)
-- [Notas, tarefas e planos do projeto](/pt-br/notes-todos-plans/)
+- [Notas, tarefas e planos](/pt-br/notes-todos-plans/)

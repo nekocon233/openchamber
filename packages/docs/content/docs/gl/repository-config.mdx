@@ -1,6 +1,6 @@
 ---
 title: Configuración no repositorio
-description: Garda no repositorio as accións do proxecto, as ordes de configuración dos worktrees, os atallos de inicio e os plans, para que os teña todo o que o descargue.
+description: Garda no repositorio as accións do proxecto, as ordes de configuración dos worktrees e os atallos de inicio, para que os teña todo o que o descargue.
 ---
 
 # Configuración no repositorio
@@ -13,16 +13,15 @@ OpenChamber gárdaos en `.openchamber/project.json`, na raíz do repositorio. O 
 
 | Queda nos teus axustes | Pode ir ao repositorio |
 |---|---|
-| Notas e tarefas pendentes | Accións do proxecto |
-| Tarefas programadas | Ordes de configuración dos worktrees |
-| Que acción do repositorio tes oculta | Atallos de inicio (ordes e habilidades fixadas) |
-| A túa resposta de confianza para as ordes do repositorio | Plans |
+| Tarefas programadas | Accións do proxecto |
+| Que acción do repositorio tes oculta | Ordes de configuración dos worktrees |
+| A túa resposta de confianza para as ordes do repositorio | Atallos de inicio (ordes e habilidades fixadas) |
 
-As tarefas programadas son túas e nunca acaban no repositorio. As notas e as tarefas pendentes tamén quedan nos teus axustes, agás que actives **Gardar notas e tarefas pendentes no repositorio** para o proxecto (consulta [Notas, tarefas pendentes e plans do proxecto](/gl/notes-todos-plans/)).
+As tarefas programadas son túas e nunca acaban no repositorio. As notas, as tarefas pendentes e os plans non pertencen a ningún proxecto. Todos os proxectos comparten un único conxunto, gardado nos datos propios de OpenChamber, e nada del vai ao repositorio (consulta [Notas, tarefas pendentes e plans](/gl/notes-todos-plans/)).
 
 ## Mover un elemento
 
-Abre **Axustes → Proxectos** e escolle o proxecto. Cada acción e cada orde de configuración ten un botón **Mover ao repositorio**, e cada elemento que vén do repositorio ten **Mover aos meus axustes**. Os atallos da pantalla de nova sesión amosan o mesmo par ao pasar o rato por riba. Nos plans está en cada fila da lapela Plans.
+Abre **Axustes → Proxectos** e escolle o proxecto. Cada acción e cada orde de configuración ten un botón **Mover ao repositorio**, e cada elemento que vén do repositorio ten **Mover aos meus axustes**. Os atallos da pantalla de nova sesión amosan o mesmo par ao pasar o rato por riba.
 
 Mover é só iso. O elemento sae dun sitio e chega ao outro, así que nada se duplica.
 
@@ -57,8 +56,7 @@ Os elementos do repositorio levan a etiqueta **No repo**. Tamén podes ocultar d
   ],
   "draftStarters": [
     { "type": "skill", "name": "triage-prs" }
-  ],
-  "plansDir": "docs/plans"
+  ]
 }
 ```
 
@@ -72,7 +70,7 @@ Só `version` é obrigatorio. O resto das chaves son opcionais, e OpenChamber s�
 
 `draftStarters` fixa ordes e habilidades na pantalla de nova sesión. Cada entrada é `{ "type": "command" | "skill", "name": "..." }`, e a orde ou a habilidade ten que existir na configuración de OpenCode do repositorio.
 
-`plansDir` é onde viven os plans do repositorio. Se o omites, úsase `.openchamber/plans`. Mira máis abaixo.
+`plansDir` indicaba nas versións anteriores o cartafol dos plans do repositorio. Outras ferramentas aínda poden ler esa chave, así que pode quedar, pero OpenChamber xa non amosa nin escribe plans nese cartafol.
 
 Podes escribir este ficheiro a man. Unha chave coa forma incorrecta invalida o ficheiro enteiro, e a páxina Proxectos dálle o motivo en lugar de ignoralo en silencio.
 
@@ -92,14 +90,8 @@ A resposta vai ligada ás propias ordes. Cando un pull cambia unha orde do repos
 
 Mover unha orde túa ao repositorio conta como confiar nela, xa que acabas de vela.
 
-## Plans no repositorio
-
-Os plans da lapela Plans tamén poden vivir no repositorio, como ficheiros Markdown. O cartafol é `.openchamber/plans` por defecto. Define **Cartafol de plans** nos axustes do proxecto para usar outro cartafol dentro do repositorio, por exemplo `docs/plans` se o teu equipo xa garda alí os plans. Un cartafol personalizado substitúe por completo o predeterminado: OpenChamber só le e escribe nese cartafol, así que move ti os ficheiros existentes cando o cambies.
-
-Cada ficheiro `.md` dese cartafol aparece na lapela Plans, incluídos os escritos por outras ferramentas. Se editas un en OpenChamber, o ficheiro gárdase tal como o escribiches. Un plan que moves ao repositorio conserva a súa identidade, así que as sesións que o tiñan anexado seguen atopándoo.
-
 ## Relacionado
 
 - [Accións do proxecto](/gl/project-actions/)
 - [Worktrees](/gl/worktrees/)
-- [Notas, tarefas pendentes e plans do proxecto](/gl/notes-todos-plans/)
+- [Notas, tarefas pendentes e plans](/gl/notes-todos-plans/)

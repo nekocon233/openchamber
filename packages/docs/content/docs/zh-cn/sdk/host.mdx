@@ -87,7 +87,7 @@ await host.openSurface("notes", { tab: "todos" });
 await host.openSurface("plugin:tasks-demo", { item: { kind: "link", identifier: "DEMO-12" } });
 ```
 
-`notes` 打开项目知识。`tab` 选择 `notes`、`todos` 或 `plans`，即使面板已经打开也会生效。这个选择在各项目之间共享，应用重新加载后重置。
+`notes` 打开知识。`tab` 选择 `notes`、`todos` 或 `plans`，即使面板已经打开也会生效。这个选择在各项目之间共享，应用重新加载后重置。
 
 `plugin:<id>` 使用你的扩展在清单中的 ID。面板通过 `onItem` 收到 `GuestItem`，与点击条目标签时一样，面板已经打开时也是如此。在手机上，清单必须为扩展的工作区标签页设置 `panel.mobile`。
 
@@ -211,24 +211,24 @@ if (projectId) {
 
 OpenCode 为每个目录保留最近 25 个已结束命令的输出。被停止的命令会立即丢失输出。读取 OpenChamber 从未见过的 Shell，或 OpenCode 已不再保留的输出，返回 `NOT_FOUND`。停止一个没有在运行的 Shell 同样如此。未批准的 `shells` 能力返回 `NOT_GRANTED`。
 
-## 项目知识
+## 知识
 
-在 `contributes.capabilities` 中声明 `knowledge`。批准对话框显示：「查看你添加的每个项目的项目知识中的计划和待办事项，包括个人计划，并打开计划。笔记和代理记忆仍为私密内容。无法更改任何内容。」使用 `listProjects()` 返回的 `projectId`。绝对文件路径和 Chats 的知识根目录同样保持私密。
+在 `contributes.capabilities` 中声明 `knowledge`。批准对话框会告诉用户，扩展可以查看知识中的计划和待办事项并打开计划，笔记和代理记忆仍为私密内容，且无法更改任何内容。使用 `listProjects()` 返回的 `projectId`。知识是所有项目共用的一套内容，所以每个已注册的 `projectId` 读到的都是同样的计划和待办事项。绝对文件路径同样保持私密。
 
 | 方法 | 结果 |
 | --- | --- |
 | `listKnowledge(projectId, options?)` | 一份快照，最多包含 200 条计划和 200 条待办事项。传入 `plansOffset` 或 `todosOffset` 读取后续页 |
 | `onKnowledge(projectId, listener)` | 第一页以及该快照的变化。等待注册完成以获得取消订阅函数。与其他订阅共享每个框架 32 个的上限 |
 | `readKnowledgePlan(projectId, planId)` | `{ id, title, body }`。超过 800,000 字节的计划文件仍可能出现在列表中。读取或打开它时返回 `FILE_TOO_LARGE` |
-| `openKnowledgePlan(projectId, planId)` | 在笔记中显示指定计划。该项目必须已经是笔记为该框架显示的项目。只打开标签页请用 `openSurface('notes', { tab: 'plans' })` |
+| `openKnowledgePlan(projectId, planId)` | 在知识中显示指定计划。只打开标签页请用 `openSurface('notes', { tab: 'plans' })` |
 
-偏移量是从 0 开始的非负安全整数，按每个列表的当前顺序计算。两次请求之间的变化可能让条目位置移动。翻页时关注 `onKnowledge` 并比较 `plansTotal` 和 `todosTotal`。这两个总数统计分页之前可用的条目。只有快照为 ready、包含两份完整列表且共享计划文件夹没有错误时，`complete` 才是 `true`。
+偏移量是从 0 开始的非负安全整数，按每个列表的当前顺序计算。两次请求之间的变化可能让条目位置移动。翻页时关注 `onKnowledge` 并比较 `plansTotal` 和 `todosTotal`。这两个总数统计分页之前可用的条目。只有快照为 ready 且包含两份完整列表时，`complete` 才是 `true`。
 
-列表会等待一次新的读取。`loading` 表示订阅的首次加载。刷新已加载的数据时保持 `ready`。`error` 可能保留之前的数据。通过文件工具修改计划后，步骤计数可能要等到下一次项目知识变化、窗口获得焦点或重新连接时才会更新。
+列表会等待一次新的读取。`loading` 表示订阅的首次加载。刷新已加载的数据时保持 `ready`。`error` 可能保留之前的数据。通过文件工具修改计划后，步骤计数可能要等到下一次知识变化、窗口获得焦点或重新连接时才会更新。
 
-直接从共享文件夹列出的计划，其 ID 包含文件名，例如 `shared:roadmap.md`。计划的 `sessionId` 是计划上次发送到的会话，或 `null`。
+计划的 `sessionId` 是计划上次发送到的会话，或 `null`。
 
-没有批准时调用返回 `NOT_GRANTED`。项目未注册、计划不存在或文件缺失时返回 `NOT_FOUND`。打开另一个已注册项目中的计划返回 `HOST_REJECTED`；请先打开该项目中的一个会话。没有目录时打开返回 `NO_DIRECTORY`。Electron Mini Chat 支持读取，但打开计划时返回 `UNSUPPORTED`。VS Code 不加载扩展。
+没有批准时调用返回 `NOT_GRANTED`。项目未注册、计划不存在或文件缺失时返回 `NOT_FOUND`。没有目录时打开返回 `NO_DIRECTORY`。Electron Mini Chat 支持读取，但打开计划时返回 `UNSUPPORTED`。VS Code 不加载扩展。
 
 ## 麦克风
 

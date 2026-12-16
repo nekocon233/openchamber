@@ -87,7 +87,7 @@ await host.openSurface("notes", { tab: "todos" });
 await host.openSurface("plugin:tasks-demo", { item: { kind: "link", identifier: "DEMO-12" } });
 ```
 
-`notes` abre Coñecemento do proxecto. `tab` selecciona `notes`, `todos` ou `plans`, aínda que o panel xa estea aberto. A selección compártese entre proxectos e restablécese cando se recarga a app.
+`notes` abre o panel **Coñecemento**. `tab` selecciona `notes`, `todos` ou `plans`, aínda que o panel xa estea aberto. A selección compártese entre proxectos e restablécese cando se recarga a app.
 
 Usa `plugin:<id>` co ID do manifest da túa extensión. O panel recibe o `GuestItem` a través de `onItem`, igual que cando se preme nunha etiqueta de elemento, tamén se o panel xa está aberto. No teléfono, o manifest ten que definir `panel.mobile` para a lapela do espazo de traballo da extensión.
 
@@ -211,24 +211,24 @@ A instantánea é `{ kind: "shells", scope, shells, ended }`, onde `scope` repit
 
 OpenCode garda a saída dun comando rematado para os seus 25 últimos comandos rematados por directorio. Un comando detido perde a saída de inmediato. Ler unha shell que OpenChamber nunca viu, ou unha saída que OpenCode xa non ten, dá `NOT_FOUND`. O mesmo pasa ao deter unha shell que non se está a executar. Unha capacidade `shells` sen aprobar dá `NOT_GRANTED`.
 
-## Coñecemento do proxecto
+## Coñecemento
 
-Declara `knowledge` en `contributes.capabilities`. O diálogo de aprobación di: "Consulta os plans e as tarefas no coñecemento de todos os proxectos que engadiches, incluídos os plans persoais, e abre un plan. As notas e a memoria dos axentes seguen sendo privadas. Non se pode modificar nada." Usa un `projectId` de `listProjects()`. As rutas absolutas dos ficheiros e a raíz de coñecemento dos chats tamén seguen sendo privadas.
+Declara `knowledge` en `contributes.capabilities`. O diálogo de aprobación indícalle ao usuario que a extensión pode ver os plans e as tarefas do panel **Coñecemento** e abrir un plan, que as notas e a memoria dos axentes seguen sendo privadas e que non se pode cambiar nada. Usa un `projectId` de `listProjects()`. Todos os proxectos comparten un único conxunto, así que calquera `projectId` rexistrado le os mesmos plans e tarefas. As rutas absolutas dos ficheiros tamén seguen sendo privadas.
 
 | Método | Resultado |
 | --- | --- |
 | `listKnowledge(projectId, options?)` | Unha instantánea con ata 200 plans e 200 tarefas. Pasa `plansOffset` ou `todosOffset` para ler as páxinas seguintes |
 | `onKnowledge(projectId, listener)` | A primeira páxina e os cambios desa instantánea. Agarda polo rexistro para obter a función de cancelar a subscrición. Comparte o límite de 32 subscricións por marco |
 | `readKnowledgePlan(projectId, planId)` | `{ id, title, body }`. Un ficheiro de plan de máis de 800.000 bytes pode aparecer igualmente na lista. Lelo ou abrilo devolve `FILE_TOO_LARGE` |
-| `openKnowledgePlan(projectId, planId)` | Mostra un plan concreto en Notas. O proxecto xa ten que ser o que Notas mostra para o marco. Usa `openSurface('notes', { tab: 'plans' })` para abrir só a lapela |
+| `openKnowledgePlan(projectId, planId)` | Mostra un plan concreto no panel **Coñecemento**. Usa `openSurface('notes', { tab: 'plans' })` para abrir só a lapela |
 
-Os desprazamentos son enteiros seguros non negativos que comezan en 0, na orde actual de cada lista. Os cambios poden mover entradas entre peticións. Observa `onKnowledge` e compara `plansTotal` e `todosTotal` mentres paxinas. Os totais contan as entradas dispoñibles antes da paxinación. `complete` só é `true` se a instantánea está lista, inclúe as dúas listas completas e non ten ningún erro do cartafol compartido de plans.
+Os desprazamentos son enteiros seguros non negativos que comezan en 0, na orde actual de cada lista. Os cambios poden mover entradas entre peticións. Observa `onKnowledge` e compara `plansTotal` e `todosTotal` mentres paxinas. Os totais contan as entradas dispoñibles antes da paxinación. `complete` só é `true` se a instantánea está lista e inclúe as dúas listas completas.
 
-A lista agarda por unha lectura nova. `loading` marca a primeira carga dunha subscrición. Actualizar datos xa cargados mantenos en `ready`. `error` pode conservar datos anteriores. O número de pasos dun plan pode quedar atrasado despois de editalo con ferramentas de ficheiros, ata o seguinte cambio en Coñecemento do proxecto, foco da xanela ou reconexión.
+A lista agarda por unha lectura nova. `loading` marca a primeira carga dunha subscrición. Actualizar datos xa cargados mantenos en `ready`. `error` pode conservar datos anteriores. O número de pasos dun plan pode quedar atrasado despois de editalo con ferramentas de ficheiros, ata o seguinte cambio no panel **Coñecemento**, foco da xanela ou reconexión.
 
-Os plans listados directamente desde o cartafol compartido levan o nome do ficheiro no ID, por exemplo `shared:roadmap.md`. O `sessionId` dun plan é a sesión á que se enviou por última vez, ou `null`.
+O `sessionId` dun plan é a sesión á que se enviou por última vez, ou `null`.
 
-Sen aprobación, as chamadas devolven `NOT_GRANTED`. Un proxecto non rexistrado ou un plan ou ficheiro que falta dá `NOT_FOUND`. Abrir un plan noutro proxecto rexistrado devolve `HOST_REJECTED`; abre antes unha sesión nese proxecto. Abrir sen directorio dá `NO_DIRECTORY`. O Minichat de Electron admite as lecturas pero devolve `UNSUPPORTED` ao abrir un plan. VS Code non carga extensións.
+Sen aprobación, as chamadas devolven `NOT_GRANTED`. Un proxecto non rexistrado ou un plan ou ficheiro que falta dá `NOT_FOUND`. Abrir sen directorio dá `NO_DIRECTORY`. O Minichat de Electron admite as lecturas pero devolve `UNSUPPORTED` ao abrir un plan. VS Code non carga extensións.
 
 ## Micrófono
 

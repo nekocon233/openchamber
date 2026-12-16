@@ -1,6 +1,6 @@
 ---
 title: Repository config
-description: Keep project actions, worktree setup commands, starters, and plans in the repository so everyone who pulls it gets them.
+description: Keep project actions, worktree setup commands, and starters in the repository so everyone who pulls it gets them.
 ---
 
 # Repository config
@@ -13,16 +13,15 @@ OpenChamber stores them in `.openchamber/project.json` at the repository root. T
 
 | Stays in your settings | Can move to the repository |
 |---|---|
-| Notes and todos | Project actions |
-| Scheduled tasks | Worktree setup commands |
-| Which repository action is hidden for you | Draft starters (pinned commands and skills) |
-| Your trust answer for repository commands | Plans |
+| Scheduled tasks | Project actions |
+| Which repository action is hidden for you | Worktree setup commands |
+| Your trust answer for repository commands | Draft starters (pinned commands and skills) |
 
-Scheduled tasks are yours and never end up in the repository. Notes and todos stay in your settings too, unless you turn on **Keep notes and todos in the repository** for the project (see [Project Notes, Todos & Plans](/notes-todos-plans/)).
+Scheduled tasks are yours and never end up in the repository. Notes, todos and plans don't belong to a project at all. Every project shares one set, kept in OpenChamber's own data, and none of it goes into the repository (see [Notes, Todos & Plans](/notes-todos-plans/)).
 
 ## Moving an item
 
-Open **Settings → Projects** and pick the project. Every action and setup command has a **Move to repository** button, and every item that came from the repository has **Move to my settings**. Starters on the new session screen show the same pair on hover. Plans have it on each row of the Plans tab.
+Open **Settings → Projects** and pick the project. Every action and setup command has a **Move to repository** button, and every item that came from the repository has **Move to my settings**. Starters on the new session screen show the same pair on hover.
 
 A move is just that. The item leaves one place and lands in the other, so nothing is duplicated.
 
@@ -57,8 +56,7 @@ Items from the repository show an **In repo** badge. Repository actions can also
   ],
   "draftStarters": [
     { "type": "skill", "name": "triage-prs" }
-  ],
-  "plansDir": "docs/plans"
+  ]
 }
 ```
 
@@ -72,7 +70,7 @@ Only `version` is required. Every other key is optional, and OpenChamber writes 
 
 `draftStarters` pins commands and skills to the new session screen. Each entry is `{ "type": "command" | "skill", "name": "..." }`, and the command or skill itself has to exist in the repository's OpenCode config.
 
-`plansDir` is where repository plans live. Leave it out to use `.openchamber/plans`. See below.
+`plansDir` named the folder for repository plans in earlier versions. Other tools may still read it, so it can stay, but OpenChamber no longer lists or writes plans in that folder.
 
 You can write this file by hand. A key with the wrong shape makes the whole file invalid, and the Projects page tells you why instead of silently ignoring it.
 
@@ -92,14 +90,8 @@ The answer is tied to the commands themselves. When a pull changes a repository 
 
 Moving your own command into the repository counts as trusting it, since you have just seen it.
 
-## Plans in the repository
-
-Plans on the Plans tab can also live in the repository, as Markdown files. The folder is `.openchamber/plans` by default. Set **Plans folder** in the project's settings to use another folder inside the repository, for example `docs/plans` if your team already keeps plans there. A custom folder replaces the default completely: OpenChamber reads and writes only that folder, so move existing files yourself when you change it.
-
-Every `.md` file in that folder shows on the Plans tab, including files written by other tools. Editing one in OpenChamber saves the file as you typed it. A plan you move into the repository keeps its identity, so sessions that had it attached still find it.
-
 ## Related
 
 - [Project Actions](/project-actions/)
 - [Worktrees](/worktrees/)
-- [Project Notes, Todos & Plans](/notes-todos-plans/)
+- [Notes, Todos & Plans](/notes-todos-plans/)

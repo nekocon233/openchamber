@@ -87,7 +87,7 @@ await host.openSurface("notes", { tab: "todos" });
 await host.openSurface("plugin:tasks-demo", { item: { kind: "link", identifier: "DEMO-12" } });
 ```
 
-`notes` otwiera Wiedzę o projekcie. `tab` wybiera `notes`, `todos` lub `plans`, także wtedy, gdy panel jest już otwarty. Wybór jest wspólny dla wszystkich projektów i resetuje się po przeładowaniu aplikacji.
+`notes` otwiera panel **Wiedza**. `tab` wybiera `notes`, `todos` lub `plans`, także wtedy, gdy panel jest już otwarty. Wybór jest wspólny dla wszystkich projektów i resetuje się po przeładowaniu aplikacji.
 
 Dla `plugin:<id>` użyj identyfikatora rozszerzenia z manifestu. Panel dostaje `GuestItem` przez `onItem`, tak samo jak po kliknięciu chipa elementu, również wtedy, gdy jest już otwarty. Na telefonie manifest musi ustawiać `panel.mobile`, żeby rozszerzenie miało swoją kartę w obszarze roboczym.
 
@@ -211,24 +211,24 @@ Migawka to `{ kind: "shells", scope, shells, ended }`, gdzie `scope` powtarza za
 
 OpenCode przechowuje wyjście zakończonego polecenia dla 25 ostatnio zakończonych poleceń w każdym katalogu. Zatrzymane polecenie od razu traci wyjście. Odczyt powłoki, której OpenChamber nigdy nie widział, albo wyjścia, którego OpenCode już nie ma, to `NOT_FOUND`. Tak samo zatrzymanie powłoki, która nie działa. Niezatwierdzone uprawnienie `shells` to `NOT_GRANTED`.
 
-## Wiedza projektu
+## Wiedza
 
-Zadeklaruj `knowledge` w `contributes.capabilities`. Okno zatwierdzania mówi: „Przeglądaj plany i zadania w wiedzy wszystkich dodanych przez siebie projektów, w tym plany osobiste, i otwieraj plany. Notatki i pamięć agentów pozostają prywatne. Nie można niczego zmienić.” Użyj `projectId` z `listProjects()`. Bezwzględne ścieżki plików i katalog główny wiedzy obszaru Czaty też pozostają prywatne.
+Zadeklaruj `knowledge` w `contributes.capabilities`. Okno zatwierdzania informuje użytkownika, że rozszerzenie może przeglądać plany i zadania w panelu **Wiedza** i otwierać plan, że notatki i pamięć agentów pozostają prywatne i że nie można niczego zmienić. Użyj `projectId` z `listProjects()`. Wszystkie projekty dzielą jeden zestaw wiedzy, więc każdy zarejestrowany `projectId` odczytuje te same plany i zadania. Bezwzględne ścieżki plików też pozostają prywatne.
 
 | Metoda | Wynik |
 | --- | --- |
 | `listKnowledge(projectId, options?)` | Migawka z najwyżej 200 planami i 200 zadaniami. Przekaż `plansOffset` lub `todosOffset`, żeby czytać kolejne strony |
 | `onKnowledge(projectId, listener)` | Pierwsza strona i zmiany tej migawki. Poczekaj na rejestrację, żeby dostać funkcję anulowania subskrypcji. Wlicza się do limitu 32 subskrypcji na ramkę |
 | `readKnowledgePlan(projectId, planId)` | `{ id, title, body }`. Plik planu większy niż 800 000 bajtów może pojawić się na liście. Odczyt lub otwarcie go zwraca `FILE_TOO_LARGE` |
-| `openKnowledgePlan(projectId, planId)` | Pokazuje wybrany plan w Notatkach. Projekt musi już być tym, który Notatki pokazują dla tej ramki. Użyj `openSurface('notes', { tab: 'plans' })`, żeby otworzyć samą kartę |
+| `openKnowledgePlan(projectId, planId)` | Pokazuje wybrany plan w panelu **Wiedza**. Użyj `openSurface('notes', { tab: 'plans' })`, żeby otworzyć samą kartę |
 
-Przesunięcia to nieujemne bezpieczne liczby całkowite liczone od 0 w bieżącej kolejności każdej listy. Zmiany między żądaniami mogą przesuwać pozycje. Obserwuj `onKnowledge` i porównuj `plansTotal` i `todosTotal` podczas przechodzenia między stronami. Te sumy liczą dostępne pozycje przed podziałem na strony. `complete` ma wartość `true` tylko wtedy, gdy migawka jest gotowa, zawiera obie pełne listy i nie ma błędu wspólnego folderu planów.
+Przesunięcia to nieujemne bezpieczne liczby całkowite liczone od 0 w bieżącej kolejności każdej listy. Zmiany między żądaniami mogą przesuwać pozycje. Obserwuj `onKnowledge` i porównuj `plansTotal` i `todosTotal` podczas przechodzenia między stronami. Te sumy liczą dostępne pozycje przed podziałem na strony. `complete` ma wartość `true` tylko wtedy, gdy migawka jest gotowa i zawiera obie pełne listy.
 
-Lista czeka na świeży odczyt. `loading` oznacza pierwsze wczytywanie subskrypcji. Odświeżanie wczytanych danych zostawia stan `ready`. `error` może zachować wcześniejsze dane. Liczba kroków planu może być nieaktualna po edycji narzędziami plikowymi aż do następnej zmiany w wiedzy projektu, powrotu do okna lub ponownego połączenia.
+Lista czeka na świeży odczyt. `loading` oznacza pierwsze wczytywanie subskrypcji. Odświeżanie wczytanych danych zostawia stan `ready`. `error` może zachować wcześniejsze dane. Liczba kroków planu może być nieaktualna po edycji narzędziami plikowymi aż do następnej zmiany w panelu **Wiedza**, powrotu do okna lub ponownego połączenia.
 
-Plany wyświetlane bezpośrednio ze wspólnego folderu mają w ID nazwę pliku, na przykład `shared:roadmap.md`. `sessionId` planu to sesja, do której plan wysłano ostatnio, albo `null`.
+`sessionId` planu to sesja, do której plan wysłano ostatnio, albo `null`.
 
-Bez zatwierdzenia wywołania zwracają `NOT_GRANTED`. Niezarejestrowany projekt albo brak planu lub pliku to `NOT_FOUND`. Otwarcie planu w innym zarejestrowanym projekcie zwraca `HOST_REJECTED`; najpierw otwórz sesję w tym projekcie. Otwarcie bez katalogu to `NO_DIRECTORY`. Electron Mini Chat obsługuje odczyty, ale przy otwieraniu planu zwraca `UNSUPPORTED`. VS Code nie ładuje rozszerzeń.
+Bez zatwierdzenia wywołania zwracają `NOT_GRANTED`. Niezarejestrowany projekt albo brak planu lub pliku to `NOT_FOUND`. Otwarcie bez katalogu to `NO_DIRECTORY`. Electron Mini Chat obsługuje odczyty, ale przy otwieraniu planu zwraca `UNSUPPORTED`. VS Code nie ładuje rozszerzeń.
 
 ## Mikrofon
 
