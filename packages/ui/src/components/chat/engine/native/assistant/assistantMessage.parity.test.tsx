@@ -319,6 +319,33 @@ test('the footer names the effort after the model as a fact that drops first', a
     }
 });
 
+test('a Claude reply names its effort although the catalog lists only the alias it was sent with', async () => {
+    const previous = useConfigStore.getState().providers;
+    useConfigStore.setState({ providers: [{
+        id: 'claude-native', name: 'Claude Code', activation: 'enabled', package: 'claude-native',
+        models: [{
+            id: 'opus', modelID: 'opus', providerID: 'claude-native', name: 'Opus',
+            capabilities: { tools: true, input: ['text'], output: ['text'] }, variants: [{ id: 'high' }, { id: 'max' }], time: { released: 0 },
+            cost: [{ input: 0, output: 0, cache: { read: 0, write: 0 } }], status: 'active', enabled: true, limit: { context: 0, output: 0 },
+        }],
+    }] });
+    const footerFacts = (root: Element) => ({
+        model: root.querySelector('[data-message-footer] [data-fact-model]')?.textContent,
+        effort: root.querySelector('[data-message-footer] [data-fact-priority="0"]')?.textContent,
+    });
+    try {
+        const sent = await draw(assistant([response], { providerID: 'claude-native', modelID: 'claude/claude-opus-5-5', variant: 'max' }));
+        expect(markup(sent.native)).toBe(markup(sent.react));
+        expect(footerFacts(sent.native)).toEqual({ model: 'Claude Opus 5.5', effort: '/ max' });
+        // A gateway that fixed the effort in the response model wins over the send.
+        const fixed = await draw(assistant([response], { providerID: 'claude-native', modelID: 'group/auto-claude-opus-5-5:high', variant: 'max' }));
+        expect(markup(fixed.native)).toBe(markup(fixed.react));
+        expect(footerFacts(fixed.native)).toEqual({ model: 'Claude Opus 5.5', effort: '/ high' });
+    } finally {
+        useConfigStore.setState({ providers: previous });
+    }
+});
+
 test('expanded changed files keep their order and the toggle keeps focus across locale changes', async () => {
     const changedFiles = Array.from({ length: 100 }, (_, index) => ({ file: `src/file-${index}.ts`, additions: 1, deletions: 0 }));
     const value = { ...assistant(), turnGroupingContext: { ...turn, changedFiles } };

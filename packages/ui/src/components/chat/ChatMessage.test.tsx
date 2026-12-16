@@ -207,37 +207,37 @@ test('renders each part once across timeline slices and keeps the footer on the 
 test('shows the reply model effort over the submitted effort without a catalog', async () => {
   await render(assistantMessage('max'));
   expect(container.querySelector('[data-fact-model]')?.textContent).toBe('Claude Opus 5.5');
-  expect(container.querySelector('.message-footer__facts [data-fact-priority="3"]')?.textContent).toContain('high');
+  expect(container.querySelector('.message-footer__facts [data-fact-priority="0"]')?.textContent).toContain('high');
 });
 
 test('shows a Magpie response as its Claude model and fixed effort', async () => {
   await render(assistantMessage('max', 'group/auto-claude-opus-5-5:high'));
   expect(container.querySelector('[data-fact-model]')?.textContent).toBe('Claude Opus 5.5');
-  expect(container.querySelector('.message-footer__facts [data-fact-priority="3"]')?.textContent).toContain('high');
+  expect(container.querySelector('.message-footer__facts [data-fact-priority="0"]')?.textContent).toContain('high');
 });
 
 test('reads an explicit model effort without send metadata and updates with the same message id', async () => {
   await render(assistantMessage(undefined));
   expect(container.querySelector('[data-fact-model]')?.textContent).toBe('Claude Opus 5.5');
-  expect(container.querySelector('.message-footer__facts [data-fact-priority="3"]')?.textContent).toContain('high');
+  expect(container.querySelector('.message-footer__facts [data-fact-priority="0"]')?.textContent).toContain('high');
 
   await render(assistantMessage('max', 'group/auto-claude-opus-5-5:low'));
   expect(container.querySelector('[data-fact-model]')?.textContent).toBe('Claude Opus 5.5');
-  expect(container.querySelector('.message-footer__facts [data-fact-priority="3"]')?.textContent).toContain('low');
+  expect(container.querySelector('.message-footer__facts [data-fact-priority="0"]')?.textContent).toContain('low');
 });
 
 test('keeps other providers on their recorded effort', async () => {
   await render(assistantMessage('max', 'claude-opus-5-5-high', 'other-provider'));
   expect(container.querySelector('[data-fact-model]')?.textContent).toBe('Claude Opus 5.5 High');
-  expect(container.querySelector('.message-footer__facts [data-fact-priority="3"]')?.textContent).toContain('max');
+  expect(container.querySelector('.message-footer__facts [data-fact-priority="0"]')?.textContent).toContain('max');
 });
 
 test('keeps an unknown effort unknown and updates when the same message records one', async () => {
   await render(assistantMessage(undefined, 'group/auto-claude-opus-5-5'));
   expect(container.querySelector('[data-fact-model]')?.textContent).toBe('Claude Opus 5.5');
-  expect(container.querySelector('.message-footer__facts [data-fact-priority="3"]')).toBeNull();
+  expect(container.querySelector('.message-footer__facts [data-fact-priority="0"]')).toBeNull();
 
   await render(assistantMessage('max', 'group/auto-claude-opus-5-5'));
   expect(container.querySelector('[data-fact-model]')?.textContent).toBe('Claude Opus 5.5');
-  expect(container.querySelector('.message-footer__facts [data-fact-priority="3"]')?.textContent).toContain('max');
+  expect(container.querySelector('.message-footer__facts [data-fact-priority="0"]')?.textContent).toContain('max');
 });

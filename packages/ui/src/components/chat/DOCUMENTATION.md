@@ -126,7 +126,11 @@ OpenCode access.
 - Session records determine current model and agent; assistant history is a
   fallback only after the transcript has loaded and the record lacks a choice.
   Message labels prefer the message's agent and variant, with the first
-  assistant step supplying a turn-wide variant fallback.
+  assistant step supplying a turn-wide variant fallback. A Claude response
+  model's effort suffix wins over both. A known effort shows even when the
+  catalog does not list the reply's model, as with Claude replies that name the
+  full response model; "Default" appears only for a catalog model with levels.
+  Both transcript renderers take the label from `message/assistantModelLabel.ts`.
 - Unreconciled session-record switches supersede saved selections. An unsent
   local agent pick survives an unchanged record until its send; an agent-only
   record switch cannot restore a model previously used with that agent.

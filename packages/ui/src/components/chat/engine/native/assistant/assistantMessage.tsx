@@ -1,14 +1,13 @@
-import { getProviderModelDisplayName } from '@/lib/modelDisplay';
-import { modelVariantNames } from '@/lib/modelVariants';
 import { shownEffortLabel } from '@/components/chat/mobileControlsUtils';
 import { assistantErrorNotice } from '@/lib/messages/assistantError';
 import { assistantTextSegments, flattenAssistantTextParts } from '@/lib/messages/messageText';
-import { findCatalogModel, type FilePart, type Part } from '@/lib/opencode/model';
+import type { FilePart, Part } from '@/lib/opencode/model';
 import { useSelectionStore } from '@/sync/selection-store';
 import type { ReviewTransferDirection } from '@/lib/reviewFlow';
 import type { MessageSlice } from '../../../lib/turns/timelineRows';
 import type { ChatMessageEntry, TurnGroupingContext } from '../../../lib/turns/types';
 import { INLINE_MESSAGE_ACTIONS_CLASS_NAME } from '../../../message/body/messageBodyStyles';
+import { assistantModelLabel } from '../../../message/assistantModelLabel';
 import { copyAssistantText } from '../../../message/copyAssistantText';
 import { isHiddenUserMessage } from '../../../message/hiddenUserMessage';
 import { deriveMessageRole } from '../../../message/messageRole';
@@ -200,13 +199,16 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
         const selected = candidate?.providerId && candidate.modelId ? candidate : undefined;
         const provider = assistant?.providerID?.trim() || selected?.providerId;
         const model = assistant?.modelID?.trim() || selected?.modelId;
-        const providerInfo = environment?.providers.find((entry) => entry.id === provider);
-        const modelName = getProviderModelDisplayName(providerInfo, model) || undefined;
+        const { modelName, effort: variant } = assistantModelLabel({
+            providerId: provider,
+            provider: environment?.providers.find((entry) => entry.id === provider),
+            modelId: model,
+            variant: assistant?.variant,
+            turnVariant: turn?.assistantVariant,
+        });
         displayAgent = agent ?? displayAgent;
         displayProvider = provider ?? displayProvider;
         displayModel = modelName ?? displayModel;
-        const hasVariants = model && modelVariantNames(findCatalogModel(providerInfo?.models, model)).length > 0;
-        const variant = hasVariants ? (assistant?.variant?.trim() || turn?.assistantVariant || 'Default') : undefined;
 
         const actionSlot = actions.parentNode ? actionGroup : null;
         if (!actionSlot && !footer) {
