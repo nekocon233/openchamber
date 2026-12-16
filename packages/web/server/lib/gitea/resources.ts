@@ -7,7 +7,7 @@ import {
   asDraftTitle, asReadyTitle, branchRepoId, liveChangeRequestSummary, liveIssueSummary, mapGiteaChangedFile, mapGiteaCI, mapGiteaComment, mapGiteaIssue, mapGiteaPull, mapGiteaRepo, mapGiteaReviewBody, mapGiteaReviewComment, mapGiteaUser, splitUnifiedDiff, SUBMITTED_REVIEW_STATES, type GiteaProject,
 } from './mappers.js';
 import { resolveGiteaReposFromDirectory } from './repo.js';
-import { readGiteaReviewComments } from './review-comments.js';
+import { mapGiteaReviewDraft, readGiteaReviewComments } from './review-comments.js';
 import { giteaBranchFlags, giteaItemWrites } from './item-writes.js';
 import { createPeopleReader } from './people.js';
 import { createReferenceCandidates } from './reference-candidates.js';
@@ -884,8 +884,8 @@ export function createGiteaResourceService({
       if (!pending && verdict === 'comment' && body === undefined) {
         throw Object.assign(new Error('A review with no comments needs text'), { status: 422 });
       }
-      if (pending && verdict !== 'comment' && pending.commit_id !== expectedTarget.headSha) {
-        throw Object.assign(new Error('This review draft was started on an older commit. Send it as a comment, then give your verdict.'), { status: 409 });
+      if (pending && verdict === 'approve' && pending.commit_id !== expectedTarget.headSha) {
+        throw Object.assign(new Error('This review draft was started on an older commit. Send it as a comment, then approve.'), { status: 409 });
       }
       const raw = pending
         ? await client.post(`${reviews}/${pending.id}`, { event, body: body ?? '' })
@@ -911,14 +911,10 @@ export function createGiteaResourceService({
         connected: true,
         viewerIsAuthor: field(raw.user, 'login') === viewer,
         headSha,
-        draft: pending ? {
-          id: String(pending.id),
-          body: isString(pending.body) ? pending.body : '',
-          comments: draftComments.map((value) => {
-            const comment = record(value);
-            return { ...reviewCommentAt(comment), id: String(comment.id), body: comment.body, author: reviewPerson(comment.user) };
-          }),
-        } : null,
+        draft: mapGiteaReviewDraft(pending, draftComments, (value) => {
+          const comment = record(value);
+          return { ...reviewCommentAt(comment), id: String(comment.id), body: comment.body, author: reviewPerson(comment.user) };
+        }),
         threads: comments.filter((comment) => field(comment, 'commit_id') === headSha).map((value) => {
           const comment = record(value);
           return {

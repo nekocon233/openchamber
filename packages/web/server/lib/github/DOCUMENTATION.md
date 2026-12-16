@@ -181,8 +181,8 @@ ID and content digest. The server verifies ownership before every global-node
 mutation, refuses stale PR heads, and refuses comments on a pending review for
 an earlier commit. Submission publishes all its comments with COMMENT, APPROVE
 or REQUEST_CHANGES, with an optional summary. Own-PR approval and changes
-requests are rejected. A draft on an older commit can be submitted as COMMENT;
-giving a verdict requires the current commit. Preflight produces a plain-data
+requests are rejected. A draft on an older commit can be submitted as COMMENT
+or REQUEST_CHANGES; approving still requires the current commit. Preflight produces a plain-data
 mutation before the executor claims the key; dispatch sends it once after the
 claim. Each action dispatches one provider write. A lost write
 response remains outcome-unknown and is never sent again by the executor.

@@ -1568,12 +1568,13 @@ describe('canonical GitHub mutations', () => {
         expect(requests.some((entry) => entry.path.endsWith('/reviews'))).toBe(false);
       });
 
-      it('refuses a verdict on a draft from an older commit, and sends it as a comment', async () => {
+      it('refuses approval on a draft from an older commit, and sends it as a comment or request for changes', async () => {
         const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
-        const requests = recordRequests(respondWith({
+        const states = { COMMENT: 'COMMENTED', REQUEST_CHANGES: 'CHANGES_REQUESTED' };
+        const requests = recordRequests((entry) => respondWith({
           'reviews(states': pendingReview('PRR_open', 'older'),
-          submitPullRequestReview: { data: { submitPullRequestReview: { pullRequestReview: { state: 'COMMENTED' } } } },
-        }));
+          submitPullRequestReview: { data: { submitPullRequestReview: { pullRequestReview: { state: states[entry.body?.variables?.event] ?? 'COMMENTED' } } } },
+        })(entry));
         const { app } = makeApp();
 
         const refused = await request(app).post('/api/source-control/github/pr/review')
@@ -1582,8 +1583,10 @@ describe('canonical GitHub mutations', () => {
         expect(writes(requests)).toEqual([]);
 
         await request(app).post('/api/source-control/github/pr/review')
-          .send({ ...context(account.accountId, { target: reviewed, idempotencyKey: 'request-two' }), verdict: 'comment' }).expect(200);
-        expect(writes(requests).map((entry) => entry.body.variables.event)).toEqual(['COMMENT']);
+          .send({ ...context(account.accountId, { target: reviewed, idempotencyKey: 'request-two' }), verdict: 'request-changes' }).expect(200);
+        await request(app).post('/api/source-control/github/pr/review')
+          .send({ ...context(account.accountId, { target: reviewed, idempotencyKey: 'request-three' }), verdict: 'comment' }).expect(200);
+        expect(writes(requests).map((entry) => entry.body.variables.event)).toEqual(['REQUEST_CHANGES', 'COMMENT']);
       });
 
       it('publishes a comment-only review, and asks for text when there is nothing to publish', async () => {

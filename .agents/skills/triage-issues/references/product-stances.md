@@ -95,6 +95,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - Host text editors (an item's description, an edited comment) write at the body's type size and share one 12-line height cap; a 4-line comment box is too cramped ([#7726](https://github.com/openchamber/openchamber/pull/7726)).
 - A board control that depends on the host's permission waits for the item's detail read instead of appearing and vanishing. A failed read keeps the controls, and only an explicit denial hides one; an issue's author without write access gets the single Close, without close reasons ([#7721](https://github.com/openchamber/openchamber/pull/7721)).
 - The pull request picker filters on the host: status, people and up to 20 labels go to the host, with a hint at the cap. All stays the first status option ([#7722](https://github.com/openchamber/openchamber/pull/7722)).
+- A pending review draft started on an older commit can be submitted as a comment or request for changes; only approving stays blocked until the draft is sent as a comment, with an older-commit notice in review forms (decided in session, 2026-12-16).
 
 ## Agent tools
 

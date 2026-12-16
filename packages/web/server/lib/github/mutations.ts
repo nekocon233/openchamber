@@ -963,8 +963,8 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
       if (operation === 'review-discard' && !pending) {
         throw mutationError('There is no review draft on this pull request', 'SOURCE_CONTROL_MUTATION_TARGET_INVALID', 409);
       }
-      if (operation === 'review' && input.verdict !== 'comment' && pending && pending.commit !== pr.head.sha) {
-        throw mutationError('This review draft was started on an older commit. Send it as a comment, then give your verdict.', 'SOURCE_CONTROL_MUTATION_REJECTED', 409);
+      if (operation === 'review' && input.verdict === 'approve' && pending && pending.commit !== pr.head.sha) {
+        throw mutationError('This review draft was started on an older commit. Send it as a comment, then approve.', 'SOURCE_CONTROL_MUTATION_REJECTED', 409);
       }
       return { providerTarget: { pendingReviewId: pending?.id ?? null, pullRequestId: pr.node_id }, target };
     }

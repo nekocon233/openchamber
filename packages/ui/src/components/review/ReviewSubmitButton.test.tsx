@@ -377,4 +377,89 @@ describe('sending a review', () => {
         await act(async () => root.render(<I18nProvider><ReviewSubmitButton review={reviewWithoutDraft(async () => true)} provider="github" /></I18nProvider>));
         expect(button('Review')).toBeTruthy();
     });
+
+    test('an older-commit draft in changes warns, disables approve, and still submits request changes', async () => {
+        const submissions: ReviewSubmission[] = [];
+        const base = review(async (submission) => {
+            submissions.push(submission);
+            return true;
+        });
+        const stale: ChangeRequestReview = {
+            ...base,
+            state: {
+                ...base.state!,
+                headSha: 'new-sha',
+                draft: { ...base.state!.draft!, headSha: 'old-sha' },
+            },
+        };
+        await act(async () => root.render(<I18nProvider><ReviewSubmitForm review={stale} provider="github" onDone={() => undefined} /></I18nProvider>));
+
+        expect(document.body.textContent).toContain('This review draft started on an older commit.');
+        expect(button('Approve')?.hasAttribute('disabled')).toBe(true);
+        const requestChanges = button('Request changes');
+        expect(requestChanges?.hasAttribute('disabled')).toBe(false);
+        await act(async () => { requestChanges?.click(); });
+        expect(submissions).toEqual([{ verdict: 'request-changes', body: undefined }]);
+
+        // Missing commit on the draft also counts as older; own PR omits the verdict notice.
+        const nullHead: ChangeRequestReview = {
+            ...stale,
+            state: { ...stale.state!, draft: { ...stale.state!.draft!, headSha: null } },
+        };
+        await act(async () => root.render(<I18nProvider><ReviewSubmitForm review={nullHead} provider="github" onDone={() => undefined} /></I18nProvider>));
+        expect(button('Approve')?.hasAttribute('disabled')).toBe(true);
+        expect(document.body.textContent).toContain('This review draft started on an older commit.');
+
+        const ownPull: ChangeRequestReview = {
+            ...stale,
+            state: { ...stale.state!, viewerIsAuthor: true },
+        };
+        await act(async () => root.render(<I18nProvider><ReviewSubmitForm review={ownPull} provider="github" onDone={() => undefined} /></I18nProvider>));
+        expect(document.body.textContent).not.toContain('This review draft started on an older commit.');
+
+        const currentHead: ChangeRequestReview = {
+            ...stale,
+            state: { ...stale.state!, draft: { ...stale.state!.draft!, headSha: 'new-sha' } },
+        };
+        await act(async () => root.render(<I18nProvider><ReviewSubmitForm review={currentHead} provider="github" onDone={() => undefined} /></I18nProvider>));
+        expect(button('Approve')?.hasAttribute('disabled')).toBe(false);
+        expect(document.body.textContent).not.toContain('This review draft started on an older commit.');
+    });
+
+    test('pending review section disables approve on an older draft while allowing request changes', async () => {
+        const received: Array<{ action: GitHubPendingReviewAction; headSha: string }> = [];
+        const makeController = (overrides: Partial<NonNullable<PendingReviewController['data']>> = {}): PendingReviewController => ({
+            key: 'review-older',
+            loading: false,
+            busy: false,
+            readError: null,
+            error: null,
+            data: {
+                headSha: 'b'.repeat(40),
+                open: true,
+                ownPull: false,
+                review: { id: 'R1', headSha: 'a'.repeat(40), body: '', version: 'v1', comments: [] },
+                ...overrides,
+            },
+            refresh: async () => undefined,
+            mutate: async (action, headSha) => {
+                received.push({ action, headSha });
+                return true;
+            },
+        });
+
+        await act(async () => root.render(<I18nProvider><PendingReviewSection controller={makeController()} onSubmitted={() => undefined} /></I18nProvider>));
+        expect(document.body.textContent).toContain('This review draft started on an older commit.');
+        expect(button('Approve')?.hasAttribute('disabled')).toBe(true);
+        const requestChanges = button('Request changes');
+        expect(requestChanges?.hasAttribute('disabled')).toBe(false);
+        await act(async () => { requestChanges?.click(); });
+        expect(received).toEqual([{
+            action: { kind: 'submit', reviewId: 'R1', version: 'v1', verdict: 'request-changes' },
+            headSha: 'b'.repeat(40),
+        }]);
+
+        await act(async () => root.render(<I18nProvider><PendingReviewSection controller={makeController({ ownPull: true })} onSubmitted={() => undefined} /></I18nProvider>));
+        expect(document.body.textContent).not.toContain('This review draft started on an older commit.');
+    });
 });

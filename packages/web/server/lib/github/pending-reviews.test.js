@@ -98,6 +98,16 @@ describe('GitHub pending reviews', () => {
     }
   });
 
+  it('refuses approval on an older pending review while allowing request-changes and comment submission', async () => {
+    const f = fixture({ reviewHead: 'b'.repeat(40) });
+    const { state } = await f.read();
+    await expect(f.prepare({ kind: 'submit', reviewId: 'REVIEW1', version: state.review.version, verdict: 'approve' })).rejects.toMatchObject({ status: 409 });
+    expect(f.writes).toHaveLength(0);
+    await (await f.prepare({ kind: 'submit', reviewId: 'REVIEW1', version: state.review.version, verdict: 'request-changes' }))();
+    await (await f.prepare({ kind: 'submit', reviewId: 'REVIEW1', version: state.review.version, verdict: 'comment' }))();
+    expect(f.writes.map(write => write.input.event)).toEqual(['REQUEST_CHANGES', 'COMMENT']);
+  });
+
   it('requires the displayed version and comment ownership for edits, deletions and submissions', async () => {
     const f = fixture();
     const { state } = await f.read();

@@ -39,3 +39,17 @@ export async function readGiteaReviewComments(
     truncated: historicalReads.some((result) => result.incomplete),
   };
 }
+
+export function mapGiteaReviewDraft<Comment>(
+  pending: JsonObject | null,
+  draftComments: JsonValue[],
+  mapComment: (value: JsonValue) => Comment,
+) {
+  if (!pending) return null;
+  return {
+    id: String(pending.id),
+    headSha: isString(pending.commit_id) && pending.commit_id ? pending.commit_id : null,
+    body: isString(pending.body) ? pending.body : '',
+    comments: draftComments.map(mapComment),
+  };
+}

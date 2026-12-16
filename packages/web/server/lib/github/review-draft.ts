@@ -40,6 +40,7 @@ const pendingSchema = z.object({
   id: z.string(),
   viewerDidAuthor: z.boolean(),
   body: z.string(),
+  commit: z.object({ oid: z.string() }).nullish(),
   comments: z.object({
     nodes: z.array(z.object({
       id: z.string(),
@@ -67,7 +68,7 @@ const commentOwnershipPage = z.object({
 
 const PENDING_REVIEWS = `reviews(states: [PENDING], first: 5) {
   nodes {
-    id viewerDidAuthor body
+    id viewerDidAuthor body commit { oid }
     comments(first: ${PENDING_COMMENT_LIMIT}) {
       nodes { id body path line startLine subjectType author { login avatarUrl } }
     }
@@ -134,19 +135,23 @@ const toThread = (thread: z.infer<typeof threadSchema>) => {
   };
 };
 
-const toDraft = (pending: z.infer<typeof pendingSchema> | null, sides: ReadonlyMap<string, 'old' | 'new'>) => (pending ? {
-  id: pending.id,
-  body: pending.body,
-  comments: pending.comments.nodes.filter((comment) => comment !== null).map((comment) => ({
-    id: comment.id,
-    path: comment.path,
-    side: sides.get(comment.id) ?? 'new',
-    line: comment.subjectType === 'FILE' ? null : comment.line ?? null,
-    startLine: comment.startLine ?? null,
-    body: comment.body,
-    author: toAuthor(comment.author),
-  })),
-} : null);
+const toDraft = (pending: z.infer<typeof pendingSchema> | null, sides: ReadonlyMap<string, 'old' | 'new'>) => {
+  if (!pending) return null;
+  const base = {
+    id: pending.id,
+    body: pending.body,
+    comments: pending.comments.nodes.filter((comment) => comment !== null).map((comment) => ({
+      id: comment.id,
+      path: comment.path,
+      side: sides.get(comment.id) ?? 'new',
+      line: comment.subjectType === 'FILE' ? null : comment.line ?? null,
+      startLine: comment.startLine ?? null,
+      body: comment.body,
+      author: toAuthor(comment.author),
+    })),
+  };
+  return pending.commit === undefined ? base : { ...base, headSha: pending.commit?.oid ?? null };
+};
 
 const viewerPublishedComment = (comment: z.infer<typeof commentOwnership> | null): boolean =>
   comment?.viewerDidAuthor === true && comment.state !== 'PENDING';

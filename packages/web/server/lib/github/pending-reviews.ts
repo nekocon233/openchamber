@@ -201,8 +201,8 @@ export async function preparePendingReviewMutation({ octokit, project, number, h
   if (action.kind === 'submit' && state.ownPull && action.verdict !== 'comment') {
     throw fail('You cannot approve or request changes on your own pull request', 'SOURCE_CONTROL_MUTATION_REJECTED', 422);
   }
-  if (action.kind === 'submit' && action.verdict !== 'comment' && review?.headSha !== headSha) {
-    throw fail('This review draft was started on an older commit. Send it as a comment, then give your verdict.');
+  if (action.kind === 'submit' && action.verdict === 'approve' && review?.headSha !== headSha) {
+    throw fail('This review draft was started on an older commit. Send it as a comment, then approve.');
   }
 
   const mutation = <Input extends object>(name: ReviewMutationName, input: Input) => ({ name, input: { ...input, clientMutationId: idempotencyKey } });

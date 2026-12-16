@@ -285,4 +285,30 @@ describe('reading a change request review', () => {
     if (!result.connected) throw new Error('Expected a connected review');
     expect(result.threads).toHaveLength(1);
   });
+
+  it('preserves draft headSha when present or null and accepts older payloads without it', async () => {
+    const withHead = await fetchChangeRequestReviewState(
+      answerWith({ ...reviewStatePayload(), draft: { id: 'R1', body: '', headSha: 'a'.repeat(40), comments: [] } }),
+      context,
+      pullItem,
+    );
+    if (!withHead.connected) throw new Error('Expected a connected review');
+    expect(withHead.draft?.headSha).toBe('a'.repeat(40));
+
+    const withNull = await fetchChangeRequestReviewState(
+      answerWith({ ...reviewStatePayload(), draft: { id: 'R1', body: '', headSha: null, comments: [] } }),
+      context,
+      pullItem,
+    );
+    if (!withNull.connected) throw new Error('Expected a connected review');
+    expect(withNull.draft?.headSha).toBeNull();
+
+    const omitted = await fetchChangeRequestReviewState(
+      answerWith({ ...reviewStatePayload(), draft: { id: 'R1', body: '', comments: [] } }),
+      context,
+      pullItem,
+    );
+    if (!omitted.connected) throw new Error('Expected a connected review');
+    expect(omitted.draft?.headSha).toBeUndefined();
+  });
 });

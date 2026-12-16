@@ -594,14 +594,18 @@ describe('Gitea mutations', () => {
       });
     });
 
-    it('refuses a verdict on a draft from an older commit and still sends it as a comment', async () => {
+    it('refuses approval on a draft from an older commit and still sends request-changes or comments', async () => {
       const stale = { ...pending, commit_id: 'older' };
       const { service, calls } = setup({ ...draftRoutes([stale]), 'POST /repos/alice/app/pulls/1/reviews/9': { id: 9 } });
 
+      const state = await service.reviewState('/repo', 1, { owner: 'alice', name: 'app' }, 'origin');
+      expect(state.draft?.headSha).toBe('older');
+
       await expect(service.reviewChangeRequest({ providerTarget, verdict: 'approve', expectedTarget: { headSha: HEAD } })).rejects.toMatchObject({ status: 409 });
       expect(writes(calls)).toEqual([]);
+      await service.reviewChangeRequest({ providerTarget, verdict: 'request-changes', expectedTarget: { headSha: HEAD } });
       await service.reviewChangeRequest({ providerTarget, verdict: 'comment', expectedTarget: { headSha: HEAD } });
-      expect(writes(calls)).toHaveLength(1);
+      expect(writes(calls).map((call) => call.body.event)).toEqual(['REQUEST_CHANGES', 'COMMENT']);
     });
 
     it('says so when this version keeps a comment it was asked to remove', async () => {

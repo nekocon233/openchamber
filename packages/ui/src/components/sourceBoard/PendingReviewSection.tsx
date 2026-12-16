@@ -80,6 +80,7 @@ export const PendingReviewSection: React.FC<{ controller: PendingReviewControlle
       usePendingReviewDraftStore.getState().clearText(summaryKey); onSubmitted();
     }
   };
+  const olderDraft = review.headSha !== data.headSha;
   return <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface-elevated p-3" aria-label={t('pendingReview.title')}>
     <div className="flex items-center gap-2">
       <Icon name={busy ? 'loader-4' : 'git-pull-request'} className={`size-4 text-muted-foreground${busy ? ' animate-spin' : ''}`} />
@@ -87,7 +88,7 @@ export const PendingReviewSection: React.FC<{ controller: PendingReviewControlle
       <Button size="sm" variant="ghost" disabled={busy} onClick={() => void discard()}>{t('pendingReview.discard')}</Button>
     </div>
     <p className="typography-meta text-muted-foreground">{t('pendingReview.private')}</p>
-    {review.headSha !== data.headSha ? <p className="typography-meta text-[var(--status-warning-text)]">{t('pendingReview.older')}</p> : null}
+    {olderDraft && !data.ownPull ? <p className="rounded-md bg-[var(--status-warning-background)] px-2.5 py-1.5 typography-meta text-[var(--status-warning-text)]">{t('pendingReview.older')}</p> : null}
     <details>
       <summary className="cursor-pointer typography-ui-label">{t('pendingReview.comments', { count: review.comments.length })}</summary>
       <div className="mt-2 flex flex-col gap-2">{review.comments.map(comment => <ReviewComment key={comment.id} comment={comment} controller={controller} />)}</div>
@@ -103,7 +104,7 @@ export const PendingReviewSection: React.FC<{ controller: PendingReviewControlle
     {data.ownPull ? <p className="typography-meta text-muted-foreground">{t('pendingReview.ownPull')}</p> : null}
     <div className="flex flex-wrap justify-end gap-2">
       <Button size="sm" variant="outline" disabled={busy || !data.open || Boolean(readError)} onClick={() => void submit('comment')}>{t('pendingReview.submitComment')}</Button>
-      <Button size="sm" variant="outline" disabled={busy || !data.open || data.ownPull || Boolean(readError)} onClick={() => void submit('approve')}>{t('sourceBoard.reply.approve')}</Button>
+      <Button size="sm" variant="outline" disabled={busy || !data.open || data.ownPull || Boolean(readError) || olderDraft} onClick={() => void submit('approve')}>{t('sourceBoard.reply.approve')}</Button>
       <Button size="sm" disabled={busy || !data.open || data.ownPull || Boolean(readError)} onClick={() => void submit('request-changes')}>
         {t('sourceBoard.reply.requestChanges')}
       </Button>

@@ -40,7 +40,7 @@ describe('fetchReviewState', () => {
 
   it('takes a draft comment out of its thread and gives it the thread\'s side', async () => {
     const state = await read(octokitAnswering(pull({
-      reviews: { nodes: [{ id: 'R1', viewerDidAuthor: true, body: '', comments: { nodes: [
+      reviews: { nodes: [{ id: 'R1', viewerDidAuthor: true, body: '', commit: { oid: 'older-sha' }, comments: { nodes: [
         { id: 'D1', body: 'Mine', path: 'a.ts', line: 2, startLine: 1, subjectType: 'LINE', author: person },
       ] } }] },
       reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [thread({
@@ -49,7 +49,17 @@ describe('fetchReviewState', () => {
     })));
 
     expect(state.threads).toEqual([]);
+    expect(state.draft.headSha).toBe('older-sha');
     expect(state.draft.comments).toEqual([{ id: 'D1', path: 'a.ts', side: 'old', line: 2, startLine: 1, body: 'Mine', author: person }]);
+  });
+
+  it('reports null draft headSha when GitHub has no commit on the pending review', async () => {
+    const state = await read(octokitAnswering(pull({
+      reviews: { nodes: [{ id: 'R1', viewerDidAuthor: true, body: '', commit: null, comments: { nodes: [] } }] },
+      reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [] },
+    })));
+
+    expect(state.draft?.headSha).toBeNull();
   });
 
   it('identifies the viewer\'s file comments and replies before filtering outdated threads', async () => {

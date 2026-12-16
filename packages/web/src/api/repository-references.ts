@@ -321,6 +321,7 @@ const reviewStateResultSchema = z.discriminatedUnion('connected', [
     draft: z.object({
       id: z.string(),
       body: z.string(),
+      headSha: z.string().nullable().optional(),
       comments: z.array(z.object({
         id: z.string(), path: z.string(), side: reviewSideSchema,
         line: z.number().int().nullable(), startLine: z.number().int().nullable(),

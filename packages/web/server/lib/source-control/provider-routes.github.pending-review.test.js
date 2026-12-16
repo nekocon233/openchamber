@@ -172,15 +172,15 @@ describe('versioned GitHub pending reviews through the production route shell', 
     expect(await store.read('request-one')).toBeNull();
   });
 
-  it('refuses approval of an older draft but still publishes its comments', async () => {
+  it('refuses approval of an older draft while still submitting request-changes and comments', async () => {
     state.reviewHead = 'b'.repeat(40);
     const { review } = (await read().expect(200)).body;
     const action = { kind: 'submit', reviewId: review.id, version: review.version, verdict: 'approve' };
     await send(action).expect(409);
     expect(await store.read('request-one')).toBeNull();
-    await send({ ...action, verdict: 'comment' }).expect(200);
-    expect(writes).toHaveLength(1);
-    expect(writes[0].input.event).toBe('COMMENT');
+    await send({ ...action, verdict: 'request-changes' }).expect(200);
+    await send({ ...action, verdict: 'comment' }, { idempotencyKey: 'request-two' }).expect(200);
+    expect(writes.map((write) => write.input.event)).toEqual(['REQUEST_CHANGES', 'COMMENT']);
   });
 
   it('refuses own-PR approval while allowing a comment-only submission', async () => {

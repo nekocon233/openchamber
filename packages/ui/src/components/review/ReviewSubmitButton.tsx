@@ -38,6 +38,8 @@ export const ReviewSubmitForm: React.FC<{
     const [busy, setBusy] = React.useState<ReviewVerdict | 'votes' | 'discard' | null>(null);
     const [votes, setVotes] = React.useState<Record<string, number>>({});
     const count = reviewDraftCount(review);
+    const draft = review.state?.draft ?? null;
+    const olderDraft = Boolean(draft && draft.headSha !== undefined && review.state?.headSha && draft.headSha !== review.state.headSha);
     const body = text.trim() ? text : undefined;
     const labels = reviewLabelsOf(descriptor, { voteLabels });
     const canJudge = !review.state?.viewerIsAuthor || descriptor.features.authorCanReview;
@@ -109,6 +111,9 @@ export const ReviewSubmitForm: React.FC<{
                     ) : null}
                 </div>
             ) : null}
+            {olderDraft && canSubmit && labels.model === 'verdict' && canJudge ? (
+                <p className="rounded-md bg-[var(--status-warning-background)] px-2.5 py-1.5 typography-meta text-[var(--status-warning-text)]">{t('pendingReview.older')}</p>
+            ) : null}
             {review.readFailed ? <p className="typography-meta text-[var(--status-warning)]">{t('review.submit.readFailed')}</p> : null}
             {review.state?.truncated ? <p className="typography-meta text-muted-foreground">{t('review.submit.truncated')}</p> : null}
             <div className="flex flex-wrap items-center justify-end gap-2">
@@ -124,7 +129,7 @@ export const ReviewSubmitForm: React.FC<{
                             {busyIcon('request-changes')}
                             {t('sourceBoard.reply.requestChanges')}
                         </Button>
-                        <Button size="sm" variant="outline" className={buttonClass} disabled={blocked} onClick={() => void send('approve')}>
+                        <Button size="sm" variant="outline" className={buttonClass} disabled={blocked || olderDraft} onClick={() => void send('approve')}>
                             {busyIcon('approve')}
                             {t('sourceBoard.reply.approve')}
                         </Button>
