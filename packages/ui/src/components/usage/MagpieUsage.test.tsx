@@ -68,6 +68,38 @@ for (const compact of [false, true]) test(`switches percentage and counted Magpi
   if (!compact) expect([...container.querySelectorAll('[role="progressbar"]')].map(element => element.getAttribute('aria-valuenow'))).toEqual(['20', '100', '20']);
 });
 
+test('weekly rows compare the reading with an even week whether or not history matches it', async () => {
+  const day = 24 * 60 * 60_000;
+  const reset = Date.parse('2026-12-17T12:00:00Z');
+  const clock = spyOn(Date, 'now');
+  clock.mockReturnValue(reset - 1.2 * day);
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.push(root);
+  // Read 10 hours ago; history has a different reading, so it never matched.
+  const stale = { cycle: { start: reset - 7 * day, reset }, matchesSnapshot: false, points: [{ at: reset - 2 * day, left: 75 }] };
+  const weekly: QuotaAccount[] = [{
+    id: 'claude', providerId: 'claude', providerName: 'Claude', accountLabel: null, planLabel: null, sampledAt: reset - 1.6 * day, error: null,
+    windows: {
+      '5 hours': { ...window, usedPercent: 60, remainingPercent: 40, resetAt: reset - day },
+      '7 days': { ...window, usedPercent: 29, remainingPercent: 71, resetAt: reset },
+      '7 days · Fable': { ...window, usedPercent: 95, remainingPercent: 5, resetAt: reset, magpieTrend: stale },
+    },
+  }];
+  try {
+    await act(async () => root.render(<I18nProvider><MagpieUsage accounts={weekly} compact trends="current" /></I18nProvider>));
+    const rows = [...container.querySelectorAll('section > *')].slice(1).map(row => row.textContent ?? '');
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).not.toContain('Fast');
+    expect(rows[0]).not.toContain('Slow');
+    expect(rows[1]).toContain('Slow');
+    expect(rows[2]).toContain('Fast');
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 test('the trend opens with the current reference and keeps each selected sample historical', async () => {
   const start = Date.parse('2026-12-01T00:00:00Z');
   const duration = 7 * 24 * 60 * 60_000;
@@ -99,6 +131,37 @@ test('the trend opens with the current reference and keeps each selected sample 
     expect(reading()).not.toContain('now');
     await act(async () => slider?.dispatchEvent(new globalThis.window.KeyboardEvent('keydown', { key: 'End', bubbles: true })));
     expect(reading()).toContain('49% used · 52.3% at even pace now');
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test('a reading newer than the recorded history stays on the chart, and stepping back starts at the newest record', async () => {
+  const day = 24 * 60 * 60_000;
+  const reset = Date.parse('2026-12-20T07:00:00Z');
+  const clock = spyOn(Date, 'now');
+  clock.mockReturnValue(reset - 3.5 * day);
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.push(root);
+  // History never confirmed this cycle's start and stops a day before the reading.
+  const points = [{ at: reset - 6 * day, left: 90 }, { at: reset - 4.5 * day, left: 70 }];
+  const busy: QuotaAccount[] = [{
+    id: 'busy', providerId: 'claude', providerName: 'Claude Code', accountLabel: null, planLabel: null, sampledAt: reset - 3.6 * day, error: null,
+    windows: { '7 days': { ...window, usedPercent: 39, remainingPercent: 61, resetAt: reset, magpieTrend: { points, matchesSnapshot: false } } },
+  }];
+  try {
+    await act(async () => root.render(<I18nProvider><MagpieUsage accounts={busy} compact trends="current" /></I18nProvider>));
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label^="View quota trend"]')?.click());
+    const popup = document.querySelector('[data-magpie-quota-trend]');
+    const slider = popup?.querySelector('[role="slider"]');
+    const dot = Number(popup?.querySelector('circle')?.getAttribute('cx'));
+    expect(dot).toBeGreaterThan(0);
+    expect(dot).toBeLessThanOrEqual(256);
+    expect(slider?.getAttribute('aria-valuetext')).toContain('39% used');
+    await act(async () => slider?.dispatchEvent(new globalThis.window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })));
+    expect(slider?.getAttribute('aria-valuetext')).toContain('30% used');
   } finally {
     clock.mockRestore();
   }

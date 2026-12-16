@@ -7,32 +7,36 @@ import { dropdownMenuPopupClass } from '@/components/ui/dropdown-menu.styles';
 import { useDurationTickerNow } from '@/hooks/useDurationTicker';
 import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
 import { magpieDisplayPercent, magpiePaceDifference, magpieQuotaComparison, magpieReferenceLeft } from '@/lib/quota/magpie';
+import type { MagpiePaceCycle } from '@/lib/quota/magpie';
 import { formatDateTimeForPreference } from '@/lib/timeFormat';
 import { cn } from '@/lib/utils';
 import { useQuotaStore } from '@/stores/useQuotaStore';
 import { useUIStore } from '@/stores/useUIStore';
 import type { MagpieQuotaTrend } from '@/types/quota';
 
+export type MagpieCurrentReading = { cycle: MagpiePaceCycle; left: number; at: number | null };
+
 const CHART_WIDTH = 256;
 const CHART_HEIGHT = 78;
 const INSET = 4;
 
-function MagpieTrendChart({ trend, liveReference }: { trend: MagpieQuotaTrend; liveReference: boolean }) {
+function MagpieTrendChart({ trend, current }: { trend: MagpieQuotaTrend; current: MagpieCurrentReading | null }) {
   const { t } = useI18n();
   const timeFormat = useUIStore(state => state.timeFormatPreference);
   const showRemaining = useQuotaStore(state => state.displayMode === 'remaining');
   const [sampleIndex, setSampleIndex] = React.useState<number | null>(null);
-  const followCurrent = liveReference && sampleIndex === null;
-  const now = useDurationTickerNow(followCurrent);
+  const live = sampleIndex === null ? current : null;
+  const now = useDurationTickerNow(live !== null);
   const { points, cycle } = trend;
   const first = points[0];
   const latest = points.at(-1);
   if (!first || !latest) return null;
 
   const index = Math.min(sampleIndex ?? points.length - 1, points.length - 1);
-  const sample = points[index] ?? latest;
-  const start = cycle?.start ?? first.at;
-  const end = cycle?.reset ?? latest.at;
+  const sample = live ? { at: live.at ?? latest.at, left: live.left } : points[index] ?? latest;
+  const start = Math.min(cycle?.start ?? first.at, sample.at);
+  const end = Math.max(cycle?.reset ?? latest.at, sample.at);
+  const liveIsRecorded = live === null || (sample.at === latest.at && sample.left === latest.left);
   const available = end > start;
   const x = (at: number) => INSET + (CHART_WIDTH - 2 * INSET) * (at - start) / (end - start);
   const y = (value: number) => INSET + (CHART_HEIGHT - 2 * INSET) * (100 - value) / 100;
@@ -45,11 +49,11 @@ function MagpieTrendChart({ trend, liveReference }: { trend: MagpieQuotaTrend; l
   const stamp = (at: number) => formatDateTimeForPreference(at, timeFormat, {
     month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit',
   });
-  const current = followCurrent ? magpieQuotaComparison(trend, now) : null;
-  const reference = current?.referenceLeft ?? (cycle ? magpieReferenceLeft(cycle, sample.at) : null);
+  const comparison = live ? magpieQuotaComparison(live.cycle, live.left, now) : null;
+  const reference = comparison?.referenceLeft ?? (cycle ? magpieReferenceLeft(cycle, sample.at) : null);
   const readingAt = stamp(sample.at);
   const actual = percent(display(sample.left));
-  const comparisonKey = current
+  const comparisonKey = comparison
     ? showRemaining ? 'chat.workStatus.magpie.trend.currentComparison' : 'chat.workStatus.magpie.trend.currentUsageComparison'
     : showRemaining ? 'chat.workStatus.magpie.trend.comparison' : 'chat.workStatus.magpie.trend.usageComparison';
   const reading = reference === null
@@ -57,7 +61,7 @@ function MagpieTrendChart({ trend, liveReference }: { trend: MagpieQuotaTrend; l
     : t(comparisonKey, { at: readingAt, actual, reference: percent(display(reference)) });
   const actualLabel = t(showRemaining ? 'chat.workStatus.magpie.trend.actual' : 'chat.workStatus.magpie.trend.actualUsage');
   const referenceLabel = t(showRemaining ? 'chat.workStatus.magpie.trend.reference' : 'chat.workStatus.magpie.trend.referenceUsage');
-  const difference = current?.difference ?? (reference === null ? null : magpiePaceDifference(reference, sample.left));
+  const difference = comparison?.difference ?? (reference === null ? null : magpiePaceDifference(reference, sample.left));
   const summary = difference === null
     ? t('chat.workStatus.magpie.trend.unknownCycle')
     : difference === 0 ? t('chat.workStatus.magpie.trend.onPace') : t(
@@ -80,7 +84,7 @@ function MagpieTrendChart({ trend, liveReference }: { trend: MagpieQuotaTrend; l
       case 'Home': setSampleIndex(0); break;
       case 'End': setSampleIndex(null); break;
       case 'ArrowLeft':
-      case 'ArrowDown': setSampleIndex(Math.max(0, index - 1)); break;
+      case 'ArrowDown': setSampleIndex(liveIsRecorded ? Math.max(0, index - 1) : points.length - 1); break;
       case 'ArrowRight':
       case 'ArrowUp': setSampleIndex(Math.min(points.length - 1, index + 1)); break;
       default: return;
@@ -145,9 +149,9 @@ function MagpieTrendChart({ trend, liveReference }: { trend: MagpieQuotaTrend; l
   );
 }
 
-export function MagpieQuotaTrendPopover({ trend, liveReference, label, rowLabel, mobile, children }: {
+export function MagpieQuotaTrendPopover({ trend, current, label, rowLabel, mobile, children }: {
   trend: MagpieQuotaTrend | null;
-  liveReference: boolean;
+  current: MagpieCurrentReading | null;
   label: string;
   rowLabel: string;
   mobile: boolean;
@@ -182,7 +186,7 @@ export function MagpieQuotaTrendPopover({ trend, liveReference, label, rowLabel,
               <Icon name="line-chart" className="size-[13px] shrink-0 text-muted-foreground" />
               <span dir="auto" className="truncate oc-ui-start-align" title={label}>{label}</span>
             </Popover.Title>
-            {trend ? <MagpieTrendChart trend={trend} liveReference={liveReference} /> : (
+            {trend ? <MagpieTrendChart trend={trend} current={current} /> : (
               <p className="typography-meta text-muted-foreground">{t('chat.workStatus.magpie.trend.unavailable')}</p>
             )}
           </Popover.Popup>

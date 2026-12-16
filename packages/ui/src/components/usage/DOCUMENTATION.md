@@ -23,16 +23,33 @@ external response parsing and source identity.
 - Work Status shows the amount and reset on five-hour windows. The Magpie
   trend selector uses the reported duration, the recorded cycle or the raw
   window name to reserve pace labels and charts for other windows.
-- Rows compare the latest matching quota sample with the current elapsed
-  cycle time. A live pace label ends at reset. Low balances keep their quota
-  tone in either display mode.
-- The plot follows time from left to right. Both series and sample readouts
-  follow the selected quota display mode. The default popup uses the row's
-  current-cycle comparison and shows the timestamp of the actual reading.
+- A row's pace compares the account's current reading with an even spread of
+  its window: the cycle is the window's length ending at its reset, and the
+  reference is the share of it that has passed. The length comes from the
+  reported duration, then the name (`7 days`, `Weekly`), then, for a name that
+  gives none such as `Month`, the length of the recorded cycle. The label
+  never waits for history to match the reading, so a row has one whenever it
+  has a percentage, a reset and a length. A live pace label ends at reset. Low
+  balances keep their quota tone in either display mode.
+- The plot follows time from left to right and always spans the reading it
+  marks, including a reading newer than the last recorded sample. Both series
+  and sample readouts follow the selected quota display mode. The default
+  popup shows the row's comparison with the timestamp of that reading.
   Inspecting a sample compares it at its recorded time. A stale or expired
   cycle can still show its historical readings.
 
 ## Decisions
+
+### Why the pace label comes from the reset time and not from history
+
+The label used to take the cycle's start from Magpie's recorded history and
+showed nothing unless the account's reading matched the latest recorded
+sample. A busy account whose history could not confirm a cycle start lost its
+label every week. The maintainer wants the label to be the plain comparison:
+used share against the share of the week that has passed. A Magpie window
+names its length and reports its reset, which is all the comparison needs.
+History still draws the chart and lends its cycle's length to a window whose
+name gives none.
 
 ### When the current pace redraws the row
 

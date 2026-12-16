@@ -20,48 +20,76 @@ export const formatMagpieError = (error: string, t: (key: I18nKey) => string): s
 
 const FIVE_HOURS_SECONDS = 5 * 3600;
 const FIVE_HOUR_NAMES = new Set(['5h', '5 hour', '5-hour', '5 hours', 'five_hour', '5 小时', '5 小時', '5小时', '5小時']);
+const WINDOW_LENGTH = /^(\d+)[\s-]*(h|hours?|小时|小時|d|days?|天|日)$/i;
+const HOUR_UNIT = /^(h|hour|小)/i;
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+const NAMED_LENGTHS = new Map([['weekly', 7 * DAY_MS], ['daily', DAY_MS]]);
 
-export function magpieWorkStatusTrend(
-  name: string,
-  { windowSeconds, magpieTrend }: Pick<UsageWindow, 'windowSeconds' | 'magpieTrend'>,
-): MagpieQuotaTrend | null | undefined {
+const isFiveHourRow = (name: string, { windowSeconds, magpieTrend }: Pick<UsageWindow, 'windowSeconds' | 'magpieTrend'>): boolean => {
   const fiveHourRow = windowSeconds === null
     ? name.split(' · ').some(part => FIVE_HOUR_NAMES.has(part.trim().toLowerCase()))
     : windowSeconds === FIVE_HOURS_SECONDS;
   const cycle = magpieTrend?.cycle;
-  const fiveHourChart = cycle && cycle.reset - cycle.start === FIVE_HOURS_SECONDS * 1000;
-  return fiveHourRow || fiveHourChart ? undefined : magpieTrend;
+  return fiveHourRow || (cycle !== undefined && cycle.reset - cycle.start === FIVE_HOURS_SECONDS * 1000);
+};
+
+export function magpieWorkStatusTrend(
+  name: string,
+  window: Pick<UsageWindow, 'windowSeconds' | 'magpieTrend'>,
+): MagpieQuotaTrend | null | undefined {
+  return isFiveHourRow(name, window) ? undefined : window.magpieTrend;
 }
 
 export const magpieDisplayPercent = (left: number, showRemaining: boolean): number =>
   showRemaining ? left : 100 - left;
 
-export function magpieReferenceLeft(cycle: NonNullable<MagpieQuotaTrend['cycle']>, at: number) {
+export type MagpiePaceCycle = NonNullable<MagpieQuotaTrend['cycle']>;
+
+export function magpieReferenceLeft(cycle: MagpiePaceCycle, at: number) {
   return 100 * (cycle.reset - at) / (cycle.reset - cycle.start);
 }
 
 export const magpiePaceDifference = (reference: number, left: number): number =>
   Number((reference - left).toFixed(10));
 
-function currentPaceSample(trend: MagpieQuotaTrend | null | undefined) {
-  const cycle = trend?.cycle;
-  const latest = trend?.points.at(-1);
-  return cycle && latest && trend?.matchesSnapshot ? { cycle, latest } : null;
+const windowLengthMs = (name: string, windowSeconds: number | null): number | null => {
+  if (windowSeconds !== null) return windowSeconds * 1000;
+  for (const part of name.split(' · ')) {
+    const word = part.trim().toLowerCase();
+    const match = WINDOW_LENGTH.exec(word);
+    if (match?.[1] && match[2]) return Number(match[1]) * (HOUR_UNIT.test(match[2]) ? HOUR_MS : DAY_MS);
+    const named = NAMED_LENGTHS.get(word);
+    if (named) return named;
+  }
+  return null;
+};
+
+export function magpiePaceCycle(
+  name: string,
+  { windowSeconds, resetAt, magpieTrend }: Pick<UsageWindow, 'windowSeconds' | 'resetAt' | 'magpieTrend'>,
+): MagpiePaceCycle | null {
+  const recorded = magpieTrend?.cycle;
+  const length = windowLengthMs(name, windowSeconds) ?? (recorded ? recorded.reset - recorded.start : null);
+  return length && resetAt !== null ? { start: resetAt - length, reset: resetAt } : null;
 }
 
-export function magpieQuotaPaceDeadlines(trend: MagpieQuotaTrend | null | undefined): number[] {
-  const sample = currentPaceSample(trend);
-  if (!sample) return [];
-  const { cycle, latest } = sample;
-  const evenAt = cycle.reset - (cycle.reset - cycle.start) * (latest.left / 100);
-  if (evenAt < latest.at || evenAt >= cycle.reset) return [cycle.reset];
-  return [evenAt, Math.floor(evenAt) + 1, cycle.reset];
+export function magpieWorkStatusPaceCycle(
+  name: string,
+  window: Pick<UsageWindow, 'windowSeconds' | 'magpieTrend' | 'resetAt'>,
+): MagpiePaceCycle | null {
+  const cycle = magpiePaceCycle(name, window);
+  return cycle && !isFiveHourRow(name, window) && cycle.reset - cycle.start !== FIVE_HOURS_SECONDS * 1000 ? cycle : null;
 }
 
-export function magpieQuotaComparison(trend: MagpieQuotaTrend | null | undefined, now: number) {
-  const sample = currentPaceSample(trend);
-  if (!sample || now >= sample.cycle.reset) return null;
-  const { cycle, latest } = sample;
-  const referenceLeft = magpieReferenceLeft(cycle, Math.max(now, latest.at));
-  return { referenceLeft, difference: magpiePaceDifference(referenceLeft, latest.left) };
+export function magpieQuotaPaceDeadlines(cycle: MagpiePaceCycle | null, left: number | null): number[] {
+  if (!cycle || left === null) return [];
+  const evenAt = cycle.reset - (cycle.reset - cycle.start) * (left / 100);
+  return evenAt < cycle.reset ? [evenAt, Math.floor(evenAt) + 1, cycle.reset] : [cycle.reset];
+}
+
+export function magpieQuotaComparison(cycle: MagpiePaceCycle | null, left: number | null, now: number) {
+  if (!cycle || left === null || now >= cycle.reset) return null;
+  const referenceLeft = magpieReferenceLeft(cycle, Math.max(now, cycle.start));
+  return { referenceLeft, difference: magpiePaceDifference(referenceLeft, left) };
 }
