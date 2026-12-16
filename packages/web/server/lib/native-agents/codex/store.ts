@@ -500,11 +500,15 @@ export const createCodexSessionStore = ({
     await appServer.request('thread/name/set', { threadId: threadIdOf(sessionId), name });
   });
 
+  const isUntitledThread = async (sessionId: string, directory: string): Promise<boolean> => {
+    const thread = await readThread(threadIdOf(sessionId));
+    if (!thread || thread.name || thread.parentThreadId || ARCHIVED_ROLLOUT.test(thread.path ?? '')) return false;
+    return sameDirectory(thread.cwd, directory);
+  };
+
   const initialTitleTurn = async (sessionId: string, directory: string, turnId: string, itemsView: 'full' | 'notLoaded'): Promise<z.infer<typeof titleTurnSchema> | null> => {
     const threadId = threadIdOf(sessionId);
-    const thread = await readThread(threadId);
-    if (!thread || thread.name || thread.parentThreadId || ARCHIVED_ROLLOUT.test(thread.path ?? '')
-      || !await sameDirectory(thread.cwd, directory)) return null;
+    if (!await isUntitledThread(sessionId, directory)) return null;
     const page = turnsPageSchema.parse(await appServer.request('thread/turns/list', {
       threadId,
       sortDirection: 'asc',
@@ -522,6 +526,14 @@ export const createCodexSessionStore = ({
   const renameInitialTurn = (sessionId: string, directory: string, turnId: string, name: string, signal: AbortSignal): Promise<boolean> => writeTitle(sessionId, async () => {
     signal.throwIfAborted();
     if (!await initialTitleTurn(sessionId, directory, turnId, 'notLoaded')) return false;
+    signal.throwIfAborted();
+    await appServer.request('thread/name/set', { threadId: threadIdOf(sessionId), name });
+    return true;
+  });
+
+  const renameUntitled = (sessionId: string, directory: string, name: string, signal: AbortSignal): Promise<boolean> => writeTitle(sessionId, async () => {
+    signal.throwIfAborted();
+    if (!await isUntitledThread(sessionId, directory)) return false;
     signal.throwIfAborted();
     await appServer.request('thread/name/set', { threadId: threadIdOf(sessionId), name });
     return true;
@@ -556,7 +568,9 @@ export const createCodexSessionStore = ({
     fork,
     rename,
     initialTitleTurn,
+    isUntitledThread,
     renameInitialTurn,
+    renameUntitled,
     setArchived,
     deleteThread,
   };

@@ -67,6 +67,31 @@ describe('automatic Codex titles', () => {
     expect(state.thread.name).toBe('Title');
   });
 
+  it('names the thread from the first request while its first turn runs, and the turn-end pass leaves it', async () => {
+    const { titles, run, state, generated, published } = fixture();
+    state.turn = { id: TURN, status: 'inProgress', items: [user('请修复登录超时')] };
+    expect(await titles.generateFromRequest({ sessionId: SESSION, directory: DIRECTORY, request: '请修复登录超时', initialSession: entry })).toBe(true);
+    expect(JSON.parse(generated[0].prompt)).toEqual({ user: '请修复登录超时' });
+    expect(generated[0].system).toContain('from the first user request.');
+    expect(generated[0]).toMatchObject({ preferredProviderID: 'codex-native', restrictToPreferredProvider: true });
+    expect(state.thread.name).toBe('修复登录超时');
+    expect(published).toEqual(['修复登录超时']);
+    state.turn.status = 'completed';
+    expect(await run()).toBe(false);
+    expect(generated).toHaveLength(1);
+  });
+
+  it('does not name a thread from the request when it already has a name or was named by the user', async () => {
+    const { titles, state, generated } = fixture();
+    state.thread.name = 'Named in the CLI';
+    expect(await titles.generateFromRequest({ sessionId: SESSION, directory: DIRECTORY, request: '请修复登录超时', initialSession: entry })).toBe(false);
+    expect(state.thread.name).toBe('Named in the CLI');
+    state.thread.name = null;
+    expect(await titles.generateFromRequest({ sessionId: SESSION, directory: DIRECTORY, request: '请修复登录超时', initialSession: { ...entry, title: 'Mine' } })).toBe(false);
+    expect(await titles.generateFromRequest({ sessionId: SESSION, directory: DIRECTORY, request: '  ', initialSession: entry })).toBe(false);
+    expect(generated).toEqual([]);
+  });
+
   it('generates from the first successful reply, persists the CLI name and publishes it', async () => {
     const { run, state, generated, published, calls, store } = fixture();
     state.turn.items.splice(1, 0,

@@ -256,6 +256,9 @@ Initial previews omit hidden instructions and the `/plan` command prefix.
 An ACP title update from the first Antigravity source takes precedence over an
 automatic OpenChamber title. Reopening can read a missed title from AGY's
 summaries index. An explicit conversation rename keeps its authority.
+A Claude or Codex first source names itself during its first turn
+(`../first-prompt-titles.js`), and the conversation takes that name through
+`previewSourceTitle`.
 For an Antigravity or DeepSeek first source, `auto-title.js` summarizes the
 first completed turn through the explicitly selected Small Model when a title
 still needs to be generated. With no

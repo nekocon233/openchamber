@@ -65,7 +65,7 @@ interface PendingAutoTitle {
   write: Promise<ConversationManifest> | null;
 }
 
-const titleSourceText = (parts: ReadonlyArray<PromptPart | NativePart>): string => antigravityVisiblePromptText(
+export const titleSourceText = (parts: ReadonlyArray<PromptPart | NativePart>): string => antigravityVisiblePromptText(
   parts.filter((part): part is { type: 'text'; text: string } => part.type === 'text').map((part) => part.text).join('\n'),
 ).replace(/^\/plan(?:\s+|$)/, '').trim();
 

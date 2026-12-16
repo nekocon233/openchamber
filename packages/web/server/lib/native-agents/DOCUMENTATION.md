@@ -1045,20 +1045,38 @@ Titles belong to the CLIs. A rename is Claude Code's custom-title entry
 Claude transcript exists and is then written to it; Codex takes a name before
 the first turn. Once a transcript exists, the registry title is not used.
 
-`codex/auto-title.js` generates a title after an OpenChamber-created Codex
-session's first turn completes successfully. The completion callback registers
-the work before awaiting the initial session refresh, and uses the registry
-entry from before confirmation. Later turns, adopted sessions, named threads,
-forks and subagents do not trigger generation. No startup history scan runs.
+The first title of a new session shows during its first turn
+(`first-prompt-titles.js`). Once the first prompt of an OpenChamber-created
+Claude or Codex session is accepted (registry entry not yet confirmed and
+without a creation title), the runtime starts one of two jobs; later turns,
+adopted sessions, named sessions and subagents start none:
+
+- **Claude Code** writes its own AI title (an `ai-title` transcript entry,
+  read back as `customTitle`) a few seconds after the first prompt, without a
+  frame on the SDK stream. The job reads the session info every 2 seconds for
+  up to 2 minutes and publishes the session once a title is there, whether
+  the turn is still running or already over. Shutdown stops it.
+- **Codex** gets its name from `codex/auto-title.js`: `generateFromRequest`
+  sends at most 4,000 characters of the first request's visible text, without
+  a leading `/plan`, and writes the name only while the thread is still
+  unnamed.
+
+`codex/auto-title.js` still runs after an OpenChamber-created Codex session's
+first turn completes successfully. It finds the thread already named when the
+request title landed, joins a request title still in flight, and builds the
+title from the request and the reply when the request title failed before the
+turn ended. The completion callback
+registers the work before awaiting the initial session refresh, and uses the
+registry entry from before confirmation. No startup history scan runs.
 
 The title uses the configured Small Model with the same explicit-provider
-override rules as manual AI rename. It reads only the first persisted turn,
-supplying at most 4,000 characters of user text and 8,000 of final reply text.
-When the turn has no non-commentary final answer, the last nonempty `plan` item
-supplies the assistant text, because a plan-mode turn delivers its result
-there. Other tools, reasoning, commentary and injected OpenChamber instructions
-are excluded. A title is written through `thread/name/set` and announced as
-`session.updated`.
+override rules as manual AI rename. The fallback reads only the first persisted
+turn, supplying at most 4,000 characters of user text and 8,000 of final reply
+text. When the turn has no non-commentary final answer, the last nonempty
+`plan` item supplies the assistant text, because a plan-mode turn delivers its
+result there. Other tools, reasoning, commentary and injected OpenChamber
+instructions are excluded. A title is written through `thread/name/set` and
+announced as `session.updated`.
 This server operation works with the UI closed on web, Electron and connected
 mobile clients. VS Code still has no native CLI runtime.
 
@@ -1073,6 +1091,14 @@ operation, so a concurrent write from another CLI client after the check remains
 ordering. Failed or empty generation leaves the preview intact; manual AI
 rename remains available to retry. A failed first turn does not auto-title a
 later turn.
+
+### Why the first title comes from the request and not the first reply
+
+A title built from the request and the finished reply appeared only when the
+first turn ended, which on real work is minutes after the user sent it; until
+then the sidebar showed "New Claude Code session" or the raw request. The
+request alone names the task well enough, and it is what Claude Code and
+OpenCode title from too. The reply-based pass stays only as the Codex fallback.
 
 Archive: Codex archives a thread by moving its rollout into
 `archived_sessions/` (`thread/archive`, `thread/unarchive`). Listing asks for

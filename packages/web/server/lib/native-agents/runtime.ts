@@ -42,6 +42,7 @@ import {
   sessionBusyError,
   sessionNotFoundError,
 } from './errors.js';
+import { createFirstPromptTitles } from './first-prompt-titles.js';
 import { launchableClaudeExecutable } from './executables.js';
 import type { CliResolver } from './executables.js';
 import {
@@ -395,12 +396,9 @@ export const createNativeAgentsRuntime = ({
   codexLive = codexLiveInstance;
   const claude = createClaudeSessionStore({ loadSdk, registry, connections: claudeConnections, isSessionRunning: (sessionId) => claudeLive.isSessionRunning(sessionId), commandChanges: commandHooks.changes });
   const codex = createCodexSessionStore({ appServer, registry, readGlobalInstructions, commandChanges: commandHooks.changes });
-  const codexTitles = createCodexAutoTitles({
-    store: codex,
-    pendingRevert: (sessionId) => reverts.pending(sessionId),
-    generateText: async (input) => (await getSmallModelService()).generateSmallModelText(input),
-    publishSession,
-  });
+  const codexTitles = createCodexAutoTitles({ store: codex, pendingRevert: (sessionId) => reverts.pending(sessionId), publishSession,
+    generateText: async (input) => (await getSmallModelService()).generateSmallModelText(input) });
+  const firstPromptTitles = createFirstPromptTitles({ registry, loadSdk, publishSession, codexTitles });
   const checklists = createClaudeChecklists({
     publisher,
     now,
@@ -686,6 +684,7 @@ export const createNativeAgentsRuntime = ({
         });
       }
       await registry.recordSend(sessionId, { ...send, messageId: request.messageID, providerID: request.model.providerID, sentAt: now() });
+      void firstPromptTitles.afterPrompt(sessionId, request.directory, request.parts);
     } catch (error) {
       memory?.release(sessionId);
       throw error;
@@ -1404,6 +1403,7 @@ export const createNativeAgentsRuntime = ({
       const stoppingAntigravity = antigravity.shutdown();
       try {
         planDecisions.clear();
+        firstPromptTitles.stop();
         await codexTitles.stop();
         codexUtility.handleExit(new Error('Codex runtime is shutting down'));
         claudeUtility.shutdown();
