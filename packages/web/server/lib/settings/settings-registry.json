@@ -558,6 +558,9 @@
     "transcriptHideFileOperations": {
       "scope": "profile"
     },
+    "transcriptFoldFileEdits": {
+      "scope": "profile"
+    },
     "toolJsonViewMode": {
       "scope": "profile"
     },

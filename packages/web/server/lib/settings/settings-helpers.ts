@@ -110,7 +110,7 @@ const dreamingModelSchema = z.string().trim().refine((value) => value === '' || 
 const lastSelectedModelSchema = z.string().trim().min(1).max(512);
 
 type BooleanSettingsKey =
-  | 'conciseTranscript' | 'transcriptFileChangesOnly' | 'transcriptHideFileOperations'
+  | 'conciseTranscript' | 'transcriptFileChangesOnly' | 'transcriptHideFileOperations' | 'transcriptFoldFileEdits'
   | 'useSystemTheme' | 'workStatusHiddenSectionsExplicit' | 'workStatusSectionOrderExplicit'
   | 'desktopLanAccessEnabled' | 'desktopKeepAwakeEnabled' | 'desktopMinimizeToTrayEnabled' | 'desktopMacMenuBarEnabled'
   | 'desktopLinuxNativeFrame' | 'messageSearchEnabled'
@@ -1113,7 +1113,7 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     for (const key of [
       'conciseTranscript',
       'transcriptFileChangesOnly',
-      'transcriptHideFileOperations',
+      'transcriptHideFileOperations', 'transcriptFoldFileEdits',
     ] as const) {
       if (isBoolean(candidate[key])) {
         result[key] = candidate[key];

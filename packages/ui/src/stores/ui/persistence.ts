@@ -384,6 +384,7 @@ const uiStorePersistOptions = {
     chatTranscriptStyle: state.chatTranscriptStyle,
     transcriptFileChangesOnly: state.transcriptFileChangesOnly,
     transcriptHideFileOperations: state.transcriptHideFileOperations,
+    transcriptFoldFileEdits: state.transcriptFoldFileEdits,
     theme: state.theme,
     isSidebarOpen: state.isSidebarOpen,
     sidebarFoldedForExpandedZone: state.sidebarFoldedForExpandedZone,

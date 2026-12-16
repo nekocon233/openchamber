@@ -249,7 +249,9 @@ open on a click, and the running group's preview of its latest rows replaces
 the exception. A single routine call is grouped too, because a Claude Code row
 with its command preview is taller than the group line. The turn keeps every
 list and group line after it settles, without OpenChamber's fold to one line:
-the maintainer wants to see a turn's changes in place.
+the maintainer wants to see a turn's changes in place. Whether each change
+also shows its diff under the row is the reader's choice ("Collapse file
+edits"), which leaves the rows themselves where they are.
 
 ### Why groups split by phase and not only by text
 

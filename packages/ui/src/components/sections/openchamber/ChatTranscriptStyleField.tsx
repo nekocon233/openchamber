@@ -20,6 +20,8 @@ export const ChatTranscriptStyleField: React.FC = () => {
   const setTranscriptFileChangesOnly = useUIStore((state) => state.setTranscriptFileChangesOnly);
   const transcriptHideFileOperations = useUIStore((state) => state.transcriptHideFileOperations);
   const setTranscriptHideFileOperations = useUIStore((state) => state.setTranscriptHideFileOperations);
+  const transcriptFoldFileEdits = useUIStore((state) => state.transcriptFoldFileEdits);
+  const setTranscriptFoldFileEdits = useUIStore((state) => state.setTranscriptFoldFileEdits);
   const transcriptStyleTabs = React.useMemo<Array<SortableTabsStripItem & { id: ChatTranscriptStyle }>>(() => ([
     { id: 'openchamber', label: t('settings.openchamber.visual.option.chatTranscriptStyle.openchamber.label') },
     { id: 'claude-code', label: t('settings.openchamber.visual.option.chatTranscriptStyle.claudeCode.label') },
@@ -107,6 +109,17 @@ export const ChatTranscriptStyleField: React.FC = () => {
             ariaLabel={t('settings.openchamber.visual.field.transcriptHideFileOperationsAria')}
             info={t('settings.openchamber.visual.field.transcriptHideFileOperationsInfo')}
             settingsItem="chat.transcript-hide-file-operations"
+          />
+          <SettingsCheckboxRow
+            checked={transcriptFoldFileEdits}
+            onChange={(enabled) => {
+              setTranscriptFoldFileEdits(enabled);
+              void updateDesktopSettings({ transcriptFoldFileEdits: enabled });
+            }}
+            label={t('settings.openchamber.visual.field.transcriptFoldFileEdits')}
+            ariaLabel={t('settings.openchamber.visual.field.transcriptFoldFileEditsAria')}
+            info={t('settings.openchamber.visual.field.transcriptFoldFileEditsInfo')}
+            settingsItem="chat.transcript-fold-file-edits"
           />
         </div>
       )}

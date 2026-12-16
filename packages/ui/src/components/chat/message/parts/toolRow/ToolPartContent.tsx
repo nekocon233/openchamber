@@ -101,6 +101,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
     const input = stateWithData.input;
     const showToolFileIcons = useUIStore((s) => s.showToolFileIcons);
     const isClaudeCodeStyle = useUIStore((s) => s.chatTranscriptStyle === 'claude-code');
+    const foldFileEdits = useUIStore((s) => s.transcriptFoldFileEdits) && isClaudeCodeStyle;
     const currentDirectory = useEffectiveDirectory() ?? '';
 
     const normalizedPartTool = normalizeToolName(part.tool);
@@ -192,7 +193,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
     const shellFiles = React.useMemo(() => shellInput && !suppressShellFileView
         ? shellFileSummary(shellInput, fileMetadata, recordedChanges, currentDirectory, t)
         : null, [shellInput, suppressShellFileView, fileMetadata, recordedChanges, currentDirectory, t]);
-    const showCommandPreview = (isClaudeCodeStyle || isExpanded) && status === 'completed' && !recordedChanges && metadata?.nativeInputTruncated !== true;
+    const showCommandPreview = ((isClaudeCodeStyle && !foldFileEdits) || isExpanded) && status === 'completed' && !recordedChanges && metadata?.nativeInputTruncated !== true;
     const previewFiles = React.useMemo(() => showCommandPreview && shellFiles?.tool ? shellPreviewFiles(shellFiles.files) : [],
         [shellFiles, showCommandPreview]);
     const recordedPaths = React.useMemo(
@@ -217,7 +218,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
     // The concise transcript shows under a file change what it did. A write
     // whose metadata carries no diff shows its content as added.
     const conciseDiffFiles = React.useMemo((): ConciseDiffFile[] => {
-        if (!isClaudeCodeStyle || status !== 'completed') return [];
+        if (!isClaudeCodeStyle || foldFileEdits || status !== 'completed') return [];
         if (!recordedChanges && !isFileChangeTool(normalizedPartTool)) return [];
         const entries = getDiffPatchEntries(metadata, getToolFallbackDiff(metadata), (path) => getRelativePath(path, currentDirectory))
             .filter((entry) => entry.renderMode === 'diff');
@@ -232,7 +233,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         return writtenInput && writtenInput.content.length > 0
             ? [{ id: 'write', title: writtenInput.filePath ?? '', patch: addedFilePatch(writtenInput.content) }]
             : [];
-    }, [isClaudeCodeStyle, currentDirectory, metadata, normalizedPartTool, recordedChanges, shellFiles, status, writtenInput]);
+    }, [isClaudeCodeStyle, foldFileEdits, currentDirectory, metadata, normalizedPartTool, recordedChanges, shellFiles, status, writtenInput]);
     const fileTool = shellFiles?.tool;
     const stateOutput = typeof stateWithData.output === 'string' ? stateWithData.output : undefined;
     const commandOutput = stateOutput ?? stateWithData.error;

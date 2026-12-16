@@ -884,6 +884,17 @@ test('the concise transcript shows a call as Name(argument) over one result line
     expect(container.textContent).toContain('python3 edit.py');
     expect(container.textContent).toContain('done');
 
+    await act(async () => { useUIStore.setState({ transcriptFoldFileEdits: true }); });
+    await render(commandWithDiff);
+    expect(row()?.textContent).toBe('Edit(/p/src/a.cs)+1-1');
+    expect(container.textContent).not.toContain('1+new line');
+    await render(inputWrite);
+    expect(row()?.textContent).toBe('Write(../feature/src/style.css)');
+    expect(container.textContent).not.toContain('.main { color: green; }');
+    await render(inputWrite, true);
+    expect(container.textContent).toContain('cat > src/style.css');
+    await act(async () => { useUIStore.setState({ transcriptFoldFileEdits: false }); });
+
     const recordedFiles = [
       { filePath: 'new.ts', type: 'add', diff: '--- /dev/null\n+++ new.ts\n@@ -0,0 +1 @@\n+new\n', additions: 1, deletions: 0 },
       { filePath: 'old.ts', type: 'delete', diff: '--- old.ts\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n', additions: 0, deletions: 1 },
@@ -1039,7 +1050,7 @@ test('the concise transcript shows a call as Name(argument) over one result line
     await act(async () => { root.unmount(); });
     useSkillsStore.setState({ skills: originalSkills });
     await useI18nStore.getState().setLocale('en');
-    useUIStore.setState({ chatTranscriptStyle: useUIStore.getInitialState().chatTranscriptStyle });
+    useUIStore.setState({ chatTranscriptStyle: useUIStore.getInitialState().chatTranscriptStyle, transcriptFoldFileEdits: false });
     await happyWindow.happyDOM.abort();
     for (const [name, descriptor] of previous) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);

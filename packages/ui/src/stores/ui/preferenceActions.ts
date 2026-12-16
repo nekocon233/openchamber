@@ -10,6 +10,7 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setConciseTranscript'
   | 'setTranscriptFileChangesOnly'
   | 'setTranscriptHideFileOperations'
+  | 'setTranscriptFoldFileEdits'
   | 'setTerminalShell'
   | 'setTerminalLoginShells'
   | 'setTerminalCloseOnExit'
@@ -128,6 +129,9 @@ export const createPreferenceActions: UIStoreSlice<
   },
   setTranscriptHideFileOperations: (value) => {
     set({ transcriptHideFileOperations: value });
+  },
+  setTranscriptFoldFileEdits: (value) => {
+    set({ transcriptFoldFileEdits: value });
   },
   setTerminalShell: (shell) => {
     set({ terminalShell: shell });

@@ -32,6 +32,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'conciseTranscript'
   | 'transcriptFileChangesOnly'
   | 'transcriptHideFileOperations'
+  | 'transcriptFoldFileEdits'
   | 'theme'
   | 'runOverviewKey'
   | 'parallelComposerRequest'
@@ -288,6 +289,7 @@ export const createInitialUIState = (): Pick<UIStore,
   conciseTranscript: false,
   transcriptFileChangesOnly: true,
   transcriptHideFileOperations: false,
+  transcriptFoldFileEdits: false,
   theme: 'system',
   runOverviewKey: null,
   parallelComposerRequest: null,
