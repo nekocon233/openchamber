@@ -1,4 +1,5 @@
 import type { AgyMcpToolCommand } from './mcp-setup.js';
+import type { NativeCommandHooks } from '../command-hooks.js';
 import type { PromptPart } from '../prompt-parts.js';
 import type { NativeMessageRecord, NativeSessionRecord } from '../records.js';
 import type { NativeEventPublisher } from '../publisher.js';
@@ -67,6 +68,7 @@ export interface CreateAntigravityBackendOptions {
   home?: string | null | undefined;
   startupTimeoutMs?: number | undefined;
   prepareContextSettings?: ((options: AgyContextSettingsOptions) => Promise<PreparedAgyContextSettings | null>) | undefined;
+  commandHooks?: NativeCommandHooks | null | undefined;
 }
 
 export interface AntigravityBackend {

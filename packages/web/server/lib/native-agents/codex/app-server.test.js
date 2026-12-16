@@ -91,12 +91,13 @@ describe('Codex JSON-RPC connection', () => {
 });
 
 describe('Codex app-server lifecycle', () => {
-  const createServer = ({ executable = '/usr/bin/codex', children = [], onExit = () => {}, clock = { now: 0 }, buildConnectionOverrides } = {}) => {
+  const createServer = ({ executable = '/usr/bin/codex', children = [], onExit = () => {}, clock = { now: 0 }, buildConnectionOverrides, commandHooks, respond = () => {} } = {}) => {
     const terminated = [];
     const server = createCodexAppServer({
       resolveExecutable: async () => executable,
       buildEnv: () => ({ PATH: '/usr/bin' }),
       buildConnectionOverrides,
+      commandHooks,
       onNotification: () => {},
       onServerRequest: async () => ({}),
       onExit,
@@ -106,6 +107,7 @@ describe('Codex app-server lifecycle', () => {
         const child = createFakeChild((message, fake) => {
           handshake(message, fake);
           if (message.method === 'thread/list') fake.send({ id: message.id, result: { data: [] } });
+          respond(message, fake);
         });
         child.command = command;
         child.args = args;
@@ -145,6 +147,46 @@ describe('Codex app-server lifecycle', () => {
       '-c', 'tools.update_plan.enabled=true',
       '-c', 'model_providers.codexconn-a.name="a"',
     ]);
+  });
+
+  it('hooks shell calls for command records and trusts those two hooks and nothing else', async () => {
+    const launch = { node: '/usr/bin/node', script: '/opt/oc/command-hook.mjs', env: { OPENCHAMBER_COMMAND_HOOK_URL: 'http://127.0.0.1:9/command-hook' } };
+    const hook = (event, phase, trustStatus) => ({
+      key: `/<session-flags>/config.toml:${event}:0:0`,
+      source: 'sessionFlags',
+      handlerType: 'command',
+      command: `"$OPENCHAMBER_COMMAND_HOOK_NODE" "$OPENCHAMBER_COMMAND_HOOK_SCRIPT" codex ${phase}`,
+      currentHash: `sha256:${phase}`,
+      trustStatus,
+    });
+    const listed = [
+      hook('pre_tool_use', 'before', 'untrusted'),
+      hook('post_tool_use', 'after', 'modified'),
+      { ...hook('stop', 'before', 'untrusted'), key: '/home/u/.codex/hooks.json:stop:0:0', source: 'user', currentHash: 'sha256:user' },
+    ];
+    const { server, children } = createServer({
+      commandHooks: async () => launch,
+      respond: (message, fake) => {
+        if (message.method === 'hooks/list') fake.send({ id: message.id, result: { data: [{ cwd: '/home/u', hooks: listed, warnings: [], errors: [] }] } });
+        if (message.method === 'config/value/write') fake.send({ id: message.id, result: { status: 'ok', version: '1', filePath: '/home/u/.codex/config.toml', overriddenMetadata: null } });
+      },
+    });
+    await server.request('thread/list');
+
+    expect(children[0].args.slice(5)).toEqual([
+      '-c', 'hooks.PreToolUse=[{matcher="^Bash$",hooks=[{type="command",command="\\"$OPENCHAMBER_COMMAND_HOOK_NODE\\" \\"$OPENCHAMBER_COMMAND_HOOK_SCRIPT\\" codex before",timeout=60}]}]',
+      '-c', 'hooks.PostToolUse=[{matcher="^Bash$",hooks=[{type="command",command="\\"$OPENCHAMBER_COMMAND_HOOK_NODE\\" \\"$OPENCHAMBER_COMMAND_HOOK_SCRIPT\\" codex after",timeout=60}]}]',
+    ]);
+    expect(children[0].received.find((message) => message.method === 'config/value/write').params).toEqual({
+      keyPath: 'hooks.state',
+      value: {
+        '/<session-flags>/config.toml:pre_tool_use:0:0': { trusted_hash: 'sha256:before' },
+        '/<session-flags>/config.toml:post_tool_use:0:0': { trusted_hash: 'sha256:after' },
+      },
+      mergeStrategy: 'upsert',
+    });
+    expect(children[0].received.map((message) => message.method).indexOf('config/value/write'))
+      .toBeLessThan(children[0].received.map((message) => message.method).indexOf('thread/list'));
   });
 
   it('reports a missing CLI with a stable error code', async () => {

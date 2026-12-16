@@ -2,7 +2,11 @@ import type { SessionMessage, SessionStoreEntry } from '@anthropic-ai/claude-age
 import { z } from 'zod';
 
 import type { JsonObject, JsonValue } from '../../shared/json-values.js';
-import { claudeBashFileEntry, claudeFileEntry, fileDiffMetadata } from '../file-diff.js';
+import { claudeFileEntry, fileDiffMetadata } from '../file-diff.js';
+import { bashEditDiffSchema, commandChangesMetadata, recordedNames, recordsAChange } from '../command-changes.js';
+import type { BashEditDiffRecord } from '../command-changes.js';
+
+export type { BashEditDiffRecord };
 import type { ClaudeHunk } from '../file-diff.js';
 import { buildToolPart } from '../records.js';
 import type { NativeToolPart } from '../records.js';
@@ -64,13 +68,6 @@ export type MappedClaudeToolUse = {
 export type MappedClaudeToolResult = {
   output: string;
   metadata: JsonObject;
-};
-
-type RecordedFileChanges = {
-  withoutDiff: string[];
-  unnamed: number;
-  unavailable?: true;
-  shared?: true;
 };
 
 const titleOf = (input: JsonObject): string => {
@@ -229,20 +226,6 @@ const fileResult = z.object({
   structuredPatch: z.array(hunk).optional(),
 });
 
-export const bashEditDiffSchema = z.object({
-  files: z.array(z.object({
-    filePath: z.string().min(1),
-    hunks: z.array(hunk),
-    created: z.literal(true).optional(),
-    deleted: z.literal(true).optional(),
-  })),
-  moreFiles: z.number().int().nonnegative(),
-  changedFiles: z.array(z.string().min(1)).optional(),
-  unavailable: z.literal(true).optional(),
-  skipped: z.literal(true).optional(),
-  shared: z.literal(true).optional(),
-});
-
 const bashRun = z.object({
   bashEditDiff: bashEditDiffSchema.optional().catch(undefined),
   interrupted: z.boolean().optional(),
@@ -283,13 +266,6 @@ const taskStopResult = z.object({
 
 const TASK_STOP_MAX_COMMAND = 2000;
 
-export type BashEditDiffRecord = z.infer<typeof bashEditDiffSchema>;
-
-const recordsAChange = (record: BashEditDiffRecord): boolean => record.skipped !== true
-  && (record.files.length > 0 || record.moreFiles > 0 || (record.changedFiles?.length ?? 0) > 0);
-
-const recordedNames = (record: BashEditDiffRecord): Set<string> => new Set([...record.files.map((file) => file.filePath), ...(record.changedFiles ?? [])]);
-
 const mergeBashEditDiff = (cli: BashEditDiffRecord | undefined, own: BashEditDiffRecord | null): BashEditDiffRecord | undefined => {
   if (!own) return cli;
   if (!cli || !recordsAChange(cli)) return own;
@@ -306,22 +282,6 @@ const mergeBashEditDiff = (cli: BashEditDiffRecord | undefined, own: BashEditDif
   if (cli.unavailable || own.unavailable) merged.unavailable = true;
   if (cli.shared || own.shared) merged.shared = true;
   return merged;
-};
-
-const bashFileChanges = (record: BashEditDiffRecord): JsonObject | null => {
-  if (!recordsAChange(record)) return null;
-  const files = record.files.map(claudeBashFileEntry).filter((entry) => entry !== null);
-  const shown = new Set(files.map((file) => file.filePath));
-  const named = recordedNames(record);
-  const recordedFileChanges: RecordedFileChanges = {
-    withoutDiff: [...named].filter((filePath) => !shown.has(filePath)),
-    unnamed: Math.max(0, record.files.length + record.moreFiles - named.size),
-  };
-  if (record.unavailable) recordedFileChanges.unavailable = true;
-  if (record.shared) recordedFileChanges.shared = true;
-  const metadata: JsonObject = files.length > 0 ? { ...fileDiffMetadata(files) } : {};
-  metadata.recordedFileChanges = recordedFileChanges;
-  return metadata;
 };
 
 const ANSWERED_PREFIX = /^Your questions have been answered:/;
@@ -406,7 +366,7 @@ export const mapClaudeToolResult = (tool: string, content?: JsonValue, toolUseRe
   if (tool === 'bash') {
     const parsed = bashRun.safeParse(toolUseResult);
     const record = mergeBashEditDiff(parsed.data?.bashEditDiff, ownRecord);
-    const changes = record ? bashFileChanges(record) : null;
+    const changes = record ? commandChangesMetadata(record) : null;
     const run = parsed.success ? bashRunMetadata(parsed.data) : null;
     metadata = { ...changes, ...run };
   }

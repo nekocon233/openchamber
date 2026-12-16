@@ -1,4 +1,5 @@
 import type { AgyStore } from './store.js';
+import type { NativeCommandChanges } from '../command-changes.js';
 import { encodeAntigravitySessionId, NATIVE_PROVIDER_ANTIGRAVITY } from '../ids.js';
 import { buildSessionRecord, unknownError } from '../records.js';
 import type { NativeMessageRecord, NativeSessionRecord, NativeTextPart } from '../records.js';
@@ -29,6 +30,7 @@ export interface AgySubagentsDependencies {
   now: () => number;
   loadHistory: (sessionId: string, nativeId: string, directory: string) => Promise<{ records: NativeMessageRecord[] } | null>;
   readReasoning: (nativeId: string) => AgyTranscriptStep[];
+  commandChanges?: Pick<NativeCommandChanges, 'recordFor' | 'discardSession'> | null | undefined;
 }
 
 export interface AgySubagentsController {
@@ -65,6 +67,7 @@ export const createAntigravitySubagents = ({
   loadHistory,
   readReasoning,
   readActivity,
+  commandChanges = null,
 }: AgySubagentsDependencies): AgySubagentsController => {
   const children = new Map<string, AgySubagentChild>();
   const watched = new Map<AgySubagentChild, number>();
@@ -119,6 +122,7 @@ export const createAntigravitySubagents = ({
       nativeId: child.nativeId,
       directory: child.session.directory,
       publisher,
+      commandChanges,
       request: {
         messageID: `nag_u_${child.nativeId.replaceAll('-', '')}_${userIndex}`,
         model: { providerID: NATIVE_PROVIDER_ANTIGRAVITY, modelID: '' },
@@ -264,6 +268,7 @@ export const createAntigravitySubagents = ({
       for (const child of children.values()) {
         if (child.ownerId !== ownerId || child.process !== process) continue;
         unwatchActivity(child);
+        void commandChanges?.discardSession(child.session.id);
         if (child.phase !== 'settled') publishPhase(child, 'unknown');
       }
     },

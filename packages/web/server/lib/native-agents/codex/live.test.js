@@ -1,7 +1,11 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { translateNativeEvent } from '@openchamber/ui/lib/native-agents/events';
+import { createNativeCommandChanges } from '../command-changes.js';
 import { createNativeEventPublisher } from '../publisher.js';
 import { createQuestionRegistry } from '../questions.js';
 import { createCodexLiveThreads } from './live.js';
@@ -21,7 +25,7 @@ const CONFIG = { model: 'gpt-5.5', effort: 'low', serviceTier: 'default', mode: 
 
 const notifications = fixture('gpt55-tools.notifications.json');
 
-const createHarness = ({ replay = true, failures = {}, onIdle, onTurnFinished, onPlanReady, onSessionClosed, instructions = null, resumeResponse = {}, now, toolConfiguration, readTurnDetails } = {}) => {
+const createHarness = ({ replay = true, failures = {}, onIdle, onTurnFinished, onPlanReady, onSessionClosed, instructions = null, resumeResponse = {}, now, toolConfiguration, readTurnDetails, commandChanges } = {}) => {
   const events = [];
   const requests = [];
   const publisher = createNativeEventPublisher({ publishNativeEvent: (event) => events.push(event) });
@@ -39,7 +43,7 @@ const createHarness = ({ replay = true, failures = {}, onIdle, onTurnFinished, o
     }
     return { turn: { id: TURN_ID, status: 'inProgress', items: [] } };
   };
-  live = createCodexLiveThreads({ request, publisher, questions, onIdle, onTurnFinished, onPlanReady, onSessionClosed, readGlobalInstructions: async () => instructions, now, toolConfiguration, readTurnDetails });
+  live = createCodexLiveThreads({ request, publisher, questions, onIdle, onTurnFinished, onPlanReady, onSessionClosed, readGlobalInstructions: async () => instructions, now, toolConfiguration, readTurnDetails, commandChanges });
   return { live, events, requests, questions };
 };
 
@@ -62,6 +66,42 @@ const sendPrompt = (live, overrides = {}) => live.prompt({
   config: CONFIG,
   send: { modelID: 'gpt-5.5', variant: 'low', agent: 'build' },
   ...overrides,
+});
+
+describe('Codex command records in a live turn', () => {
+  it('shows what a command changed and lets a call the turn never finished go when the turn ends', async () => {
+    const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-codex-live-commands-')));
+    const root = path.join(temp, 'repo');
+    fs.mkdirSync(root);
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd: root, stdio: 'pipe' });
+    git('init', '--quiet');
+    fs.writeFileSync(path.join(root, 'notes.txt'), 'line one\n');
+    git('add', '.');
+    git('commit', '--quiet', '-m', 'start');
+    try {
+      const changes = createNativeCommandChanges({ dataDir: path.join(temp, 'data') });
+      const start = { command: 'python3 edit.py', cwd: root, background: false, sessionWorktree: true };
+      await changes.before(SESSION_ID, 'call_vNABIYCczHgbp2PqzyDob4jI', start);
+      fs.writeFileSync(path.join(root, 'notes.txt'), 'line one\nline two\n');
+      await changes.after('call_vNABIYCczHgbp2PqzyDob4jI');
+      await changes.before(SESSION_ID, 'call_stopped', start);
+
+      const { live, events } = createHarness({ commandChanges: changes });
+      await sendPrompt(live);
+      await waitFor(() => payloads(events, 'session.idle').length > 0);
+      const command = payloads(events, 'message.part.updated').map((payload) => payload.properties.part)
+        .filter((part) => part.callID === 'call_vNABIYCczHgbp2PqzyDob4jI').at(-1);
+      expect(command.state.metadata.recordedFileChanges).toEqual({ withoutDiff: [], unnamed: 0 });
+      expect(command.state.metadata.files).toEqual([expect.objectContaining({ filePath: path.join(root, 'notes.txt'), additions: 1 })]);
+
+      await changes.before(SESSION_ID, 'call_next', start);
+      fs.writeFileSync(path.join(root, 'next.txt'), 'next\n');
+      await changes.after('call_next');
+      expect(changes.recordFor('call_next').shared).toBeUndefined();
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('Codex completed tool-wait telemetry', () => {

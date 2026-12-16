@@ -26,6 +26,8 @@ import { agyBackgroundResults, agyTaskReceipt } from './tasks.js';
 import { mapAgyTool, agyEditMetadata, agyToolInputTruncated } from './tools.js';
 import { skillReadsForTool } from '../skill-records.js';
 import type { JsonObject } from '../../shared/json-values.js';
+import { commandChangesMetadata } from '../command-changes.js';
+import type { BashEditDiffRecord } from '../command-changes.js';
 import type { ProjectAntigravityHistoryInput, AgyAssistantRecord } from './projector.js';
 import { antigravitySavedPromptParts, type AntigravityDisplayPromptPart } from './change-request-context.js';
 
@@ -185,6 +187,7 @@ const toolPart = ({
   truncated = false,
   inputTruncated = false,
   subagents,
+  changes = null,
 }: {
   sessionId: string;
   nativeId: string;
@@ -199,6 +202,7 @@ const toolPart = ({
   truncated?: boolean | undefined;
   inputTruncated?: boolean | undefined;
   subagents: AgySubagentInfo | null | undefined;
+  changes?: BashEditDiffRecord | null | undefined;
 }): NativeToolPart => {
   const mapped = mapAgyTool(call);
   const name = call.name;
@@ -221,6 +225,7 @@ const toolPart = ({
   if (exit !== null) metadata.exit = exit;
   if (truncated || shortenedOutput(output ?? '')) metadata.nativeOutputTruncated = true;
   if (callInputTruncated) metadata.nativeInputTruncated = true;
+  if (changes && !missing) Object.assign(metadata, commandChangesMetadata(changes));
   return buildToolPart({
     id: partId(nativeId, stepIndex, 'tool'),
     sessionID: sessionId,
@@ -245,6 +250,7 @@ export const projectAntigravityHistory = ({
   parentSessionId = null,
   childSessionIds = [],
   contextReading = null,
+  commandChangesFor = () => null,
   now = Date.now,
 }: ProjectAntigravityHistoryInput): NativeMessageRecord[] => {
   const records: NativeMessageRecord[] = [];
@@ -459,6 +465,7 @@ export const projectAntigravityHistory = ({
         truncated: result?.truncated_fields?.includes('content') === true,
         inputTruncated: entry.truncated_fields?.includes('tool_calls') === true,
         subagents: call.name === 'invoke_subagent' ? resultStep?.subagent_info ?? entry.subagent_info : null,
+        changes: call.name === 'run_command' && !background ? commandChangesFor(toolCallId(taskOwner, stepIndex)) : null,
       });
       part.messageID = id;
       parts.push(part);

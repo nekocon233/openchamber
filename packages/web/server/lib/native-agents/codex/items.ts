@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
-import type { JsonValue } from '../../shared/json-values.js';
+import type { JsonObject, JsonValue } from '../../shared/json-values.js';
+import { commandChangesMetadata } from '../command-changes.js';
+import type { BashEditDiffRecord } from '../command-changes.js';
 import { codexFileEntry, fileDiffMetadata } from '../file-diff.js';
 import { codexPartId, encodeCodexSessionId, isNativeClientUserMessageId } from '../ids.js';
 import { readPromptTextBlock, type PromptTextAttachment } from '../prompt-parts.js';
@@ -140,6 +142,7 @@ export interface CodexItemContext {
   cwd?: string;
   start: number;
   end: number | null;
+  commandChangesFor?: ((callId: string) => BashEditDiffRecord | null) | undefined;
 }
 
 type ToolPartResult =
@@ -229,9 +232,10 @@ export const partsForCodexItem = (rawItem: CodexRawItem, context: CodexItemConte
   if (command.success) {
     const item = command.data;
     const output = item.aggregatedOutput ?? '';
-    const metadata = item.exitCode !== null && item.exitCode !== undefined
-      ? { output, exit: item.exitCode }
-      : { output };
+    const metadata: JsonObject = { output };
+    if (item.exitCode !== null && item.exitCode !== undefined) metadata.exit = item.exitCode;
+    const record = end === null ? null : context.commandChangesFor?.(item.id);
+    if (record) Object.assign(metadata, commandChangesMetadata(record));
     const shown = displayCommand(item);
     const input = item.cwd ? { command: shown, workdir: item.cwd } : { command: shown };
     const part = buildToolPart({

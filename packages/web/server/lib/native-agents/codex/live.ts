@@ -96,6 +96,7 @@ export const createCodexLiveThreads = ({
   onIdle = () => {},
   onPlanReady = () => {},
   onSessionClosed = () => {},
+  commandChanges = null,
   now = Date.now,
 }: CodexLiveThreadsOptions) => {
   const threads = new Map<string, LiveThread>();
@@ -120,6 +121,7 @@ export const createCodexLiveThreads = ({
       sendRecordFor: (messageId) => live.sends.get(messageId) ?? null,
       itemTimes: turn.itemTimes,
       details: new Map([[turn.id, resolvedDetail]]),
+      commandChangesFor: (callId) => commandChanges?.recordFor(callId) ?? null,
     });
     if (turn === live.turn) live.messageOfPart = new Map(records.flatMap((record) => record.parts.map((part) => [part.id, record.info.id])));
     return records;
@@ -224,6 +226,7 @@ export const createCodexLiveThreads = ({
     for (const entry of activeTurn.detail.extraItems) {
       if (entry.item.type === 'openchamberQuestion' && entry.item.resolution === 'pending') entry.item.resolution = 'interrupted';
     }
+    void commandChanges?.discardSession(live.sessionId);
     activeTurn.status = turn.status;
     activeTurn.error = turn.error ?? null;
     activeTurn.completedAt = turn.completedAt ?? Math.floor(now() / 1000);

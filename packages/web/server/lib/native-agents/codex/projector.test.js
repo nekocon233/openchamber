@@ -169,6 +169,23 @@ describe('Codex item lifecycle projection', () => {
     expect(assistant.parts.find((part) => part.type === 'tool').state.time).toEqual({ start: 1100, end: 2100 });
   });
 
+  it('shows what a command changed once it ended, from the record its hooks saved', () => {
+    const record = { files: [{ filePath: '/work/project/notes.txt', hunks: [{ oldStart: 2, oldLines: 1, newStart: 2, newLines: 1, lines: ['-beta', '+gamma'] }] }], moreFiles: 0, changedFiles: ['/work/project/notes.txt'] };
+    const command = (status, end) => project([{
+      id: 'turn-1', status: end === null ? 'inProgress' : 'completed', startedAt: 1, completedAt: end === null ? null : 3,
+      items: [
+        { type: 'userMessage', id: 'u1', content: [{ type: 'text', text: 'run' }] },
+        { type: 'commandExecution', id: 'exec-1', command: 'python3 rewrite.py', status, exitCode: end === null ? null : 0 },
+      ],
+    }], { itemTimes: new Map([['exec-1', { start: 1100, end }]]), commandChangesFor: (callId) => (callId === 'exec-1' ? record : null) })
+      .find((entry) => entry.info.role === 'assistant').parts.find((part) => part.type === 'tool');
+
+    const ended = command('completed', 2100);
+    expect(ended.state.metadata).toMatchObject({ exit: 0, recordedFileChanges: { withoutDiff: [], unnamed: 0 } });
+    expect(ended.state.metadata.files).toEqual([expect.objectContaining({ filePath: '/work/project/notes.txt', type: 'update', additions: 1, deletions: 1 })]);
+    expect(command('inProgress', null).state.metadata).toEqual({ output: '' });
+  });
+
   it('keeps a running turn open when item times are known', () => {
     const records = project([{
       id: 'turn-1', status: 'inProgress', startedAt: 1, completedAt: null,

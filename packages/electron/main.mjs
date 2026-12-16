@@ -192,6 +192,7 @@ import { compareVersions } from '@openchamber/web/server/lib/version-order.js';
 import { applyConnectAttemptTimeout } from '@openchamber/web/server/lib/network-defaults.js';
 import { isNetworkAccessBlocked } from '@openchamber/web/server/lib/enterprise-mode.js';
 import { assignInjectedEnv } from '@openchamber/web/server/lib/injected-env.js';
+import { packagedHelperEnv } from './packaged-helpers.mjs';
 import { createRemoteHostsPolicy } from './remote-hosts-policy.mjs';
 import { createDesktopLocalClientToken } from '@openchamber/web/server/lib/client-auth/desktop-local-token.js';
 import { createLocalRuntimePreflight, desktopManagedProcessRegistryId } from './local-runtime-preflight.mjs';
@@ -1549,16 +1550,7 @@ const spawnLocalServer = async () => {
     attachedToRunningService = true;
     applyApplicationMenu();
   }
-  const packagedResource = (name) => (app.isPackaged ? path.join(process.resourcesPath, name) : undefined);
-  assignInjectedEnv(process.env, {
-    OPENCHAMBER_NATIVE_MEMORY_HOOK_PATH: packagedResource('native-memory-hook.mjs'),
-    OPENCHAMBER_NATIVE_MEMORY_CLI_PATH: packagedResource('native-memory-cli.mjs'),
-    OPENCHAMBER_DSH_WORKER_PATH: packagedResource('deepseek-maintenance-worker.mjs'),
-    OPENCHAMBER_DSH_PLUGIN_PATH: packagedResource('deepseek-maintenance-plugin.mjs'),
-    OPENCHAMBER_DELEGATION_MCP_PATH: packagedResource('native-delegation-mcp.mjs'),
-    OPENCHAMBER_AGY_CHECKLIST_MCP_PATH: packagedResource('native-agy-checklist-mcp.mjs'),
-    OPENCHAMBER_AGY_MCP_FORM_PROXY_PATH: packagedResource('native-agy-mcp-form-proxy.mjs'),
-  });
+  assignInjectedEnv(process.env, packagedHelperEnv(app.isPackaged ? process.resourcesPath : null));
   const handle = serverServiceEnabled() ? await startServerService(config) : await startEmbeddedServer(config);
   reconcileMacLoginItem();
   const url = buildLocalUrl(handle.getPort());

@@ -1,10 +1,39 @@
-import type { CanUseTool, Options } from '@anthropic-ai/claude-agent-sdk';
+import type { CanUseTool, HookCallback, Options } from '@anthropic-ai/claude-agent-sdk';
+import { z } from 'zod';
 
-import { claudeCommandHooks } from './command-changes.js';
-import type { ClaudeCommandChanges } from './command-changes.js';
+import type { NativeCommandChanges } from '../command-changes.js';
 import { claudeEffortSchema } from './connections.js';
 import type { ClaudeLiveConfig, PreparedClaudeConnection } from './connections.js';
 import type { ClaudeLiveRewind, ClaudeToolConfiguration } from './live.js';
+
+const bashHookInput = z.object({
+  cwd: z.string(),
+  tool_input: z.object({ command: z.string(), run_in_background: z.boolean().optional() }).passthrough(),
+}).passthrough();
+
+const claudeCommandHooks = (changes: NativeCommandChanges, sessionId: string): NonNullable<Options['hooks']> => {
+  const open: HookCallback = async (input, toolUseId) => {
+    const parsed = bashHookInput.safeParse(input);
+    if (parsed.success && toolUseId) {
+      await changes.before(sessionId, toolUseId, {
+        command: parsed.data.tool_input.command,
+        cwd: parsed.data.cwd,
+        background: parsed.data.tool_input.run_in_background === true,
+        sessionWorktree: false,
+      }).catch(() => undefined);
+    }
+    return {};
+  };
+  const close: HookCallback = async (_input, toolUseId) => {
+    if (toolUseId) await changes.after(toolUseId).catch(() => undefined);
+    return {};
+  };
+  return {
+    PreToolUse: [{ matcher: 'Bash', hooks: [open] }],
+    PostToolUse: [{ matcher: 'Bash', hooks: [close] }],
+    PostToolUseFailure: [{ matcher: 'Bash', hooks: [close] }],
+  };
+};
 
 export interface ClaudeQueryOptionsInput {
   sessionId: string;
@@ -20,7 +49,7 @@ export interface ClaudeQueryOptionsInput {
   abortController: AbortController;
   canUseTool: CanUseTool;
   stderr: (data: string) => void;
-  commandChanges: ClaudeCommandChanges | null | undefined;
+  commandChanges: NativeCommandChanges | null | undefined;
 }
 
 export const claudeQueryOptions = ({

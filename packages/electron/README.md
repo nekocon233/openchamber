@@ -607,6 +607,11 @@ Node executable. Its callback credential stays in the child environment. Keep
 the helper in `extraResources` so a packaged launch does not reference source
 paths inside the application archive.
 
+Codex and Antigravity command hooks run `resources/native-command-hook.mjs`,
+copied from the web runtime by `build-web-assets.mjs`. The main process sets
+`OPENCHAMBER_COMMAND_HOOK_PATH` to that resource; the CLIs start it with the
+user's Node executable, so it stays outside ASAR like the other helpers.
+
 ## Common Env Vars
 
 Antigravity checklists use the stateless `native-agy-checklist-mcp.mjs` extra

@@ -1,7 +1,13 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { createNativeCommandChanges } from '../command-changes.js';
 import { createAntigravityLiveProjection, projectAntigravityHistory, resolveAntigravityBindings } from './projector.js';
 import { agyTokenUsage, parseAgyTranscript } from './protocol.js';
 import { createAgyAcpTurn } from './acp-turn.js';
+import { toolCallId } from './history-projection.js';
 import { antigravityStatisticsRecords } from './statistics.js';
 import { createNativeEventPublisher } from '../publisher.js';
 import { antigravityPromptFingerprint, antigravityPromptText, withInstructions } from '../prompt-parts.js';
@@ -138,6 +144,46 @@ describe('Antigravity retained thinking and conversation messages', () => {
     expect(projection.records().slice(1).map(({ parts }) => parts.map((part) => part.tool ?? part.text)))
       .toEqual([['Earlier', 'bash'], ['Later', 'read']]);
     expect(projection.finalReply().parts[0].text).toBe('Later');
+  });
+
+  it('shows what a live command changed and lets go of a call the turn never finished', async () => {
+    const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-agy-live-commands-')));
+    const root = path.join(temp, 'repo');
+    fs.mkdirSync(root);
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd: root, stdio: 'pipe' });
+    git('init', '--quiet');
+    fs.writeFileSync(path.join(root, 'a.txt'), 'a\n');
+    git('add', '.');
+    git('commit', '--quiet', '-m', 'start');
+    try {
+      const sessionId = `nag_${NATIVE_ID}`;
+      const changes = createNativeCommandChanges({ dataDir: path.join(temp, 'data') });
+      const start = { command: 'python3 a.py', cwd: root, background: false, sessionWorktree: true };
+      await changes.before(sessionId, toolCallId(NATIVE_ID, 2), start);
+      fs.writeFileSync(path.join(root, 'a.txt'), 'b\n');
+      await changes.after(toolCallId(NATIVE_ID, 2));
+      await changes.before(sessionId, toolCallId(NATIVE_ID, 4), start);
+      const projection = createAntigravityLiveProjection({
+        sessionId, nativeId: NATIVE_ID, directory: root,
+        publisher: createNativeEventPublisher({ publishNativeEvent: () => {} }),
+        commandChanges: changes,
+        request: { messageID: 'live-user', sentAt: 1, model: { providerID: 'antigravity-native', modelID: 'test' }, agent: 'build', parts: [] },
+      });
+      const step = (state, output) => ({ step_index: 2, step_type: 'tool', state, tool_name: 'run_command',
+        tool_info: { name: 'run_command', parameters: { CommandLine: 'python3 a.py' }, output, error: null } });
+
+      expect((await projection.applyStep(step('ACTIVE', ''), 2, async () => {})).state.metadata.files).toBeUndefined();
+      const finished = await projection.applyStep(step('DONE', 'Command exited with code 0.'), 3, async () => {});
+      expect(finished.state.metadata.files).toEqual([expect.objectContaining({ filePath: path.join(root, 'a.txt'), additions: 1, deletions: 1 })]);
+
+      projection.finish({ outcome: 'aborted', response: '', error: 'aborted', time: 4 });
+      await changes.before(sessionId, toolCallId(NATIVE_ID, 6), start);
+      fs.writeFileSync(path.join(root, 'c.txt'), 'c\n');
+      await changes.after(toolCallId(NATIVE_ID, 6));
+      expect(changes.recordFor(toolCallId(NATIVE_ID, 6)).shared).toBeUndefined();
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
   });
 
   it('enriches observed live generations without changing activity or running tools', async () => {
@@ -665,6 +711,33 @@ describe('Antigravity saved tool outcomes', () => {
     expect(part.state.metadata.exit).toBe(exit);
     expect(part.state.time.end - part.state.time.start).toBe(60_000);
     expect(JSON.stringify(part)).not.toContain('untrusted');
+  });
+
+  it('shows what a command changed from the record saved under the conversation that ran it', () => {
+    const SOURCE_ID = '01a0d2a6-b55b-7162-a837-c62053537e00';
+    const record = (file) => ({ files: [{ filePath: `/repo/${file}`, hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-a', '+b'] }] }], moreFiles: 0, changedFiles: [`/repo/${file}`] });
+    const saved = new Map([
+      [toolCallId(SOURCE_ID, 2), record('inherited.txt')],
+      [toolCallId(NATIVE_ID, 5), record('own.txt')],
+      [toolCallId(NATIVE_ID, 8), record('background.txt')],
+    ]);
+    const command = (index, content, status = 'DONE') => [
+      { step_index: index - 1, type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'run_command', args: { CommandLine: `python3 step${index}.py` } }] },
+      { step_index: index, type: 'GENERIC', status, content },
+    ];
+    const records = project([
+      { step_index: 0, type: 'USER_INPUT', content: 'Edit' },
+      ...command(2, 'Command exited with code 0.'),
+      { step_index: 3, type: 'USER_INPUT', content: 'Again' },
+      ...command(5, 'Command exited with code 0.'),
+      { step_index: 6, type: 'USER_INPUT', content: 'In the background' },
+      ...command(8, `Tool is running as a background task with task id: ${NATIVE_ID}/task-8\n`, 'RUNNING'),
+      { step_index: 9, type: 'SYSTEM_MESSAGE', content: completion(NATIVE_ID, 0).replaceAll('task-2', 'task-8') },
+    ], new Map(), { inheritedTaskOwners: new Map([[2, SOURCE_ID]]), commandChangesFor: (callId) => saved.get(callId) ?? null });
+
+    const commands = records.flatMap((entry) => entry.parts).filter((part) => part.type === 'tool' && part.tool === 'bash');
+    expect(commands.map((part) => part.state.metadata.files?.map((file) => file.filePath))).toEqual([['/repo/inherited.txt'], ['/repo/own.txt'], undefined]);
+    expect(commands[1].state.metadata.recordedFileChanges).toEqual({ withoutDiff: [], unnamed: 0 });
   });
 
   it('does not call unfinished history running or accept another conversation task result', () => {

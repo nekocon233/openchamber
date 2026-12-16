@@ -2,8 +2,10 @@ import type { ChildProcess } from 'node:child_process';
 import os from 'node:os';
 
 import type { JsonObject } from '../../shared/json-values.js';
+import type { CommandHookLaunch } from '../command-hooks.js';
 import { cliMissingError } from '../errors.js';
 import { spawnCliProcess, terminateCliProcess } from '../process.js';
+import { trustCodexCommandHooks, withCodexCommandHooks } from './command-hooks.js';
 import type { CodexConnectionOverrides } from './connections.js';
 import { createJsonRpcConnection, type JsonRpcConnection, type JsonRpcResult } from './rpc.js';
 
@@ -19,6 +21,7 @@ export interface CodexAppServerOptions {
   resolveExecutable: () => Promise<string | null>;
   buildEnv: () => Record<string, string>;
   buildConnectionOverrides?: (() => Promise<CodexConnectionOverrides>) | undefined;
+  commandHooks?: (() => Promise<CommandHookLaunch | null>) | undefined;
   onNotification: (method: string, params: JsonObject) => void;
   onServerRequest: (method: string, params: JsonObject) => Promise<JsonRpcResult>;
   onExit: (error: Error) => void;
@@ -33,6 +36,7 @@ export const createCodexAppServer = ({
   resolveExecutable,
   buildEnv,
   buildConnectionOverrides = async () => ({ arguments: [], environment: {} }),
+  commandHooks = async () => null,
   onNotification,
   onServerRequest,
   onExit,
@@ -62,7 +66,8 @@ export const createCodexAppServer = ({
     if (wait > 0) await sleep(wait);
     const executable = await resolveExecutable();
     if (!executable) throw cliMissingError('codex');
-    const overrides = await buildConnectionOverrides();
+    const hooks = await commandHooks();
+    const overrides = withCodexCommandHooks(await buildConnectionOverrides(), hooks);
     const secrets = Object.values(overrides.environment).filter(Boolean);
     const redact = (text: string): string => secrets.reduce((out, secret) => out.replaceAll(secret, '[redacted]'), text);
 
@@ -106,6 +111,11 @@ export const createCodexAppServer = ({
         capabilities: { experimentalApi: true },
       });
       conn.notify('initialized');
+      if (hooks) {
+        await trustCodexCommandHooks((method, params) => conn.request(method, params), hooks).catch((error) => {
+          console.warn('[native-agents] Codex command hooks could not be trusted:', error instanceof Error ? error.message : String(error));
+        });
+      }
     } catch (error) {
       conn.close(error instanceof Error ? error : new Error(String(error)));
       await terminateProcess(proc);

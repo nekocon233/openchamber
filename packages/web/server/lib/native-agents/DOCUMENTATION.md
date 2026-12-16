@@ -289,12 +289,13 @@ depends on:
   The CLI records only the work tree of the session's working directory;
   OpenChamber records the session repository's other worktrees a command
   names itself (next item), and the part shows both records as one, a file
-  both name counted once. Codex reports no such record. The UI does not show
+  both name counted once. Codex and Antigravity report no such record, so
+  OpenChamber records their commands itself (the item after next). The UI does not show
   a record as the command's own change when the command also ran a git step
   that replaced work tree files, such as a merge or pull
   (`packages/ui/src/components/chat/message/parts/DOCUMENTATION.md`).
 - Agents often edit a sibling worktree through a script, which the CLI never
-  records. `claude/command-changes.js` does: a `PreToolUse` hook on Bash in
+  records. `command-changes.ts` does: a `PreToolUse` hook on Bash in
   every live query reads the absolute paths and `cd` targets in the command,
   keeps the work trees among them that share the session repository's git
   directory, at most 4 and never the session's own, and snapshots each.
@@ -307,13 +308,39 @@ depends on:
   names no other worktree and a command that changed nothing get none, and
   so does a path the command only builds at run time. Records are appended
   to `native-agents/command-changes/<session id>.jsonl` in the data directory,
-  keyed by tool use id; a subagent's calls go in its parent session's file.
-  The Claude store owns the file: history reads it, a fork copies it whole,
-  since tool use ids never repeat, and deleting the session deletes it. The
-  live projection reads records from memory. A window whose call never ran,
-  because it was denied or the CLI exited, is dropped when its result arrives
-  or its session ends; left open, it would flag every later command on that
-  worktree as `shared`.
+  keyed by tool use id; a Claude subagent's calls go in its parent session's
+  file. The backend's store owns the file: history reads it, a fork copies it
+  whole, since call ids never repeat, and deleting the session deletes it.
+  The live projection reads records from memory. A window whose call never
+  ran, because it was denied or the CLI exited, is dropped when its result
+  arrives or its session ends; left open, it would flag every later command
+  on that worktree as `shared`.
+- Codex and Antigravity record nothing for their shell commands, so their
+  windows also cover the session's own worktree. Their hooks are commands
+  outside the server: `command-hook.mjs` posts the hook payload, less the
+  tool's output, to a loopback bridge (`command-hooks.ts`: a random port, a
+  bearer token per server process, both in the CLI's environment), and the
+  bridge answers once the snapshot is taken, so the command waits for it.
+  Codex gets `PreToolUse` and `PostToolUse` on `Bash` as `-c` flags of the
+  app-server (`codex/command-hooks.ts`), and the record key is the hook's
+  `tool_use_id`, which is the `commandExecution` item id. A Codex subagent's
+  hook names the root thread as `session_id` and its own thread as
+  `agent_id`, so the record goes under `agent_id` when there is one. Antigravity gets an
+  `openchamber-command-changes` entry on `run_command` in
+  `~/.gemini/config/hooks.json`, written when an AGY process starts, and the
+  key is `toolCallId(conversationId, stepIdx)`, the call id the projector
+  gives that step's part. An AGY daemon (`IsDaemon`) opens no window, and a
+  command AGY moved to the background shows no record, because its post hook
+  can run before the command ends. Codex sends `item/completed` before it
+  runs the post hook, so a live command gains its record on the next event of
+  the turn; AGY runs post hooks before it saves the step. A turn's end drops
+  the session's windows still open, such as a command stopped mid-run whose
+  post hook never comes, and one whose snapshot was still being taken: Codex
+  when it settles the turn, AGY when the projection finishes it and, for its
+  subagents, when the owner's turn or process ends. The Codex store
+  copies records to a fork and deletes them with the thread; an AGY fork
+  reads an inherited step's record from the conversation that ran it, the
+  step's task owner.
 - A Claude Bash result carries no exit code. A command that exits non-zero
   arrives as an error result, so a result that finished in the foreground,
   was not interrupted and was not a non-zero exit the CLI read as success
@@ -507,6 +534,50 @@ that index, a private object folder and the repository's own objects as an
 alternate, so git hashes only files that differ from the index, and the
 folder goes once the diff is read. A snapshot took 9 to 22 ms for the 8,624
 files of this checkout.
+
+### Why Codex and Antigravity snapshot the session worktree for every command
+
+Their CLIs keep no record of what a shell command changed, and a script edit
+is the case the record exists for, so every command opens a window on the
+session's worktree. That costs each command two hook processes and two
+snapshots, about 0.1 s of snapshot for the 77,761 files of the largest
+repository here. A command that changed nothing leaves no record.
+
+### Why hook commands name their paths through the environment
+
+Two installs can run at once, such as the desktop app and the web server, or
+a dev instance from a worktree beside them. The Codex app-server runs a hook
+from `-c` flags only once the user's `config.toml` trusts its hash, keyed by
+the hook's position among the flags, so with the helper's path in the command
+each install would overwrite the other's trust and silently switch its hooks
+off. AGY's hooks file is shared too, so the last install to register would
+point every AGY process at its helper, gone once that worktree is removed.
+On POSIX both commands read the paths from `OPENCHAMBER_COMMAND_HOOK_NODE`
+and `OPENCHAMBER_COMMAND_HOOK_SCRIPT`, which each process gets from the
+server that started it, so the text and hash are the same for every install
+and version. On Windows the commands name the quoted paths the way the memory
+hooks do: a Codex install trusts its own hash again when it starts, and AGY
+uses the helper of the install that started an AGY process last.
+
+### Why OpenChamber writes trust for its own Codex hooks
+
+`codex app-server` rejects `--dangerously-bypass-hook-trust`, and trust passed
+as `-c hooks.state` is ignored, so an untrusted session-flag hook never runs.
+After `initialize` the app-server lists its hooks and upserts `hooks.state`
+entries in the user's `config.toml` for the OpenChamber hooks whose command
+matches and whose trust is missing or stale, and nothing else; the write
+keeps the file's comments and other entries. The flags come from
+OpenChamber, which already controls the process, so the trust gives it no
+reach the launch did not have.
+
+### Why Antigravity command hooks live in the global hooks file
+
+AGY reads hooks only from `hooks.json` files, the user's and a workspace's,
+and has no per-process flag, so the entry also runs for the user's own AGY
+sessions. Their environment carries no bridge address. On POSIX the hook's
+shell sees that and answers `{}` without starting Node; on Windows the helper
+starts, finds no address and answers `{}`. Either way the command runs as
+before. The delegation hook lives in the same file under the same rule.
 
 ### Why command snapshots cover only the session repository's worktrees
 

@@ -1,14 +1,13 @@
-import type { HookCallback, Options } from '@anthropic-ai/claude-agent-sdk';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 
-import type { ClaudeHunk } from '../file-diff.js';
-import { decodeNativeSessionId } from '../ids.js';
-import { bashEditDiffSchema } from './tools.js';
-import type { BashEditDiffRecord } from './tools.js';
+import type { JsonObject } from '../shared/json-values.js';
+import { claudeBashFileEntry, fileDiffMetadata } from './file-diff.js';
+import type { ClaudeHunk } from './file-diff.js';
+import { decodeNativeSessionId } from './ids.js';
 
 const GIT_OUTPUT_BYTES = 32 * 1024 * 1024;
 const GIT_TIMEOUT_MS = 5_000;
@@ -26,19 +25,72 @@ const ABSOLUTE_PATH = /(?:^|[\s'"=(:,])(\/(?!\/)[^\s'"`;|&<>(){}$\\,]+)/g;
 const CD_TARGET = /(?:^|[\n;&|(])\s*cd\s+(['"]?)([^\s;&|)'"]+)\1/g;
 const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
-export interface ClaudeCommandChangesOptions {
+const commandHunkSchema = z.object({
+  oldStart: z.number(),
+  oldLines: z.number(),
+  newStart: z.number(),
+  newLines: z.number(),
+  lines: z.array(z.string()),
+});
+
+export const bashEditDiffSchema = z.object({
+  files: z.array(z.object({
+    filePath: z.string().min(1),
+    hunks: z.array(commandHunkSchema),
+    created: z.literal(true).optional(),
+    deleted: z.literal(true).optional(),
+  })),
+  moreFiles: z.number().int().nonnegative(),
+  changedFiles: z.array(z.string().min(1)).optional(),
+  unavailable: z.literal(true).optional(),
+  skipped: z.literal(true).optional(),
+  shared: z.literal(true).optional(),
+});
+
+export type BashEditDiffRecord = z.infer<typeof bashEditDiffSchema>;
+
+type RecordedFileChanges = {
+  withoutDiff: string[];
+  unnamed: number;
+  unavailable?: true;
+  shared?: true;
+};
+
+export const recordsAChange = (record: BashEditDiffRecord): boolean => record.skipped !== true
+  && (record.files.length > 0 || record.moreFiles > 0 || (record.changedFiles?.length ?? 0) > 0);
+
+export const recordedNames = (record: BashEditDiffRecord): Set<string> => new Set([...record.files.map((file) => file.filePath), ...(record.changedFiles ?? [])]);
+
+export const commandChangesMetadata = (record: BashEditDiffRecord): JsonObject | null => {
+  if (!recordsAChange(record)) return null;
+  const files = record.files.map(claudeBashFileEntry).filter((entry) => entry !== null);
+  const shown = new Set(files.map((file) => file.filePath));
+  const named = recordedNames(record);
+  const recordedFileChanges: RecordedFileChanges = {
+    withoutDiff: [...named].filter((filePath) => !shown.has(filePath)),
+    unnamed: Math.max(0, record.files.length + record.moreFiles - named.size),
+  };
+  if (record.unavailable) recordedFileChanges.unavailable = true;
+  if (record.shared) recordedFileChanges.shared = true;
+  const metadata: JsonObject = files.length > 0 ? { ...fileDiffMetadata(files) } : {};
+  metadata.recordedFileChanges = recordedFileChanges;
+  return metadata;
+};
+
+export interface NativeCommandChangesOptions {
   dataDir: string;
   now?: (() => number) | undefined;
 }
 
-export interface ClaudeCommandStart {
+export interface NativeCommandStart {
   command: string;
   cwd: string;
   background: boolean;
+  sessionWorktree: boolean;
 }
 
-export interface ClaudeCommandChanges {
-  before: (sessionId: string, toolUseId: string, start: ClaudeCommandStart) => Promise<void>;
+export interface NativeCommandChanges {
+  before: (sessionId: string, toolUseId: string, start: NativeCommandStart) => Promise<void>;
   after: (toolUseId: string) => Promise<void>;
   discard: (toolUseId: string) => Promise<void>;
   discardSession: (sessionId: string) => Promise<void>;
@@ -76,10 +128,6 @@ interface RootChange {
 }
 
 const savedRecord = z.object({ toolUseId: z.string().min(1), record: bashEditDiffSchema });
-const bashHookInput = z.object({
-  cwd: z.string(),
-  tool_input: z.object({ command: z.string(), run_in_background: z.boolean().optional() }).passthrough(),
-}).passthrough();
 const missingFile = z.object({ code: z.literal('ENOENT') });
 
 const git = (args: string[], cwd: string, env?: GitEnv): Promise<string> => new Promise((resolve, reject) => {
@@ -160,18 +208,19 @@ const nearestDirectory = async (target: string): Promise<string | null> => {
   }
 };
 
-export const createClaudeCommandChanges = ({ dataDir, now = Date.now }: ClaudeCommandChangesOptions): ClaudeCommandChanges => {
+export const createNativeCommandChanges = ({ dataDir, now = Date.now }: NativeCommandChangesOptions): NativeCommandChanges => {
   const snapshotRoot = path.join(dataDir, 'native-agents', 'command-snapshots');
   const recordRoot = path.join(dataDir, 'native-agents', 'command-changes');
   const worktrees = new Map<string, { worktree: Worktree | null; at: number }>();
   const open = new Map<string, OpenCommand>();
+  const opening = new Map<string, string>();
   const running = new Map<string, Set<Snapshot>>();
   const recent = new Map<string, BashEditDiffRecord>();
   let swept: Promise<void> | null = null;
 
   const fileOf = (sessionId: string): string => {
     const decoded = decodeNativeSessionId(sessionId);
-    if (decoded?.backend !== 'claude' || decoded.toolUseId !== null) throw new Error('Command changes belong to a Claude Code root session');
+    if (!decoded || (decoded.backend === 'claude' && decoded.toolUseId !== null)) throw new Error('Command changes belong to a native root session');
     return path.join(recordRoot, `${sessionId}.jsonl`);
   };
 
@@ -198,10 +247,10 @@ export const createClaudeCommandChanges = ({ dataDir, now = Date.now }: ClaudeCo
     return worktree;
   };
 
-  const siblingWorktreesNamedBy = async ({ command, cwd }: ClaudeCommandStart): Promise<Worktree[]> => {
+  const worktreesFor = async ({ command, cwd, sessionWorktree }: NativeCommandStart): Promise<Worktree[]> => {
     const session = await worktreeOf(cwd);
     if (!session) return [];
-    const found = new Map<string, Worktree>();
+    const found = new Map<string, Worktree>(sessionWorktree ? [[session.root, session]] : []);
     for (const target of pathsNamedBy(command, cwd)) {
       if (found.size >= MAX_WORKTREES_PER_COMMAND) break;
       const directory = await nearestDirectory(target);
@@ -292,6 +341,7 @@ export const createClaudeCommandChanges = ({ dataDir, now = Date.now }: ClaudeCo
   };
 
   const drop = async (toolUseId: string): Promise<void> => {
+    opening.delete(toolUseId);
     const command = open.get(toolUseId);
     if (!command) return;
     open.delete(toolUseId);
@@ -308,7 +358,7 @@ export const createClaudeCommandChanges = ({ dataDir, now = Date.now }: ClaudeCo
     try {
       text = await fs.readFile(fileOf(sessionId), 'utf8');
     } catch (error) {
-      if (!missingFile.safeParse(error).success) console.warn('[native-agents] Claude command change records unreadable for session', sessionId);
+      if (!missingFile.safeParse(error).success) console.warn('[native-agents] Command change records unreadable for session', sessionId);
       return [];
     }
     const saved: Array<{ toolUseId: string; record: BashEditDiffRecord }> = [];
@@ -326,15 +376,17 @@ export const createClaudeCommandChanges = ({ dataDir, now = Date.now }: ClaudeCo
 
   return {
     async before(sessionId, toolUseId, start) {
-      if (start.background || open.has(toolUseId)) return;
+      if (start.background || open.has(toolUseId) || opening.has(toolUseId)) return;
+      opening.set(toolUseId, sessionId);
       await sweepLeftovers();
       await dropAbandoned();
       const snapshots: Snapshot[] = [];
-      for (const worktree of await siblingWorktreesNamedBy(start)) {
+      for (const worktree of await worktreesFor(start)) {
         const snapshot = await openSnapshot(toolUseId, worktree);
         if (snapshot) snapshots.push(snapshot);
       }
-      if (snapshots.length > 0) open.set(toolUseId, { sessionId, openedAt: now(), snapshots });
+      if (!opening.delete(toolUseId)) await Promise.all(snapshots.map(release));
+      else if (snapshots.length > 0) open.set(toolUseId, { sessionId, openedAt: now(), snapshots });
     },
 
     async after(toolUseId) {
@@ -355,13 +407,14 @@ export const createClaudeCommandChanges = ({ dataDir, now = Date.now }: ClaudeCo
       const record: BashEditDiffRecord = { files, moreFiles: names.length - files.length, changedFiles: names.slice(0, MAX_NAMED_FILES) };
       if (shared) record.shared = true;
       await keep(command.sessionId, toolUseId, record).catch(() => {
-        console.warn('[native-agents] Claude command change record could not be saved for session', command.sessionId);
+        console.warn('[native-agents] Command change record could not be saved for session', command.sessionId);
       });
     },
 
     discard: drop,
 
     async discardSession(sessionId) {
+      for (const [toolUseId, owner] of opening) if (owner === sessionId) opening.delete(toolUseId);
       const owned = [...open].filter(([, command]) => command.sessionId === sessionId).map(([toolUseId]) => toolUseId);
       await Promise.all(owned.map(drop));
     },
@@ -382,28 +435,5 @@ export const createClaudeCommandChanges = ({ dataDir, now = Date.now }: ClaudeCo
     async forget(sessionId) {
       await fs.rm(fileOf(sessionId), { force: true });
     },
-  };
-};
-
-export const claudeCommandHooks = (changes: ClaudeCommandChanges, sessionId: string): NonNullable<Options['hooks']> => {
-  const open: HookCallback = async (input, toolUseId) => {
-    const parsed = bashHookInput.safeParse(input);
-    if (parsed.success && toolUseId) {
-      await changes.before(sessionId, toolUseId, {
-        command: parsed.data.tool_input.command,
-        cwd: parsed.data.cwd,
-        background: parsed.data.tool_input.run_in_background === true,
-      }).catch(() => undefined);
-    }
-    return {};
-  };
-  const close: HookCallback = async (_input, toolUseId) => {
-    if (toolUseId) await changes.after(toolUseId).catch(() => undefined);
-    return {};
-  };
-  return {
-    PreToolUse: [{ matcher: 'Bash', hooks: [open] }],
-    PostToolUse: [{ matcher: 'Bash', hooks: [close] }],
-    PostToolUseFailure: [{ matcher: 'Bash', hooks: [close] }],
   };
 };

@@ -37,6 +37,7 @@ import {
   type ParsedCodexUserMessage,
 } from './items.js';
 import { codexToolWaitDuration, type CodexItemTime, type CodexTurnDetails } from './history-details.js';
+import type { BashEditDiffRecord } from '../command-changes.js';
 
 const DEFAULT_AGENT = 'build';
 const jsonValueSchema = z.custom<JsonValue>(() => true);
@@ -106,6 +107,7 @@ export interface ProjectCodexTurnsInput {
   itemTimes?: ReadonlyMap<string, CodexItemTime> | undefined;
   details?: ReadonlyMap<string, CodexTurnDetails> | null | undefined;
   statistics?: boolean | undefined;
+  commandChangesFor?: ((callId: string) => BashEditDiffRecord | null) | undefined;
 }
 
 export const isCodexToolPart = (part: CodexProjectedPart): part is CodexToolPart => part.type === 'tool';
@@ -167,6 +169,7 @@ export const projectCodexTurns = ({
   itemTimes,
   details = new Map(),
   statistics = false,
+  commandChangesFor,
 }: ProjectCodexTurnsInput): CodexProjectedRecord[] => {
   const records: CodexProjectedRecord[] = [];
   let lastCreated = 0;
@@ -293,6 +296,7 @@ export const projectCodexTurns = ({
         messageId: currentAssistant?.info.id ?? codexAssistantMessageId(threadId, segmentKey),
         start: partStart,
         end: itemTime?.end ?? (outcome === null ? null : Math.max(end ?? start, partStart)),
+        commandChangesFor,
       });
       if (parts.length === 0) continue;
       if (!currentAssistant) {

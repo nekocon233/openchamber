@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { createNativeCommandChanges } from '../command-changes.js';
 import { createNativeRegistry } from '../registry.js';
 import { createClaudeSessionStore } from './store.js';
 
@@ -354,7 +355,8 @@ describe('Claude file changes recorded for commands', () => {
       },
     };
     const registry = { sendRecords: async () => new Map(), getSession: async () => null, unconfirmedSessions: async () => [] };
-    return { store: createClaudeSessionStore({ loadSdk: async () => sdk, registry, dataDir }), imports };
+    const commandChanges = dataDir ? createNativeCommandChanges({ dataDir }) : null;
+    return { store: createClaudeSessionStore({ loadSdk: async () => sdk, registry, commandChanges }), imports };
   };
 
   it("shows OpenChamber's saved record of another worktree after a reload, beside the CLI's own", async () => {

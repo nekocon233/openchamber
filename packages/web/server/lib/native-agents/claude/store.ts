@@ -29,9 +29,8 @@ import { createClaudeProjection } from './projector.js';
 import type { ClaudeRawEntry, ClaudeSendRecord } from './projector.js';
 import type { ClaudeSdkModule } from './sdk.js';
 import { addStructuredResults, UNFINISHED_TOOL_ERROR, withStructuredResults } from './tools.js';
-import type { BashEditDiffRecord, SlimClaudeToolResult } from './tools.js';
-import { createClaudeCommandChanges } from './command-changes.js';
-import type { ClaudeCommandChanges } from './command-changes.js';
+import type { SlimClaudeToolResult } from './tools.js';
+import type { BashEditDiffRecord, NativeCommandChanges } from '../command-changes.js';
 
 const MAX_TITLE_LENGTH = 100;
 const DEFAULT_HISTORY_CACHE_BYTES = 128 * 1024 * 1024;
@@ -198,7 +197,7 @@ export interface ClaudeSessionStoreOptions {
   connections?: Pick<ClaudeConnections, 'catalog'> | null | undefined;
   historyCacheBytes?: number | undefined;
   isSessionRunning?: ((sessionId: string) => boolean) | undefined;
-  dataDir?: string | undefined;
+  commandChanges?: NativeCommandChanges | null | undefined;
 }
 
 export interface ClaudeSessionStore {
@@ -215,7 +214,7 @@ export interface ClaudeSessionStore {
   fork: (sessionId: string, directory: string, upToEntry?: string) => Promise<string>;
   rename: (sessionId: string, directory: string, title: string) => Promise<void>;
   deleteTranscript: (sessionId: string, directory: string) => Promise<boolean>;
-  commandChanges: ClaudeCommandChanges | null;
+  commandChanges: NativeCommandChanges | null;
 }
 
 const statisticsEntry = (raw: SessionMessage): SlimStatisticsEntry | null => {
@@ -317,9 +316,8 @@ export const createClaudeSessionStore = ({
   connections = null,
   historyCacheBytes = DEFAULT_HISTORY_CACHE_BYTES,
   isSessionRunning = () => false,
-  dataDir,
+  commandChanges = null,
 }: ClaudeSessionStoreOptions): ClaudeSessionStore => {
-  const commandChanges = dataDir === undefined ? null : createClaudeCommandChanges({ dataDir });
   const commandRecordsOf = async (sessionId: string): Promise<ReadonlyMap<string, BashEditDiffRecord>> => (commandChanges ? commandChanges.sessionRecords(sessionId) : new Map());
   const historyCache = new Map<string, CachedHistoryEntry>();
   let cachedBytes = 0;

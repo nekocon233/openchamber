@@ -723,8 +723,8 @@ subcommands. Unknown tools and administrative tools stay in the disclosure
 without a guessed summary category.
 
 File statistics come exclusively from successful edit/write/patch tool
-results and from the file changes a command's CLI recorded
-(`recordedFileChanges`), not user-message summary diffs or the current
+results and from the file changes recorded for a command, by its CLI or by
+OpenChamber's command hooks (`recordedFileChanges`), not user-message summary diffs or the current
 workspace Git diff. A file a command's record names without a diff counts
 as changed without numbers; a record another command may share (`shared`)
 keeps its files and drops their numbers.
@@ -753,7 +753,7 @@ The `chatTranscriptStyle` UI setting (Settings > Chat > Display, `'openchamber'`
 
 - `ToolPart` takes an early return into `ConciseToolHeader`; the standard header block below it stays unchanged so upstream edits merge cleanly. Both styles share the same `taskDetails` and `expandedDetails`, so folding open a row shows exactly the standard details.
 - A matching extension owns the title. Otherwise the row uses the CLI name from `getConciseToolName` or the file operation identified for a shell call. The underlying tool, command and execution state stay intact.
-- `getConciseToolResult` owns the result line: a failure's first error line; a running command's timer; `+added -removed` for edits and `+lines` for writes; a subagent's tool-call count; for a finished check, its counts (passed, failed, skipped, errors) when its output gave them, otherwise Passed or Failed when the outcome is known (a check that never ran shows its error instead); otherwise the finished output's line count or "no output". File tools without diff numbers, and tools whose body already says what happened (question, todos, plan mode, skill), get no line. A command whose CLI recorded its file changes reads like a file tool: `+added -removed` when every changed file has a diff, no line otherwise. Output lines are counted only once a call finishes, never while it streams.
+- `getConciseToolResult` owns the result line: a failure's first error line; a running command's timer; `+added -removed` for edits and `+lines` for writes; a subagent's tool-call count; for a finished check, its counts (passed, failed, skipped, errors) when its output gave them, otherwise Passed or Failed when the outcome is known (a check that never ran shows its error instead); otherwise the finished output's line count or "no output". File tools without diff numbers, and tools whose body already says what happened (question, todos, plan mode, skill), get no line. A command with recorded file changes reads like a file tool: `+added -removed` when every changed file has a diff, no line otherwise. Output lines are counted only once a call finishes, never while it streams.
 - A `task` row folds its subagent summary away until expanded, like any other row's details.
 - `StaticToolRow` (read, skill) renders the same row without a result line or expansion. It links files and skills with known paths.
 - The dot is green on success, red on failure, and pulses (opacity only) while running.

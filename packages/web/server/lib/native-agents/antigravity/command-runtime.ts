@@ -7,7 +7,7 @@ import { spawnCliProcess, signalCliProcess } from '../process.js';
 import { parseAntigravityModels, type AgyCatalogModel } from './catalog.js';
 import type { AgyCommand } from './command.js';
 import { agyCommandOf, createAntigravityCommands, unsupportedAgyCommand, type AgySkillCommand } from './commands.js';
-import { prepareAgyChecklist } from './mcp-setup.js';
+import { prepareAgyChecklist, prepareAgyCommandChanges } from './mcp-setup.js';
 import { agyDiagnostic, agyProcessArgs, startAgyProcess } from './process.js';
 import type { AgyProcessArgsOptions, StartAgyProcessOptions } from './process.js';
 import type { AgyAcpOptions } from './acp.js';
@@ -34,7 +34,7 @@ const versionSupported = (version: string): boolean => {
   return true;
 };
 
-interface AntigravityCommandOptions extends Pick<CreateAntigravityBackendOptions, 'acpExecutable' | 'buildEnv' | 'resolveExecutable'> {
+interface AntigravityCommandOptions extends Pick<CreateAntigravityBackendOptions, 'acpExecutable' | 'buildEnv' | 'resolveExecutable' | 'commandHooks'> {
   resolveCommand: NonNullable<CreateAntigravityBackendOptions['resolveCommand']>;
   resolveNodeExecutable: NonNullable<CreateAntigravityBackendOptions['resolveNodeExecutable']>;
   trace: AgyAcpOptions['trace'];
@@ -44,7 +44,7 @@ interface AntigravityCommandOptions extends Pick<CreateAntigravityBackendOptions
 
 export function createAntigravityCommandRuntime({
   acpExecutable, buildEnv: baseEnv, resolveExecutable: defaultExecutable, resolveCommand, resolveNodeExecutable,
-  trace, now, setModelAliases,
+  trace, now, setModelAliases, commandHooks,
 }: AntigravityCommandOptions) {
   const resolveAcp = acpExecutable ? async (): Promise<string> => {
     if (!path.isAbsolute(acpExecutable)) throw backendError('OPENCHAMBER_AGY_ACP_EXECUTABLE requires an absolute path');
@@ -82,8 +82,20 @@ export function createAntigravityCommandRuntime({
     return commandPromise;
   };
 
+  const commandHookEnv = async (): Promise<Record<string, string>> => {
+    const hooks = await commandHooks?.launch();
+    if (!hooks) return {};
+    try {
+      await prepareAgyCommandChanges(hooks, baseEnv());
+      return hooks.env;
+    } catch {
+      console.warn('[native-agents] Antigravity command hooks could not be registered');
+      return {};
+    }
+  };
+
   const launch = async (
-    { acp, ...options }: Omit<StartAgyProcessOptions, 'executable' | 'args' | 'acp'> & {
+    { acp, env, ...options }: Omit<StartAgyProcessOptions, 'executable' | 'args' | 'acp'> & {
       acp?: Pick<AgyAcpOptions, 'askQuestion' | 'onTitle'>;
     },
     selection: AgyProcessArgsOptions,
@@ -94,6 +106,7 @@ export function createAntigravityCommandRuntime({
       : agyProcessArgs(selection);
     return startAgyProcess({
       ...options,
+      env: { ...env, ...await commandHookEnv() },
       executable: command.executable,
       args: [...command.argsPrefix, ...args],
       acp: resolveAcp ? {

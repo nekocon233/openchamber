@@ -1,4 +1,9 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { createNativeCommandChanges } from '../command-changes.js';
 import { createAntigravitySubagents } from './subagents.js';
 import { createNativeEventPublisher } from '../publisher.js';
 import { buildSessionRecord } from '../records.js';
@@ -90,5 +95,35 @@ describe('Antigravity live subagents', () => {
     expect(events.some((e) => e.payload.type === 'session.status' && e.payload.properties.sessionID === `nag_${childId}` && e.payload.properties.status.type === 'busy')).toBe(true);
     await controller.handle(owner, process, step('unrelated', { step_type: 'agent_response', text_delta: 'foreign' }));
     expect(controller.session('nag_unrelated')).toBeNull();
+  });
+
+  it('lets go of a child command still open when its owner process stops', async () => {
+    const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-agy-child-commands-')));
+    const root = path.join(temp, 'repo');
+    fs.mkdirSync(root);
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd: root, stdio: 'pipe' });
+    git('init', '--quiet');
+    fs.writeFileSync(path.join(root, 'a.txt'), 'a\n');
+    git('add', '.');
+    git('commit', '--quiet', '-m', 'start');
+    try {
+      const changes = createNativeCommandChanges({ dataDir: path.join(temp, 'data') });
+      const publisher = createNativeEventPublisher({ publishNativeEvent: () => {} });
+      const controller = createAntigravitySubagents({ publisher, now: () => 100, loadHistory: async () => null, readReasoning: () => [], commandChanges: changes });
+      const process = {};
+      const record = buildSessionRecord({ id: `nag_${rootId}`, backend: 'antigravity', directory: root, title: 'Root', created: 1, updated: 1 });
+      const owner = { id: record.id, nativeId: rootId, directory: root, record, turn: { process, send: { modelID: 'gemini-4-argon-high' } } };
+      await controller.handle(owner, process, step(rootId, { subagent_info: { subagents: [reference(childId)] } }));
+      const start = { command: 'make', cwd: root, background: false, sessionWorktree: true };
+      await changes.before(`nag_${childId}`, 'child-call', start);
+
+      controller.release(record.id, process);
+      await changes.before(`nag_${rootId}`, 'next-call', start);
+      fs.writeFileSync(path.join(root, 'b.txt'), 'b\n');
+      await changes.after('next-call');
+      expect(changes.recordFor('next-call').shared).toBeUndefined();
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
   });
 });

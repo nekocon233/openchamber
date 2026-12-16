@@ -93,6 +93,8 @@ import { agentConfigurationWriteSchema } from './agent-configuration.js';
 import type { AgentConfigurationWrite, AgentModel } from './agent-configuration.js';
 import { createNativeDelegation } from './delegation.js';
 import type { DelegationToolConfig, NativeDelegation } from './delegation.js';
+import { createNativeCommandHooks } from './command-hooks.js';
+import { settled, type SettledResult } from './settled.js';
 
 export type { PromptPart };
 
@@ -135,10 +137,6 @@ interface CatalogModelDescriptor extends VariantCapableModel {
   aliases?: ReadonlyArray<{ id: string }> | undefined;
 }
 
-type SettledResult<Value> =
-  | { status: 'ok'; value: Value }
-  | { status: 'error'; message: string; reason?: 'unauthenticated' };
-
 const CLAUDE_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 const STOP_TIMEOUT_MS = 10_000;
 const COMMANDS_CACHE_MS = 10 * 60_000;
@@ -156,17 +154,6 @@ const antigravityUnsupported = (operation: string): NativeAgentError => new Nati
   `Antigravity does not support ${operation} in OpenChamber`,
   { code: 'NATIVE_ANTIGRAVITY_UNSUPPORTED', status: 409 },
 );
-
-const settled = async <Value>(promise: Promise<Value>): Promise<SettledResult<Value>> => {
-  try {
-    return { status: 'ok', value: await promise };
-  } catch (error) {
-    if (hasErrorCode(error) && error.code === 'NATIVE_ANTIGRAVITY_UNAUTHENTICATED') {
-      return { status: 'error', message: errorMessage(error), reason: 'unauthenticated' };
-    }
-    return { status: 'error', message: errorMessage(error) };
-  }
-};
 
 export { overlay };
 
@@ -195,6 +182,7 @@ export const createNativeAgentsRuntime = ({
   const registry = createNativeRegistry({ filePath: path.join(dataDir, 'native-agents', 'registry.json'), now });
   const claudeConnections = createClaudeConnections({ dataDir });
   const reverts = createNativeReverts({ registry, snapshots });
+  const commandHooks = createNativeCommandHooks({ dataDir, resolveNode: () => resolveExecutable('node') });
   let conversations: NativeConversationsController<typeof native> | undefined = undefined;
   let planExecution: NativePlanExecution | undefined = undefined;
   let delegation: NativeDelegation | undefined = undefined;
@@ -371,6 +359,7 @@ export const createNativeAgentsRuntime = ({
     resolveExecutable: () => resolveExecutable('codex'),
     buildEnv: buildChildEnv,
     buildConnectionOverrides: () => codexConnections.launch(),
+    commandHooks: () => commandHooks.launch(),
     onNotification: (method, params) => {
       if (!codexUtility.handleNotification(method, params)) codexLive?.handleNotification(method, params);
     },
@@ -400,11 +389,12 @@ export const createNativeAgentsRuntime = ({
       memory?.release(sessionId);
       planDecisions.cancel(sessionId);
     },
+    commandChanges: commandHooks.changes,
     now,
   });
   codexLive = codexLiveInstance;
-  const claude = createClaudeSessionStore({ loadSdk, registry, connections: claudeConnections, isSessionRunning: (sessionId) => claudeLive.isSessionRunning(sessionId), dataDir });
-  const codex = createCodexSessionStore({ appServer, registry, readGlobalInstructions });
+  const claude = createClaudeSessionStore({ loadSdk, registry, connections: claudeConnections, isSessionRunning: (sessionId) => claudeLive.isSessionRunning(sessionId), commandChanges: commandHooks.changes });
+  const codex = createCodexSessionStore({ appServer, registry, readGlobalInstructions, commandChanges: commandHooks.changes });
   const codexTitles = createCodexAutoTitles({
     store: codex,
     pendingRevert: (sessionId) => reverts.pending(sessionId),
@@ -470,6 +460,7 @@ export const createNativeAgentsRuntime = ({
     decorateSession: decorate,
     questions,
     onAcpTitle: async (sessionId, title): Promise<boolean> => await conversations?.captureAgyTitle(sessionId, title) ?? false,
+    commandHooks,
     now,
     onTurnFinished: checkpointTurn,
     onInteraction: async (proposal) => {
@@ -1420,6 +1411,7 @@ export const createNativeAgentsRuntime = ({
         await appServer.stop();
       } finally {
         await Promise.all([stoppingDeepseek, stoppingAntigravity]);
+        await commandHooks.close();
       }
     },
   };

@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 
 import { isString } from '../../shared/guards.js';
+import type { BashEditDiffRecord, NativeCommandChanges } from '../command-changes.js';
 import { NativeAgentError } from '../errors.js';
 import { encodeAntigravitySessionId, decodeNativeSessionId } from '../ids.js';
 import { buildSessionRecord, unconfirmedSessionRecord } from '../records.js';
@@ -35,6 +36,7 @@ export interface CreateAntigravityStoreOptions {
   registry: AgyStoreRegistry;
   home?: string | null | undefined;
   now?: (() => number) | undefined;
+  commandChanges?: Pick<NativeCommandChanges, 'sessionRecords'> | null | undefined;
 }
 
 export interface AgyStatisticsSessionsResult {
@@ -234,6 +236,7 @@ export const createAntigravityStore = ({
   registry,
   home = null,
   now = Date.now,
+  commandChanges = null,
 }: CreateAntigravityStoreOptions): AgyStore => {
   const root = home ?? path.join(os.homedir(), '.gemini', 'antigravity-cli');
   const summaries = path.join(root, 'conversation_summaries.db');
@@ -625,6 +628,10 @@ export const createAntigravityStore = ({
       const generation = ownEntries.findLast((item) => item.type === 'PLANNER_RESPONSE' && item.status === 'DONE');
       const context = readAgyGenerationContext(root, nativeId, generation);
       const contextReading = context && generation ? { stepIndex: generation.step_index, context } : null;
+      const commandSources = [...new Set([nativeId, ...(taskOwners?.values() ?? [])])];
+      const commandRecords = new Map<string, BashEditDiffRecord>(commandChanges ? (await Promise.all(commandSources.map((owner) => (
+        commandChanges.sessionRecords(encodeAntigravitySessionId(owner))
+      )))).flatMap((saved) => [...saved]) : []);
       const records = projectAntigravityHistory({
         sessionId,
         nativeId,
@@ -636,6 +643,7 @@ export const createAntigravityStore = ({
         childSessionIds: children.childSessions.map((child) => child.id),
         now,
         contextReading,
+        commandChangesFor: (callId) => commandRecords.get(callId) ?? null,
       });
       restoreAntigravityMeasurements(records, sends);
       const interactionHistory = !session.parentID && session.time.archived == null

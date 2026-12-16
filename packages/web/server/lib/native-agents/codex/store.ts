@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import { z } from 'zod';
 
 import type { JsonObject, JsonValue } from '../../shared/json-values.js';
+import type { NativeCommandChanges } from '../command-changes.js';
 import { deleteForkSourceError, invalidRequestError, messageNotFoundError, revertMidTurnError } from '../errors.js';
 import { decodeNativeSessionId, encodeCodexSessionId } from '../ids.js';
 import { buildSessionRecord, unconfirmedSessionRecord } from '../records.js';
@@ -122,6 +123,7 @@ export interface CodexSessionStoreOptions {
   appServer: { request: JsonRpcRequest };
   registry: CodexStoreRegistry;
   readGlobalInstructions?: (() => Promise<string | null>) | undefined;
+  commandChanges?: NativeCommandChanges | null | undefined;
 }
 
 export interface CodexListThreadsOptions {
@@ -188,6 +190,7 @@ export const createCodexSessionStore = ({
   appServer,
   registry,
   readGlobalInstructions = async () => null,
+  commandChanges = null,
 }: CodexSessionStoreOptions) => {
   const titleWrites = new Map<string, Promise<void>>();
   const writeTitle = <Result>(sessionId: string, work: () => Promise<Result>): Promise<Result> => {
@@ -387,10 +390,11 @@ export const createCodexSessionStore = ({
     if (!decoded || decoded.backend !== 'codex') return null;
     const thread = await readThread(decoded.threadId);
     if (!thread) return (await unconfirmedEntry(sessionId)) ? { records: [], childSessions: [] } : null;
-    const [turns, sendRecords, details] = await Promise.all([
+    const [turns, sendRecords, details, commandRecords] = await Promise.all([
       readAllTurns(decoded.threadId, statistics ? { directory, tools: tools !== 'none' } : undefined, signal),
       registry.sendRecords(sessionId),
       readCodexHistoryDetails(thread.path, decoded.threadId).catch(() => null),
+      statistics || !commandChanges ? null : commandChanges.sessionRecords(sessionId),
     ]);
     signal?.throwIfAborted();
     const records = projectCodexTurns({
@@ -403,6 +407,7 @@ export const createCodexSessionStore = ({
       itemTimes: details ? codexItemTimes(details) : undefined,
       details,
       statistics,
+      commandChangesFor: (callId) => commandRecords?.get(callId) ?? null,
     });
     const childIds = new Set<string>();
     for (const record of records) {
@@ -486,6 +491,8 @@ export const createCodexSessionStore = ({
         console.warn('[native-agents] could not name the forked Codex thread:', forked.thread.id, error instanceof Error ? error.message : error);
       });
     }
+    await commandChanges?.fork(sessionId, encodeCodexSessionId(forked.thread.id))
+      .catch(() => console.warn('[native-agents] Command change records were not copied to fork', forked.thread.id));
     return forked.thread.id;
   };
 
@@ -527,12 +534,13 @@ export const createCodexSessionStore = ({
   const deleteThread = async (sessionId: string): Promise<boolean> => {
     try {
       await appServer.request('thread/delete', { threadId: threadIdOf(sessionId) });
-      return true;
     } catch (error) {
       if (error instanceof JsonRpcError && error.code === -32600 && NO_ROLLOUT_MESSAGE.test(error.message)) return false;
       if (error instanceof JsonRpcError && FORKED_SOURCE_MESSAGE.test(error.message)) throw deleteForkSourceError();
       throw error;
     }
+    await commandChanges?.forget(sessionId).catch(() => console.warn('[native-agents] Command change records were not removed for session', sessionId));
+    return true;
   };
 
   return {

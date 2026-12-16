@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { JsonObject, JsonValue } from '../../shared/json-values.js';
+import type { NativeCommandChanges } from '../command-changes.js';
 import { buildSessionRecord } from '../records.js';
 import { type CodexPlanTodos, type CodexPlanTodosSnapshot } from './plan-todos.js';
 import { type CodexProjectedPart, type CodexProjectedRecord, type CodexSendRecord } from './projector.js';
@@ -162,6 +163,7 @@ export interface CodexLiveThreadsOptions {
   onIdle?: ((sessionId: string, directory: string) => void) | undefined;
   onPlanReady?: ((plan: CodexPlan) => void) | undefined;
   onSessionClosed?: ((sessionId: string) => void) | undefined;
+  commandChanges?: Pick<NativeCommandChanges, 'recordFor' | 'discardSession'> | null | undefined;
   now?: (() => number) | undefined;
 }
 

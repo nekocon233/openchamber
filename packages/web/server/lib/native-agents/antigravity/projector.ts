@@ -32,6 +32,8 @@ import { agyTaskReceipt } from './tasks.js';
 import type { AgyGenerationContext } from './context-metadata.js';
 import { antigravityLivePromptParts } from './change-request-context.js';
 import type { JsonObject } from '../../shared/json-values.js';
+import { commandChangesMetadata } from '../command-changes.js';
+import type { BashEditDiffRecord, NativeCommandChanges } from '../command-changes.js';
 import type { AgySelection } from './history-projection.js';
 import {
   assistantId,
@@ -96,6 +98,7 @@ export interface ProjectAntigravityHistoryInput {
   parentSessionId?: string | null | undefined;
   childSessionIds?: readonly string[] | undefined;
   contextReading?: { stepIndex: number; context: AgyGenerationContext } | null | undefined;
+  commandChangesFor?: ((callId: string) => BashEditDiffRecord | null) | undefined;
   now?: (() => number) | undefined;
 }
 
@@ -162,12 +165,14 @@ export const createAntigravityLiveProjection = ({
   nativeId,
   directory,
   publisher,
+  commandChanges = null,
   request,
 }: {
   sessionId: string;
   nativeId: string;
   directory: string;
   publisher: AgyProjectionPublisher;
+  commandChanges?: Pick<NativeCommandChanges, 'recordFor' | 'discardSession'> | null | undefined;
   request: AgyLiveProjectionRequest;
 }): AgyLiveProjection => {
   let lastCreated = 0;
@@ -617,6 +622,9 @@ export const createAntigravityLiveProjection = ({
       if (exit !== null) metadata.exit = exit;
       if (shortenedOutput(info.output)) metadata.nativeOutputTruncated = true;
       if (callInputTruncated) metadata.nativeInputTruncated = true;
+      const changes = result && call.name === 'run_command' && !agyTaskReceipt(nativeId, step.step_index, info.output)
+        ? commandChanges?.recordFor(toolCallId(nativeId, step.step_index)) : null;
+      if (changes) Object.assign(metadata, commandChangesMetadata(changes));
       const part = buildToolPart({
         id,
         sessionID: sessionId,
@@ -647,6 +655,7 @@ export const createAntigravityLiveProjection = ({
     },
 
     finish({ outcome, response, error, time, responseStep = null }) {
+      void commandChanges?.discardSession(sessionId);
       const settledAt = created(time);
       const replyStep = responseStep?.step_index ?? latestAssistantStep ?? (userStepIndex ?? 0) + 1;
       const reply = ensureAssistant(replyStep, time);

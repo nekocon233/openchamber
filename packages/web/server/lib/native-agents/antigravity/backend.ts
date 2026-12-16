@@ -49,7 +49,6 @@ import type {
   AgyTurnState,
 } from './backend-contract.js';
 
-
 const IDLE_CLOSE_MS = 5 * 60_000;
 const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 const sameDirectory = (left: string, right: string): boolean => path.resolve(left) === path.resolve(right);
@@ -73,8 +72,9 @@ export const createAntigravityBackend = ({
   home = null,
   startupTimeoutMs = 30_000,
   prepareContextSettings = prepareAgyContextSettings,
+  commandHooks = null,
 }: CreateAntigravityBackendOptions): AntigravityBackend => {
-  const store = createAntigravityStore({ registry, home, now });
+  const store = createAntigravityStore({ registry, home, now, commandChanges: commandHooks?.changes });
   const sessions = new Map<string, AgySessionState>();
   const admissions = new Map<string, Promise<void>>();
   const admit = <T>(id: string, work: () => Promise<T>): Promise<T> => {
@@ -85,8 +85,8 @@ export const createAntigravityBackend = ({
     return run;
   };
   const subagents = createAntigravitySubagents({
-    publisher,
-    now,
+    publisher, now,
+    commandChanges: commandHooks?.changes,
     loadHistory: store.loadHistory,
     readReasoning: store.completedGenerations,
   readActivity: store.readChildActivity,
@@ -100,7 +100,7 @@ export const createAntigravityBackend = ({
   let modelAliases: Map<string, string> | null = null;
 
   const { checklistLaunch, launch, commands, quota, readCatalog, acpFeatures } = createAntigravityCommandRuntime({
-    acpExecutable, buildEnv, resolveExecutable, resolveNodeExecutable, resolveCommand, now,
+    acpExecutable, buildEnv, resolveExecutable, resolveNodeExecutable, resolveCommand, now, commandHooks,
     trace: store.acpTrace,
     setModelAliases: (aliases) => { modelAliases = aliases; },
   });
@@ -667,6 +667,7 @@ export const createAntigravityBackend = ({
           nativeId: session.nativeId,
           directory: session.directory,
           publisher,
+          commandChanges: commandHooks?.changes,
           request: { ...request, parts, sentAt: send.sentAt },
         });
         const currentProcess = session.process;

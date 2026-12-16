@@ -92,6 +92,7 @@ await compactWebServer(path.join(webDir, 'build', 'server'));
 console.log('[electron] staging packaged resources...');
 await fs.mkdir(resourcesDir, { recursive: true });
 await fs.copyFile(path.join(webDir, 'server/lib/native-agents/delegation-mcp.mjs'), path.join(resourcesDir, 'native-delegation-mcp.mjs'));
+await fs.copyFile(path.join(webDir, 'server/lib/native-agents/command-hook.mjs'), path.join(resourcesDir, 'native-command-hook.mjs'));
 run(bunExe, ['build', 'server/lib/native-agents/antigravity/mcp-form-proxy.mjs', '--target=node', '--format=esm',
   '--outfile', path.join(resourcesDir, 'native-agy-mcp-form-proxy.mjs')], webDir);
 run(bunExe, ['build', 'server/lib/native-agents/antigravity/checklist-mcp.mjs', '--target=node', '--format=esm',

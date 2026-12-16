@@ -7,6 +7,7 @@ import { parse, modify, applyEdits } from 'jsonc-parser';
 import type { JSONPath, ParseError } from 'jsonc-parser';
 import { withMemoryFileLock } from '../../agent-memory/file-lock.js';
 import { NativeAgentError } from '../errors.js';
+import type { CommandHookLaunch, CommandHookPhase } from '../command-hooks.js';
 import type { JsonObject, JsonValue } from '../../shared/json-values.js';
 
 export interface AgyMcpToolCommand {
@@ -86,6 +87,19 @@ export const prepareAgyDelegation = async (tools: AgyMcpToolCommand, env: NodeJS
       code: 'NATIVE_DELEGATION_SETUP_FAILED',
     });
   }
+};
+
+export const prepareAgyCommandChanges = async ({ node, script }: CommandHookLaunch, env: NodeJS.ProcessEnv): Promise<void> => {
+  const file = path.join(env.HOME || os.homedir(), '.gemini', 'config', 'hooks.json');
+  const existing = (await read(file)).document['openchamber-command-changes'];
+  if (existing && !JSON.stringify(existing).includes('antigravity before')) throw new Error('Hook name collision');
+  const handlers = (phase: CommandHookPhase): JsonValue => {
+    const command = process.platform === 'win32'
+      ? `${quote(node)} ${quote(script)} antigravity ${phase}`
+      : `[ -n "$OPENCHAMBER_COMMAND_HOOK_URL" ] || { echo '{}'; exit 0; }; exec "$OPENCHAMBER_COMMAND_HOOK_NODE" "$OPENCHAMBER_COMMAND_HOOK_SCRIPT" antigravity ${phase}`;
+    return [{ matcher: '^run_command$', hooks: [{ type: 'command', command, timeout: 60 }] }];
+  };
+  await update(file, ['openchamber-command-changes'], { PreToolUse: handlers('before'), PostToolUse: handlers('after') });
 };
 
 export const prepareAgyChecklist = async (
