@@ -22,7 +22,6 @@ import { normalizePath } from '@/lib/pathNormalization';
 import { MobileGuestMarks } from './MobileGuestMarks';
 import { refTintStyle } from '@/lib/source-control/prVisualState';
 import { isMultiLineTimelineContext, isPinnedZoneRowKey, sessionExpansionKey, type SessionSidebarRow } from '@/components/session/sidebar/sessionSidebarRowModel';
-import { isChatDirectoryPath } from '@/lib/chatDirectories';
 import { useMachineBranch } from '@/hooks/useMachineBranch';
 import { useI18n } from '@/lib/i18n';
 import { sessionActionSupport } from '@/lib/native-agents/capabilities';
@@ -121,7 +120,7 @@ export const MobileSessionRow: React.FC<{
   const sessionDoneHintEnabled = useUIStore((state) => state.sessionDoneHintEnabled);
   const pinned = useSessionPinnedStore((state) => isSessionPinned(state.ids, directory || null, session.id));
   const pinnedInWork = useSessionDisplayStore((state) => state.pinnedInWork);
-  const ownsTrackableWork = sessionWorkEnabled && row.ownsWork && topLevel && !isChatDirectoryPath(directory);
+  const ownsTrackableWork = sessionWorkEnabled && row.ownsWork && topLevel;
   const pinBlocksWork = ownsTrackableWork && pinned && !pinnedInWork;
   const ownsWork = ownsTrackableWork && !pinBlocksWork;
   const sessionsInWork = React.useMemo(() => (ownsWork ? collectSessionWorkInWork(node) : []), [node, ownsWork]);

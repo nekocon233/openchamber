@@ -62,6 +62,15 @@ Web, Desktop, hosted mobile, and Capacitor mobile share projects, project order,
 
 Fetch failure is not an empty snapshot. Optimistic mutations roll back to the last authoritative revision, and the first complete startup snapshot establishes a baseline without deleting persisted session metadata.
 
+## Chats in work
+
+Managed Chats enter In work like project sessions: a sent message opens work on the server, the desktop and mobile sidebars list the chat in In work, and chat rows, the header menu and the work shortcut offer Track and Done. A chat's pin stays in Chats and, like any pin, keeps the chat out of In work unless pinned sessions may be in work. Upstream keeps Chats out of work, so a merge that touches `sidebarWorks.ts`, `useSessionRowWork.ts`, `MobileSessionRow.tsx`, `paletteCommands.ts`, `useTraySync.ts` or `session-work/membership.ts` keeps the chat path.
+
+Regression tests:
+
+- `packages/ui/src/components/session/sidebar/works/sidebarWorks.test.ts`
+- `packages/web/server/lib/session-work/runtime.test.js`
+
 ## Managed FRPC tunnels
 
 The fork includes a managed FRPC provider for TCP mappings and HTTP virtual hosts. Tunnel management is available only to direct local requests. Tokens, private endpoint paths, and temporary trust material never appear in public status responses or logs. FRPS certificates use the host trust store; there is no per-tunnel CA setting.

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { Session } from '@/lib/opencode/model';
 import type { SessionGroup, SessionNode } from '../types';
 import type { ProjectSection } from '../projects/sessionProjectRender';
-import { buildFolderMembershipIndex, buildSessionRootIndex, buildSidebarWorkIndex, buildWorktreeArchiveAnchors, isFiledInFolder, isGroupWork, orderInWorkWorks, orderSidebarWorks, resolveWorkActivity } from './sidebarWorks';
+import { buildFolderMembershipIndex, buildSessionRootIndex, buildSidebarWorkIndex, buildWorktreeArchiveAnchors, isFiledInFolder, isGroupWork, orderInWorkWorks, orderSidebarWorks, resolveWorkActivity, selectInWorkSessions } from './sidebarWorks';
 import { findWorkLead, pickLatestWorkSession } from './workActions';
 
 // SAFETY: works read only ids, forks and metadata.
@@ -109,6 +109,18 @@ describe('sidebar works', () => {
       const rootIndex = buildSessionRootIndex([tracked, session('root')], new Map());
       expect(orderInWorkWorks(order, index, rootIndex, notChat).map((ref) => ref.key))
         .toEqual(['p:wt', 'session:root']);
+    });
+
+    test('a chat in work is a work of its own beside project works', () => {
+      const index = buildSidebarWorkIndex([section]);
+      const chat = session('chat', { directory: '/chats/today', ...inWork });
+      const order = [session('w1', inWork), chat, session('root', inWork)];
+      const rootIndex = buildSessionRootIndex([chat, session('root')], new Map());
+      const isChat = (directory: string | null | undefined) => directory === '/chats/today';
+      const works = orderInWorkWorks(order, index, rootIndex, isChat);
+      expect(works.map((ref) => ({ key: ref.key, projectId: ref.projectId })))
+        .toEqual([{ key: 'p:wt', projectId: 'p' }, { key: 'session:chat', projectId: null }, { key: 'session:root', projectId: 'p' }]);
+      expect(selectInWorkSessions(works, order, index, rootIndex, isChat).map((entry) => entry.id)).toEqual(['w1', 'chat', 'root']);
     });
 
     test('a session moved to another machine leaves In work here, even if it was in work when it left', () => {

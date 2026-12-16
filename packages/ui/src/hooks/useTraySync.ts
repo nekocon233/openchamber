@@ -390,7 +390,7 @@ const buildSnapshot = (instanceName: string, includeTray: boolean): TraySnapshot
         () => buildSidebarWorkFacts({ kind: 'session', key: `session:${session.id}`, projectId: null, rootSessionId: session.id, chat: true }, chatFactsContext()),
         Date.now(),
       );
-      return sessionHasSidebarRow(session, { isAdmitted, isPlaced: sections.chats || inPinSection(), isPinned: false, zones: { pinned: false, work: false } });
+      return sessionHasSidebarRow(session, { isAdmitted, isPlaced: sections.chats || inPinSection(), isPinned: false, zones: { pinned: false, work: sections.work } });
     }
     return sessionHasSidebarRow(session, {
       isAdmitted,

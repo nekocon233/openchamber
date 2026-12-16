@@ -1,6 +1,5 @@
 import { toast } from '@/components/ui';
 import type { I18nKey, I18nParams } from '@/lib/i18n';
-import { isChatDirectoryPath } from '@/lib/chatDirectories';
 import { openParallelComposer } from '@/lib/multirun/openParallelComposer';
 import { copySessionId, copySessionLink } from '@/lib/sessionClipboard';
 import { showOpenCodeStatus } from '@/lib/openCodeStatus';
@@ -140,7 +139,7 @@ export const toggleWorkCurrentSession = (t: Translate): PaletteCommand => () => 
   const session = useGlobalSessionsStore.getState().activeSessions.find((entry) => entry.id === sessionId);
   if (!session || session.parentID) return false;
   const directory = resolveGlobalSessionDirectory(session) ?? useDirectoryStore.getState().currentDirectory;
-  if (!directory || isChatDirectoryPath(directory)) return false;
+  if (!directory) return false;
   if (!useSessionDisplayStore.getState().pinnedInWork) {
     if (isSessionPinned(useSessionPinnedStore.getState().ids, directory, sessionId)) return false;
     if (useSessionUIStore.getState().worktreeMetadata.get(sessionId)?.pinnedAt !== undefined) return false;

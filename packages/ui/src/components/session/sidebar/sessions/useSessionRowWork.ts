@@ -1,6 +1,5 @@
 import React from 'react';
 import { useI18n } from '@/lib/i18n';
-import { isChatDirectoryPath } from '@/lib/chatDirectories';
 import { isSessionPinned } from '@/lib/sessionPins';
 import { isDoneSuggested } from '@/lib/sessionWorkMetadata';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
@@ -34,7 +33,7 @@ export function useSessionRowWork({
   const sessionWorkEnabled = useUIStore((state) => state.sessionWorkEnabled);
   const sessionDoneHintEnabled = useUIStore((state) => state.sessionDoneHintEnabled);
   const pinnedInWork = useSessionDisplayStore((state) => state.pinnedInWork);
-  const ownsTrackableWork = sessionWorkEnabled && ownsWork && !archivedBucket && !node.session.parentID && !isChatDirectoryPath(node.session.directory);
+  const ownsTrackableWork = sessionWorkEnabled && ownsWork && !archivedBucket && !node.session.parentID;
   const pinBlocksWork = ownsTrackableWork && !pinnedInWork
     && isSessionPinned(pinnedSessionIds, normalizePath(node.session.directory ?? null) ?? normalizePath(groupDirectory ?? null), node.session.id);
   const canTrackWork = ownsTrackableWork && !pinBlocksWork;

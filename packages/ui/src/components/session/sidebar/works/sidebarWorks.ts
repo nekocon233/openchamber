@@ -141,9 +141,23 @@ export const buildSessionRootIndex = (
   return rootOf;
 };
 
-const isTrackedInWork = (session: Session, isChatDirectory: (directory: string | null | undefined) => boolean): boolean => (
-  !session.parentID && !session.time?.archived && !isChatDirectory(session.directory) && isSessionInWork(session)
+const isTrackedInWork = (session: Session): boolean => (
+  !session.parentID && !session.time?.archived && isSessionInWork(session)
   && movedToOf(session.metadata, session.id) === null
+);
+
+const chatWorkRef = (session: Session): SidebarWorkRef => (
+  { kind: 'session', key: sessionWorkKey(session.id), projectId: null, rootSessionId: session.id, chat: true }
+);
+
+const inWorkRefOf = (
+  session: Session,
+  index: SidebarWorkIndex,
+  rootOf: ReadonlyMap<string, string>,
+  isChatDirectory: (directory: string | null | undefined) => boolean,
+): SidebarWorkRef | undefined => (
+  index.bySessionId.get(session.id) ?? index.bySessionId.get(rootOf.get(session.id) ?? '')
+  ?? (isChatDirectory(session.directory) ? chatWorkRef(session) : undefined)
 );
 
 export const orderInWorkWorks = (
@@ -152,8 +166,8 @@ export const orderInWorkWorks = (
   rootOf: ReadonlyMap<string, string>,
   isChatDirectory: (directory: string | null | undefined) => boolean,
 ): SidebarWorkRef[] => orderSidebarWorks(
-  orderedSessions, index, (session) => isTrackedInWork(session, isChatDirectory), EMPTY_ANCHORS,
-  (session) => index.bySessionId.get(rootOf.get(session.id) ?? ''),
+  orderedSessions, index, isTrackedInWork, EMPTY_ANCHORS,
+  (session) => inWorkRefOf(session, index, rootOf, isChatDirectory),
 );
 
 export const selectInWorkSessions = (
@@ -166,8 +180,8 @@ export const selectInWorkSessions = (
   if (shown.length === 0) return [];
   const keys = new Set(shown.map((ref) => ref.key));
   return orderedSessions.filter((session) => {
-    if (!isTrackedInWork(session, isChatDirectory)) return false;
-    const ref = index.bySessionId.get(session.id) ?? index.bySessionId.get(rootOf.get(session.id) ?? '');
+    if (!isTrackedInWork(session)) return false;
+    const ref = inWorkRefOf(session, index, rootOf, isChatDirectory);
     return ref !== undefined && keys.has(ref.key);
   });
 };
