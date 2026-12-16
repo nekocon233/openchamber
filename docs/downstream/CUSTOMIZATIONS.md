@@ -73,13 +73,15 @@ Regression tests:
 
 ## Native sessions in upstream's OpenCode paths
 
-Upstream has no native CLI sessions, so code it adds can assume every session is an OpenCode one. This place carries a native exception that merges must keep:
+Upstream has no native CLI sessions, so code it adds can assume every session is an OpenCode one. Two places carry a native exception that merges must keep:
 
 - `readVisitBaseline` (`packages/ui/src/sync/session-unread.ts`) gives a native session without `time.viewed` no unread watermark. Native conversations record no views; counted as never viewed, every visit landed on the first loaded reply instead of the remembered reading position.
+- `fitPageToCachedWindow` (`packages/ui/src/sync/transcript-cache.ts`) leaves a native session's first page whole. Its history cursor is a server token (`ncvpage_`), and the OpenCode cursor the cut writes made loading earlier messages fail with 400.
 
 Regression tests:
 
 - `packages/ui/src/sync/session-unread.test.ts`
+- `packages/ui/src/sync/transcript-cache-sync.test.ts`
 
 ## Managed FRPC tunnels
 

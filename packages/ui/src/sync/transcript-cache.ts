@@ -2,6 +2,7 @@ import { z } from "zod"
 import type { Message, Part } from "@/lib/opencode/model"
 import { olderMessagesCursor } from "@/lib/opencode/messageCursor"
 import { compactHistoryPart, historyPartImageBytes } from "@/lib/opencode/history-image"
+import { isNativeSessionId } from "@/lib/native-agents/ids"
 
 
 export type CachedTranscriptRecord = { info: Message; parts: Part[] }
@@ -200,7 +201,7 @@ type FetchedWindow = { session: Message[]; partsByMessageID: Map<string, Part[]>
 type HeldSession = { message: Record<string, Message[]>; session: readonly { id: string; revert?: unknown }[] }
 
 export const fitPageToCachedWindow = <P extends FetchedWindow>(state: HeldSession, sessionID: string, page: P): P => {
-  if (state.session.find((session) => session.id === sessionID)?.revert) return page
+  if (isNativeSessionId(sessionID) || state.session.find((session) => session.id === sessionID)?.revert) return page
   const firstCached = (state.message[sessionID] ?? []).find((message) => cachedObjects.has(message))
   const start = firstCached ? page.session.findIndex((message) => message.id === firstCached.id) : -1
   if (start <= 0 || !startsAtPrompt(page.session, start)) return page

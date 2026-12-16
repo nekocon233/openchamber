@@ -100,6 +100,14 @@ describe("a first page landing on a cached window", () => {
     expect(fitPageToCachedWindow({ message: { ses_1: [gone] }, session: [] }, "ses_1", page()).session).toHaveLength(4)
   })
 
+  test("leaves a native session's page whole, because only the server can write a cursor into its history", () => {
+    const nativeId = "ncv_00000000-0000-4000-8000-000000000000"
+    const cached = [user("msg_3", 4), answer("msg_4", 5, 6)]
+    markCachedTranscript(cached.map((info) => ({ info, parts: [] })))
+    const served = { ...page(), cursor: "ncvpage_from-server", complete: false }
+    expect(fitPageToCachedWindow({ message: { [nativeId]: cached }, session: [] }, nativeId, served)).toBe(served)
+  })
+
   test("leaves the page whole while a revert is staged, so its boundary stays in the window", () => {
     const cached = [user("msg_3", 4), answer("msg_4", 5, 6)]
     markCachedTranscript(cached.map((info) => ({ info, parts: [] })))
