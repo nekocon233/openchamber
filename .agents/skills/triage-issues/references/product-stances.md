@@ -50,7 +50,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 ## Chat
 
 - An address written without a protocol becomes a link only as a lowercase host under `com`, `org`, `net`, `io`, `dev`, `ai` or `ua`, or as `localhost` or `127.0.0.1` with a port. Other endings stay text, because file names such as `README.md` and `main.rs` are valid domains; a new ending is added only when the maintainer names it (decided in session, 2026-12-10).
-- A compaction summary stays folded in the transcript, native sessions included, and the session Markdown export writes it under its own Compaction summary heading for OpenCode and native sessions alike (decided by the maintainer, 2026-12-16).
+- A compaction summary stays folded in the transcript, native sessions included, with no summary text on the folded marker, and the session Markdown export writes it under its own Compaction summary heading for OpenCode and native sessions alike (decided by the maintainer, 2026-12-16).
 - A plan opens by default only while it waits for the user's decision. Once it is approved, kept planning on or dismissed, it folds to its row and opens on a click. The row names the plan by its title (decided by the maintainer, 2026-12-16).
 - Chat width has three values, Default, Wider and Full. Full was retired in 2026-11 and brought back in 2026-12 because users missed it; it re-wraps once per panel toggle like the others.
 

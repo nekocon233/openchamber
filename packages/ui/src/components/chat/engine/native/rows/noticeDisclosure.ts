@@ -22,6 +22,7 @@ type Presentation = {
     icon: IconName;
     failed?: boolean;
     streaming?: boolean;
+    excerpt?: boolean;
     expand: string;
     collapse: string;
     action?: HTMLButtonElement;
@@ -167,7 +168,7 @@ export function createNoticeDisclosure(blockId: string) {
                 unsubscribe = undefined;
             } else unsubscribe ??= subscribeDurationTicker(tick);
             if (changedText && !input.streaming) {
-                summary = getReasoningSummary(input.text);
+                summary = input.excerpt === false ? '' : getReasoningSummary(input.text);
                 syncText(excerpt, summary);
                 syncAttribute(excerpt, 'title', summary);
             }

@@ -32,7 +32,11 @@ remain with the OpenCode integration and sync modules.
   (`compactionSummaries.ts`), so the marker folds it the way it folds an
   OpenCode summary, in both transcript styles, and message selection leaves
   it out too. A marker that already has a summary, a failed one, or a summary
-  whose marker is not loaded stays as it is.
+  whose marker is not loaded stays as it is. A folded marker reads only its
+  label and model: the collapsed-header excerpt that a thinking block shows is
+  off for compactions, because a CLI summary opens with boilerplate and
+  injected context (Claude Code's "This session is being continued…" and its
+  `<system-reminder>` tool list), which read as the summary left open.
 - Background reports and compactions open turns so the agent's reaction appears
   below them. The last skipped notice between an answer ending with `stop` and
   the next assistant message separates their turns; notices between `tool-calls`

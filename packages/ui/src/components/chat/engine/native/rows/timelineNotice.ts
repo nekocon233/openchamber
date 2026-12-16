@@ -210,7 +210,7 @@ export class TimelineNoticeView {
             name.textContent = ` · ${model}`;
             return [label, name];
         };
-        const details = this.disclosure({ text: summary, title, icon, failed, streaming: running,
+        const details = this.disclosure({ text: summary, title, icon, failed, streaming: running, excerpt: false,
             expand: t('chat.compaction.showSummary'), collapse: t('chat.compaction.hideSummary') });
         const nodes: HTMLElement[] = details ? [details] : [];
         if (!running && !summary) {
