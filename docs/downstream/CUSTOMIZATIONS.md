@@ -71,6 +71,16 @@ Regression tests:
 - `packages/ui/src/components/session/sidebar/works/sidebarWorks.test.ts`
 - `packages/web/server/lib/session-work/runtime.test.js`
 
+## Native sessions in upstream's OpenCode paths
+
+Upstream has no native CLI sessions, so code it adds can assume every session is an OpenCode one. This place carries a native exception that merges must keep:
+
+- `readVisitBaseline` (`packages/ui/src/sync/session-unread.ts`) gives a native session without `time.viewed` no unread watermark. Native conversations record no views; counted as never viewed, every visit landed on the first loaded reply instead of the remembered reading position.
+
+Regression tests:
+
+- `packages/ui/src/sync/session-unread.test.ts`
+
 ## Managed FRPC tunnels
 
 The fork includes a managed FRPC provider for TCP mappings and HTTP virtual hosts. Tunnel management is available only to direct local requests. Tokens, private endpoint paths, and temporary trust material never appear in public status responses or logs. FRPS certificates use the host trust store; there is no per-tunnel CA setting.

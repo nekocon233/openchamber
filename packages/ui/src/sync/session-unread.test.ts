@@ -11,6 +11,7 @@ import {
   markSessionsUnreadSeen,
   markSessionUnread,
   markSessionUnreadSeen,
+  readVisitBaseline,
   releaseKeptUnreadMarks,
 } from "./session-unread"
 
@@ -41,6 +42,23 @@ describe("isSessionUnread", () => {
     expect(isSessionUnreadWithError(session("a", { idle: 10 }, { outcome: "failed" }))).toBe(true)
     expect(isSessionUnreadWithError(session("a", { idle: 10 }, { outcome: "succeeded" }))).toBe(false)
     expect(isSessionUnreadWithError(session("a", { idle: 10, viewed: 10 }, { outcome: "failed" }))).toBe(false)
+  })
+})
+
+describe("readVisitBaseline", () => {
+  afterEach(() => {
+    useGlobalSessionsStore.getState().resetForRuntimeSwitch()
+  })
+
+  test("a native CLI session, which records no views, has no watermark; an OpenCode one counts from its last view", () => {
+    const native = "ncv_00000000-0000-4000-8000-000000000000"
+    useGlobalSessionsStore.getState().applySnapshot([
+      session(native),
+      session("running"),
+      session("never-seen", { idle: 10 }),
+      session("seen", { idle: 10, viewed: 8 }),
+    ], [], "ready")
+    expect([native, "running", "never-seen", "seen"].map(readVisitBaseline)).toEqual([undefined, 0, 0, 8])
   })
 })
 

@@ -135,6 +135,9 @@ height estimates.
   wake rows.
 - A line is unread when its answer finished after `readVisitBaseline`, the view
   watermark from before this visit; the visit's own views do not move it.
+  A native CLI session has no watermark while it carries no `viewed`, so
+  nothing in it is unread: the native runtime records no views, and its
+  records carry neither `idle` nor `viewed`.
   The watermark outlives a remount of the list: leaving ends the visit a task
   later (`endSessionVisitSoon`), and a list that mounts again for the same
   session before that keeps it (`beginSessionVisit`). Ended at once, a session
@@ -180,6 +183,17 @@ height estimates.
   supply sticky headers; notice-opened turns have no prompt to pin.
 
 ## Decisions
+
+### Why a native session has no watermark and not a zero one
+
+`readVisitBaseline` counts a session nobody has viewed from 0, so every reply
+in it reads as unread. Native CLI sessions report neither `idle` nor `viewed`,
+because the native runtime records no views. Counted from 0, each visit to one
+landed on the start of the first loaded reply, its first open included, and
+the remembered reading position never applied. A native session without a
+recorded view therefore gets no watermark. The exception keys on the session
+id rather than a missing `idle`: an OpenCode session whose first run is still
+going has no `idle` either, and its finished replies keep their unread landing.
 
 ### Why turn details are lazy and not eager
 

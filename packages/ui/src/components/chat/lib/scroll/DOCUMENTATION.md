@@ -172,6 +172,9 @@ never the unread reply (its finished steps carry completion times too); an
 earlier unread one is. Mark as read ends the visit's watermark instead of
 keeping one, so a session read from the sidebar opens with nothing unread.
 
+A native CLI session has no watermark, so it has no unread start and opens at
+the remembered position or the end (`lib/turns/DOCUMENTATION.md`).
+
 Rejected: landing on every unread reply. A short one is read at the end, and a
 jump away from the end there would hide the composer's context for no gain.
 

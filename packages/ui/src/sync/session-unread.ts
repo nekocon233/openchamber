@@ -2,6 +2,7 @@
 import { useCallback } from "react"
 import { z } from "zod"
 import { compact, type Metadata, type Session } from "@/lib/opencode/model"
+import { isNativeSessionId } from "@/lib/native-agents/ids"
 import { opencodeClient } from "@/lib/opencode/client"
 import { getRuntimeKey } from "@/lib/runtime-switch"
 import { runNextTask } from "@/lib/timing/runNextTask"
@@ -73,7 +74,7 @@ const visitBaselines = new Map<string, number | undefined>()
 
 export const readVisitBaseline = (sessionId: string): number | undefined => {
   const session = useGlobalSessionsStore.getState().entityById.get(sessionId)
-  if (!canSessionBeUnread(session)) return undefined
+  if (!canSessionBeUnread(session) || (isNativeSessionId(sessionId) && session.time.viewed === undefined)) return undefined
   return (visitBaselines.has(sessionId) ? visitBaselines.get(sessionId) : session.time.viewed) ?? 0
 }
 
