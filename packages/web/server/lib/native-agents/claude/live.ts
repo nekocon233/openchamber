@@ -1,5 +1,5 @@
 import type { UUID } from 'node:crypto';
-import type { CanUseTool, Options, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { CanUseTool, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 
 import type { JsonValue } from '../../shared/json-values.js';
@@ -13,7 +13,7 @@ import type { QuestionRegistry } from '../questions.js';
 import type { NativeErrorInfo, NativeMessageRecord, NativeSessionRecord, NativeTextPart } from '../records.js';
 import { claudeAbortedError, claudeTurnError, createClaudeProjection } from './projector.js';
 import type { ClaudeProjection, ClaudePromptContent, ClaudeSendRecord } from './projector.js';
-import { applyClaudeLiveConfig, claudeEffortSchema, prepareClaudeConnection, redactClaudeConnectionError } from './connections.js';
+import { applyClaudeLiveConfig, prepareClaudeConnection, redactClaudeConnectionError } from './connections.js';
 import type { ClaudeConnectionLaunch, ClaudeLiveConfig, PreparedClaudeConnection } from './connections.js';
 import { claudeChecklistSource, createClaudeChecklists, todosFromTodoWrite } from './tasks.js';
 import type { ClaudeChecklists, ClaudeTaskItem } from './tasks.js';
@@ -22,7 +22,8 @@ import type { ClaudeBackgroundTaskActivity, ClaudeBackgroundTaskOutput, ClaudeBa
 import { createClaudeSubagents } from './subagents.js';
 import type { ClaudeSubagents } from './subagents.js';
 import type { ClaudeSdkModule } from './sdk.js';
-import type { ClaudeReplayHistoryInspection } from './store.js';
+import type { ClaudeReplayHistoryInspection, ClaudeSessionStore } from './store.js';
+import { claudeQueryOptions } from './query-options.js';
 
 const DEFAULT_IDLE_TIMEOUT_MS = 5 * 60_000;
 const COMMANDS_TIMEOUT_MS = 20_000;
@@ -161,8 +162,7 @@ export interface ClaudeLiveSessionsOptions {
   loadSdk: () => Promise<ClaudeSdkModule>;
   resolveExecutable: () => Promise<string | null>;
   buildEnv: () => Record<string, string>;
-  hasTranscript: (sessionUuid: string, directory: string) => Promise<boolean>;
-  inspectReplayHistory?: ((sessionUuid: string, directory: string) => Promise<ClaudeReplayHistoryInspection>) | undefined;
+  history: Pick<ClaudeSessionStore, 'hasTranscript'> & Partial<Pick<ClaudeSessionStore, 'inspectReplayHistory' | 'commandChanges'>>;
   publisher: ClaudeLivePublisher;
   questions: Pick<QuestionRegistry, 'ask' | 'rejectSession'>;
   readGlobalInstructions?: (() => Promise<string | null>) | undefined;
@@ -278,6 +278,8 @@ const turnErrorOf = (frame: ParsedResultFrame, launch?: ClaudeConnectionLaunch):
   return claudeTurnError(redactClaudeConnectionError(message, launch));
 };
 
+const noReplayHistory = async (): Promise<ClaudeReplayHistoryInspection> => ({ toolReferences: [], hasRemovedPlanReplayState: false });
+
 const toSdkContent = (blocks: ReadonlyArray<ClaudePromptBlock>): SDKUserMessage['message']['content'] => blocks.map((block) => {
   if (block.type !== 'image') return block;
   // SAFETY: claudePromptBlocks validates every image block's media_type starts with "image/"; the CLI passes image blocks verbatim to the provider.
@@ -290,8 +292,7 @@ export const createClaudeLiveSessions = ({
   loadSdk,
   resolveExecutable,
   buildEnv,
-  hasTranscript,
-  inspectReplayHistory = async () => ({ toolReferences: [], hasRemovedPlanReplayState: false }),
+  history,
   publisher,
   questions,
   readGlobalInstructions = async () => null,
@@ -352,6 +353,7 @@ export const createClaudeLiveSessions = ({
         const call = live.taskToolUses.get(block.tool_use_id);
         if (!call) continue;
         live.taskToolUses.delete(block.tool_use_id);
+        if (call.name === 'Bash') void history.commandChanges?.discard(block.tool_use_id);
         if (block.is_error === true) continue;
         if (TASK_LIST_TOOLS.has(call.name)) {
           const created = call.name === 'TaskCreate' ? createdTaskOutput.safeParse(toolUseResult) : null;
@@ -503,6 +505,7 @@ export const createClaudeLiveSessions = ({
       publisher.backgroundTasks(live.directory, live.sessionId, []);
     }
     live.tasks.close();
+    void history.commandChanges?.discardSession(live.sessionId);
     for (const child of live.childChecklists) checklists.forget(child);
     publisher.forget(live.sessionId);
     if (exits.get(live.sessionId) === live.exited) exits.delete(live.sessionId);
@@ -615,21 +618,21 @@ export const createClaudeLiveSessions = ({
     const [sdk, executable, resume, instructions] = await Promise.all([
       loadSdk(),
       launchableExecutable(),
-      rewind === null ? hasTranscript(sessionUuid, directory) : true,
+      rewind === null ? history.hasTranscript(sessionUuid, directory) : true,
       readGlobalInstructions(),
     ]);
     if (resume) {
-      const history = await inspectReplayHistory(sessionUuid, directory);
-      if (history.hasRemovedPlanReplayState) {
+      const replay = await (history.inspectReplayHistory ?? noReplayHistory)(sessionUuid, directory);
+      if (replay.hasRemovedPlanReplayState) {
         throw new NativeAgentError(
           'This session was created with the ChatGPT plan connection, which this version no longer supports. Its history stays readable, but it cannot be continued; start a new session to keep working.',
           { code: 'NATIVE_GPT_REPLAY_UNRESUMABLE', status: 400 },
         );
       }
-      if ((config.launch?.env || config.launch?.acquire) && history.toolReferences.length > 0) {
+      if ((config.launch?.env || config.launch?.acquire) && replay.toolReferences.length > 0) {
         const target = config.launch.descriptor?.name ?? 'this connection';
         throw new NativeAgentError(
-          `This session's history contains Tool Search references (${history.toolReferences.join(', ')}) that only Anthropic's endpoint accepts; ${target} rejects them with HTTP 400 on every send. Continue the session with the original Anthropic login, or start a new session with this model.`,
+          `This session's history contains Tool Search references (${replay.toolReferences.join(', ')}) that only Anthropic's endpoint accepts; ${target} rejects them with HTTP 400 on every send. Continue the session with the original Anthropic login, or start a new session with this model.`,
           { code: 'NATIVE_HISTORY_NOT_PORTABLE', status: 400 },
         );
       }
@@ -651,7 +654,7 @@ export const createClaudeLiveSessions = ({
       input: createInputQueue(),
       abortController: new AbortController(),
       sends,
-      subagents: createClaudeSubagents({ sessionUuid, directory, publisher, now }),
+      subagents: createClaudeSubagents({ sessionUuid, directory, publisher, now, commandChangesFor: history.commandChanges?.recordFor }),
       busy: false,
       turnStopReason: null,
       backgroundTasks: [],
@@ -673,42 +676,27 @@ export const createClaudeLiveSessions = ({
         sendRecordFor: (messageId) => sends.get(messageId) ?? null,
         childSessionIdForToolUse: (toolUseId) => encodeClaudeChildSessionId(sessionUuid, toolUseId),
         contextWindowFor: (modelID) => state.config.launch?.descriptor?.contextWindow ?? claudeModelContextWindow(modelID),
+        commandChangesFor: history.commandChanges?.recordFor,
       }),
     };
-    const env = tools && !tools.child
-      ? { ...connection.env, CLAUDE_CODE_ENABLE_TODO_TOOLS: '1', MCP_TOOL_TIMEOUT: '3600000' }
-      : { ...connection.env, CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' };
-    const options: Options = {
-      cwd: directory,
-      pathToClaudeCodeExecutable: executable,
-      env,
-      systemPrompt: instructions === null
-        ? { type: 'preset', preset: 'claude_code' }
-        : { type: 'preset', preset: 'claude_code', append: instructions },
-      permissionMode: config.permissionMode,
-      allowDangerouslySkipPermissions: true,
-      includePartialMessages: true,
-      forwardSubagentText: true,
+    const options = claudeQueryOptions({
+      sessionId,
+      sessionUuid,
+      directory,
+      executable,
+      instructions,
+      config,
+      connection,
+      tools,
+      resume,
+      rewind,
       abortController: state.abortController,
       canUseTool: buildCanUseTool(state),
       stderr: (data) => {
         state.stderrTail = (state.stderrTail + data).slice(-STDERR_TAIL_CHARS);
       },
-      settings: connection.settings ?? { env: { ENABLE_TOOL_SEARCH: 'false' } },
-    };
-    if (tools) {
-      options.disallowedTools = ['Agent', 'Task'];
-      if (tools.child) options.disallowedTools.push('ExitPlanMode');
-      else {
-        options.mcpServers = { openchamber_subagents: { command: tools.command, args: tools.args, env: tools.env } };
-      }
-    }
-    if (config.model !== null) options.model = config.model;
-    const parsedEffort = config.effort !== null ? claudeEffortSchema.safeParse(config.effort) : null;
-    if (parsedEffort?.success) options.effort = parsedEffort.data;
-    if (resume) options.resume = sessionUuid;
-    else options.sessionId = sessionUuid;
-    if (rewind !== null) options.resumeSessionAt = rewind.resumeAt;
+      commandChanges: history.commandChanges,
+    });
     let query: Query;
     try {
       query = sdk.query({ prompt: state.input, options });

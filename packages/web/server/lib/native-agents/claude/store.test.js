@@ -340,7 +340,7 @@ describe('Claude file changes recorded for commands', () => {
     { type: 'user', uuid: 'result-1', timestamp: at(2), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_cmd', content: 'done' }] } },
   ];
 
-  const createCommandHarness = () => {
+  const createCommandHarness = ({ dataDir } = {}) => {
     const imports = [];
     const sdk = {
       getSessionInfo: async () => ({ sessionId: SESSION_UUID, summary: 'Parser', lastModified: 1000, fileSize: 3000 }),
@@ -354,8 +354,24 @@ describe('Claude file changes recorded for commands', () => {
       },
     };
     const registry = { sendRecords: async () => new Map(), getSession: async () => null, unconfirmedSessions: async () => [] };
-    return { store: createClaudeSessionStore({ loadSdk: async () => sdk, registry }), imports };
+    return { store: createClaudeSessionStore({ loadSdk: async () => sdk, registry, dataDir }), imports };
   };
+
+  it("shows OpenChamber's saved record of another worktree after a reload, beside the CLI's own", async () => {
+    const own = { files: [{ filePath: '/work/task/b.cs', hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-a', '+b'] }] }], moreFiles: 0, changedFiles: ['/work/task/b.cs'] };
+    // The record a command's hooks saved while the session ran, in the file
+    // the store reads beside the transcript.
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-claude-commands-'));
+    directories.push(dataDir);
+    fs.mkdirSync(path.join(dataDir, 'native-agents', 'command-changes'), { recursive: true });
+    fs.writeFileSync(path.join(dataDir, 'native-agents', 'command-changes', `ncl_${SESSION_UUID}.jsonl`), `${JSON.stringify({ toolUseId: 'toolu_cmd', record: own })}\n`);
+    const { store } = createCommandHarness({ dataDir });
+    const history = await store.loadHistory(`ncl_${SESSION_UUID}`, DIRECTORY);
+    const command = history.records.flatMap((entry) => entry.parts).find((part) => part.type === 'tool' && part.tool === 'bash');
+
+    expect(command.state.metadata.files.map((entry) => entry.filePath)).toEqual(['/work/project/src/a.cs', '/work/task/b.cs']);
+    expect(command.state.metadata.recordedFileChanges).toEqual({ withoutDiff: ['/work/project/src/Big.cs'], unnamed: 0 });
+  });
 
   it('reads the raw transcript once for a conversation that only ran commands and shows what they changed', async () => {
     const { store, imports } = createCommandHarness();

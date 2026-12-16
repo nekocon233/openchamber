@@ -38,8 +38,8 @@ import {
   COMPACT_COMMAND,
   createClaudeCompactionTracker,
 } from './compaction.js';
-import { mapClaudeToolResult, mapClaudeToolUse } from './tools.js';
-import type { SlimClaudeToolResult } from './tools.js';
+import { finishClaudeToolPart, mapClaudeToolUse } from './tools.js';
+import type { BashEditDiffRecord, SlimClaudeToolResult } from './tools.js';
 import { promptTextAttachmentFile, readPromptTextBlock } from '../prompt-parts.js';
 import type { ClaudePromptBlock } from '../prompt-parts.js';
 import { skillReadsForTool } from '../skill-records.js';
@@ -241,6 +241,7 @@ export interface ClaudeProjectionOptions {
   sendRecordFor?: ((userMessageId: string) => ClaudeSendRecord | null) | undefined;
   childSessionIdForToolUse?: ((toolUseId: string) => string | null) | undefined;
   contextWindowFor?: ((modelID: string | null) => number) | undefined;
+  commandChangesFor?: ((toolUseId: string) => BashEditDiffRecord | null) | undefined;
   live?: boolean | undefined;
   now?: (() => number) | undefined;
 }
@@ -356,6 +357,7 @@ export const createClaudeProjection = ({
   sendRecordFor = () => null,
   childSessionIdForToolUse = () => null,
   contextWindowFor = () => 0,
+  commandChangesFor = () => null,
   live = false,
   now = Date.now,
 }: ClaudeProjectionOptions): ClaudeProjection => {
@@ -515,22 +517,8 @@ export const createClaudeProjection = ({
     const entry = toolParts.get(block.tool_use_id);
     if (!entry) return null;
     const { record, part } = entry;
-    const { output, metadata } = mapClaudeToolResult(part.tool, block.content, toolUseResult);
-    const state = part.state;
-    const finished = buildToolPart({
-      id: part.id,
-      sessionID: sessionId,
-      messageID: part.messageID,
-      callID: part.callID,
-      tool: part.tool,
-      input: state.input,
-      title: 'title' in state ? state.title : part.tool,
-      start: state.time.start,
-      metadata: { ...state.metadata, ...metadata },
-      result: block.is_error === true
-        ? { status: 'error', error: output || 'Tool failed', end: time }
-        : { status: 'completed', output, end: time },
-    });
+    const ownRecord = commandChangesFor(block.tool_use_id);
+    const finished = finishClaudeToolPart(part, { content: block.content, isError: block.is_error === true, toolUseResult, ownRecord, end: time });
     toolParts.delete(block.tool_use_id);
     for (const skill of skillReadsForTool(finished, cwd)) upsertPart(record, skill);
     const completed = record.info.time.completed;

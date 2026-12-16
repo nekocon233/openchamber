@@ -286,10 +286,34 @@ depends on:
   by default records only in `auto` and `bypassPermissions` modes while its
   bash-first mode steers the model to edit through the shell. A `bash` part
   without the metadata has no record, which never means it changed nothing.
-  Codex reports no such record. The UI does not show a record as the
-  command's own change when the command also ran a git step that replaced
-  work tree files, such as a merge or pull
+  The CLI records only the work tree of the session's working directory;
+  OpenChamber records the session repository's other worktrees a command
+  names itself (next item), and the part shows both records as one, a file
+  both name counted once. Codex reports no such record. The UI does not show
+  a record as the command's own change when the command also ran a git step
+  that replaced work tree files, such as a merge or pull
   (`packages/ui/src/components/chat/message/parts/DOCUMENTATION.md`).
+- Agents often edit a sibling worktree through a script, which the CLI never
+  records. `claude/command-changes.js` does: a `PreToolUse` hook on Bash in
+  every live query reads the absolute paths and `cd` targets in the command,
+  keeps the work trees among them that share the session repository's git
+  directory, at most 4 and never the session's own, and snapshots each.
+  Another repository is left alone. `PostToolUse` and
+  `PostToolUseFailure` snapshot them again and diff each pair. The record has the
+  CLI's shape and limits: hunks for at most 5 files, none for a file past 400
+  changed lines or 64,000 characters, at most 200 names, and `shared` when
+  another command's window on the same worktree overlapped. Unlike the
+  CLI's, it covers a failed command too. A background run, a command that
+  names no other worktree and a command that changed nothing get none, and
+  so does a path the command only builds at run time. Records are appended
+  to `native-agents/command-changes/<session id>.jsonl` in the data directory,
+  keyed by tool use id; a subagent's calls go in its parent session's file.
+  The Claude store owns the file: history reads it, a fork copies it whole,
+  since tool use ids never repeat, and deleting the session deletes it. The
+  live projection reads records from memory. A window whose call never ran,
+  because it was denied or the CLI exited, is dropped when its result arrives
+  or its session ends; left open, it would flag every later command on that
+  worktree as `shared`.
 - A Claude Bash result carries no exit code. A command that exits non-zero
   arrives as an error result, so a result that finished in the foreground,
   was not interrupted and was not a non-zero exit the CLI read as success
@@ -471,6 +495,42 @@ history projector supplies a single patch per finished message with the measured
 wait and any recorded usage. Sending only the wait can calculate speed from
 partial live token counts until the browser reloads history. A failed read
 keeps timing unknown. Rewinds and deleted live owners discard delayed patches.
+
+### Why command snapshots use a private index and not the revert repository
+
+The revert snapshots (`snapshots.js`) keep a shadow bare repository per root
+that holds every blob of the work tree, about 100 MB for one worktree of this
+repository, paid for each worktree a command merely names. A command window
+needs two trees for as long as the command runs. It copies the repository's
+index into a temporary folder and runs `git add --all` and `write-tree` with
+that index, a private object folder and the repository's own objects as an
+alternate, so git hashes only files that differ from the index, and the
+folder goes once the diff is read. A snapshot took 9 to 22 ms for the 8,624
+files of this checkout.
+
+### Why command snapshots cover only the session repository's worktrees
+
+A snapshot runs `git add` in the work tree, and git runs programs the
+repository's config names on the way: `core.fsmonitor`, clean filters. A
+command may name any folder, such as a downloaded archive with a `.git`
+inside, and the hook runs before the permission check, so a snapshot there
+would run that archive's programs even for a command that never runs. The
+session repository's worktrees share its config, the one the CLI's own
+snapshot already runs in, which covers the case that needs it: an agent
+editing a sibling worktree of the project. Snapshots also pass
+`core.fsmonitor=false` and `core.splitIndex=false`, so git neither starts a
+monitor nor writes a shared index into the real git directory.
+
+### Why a command window closes in a post hook and not on the result frame
+
+The CLI waits for a synchronous `PostToolUse` or `PostToolUseFailure` hook
+before it writes the tool result, so the record is in memory and in its file
+when the projector finishes the part: the live row and a later history read
+carry the same metadata. On the result frame the CLI has already moved on,
+so the second snapshot could catch the next call's changes, and the part
+would be finished before its record exists. `PreToolUse` runs before the
+permission check, which is why a call that never ran needs the cleanup
+described above.
 
 ## Live turns
 

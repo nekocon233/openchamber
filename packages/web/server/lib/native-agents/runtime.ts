@@ -403,7 +403,7 @@ export const createNativeAgentsRuntime = ({
     now,
   });
   codexLive = codexLiveInstance;
-  const claude = createClaudeSessionStore({ loadSdk, registry, connections: claudeConnections, isSessionRunning: (sessionId) => claudeLive.isSessionRunning(sessionId) });
+  const claude = createClaudeSessionStore({ loadSdk, registry, connections: claudeConnections, isSessionRunning: (sessionId) => claudeLive.isSessionRunning(sessionId), dataDir });
   const codex = createCodexSessionStore({ appServer, registry, readGlobalInstructions });
   const codexTitles = createCodexAutoTitles({
     store: codex,
@@ -423,8 +423,7 @@ export const createNativeAgentsRuntime = ({
     resolveExecutable: () => resolveExecutable('claude'),
     buildEnv: buildChildEnv,
     readGlobalInstructions,
-    hasTranscript: claude.hasTranscript,
-    inspectReplayHistory: claude.inspectReplayHistory,
+    history: claude,
     publisher,
     questions,
     onTurnFinished,

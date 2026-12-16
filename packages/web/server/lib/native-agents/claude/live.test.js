@@ -97,8 +97,7 @@ const createHarness = ({ failAfter = null, exitDelayMs = 0, hasTranscript = fals
     loadSdk: async () => sdk,
     resolveExecutable: async () => executable,
     buildEnv: () => ({ PATH: '/usr/bin' }),
-    hasTranscript: async () => hasTranscript,
-    inspectReplayHistory,
+    history: { hasTranscript: async () => hasTranscript, inspectReplayHistory },
     publisher,
     questions,
     readGlobalInstructions: async () => instructions,
@@ -779,7 +778,7 @@ describe('Claude live compaction', () => {
       loadSdk: async () => sdk,
       resolveExecutable: async () => '/usr/local/bin/claude',
       buildEnv: () => ({}),
-      hasTranscript: async () => true,
+      history: { hasTranscript: async () => true },
       publisher: createNativeEventPublisher({ publishNativeEvent: (event) => events.push(event) }),
       questions: createQuestionRegistry({ publish: () => {} }),
     });
@@ -848,7 +847,7 @@ describe('Claude live compaction', () => {
       loadSdk: async () => sdk,
       resolveExecutable: async () => '/usr/local/bin/claude',
       buildEnv: () => ({}),
-      hasTranscript: async () => true,
+      history: { hasTranscript: async () => true },
       publisher: createNativeEventPublisher({ publishNativeEvent: (event) => events.push(event) }),
       questions: createQuestionRegistry({ publish: () => {} }),
     });
@@ -909,7 +908,7 @@ describe('Claude live compaction', () => {
       loadSdk: async () => sdk,
       resolveExecutable: async () => '/usr/local/bin/claude',
       buildEnv: () => ({}),
-      hasTranscript: async () => true,
+      history: { hasTranscript: async () => true },
       publisher: createNativeEventPublisher({ publishNativeEvent: (event) => events.push(event) }),
       questions: createQuestionRegistry({ publish: () => {} }),
     });
@@ -981,7 +980,7 @@ describe('Claude live compaction', () => {
       loadSdk: async () => sdk,
       resolveExecutable: async () => '/usr/local/bin/claude',
       buildEnv: () => ({}),
-      hasTranscript: async () => true,
+      history: { hasTranscript: async () => true },
       publisher: createNativeEventPublisher({ publishNativeEvent: (event) => events.push(event) }),
       questions: createQuestionRegistry({ publish: () => {} }),
     });
@@ -1039,7 +1038,7 @@ describe('Claude live notes to the model', () => {
       loadSdk: async () => sdk,
       resolveExecutable: async () => '/usr/local/bin/claude',
       buildEnv: () => ({}),
-      hasTranscript: async () => true,
+      history: { hasTranscript: async () => true },
       publisher: createNativeEventPublisher({ publishNativeEvent: (event) => events.push(event) }),
       questions: createQuestionRegistry({ publish: () => {} }),
     });
@@ -1091,7 +1090,7 @@ describe('Claude live task list', () => {
       loadSdk: async () => sdk,
       resolveExecutable: async () => '/usr/local/bin/claude',
       buildEnv: () => ({ CLAUDE_CONFIG_DIR: '/captured/config', CLAUDE_CODE_TASK_LIST_ID: 'shared' }),
-      hasTranscript: async () => true,
+      history: { hasTranscript: async () => true },
       publisher,
       questions: createQuestionRegistry({ publish: () => {} }),
       checklists,
@@ -1126,7 +1125,7 @@ describe('Claude live task list', () => {
       loadSdk: async () => sdk,
       resolveExecutable: async () => '/usr/local/bin/claude',
       buildEnv: () => ({ CLAUDE_CONFIG_DIR: '/captured/config', CLAUDE_CODE_TASK_LIST_ID: 'shared' }),
-      hasTranscript: async () => true,
+      history: { hasTranscript: async () => true },
       publisher,
       questions: createQuestionRegistry({ publish: () => {} }),
       checklists: createClaudeChecklists({ publisher, readFiles: async () => ({ exists: true, complete: true, unreadable: 0, items }) }),
@@ -1175,7 +1174,7 @@ describe('Claude child checklist routing', () => {
         yield* frames;
         await input.next();
       })() }),
-      resolveExecutable: async () => '/fixture/claude', buildEnv: () => ({}), hasTranscript: async () => false,
+      resolveExecutable: async () => '/fixture/claude', buildEnv: () => ({}), history: { hasTranscript: async () => false },
       publisher, checklists, questions: createQuestionRegistry({ publish: () => {} }),
     });
     await sendPrompt(live);

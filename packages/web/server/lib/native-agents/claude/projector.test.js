@@ -813,6 +813,25 @@ describe('Claude commands that changed files', () => {
     expect(liveCommand.state.metadata.recordedFileChanges).toEqual({ withoutDiff: ['/work/project/src/Big.cs'], unnamed: 0 });
     expect(historyCommand.state.metadata).toEqual(liveCommand.state.metadata);
   });
+
+  it("adds OpenChamber's record of another worktree to the same call live and in history, after a failure too", () => {
+    const own = { files: [{ filePath: '/work/task/b.cs', hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-a', '+b'] }] }], moreFiles: 0, changedFiles: ['/work/task/b.cs'] };
+    const commandChangesFor = (toolUseId) => (toolUseId === 'toolu_cmd' ? own : null);
+    const failed = {
+      type: 'user', uuid: 'r-1', timestamp: '2026-09-29T04:12:30.000Z', tool_use_result: 'Error: Exit code 1',
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_cmd', content: 'Exit code 1', is_error: true }] },
+    };
+    const live = createClaudeProjection({ sessionId: SESSION_ID, cwd: '/work/project', live: true, now: () => Date.parse('2026-09-29T04:12:31.000Z'), commandChangesFor });
+    live.startUserPrompt(USER_ID, { kind: 'text', text: 'Rewrite the parser' });
+    live.applyEntry(call);
+    live.applyEntry(failed);
+    const history = projectHistory([prompt, call, failed], { commandChangesFor });
+
+    const [liveCommand] = toolParts(live.records());
+    expect(liveCommand.state.status).toBe('error');
+    expect(liveCommand.state.metadata.files.map((entry) => entry.filePath)).toEqual(['/work/task/b.cs']);
+    expect(toolParts(history)[0].state.metadata).toEqual(liveCommand.state.metadata);
+  });
 });
 
 describe('Claude background subagents', () => {

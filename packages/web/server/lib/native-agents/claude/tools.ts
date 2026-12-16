@@ -1,8 +1,11 @@
+import type { SessionMessage, SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 
 import type { JsonObject, JsonValue } from '../../shared/json-values.js';
 import { claudeBashFileEntry, claudeFileEntry, fileDiffMetadata } from '../file-diff.js';
 import type { ClaudeHunk } from '../file-diff.js';
+import { buildToolPart } from '../records.js';
+import type { NativeToolPart } from '../records.js';
 
 const opaqueJson = z.custom<JsonValue>(() => true);
 export const UNFINISHED_TOOL_ERROR = 'The turn ended before this tool finished.';
@@ -226,7 +229,7 @@ const fileResult = z.object({
   structuredPatch: z.array(hunk).optional(),
 });
 
-const bashEditDiff = z.object({
+export const bashEditDiffSchema = z.object({
   files: z.array(z.object({
     filePath: z.string().min(1),
     hunks: z.array(hunk),
@@ -241,7 +244,7 @@ const bashEditDiff = z.object({
 });
 
 const bashRun = z.object({
-  bashEditDiff: bashEditDiff.optional().catch(undefined),
+  bashEditDiff: bashEditDiffSchema.optional().catch(undefined),
   interrupted: z.boolean().optional(),
   backgroundTaskId: z.string().optional(),
   returnCodeInterpretation: z.string().optional(),
@@ -280,16 +283,36 @@ const taskStopResult = z.object({
 
 const TASK_STOP_MAX_COMMAND = 2000;
 
-type BashEditDiffRecord = z.infer<typeof bashEditDiff>;
+export type BashEditDiffRecord = z.infer<typeof bashEditDiffSchema>;
 
 const recordsAChange = (record: BashEditDiffRecord): boolean => record.skipped !== true
   && (record.files.length > 0 || record.moreFiles > 0 || (record.changedFiles?.length ?? 0) > 0);
+
+const recordedNames = (record: BashEditDiffRecord): Set<string> => new Set([...record.files.map((file) => file.filePath), ...(record.changedFiles ?? [])]);
+
+const mergeBashEditDiff = (cli: BashEditDiffRecord | undefined, own: BashEditDiffRecord | null): BashEditDiffRecord | undefined => {
+  if (!own) return cli;
+  if (!cli || !recordsAChange(cli)) return own;
+  const cliNames = recordedNames(cli);
+  const ownNames = recordedNames(own);
+  const files = [...cli.files, ...own.files.filter((file) => !cliNames.has(file.filePath))];
+  const overlap = [...ownNames].filter((name) => cliNames.has(name)).length;
+  const total = cli.files.length + cli.moreFiles + own.files.length + own.moreFiles - overlap;
+  const merged: BashEditDiffRecord = {
+    files,
+    moreFiles: Math.max(0, total - files.length),
+    changedFiles: [...new Set([...cliNames, ...ownNames])],
+  };
+  if (cli.unavailable || own.unavailable) merged.unavailable = true;
+  if (cli.shared || own.shared) merged.shared = true;
+  return merged;
+};
 
 const bashFileChanges = (record: BashEditDiffRecord): JsonObject | null => {
   if (!recordsAChange(record)) return null;
   const files = record.files.map(claudeBashFileEntry).filter((entry) => entry !== null);
   const shown = new Set(files.map((file) => file.filePath));
-  const named = new Set([...record.files.map((file) => file.filePath), ...(record.changedFiles ?? [])]);
+  const named = recordedNames(record);
   const recordedFileChanges: RecordedFileChanges = {
     withoutDiff: [...named].filter((filePath) => !shown.has(filePath)),
     unnamed: Math.max(0, record.files.length + record.moreFiles - named.size),
@@ -372,7 +395,7 @@ export const slimToolResult = (toolUseResult?: JsonValue): SlimClaudeToolResult 
   return slim;
 };
 
-export const mapClaudeToolResult = (tool: string, content?: JsonValue, toolUseResult?: JsonValue): MappedClaudeToolResult => {
+export const mapClaudeToolResult = (tool: string, content?: JsonValue, toolUseResult?: JsonValue, ownRecord: BashEditDiffRecord | null = null): MappedClaudeToolResult => {
   let output = toolResultContent.parse(content);
   let metadata: JsonObject = {};
   if (tool === 'edit' || tool === 'write') {
@@ -382,10 +405,10 @@ export const mapClaudeToolResult = (tool: string, content?: JsonValue, toolUseRe
   }
   if (tool === 'bash') {
     const parsed = bashRun.safeParse(toolUseResult);
-    if (parsed.success) {
-      const changes = parsed.data.bashEditDiff ? bashFileChanges(parsed.data.bashEditDiff) : null;
-      metadata = { ...changes, ...bashRunMetadata(parsed.data) };
-    }
+    const record = mergeBashEditDiff(parsed.data?.bashEditDiff, ownRecord);
+    const changes = record ? bashFileChanges(record) : null;
+    const run = parsed.success ? bashRunMetadata(parsed.data) : null;
+    metadata = { ...changes, ...run };
   }
   if (tool === 'TaskCreate') {
     const parsed = taskCreateResult.safeParse(toolUseResult);
@@ -427,3 +450,51 @@ export const mapClaudeToolResult = (tool: string, content?: JsonValue, toolUseRe
   }
   return { output, metadata };
 };
+
+export const finishClaudeToolPart = (
+  part: NativeToolPart,
+  { content, isError, toolUseResult, ownRecord, end }: { content: JsonValue | undefined; isError: boolean; toolUseResult: JsonValue | undefined; ownRecord: BashEditDiffRecord | null; end: number },
+): NativeToolPart => {
+  const { output, metadata } = mapClaudeToolResult(part.tool, content, toolUseResult, ownRecord);
+  const state = part.state;
+  return buildToolPart({
+    id: part.id,
+    sessionID: part.sessionID,
+    messageID: part.messageID,
+    callID: part.callID,
+    tool: part.tool,
+    input: state.input,
+    title: 'title' in state ? state.title : part.tool,
+    start: state.time.start,
+    metadata: { ...state.metadata, ...metadata },
+    result: isError ? { status: 'error', error: output || 'Tool failed', end } : { status: 'completed', output, end },
+  });
+};
+
+const rawToolResultEntrySchema = z.object({
+  uuid: z.string(),
+  toolUseResult: opaqueJson.optional(),
+});
+
+export const addStructuredResults = (
+  results: Map<string, SlimClaudeToolResult>,
+  rawEntries: ReadonlyArray<SessionStoreEntry>,
+): Map<string, SlimClaudeToolResult> => {
+  for (const raw of rawEntries) {
+    const entry = rawToolResultEntrySchema.safeParse(raw);
+    if (!entry.success || entry.data.toolUseResult === undefined) continue;
+    const slim = slimToolResult(entry.data.toolUseResult);
+    if (slim) results.set(entry.data.uuid, slim);
+  }
+  return results;
+};
+
+export const withStructuredResults = (
+  entries: ReadonlyArray<SessionMessage>,
+  results: ReadonlyMap<string, SlimClaudeToolResult>,
+): Array<SessionMessage & { tool_use_result?: SlimClaudeToolResult }> => (results.size === 0 ? [...entries] : entries.map((entry) => {
+  const result = results.get(entry.uuid);
+  return result && !('tool_use_result' in entry && entry.tool_use_result !== undefined)
+    ? { ...entry, tool_use_result: result }
+    : entry;
+}));

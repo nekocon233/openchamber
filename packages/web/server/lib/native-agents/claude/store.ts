@@ -28,8 +28,10 @@ import type { FailedCompactionIndex } from './compaction.js';
 import { createClaudeProjection } from './projector.js';
 import type { ClaudeRawEntry, ClaudeSendRecord } from './projector.js';
 import type { ClaudeSdkModule } from './sdk.js';
-import { slimToolResult, UNFINISHED_TOOL_ERROR } from './tools.js';
-import type { SlimClaudeToolResult } from './tools.js';
+import { addStructuredResults, UNFINISHED_TOOL_ERROR, withStructuredResults } from './tools.js';
+import type { BashEditDiffRecord, SlimClaudeToolResult } from './tools.js';
+import { createClaudeCommandChanges } from './command-changes.js';
+import type { ClaudeCommandChanges } from './command-changes.js';
 
 const MAX_TITLE_LENGTH = 100;
 const DEFAULT_HISTORY_CACHE_BYTES = 128 * 1024 * 1024;
@@ -80,11 +82,6 @@ const assistantToolUsesSchema = z.object({
     content: z.array(z.object({ type: z.string(), name: z.string().optional() }).passthrough()),
   }).passthrough(),
 }).passthrough();
-
-const rawToolResultEntrySchema = z.object({
-  uuid: z.string(),
-  toolUseResult: opaqueJson.optional(),
-});
 
 type StatisticsContent =
   | { kind: 'text'; text: string }
@@ -201,6 +198,7 @@ export interface ClaudeSessionStoreOptions {
   connections?: Pick<ClaudeConnections, 'catalog'> | null | undefined;
   historyCacheBytes?: number | undefined;
   isSessionRunning?: ((sessionId: string) => boolean) | undefined;
+  dataDir?: string | undefined;
 }
 
 export interface ClaudeSessionStore {
@@ -217,6 +215,7 @@ export interface ClaudeSessionStore {
   fork: (sessionId: string, directory: string, upToEntry?: string) => Promise<string>;
   rename: (sessionId: string, directory: string, title: string) => Promise<void>;
   deleteTranscript: (sessionId: string, directory: string) => Promise<boolean>;
+  commandChanges: ClaudeCommandChanges | null;
 }
 
 const statisticsEntry = (raw: SessionMessage): SlimStatisticsEntry | null => {
@@ -318,7 +317,10 @@ export const createClaudeSessionStore = ({
   connections = null,
   historyCacheBytes = DEFAULT_HISTORY_CACHE_BYTES,
   isSessionRunning = () => false,
+  dataDir,
 }: ClaudeSessionStoreOptions): ClaudeSessionStore => {
+  const commandChanges = dataDir === undefined ? null : createClaudeCommandChanges({ dataDir });
+  const commandRecordsOf = async (sessionId: string): Promise<ReadonlyMap<string, BashEditDiffRecord>> => (commandChanges ? commandChanges.sessionRecords(sessionId) : new Map());
   const historyCache = new Map<string, CachedHistoryEntry>();
   let cachedBytes = 0;
   const toolUseByAgent = new Map<string, string>();
@@ -420,19 +422,6 @@ export const createClaudeSessionStore = ({
     return subagents;
   };
 
-  const addStructuredResults = (
-    results: Map<string, SlimClaudeToolResult>,
-    rawEntries: ReadonlyArray<SessionStoreEntry>,
-  ): Map<string, SlimClaudeToolResult> => {
-    for (const raw of rawEntries) {
-      const entry = rawToolResultEntrySchema.safeParse(raw);
-      if (!entry.success || entry.data.toolUseResult === undefined) continue;
-      const slim = slimToolResult(entry.data.toolUseResult);
-      if (slim) results.set(entry.data.uuid, slim);
-    }
-    return results;
-  };
-
   const transcriptSupplement = async (
     sdk: ClaudeSdkModule,
     entries: ReadonlyArray<SessionMessage>,
@@ -476,16 +465,6 @@ export const createClaudeSessionStore = ({
     }
   };
 
-  const withStructuredResults = (
-    entries: ReadonlyArray<SessionMessage>,
-    results: ReadonlyMap<string, SlimClaudeToolResult>,
-  ): ClaudeRawEntry[] => (results.size === 0 ? [...entries] : entries.map((entry) => {
-    const result = results.get(entry.uuid);
-    return result && !('tool_use_result' in entry && entry.tool_use_result !== undefined)
-      ? { ...entry, tool_use_result: result }
-      : entry;
-  }));
-
   const readContextWindowFor = async (): Promise<(modelID: string | null) => number> => {
     if (!connections) return claudeModelContextWindow;
     try {
@@ -509,6 +488,7 @@ export const createClaudeSessionStore = ({
     subagents,
     recoveredResults = [],
     contextWindowFor,
+    commandRecords = new Map(),
     settle = true,
   }: {
     sessionId: string;
@@ -518,6 +498,7 @@ export const createClaudeSessionStore = ({
     subagents: ReadonlyMap<string, string>;
     recoveredResults?: ReadonlyArray<ClaudeRawEntry> | undefined;
     contextWindowFor?: ((modelID: string | null) => number) | undefined;
+    commandRecords?: ReadonlyMap<string, BashEditDiffRecord> | undefined;
     settle?: boolean | 'earlier-turns' | undefined;
   }): NativeMessageRecord[] => {
     const decoded = decodeNativeSessionId(sessionId);
@@ -530,6 +511,7 @@ export const createClaudeSessionStore = ({
         ? encodeClaudeChildSessionId(claudeRef.sessionUuid, toolUseId)
         : null),
       contextWindowFor: contextWindowFor ?? claudeModelContextWindow,
+      commandChangesFor: (toolUseId) => commandRecords.get(toolUseId) ?? null,
     });
     for (const entry of entries) projection.applyEntry(entry);
     for (const entry of recoveredResults) projection.applyToolResults(entry);
@@ -618,6 +600,7 @@ export const createClaudeSessionStore = ({
     sendRecords,
     subagents,
     contextWindowFor,
+    commandRecords,
   }: {
     sdk: ClaudeSdkModule;
     sessionId: string;
@@ -630,6 +613,7 @@ export const createClaudeSessionStore = ({
     sendRecords: ReadonlyMap<string, ClaudeSendRecord>;
     subagents: ReadonlyMap<string, string>;
     contextWindowFor: (modelID: string | null) => number;
+    commandRecords: ReadonlyMap<string, BashEditDiffRecord>;
   }): Promise<EarlierProjection | null> => {
     try {
       const entries = withFailedCompactions(
@@ -643,7 +627,7 @@ export const createClaudeSessionStore = ({
       }
       return {
         boundaryUuid,
-        records: project({ sessionId, directory, entries, sendRecords, subagents, contextWindowFor }),
+        records: project({ sessionId, directory, entries, sendRecords, subagents, contextWindowFor, commandRecords }),
         uuids,
       };
     } catch (error) {
@@ -671,11 +655,12 @@ export const createClaudeSessionStore = ({
         rememberHistory(cacheKey, cached);
         return { records: cached.value.records, childSessions: await withParentArchive(sessionId, cached.value.childSessions) };
       }
-      const [entries, sendRecords, subagents, contextWindowFor] = await Promise.all([
+      const [entries, sendRecords, subagents, contextWindowFor, commandRecords] = await Promise.all([
         sdk.getSessionMessages(decoded.sessionUuid, { dir: directory, includeSystemMessages: true }),
         registry.sendRecords(sessionId),
         subagentsByToolUse(sdk, decoded.sessionUuid, directory),
         readContextWindowFor(),
+        commandRecordsOf(sessionId),
       ]);
       const boundaryUuid = compactionBoundaryUuid(entries);
       const reusable = boundaryUuid !== null && cached?.value.earlier?.boundaryUuid === boundaryUuid ? cached.value.earlier : null;
@@ -697,6 +682,7 @@ export const createClaudeSessionStore = ({
         sendRecords,
         subagents,
         contextWindowFor,
+        commandRecords,
       }));
       const currentEntries = earlier === null ? entries : entries.filter((entry) => {
         const uuid = entryUuidOf(entry);
@@ -707,7 +693,7 @@ export const createClaudeSessionStore = ({
       const running = isSessionRunning(sessionId);
       const records = [
         ...(earlier?.records ?? []),
-        ...project({ sessionId, directory, entries: current, sendRecords, subagents, contextWindowFor, settle: running ? 'earlier-turns' : true }),
+        ...project({ sessionId, directory, entries: current, sendRecords, subagents, contextWindowFor, commandRecords, settle: running ? 'earlier-turns' : true }),
       ];
       const value: CachedHistoryValue = {
         records,
@@ -725,9 +711,9 @@ export const createClaudeSessionStore = ({
     if (!agentId) return null;
     const entries = await sdk.getSubagentMessages(decoded.sessionUuid, agentId, { dir: directory });
     const { edits, recoveredResults, complete } = await subagentToolResults(sdk, decoded.sessionUuid, agentId, directory, entries);
-    const contextWindowFor = await readContextWindowFor();
+    const [contextWindowFor, commandRecords] = await Promise.all([readContextWindowFor(), commandRecordsOf(encodeClaudeSessionId(decoded.sessionUuid))]);
     const result: ClaudeHistoryResult = {
-      records: project({ sessionId, directory, entries: withStructuredResults(entries, edits), sendRecords: new Map(), subagents: new Map(), recoveredResults, contextWindowFor, settle: isSessionRunning(sessionId) ? 'earlier-turns' : true }),
+      records: project({ sessionId, directory, entries: withStructuredResults(entries, edits), sendRecords: new Map(), subagents: new Map(), recoveredResults, contextWindowFor, commandRecords, settle: isSessionRunning(sessionId) ? 'earlier-turns' : true }),
       childSessions: [],
     };
     if (!complete) result.metadataComplete = false;
@@ -912,13 +898,16 @@ export const createClaudeSessionStore = ({
     if ((await findSessionInfo(sdk, sessionUuid, directory)) === null) return false;
     await sdk.deleteSession(sessionUuid, { dir: directory });
     historyCache.delete(sessionId);
+    await commandChanges?.forget(sessionId).catch(() => console.warn('[native-agents] Claude command change records were not removed for session', sessionId));
     return true;
   };
 
   const fork = async (sessionId: string, directory: string, upToEntry?: string): Promise<string> => {
     const sdk = await loadSdk();
     const forkOptions: ForkSessionOptions = upToEntry !== undefined ? { dir: directory, upToMessageId: upToEntry } : { dir: directory };
-    return forkResultSchema.parse(await sdk.forkSession(rootUuidOf(sessionId), forkOptions)).sessionId;
+    const forked = forkResultSchema.parse(await sdk.forkSession(rootUuidOf(sessionId), forkOptions)).sessionId;
+    await commandChanges?.fork(sessionId, encodeClaudeSessionId(forked)).catch(() => console.warn('[native-agents] Claude command change records were not copied to fork', forked));
+    return forked;
   };
 
   return {
@@ -935,5 +924,6 @@ export const createClaudeSessionStore = ({
     fork,
     rename,
     deleteTranscript,
+    commandChanges,
   };
 };

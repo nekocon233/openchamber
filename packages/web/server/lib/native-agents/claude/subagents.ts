@@ -7,6 +7,7 @@ import { buildSessionRecord } from '../records.js';
 import type { NativeErrorInfo, NativeMessageRecord, NativeSessionRecord } from '../records.js';
 import { claudeAbortedError, claudeTurnError, createClaudeProjection } from './projector.js';
 import type { ClaudeProjection, ClaudeRawEntry } from './projector.js';
+import type { BashEditDiffRecord } from './tools.js';
 
 const opaqueJson = z.custom<JsonValue>(() => true);
 const taskInput = z.object({ description: z.string().optional(), subagent_type: z.string().optional() });
@@ -56,6 +57,7 @@ export interface ClaudeSubagentsOptions {
   directory: string;
   publisher: Pick<NativeEventPublisher, 'records' | 'delta' | 'status' | 'session' | 'error' | 'forget'>;
   now: () => number;
+  commandChangesFor?: ((toolUseId: string) => BashEditDiffRecord | null) | undefined;
 }
 
 export interface ClaudeSubagents {
@@ -69,7 +71,7 @@ export interface ClaudeSubagents {
   dispose: (error: NativeErrorInfo | null) => void;
 }
 
-export const createClaudeSubagents = ({ sessionUuid, directory, publisher, now }: ClaudeSubagentsOptions): ClaudeSubagents => {
+export const createClaudeSubagents = ({ sessionUuid, directory, publisher, now, commandChangesFor }: ClaudeSubagentsOptions): ClaudeSubagents => {
   const children = new Map<string, ClaudeSubagentState>();
   const tasks = new Map<string, ClaudeSubagentState>();
 
@@ -125,6 +127,7 @@ export const createClaudeSubagents = ({ sessionUuid, directory, publisher, now }
             live: true,
             now,
             childSessionIdForToolUse: (toolUseId) => encodeClaudeChildSessionId(sessionUuid, toolUseId),
+            commandChangesFor,
           }),
         });
         publisher.session(directory, session, { created: true });

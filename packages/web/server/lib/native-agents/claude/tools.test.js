@@ -147,6 +147,26 @@ describe('file changes Claude Code recorded for a Bash command', () => {
     expect(mapClaudeToolResult('bash', 'done', slimToolResult(raw)).metadata).toEqual(expected);
   });
 
+  it('adds what OpenChamber recorded in other worktrees to the record of the session repository, counting a file both name once', () => {
+    const own = {
+      files: [file('a.cs', [oneLine]), { filePath: '/work/task/b.cs', hunks: [oneLine] }],
+      moreFiles: 1,
+      changedFiles: [path('a.cs'), '/work/task/b.cs', '/work/task/c.bin'],
+    };
+    const metadata = mapClaudeToolResult('bash', 'done', commandResult({ files: [file('a.cs', [typeFix])], moreFiles: 0, changedFiles: [path('a.cs')] }), own).metadata;
+    expect(metadata.files.map((entry) => [entry.filePath, entry.deletions])).toEqual([[path('a.cs'), 2], ['/work/task/b.cs', 1]]);
+    expect(metadata.recordedFileChanges).toEqual({ withoutDiff: ['/work/task/c.bin'], unnamed: 0 });
+    expect(metadata.exit).toBe(0);
+  });
+
+  it('shows what a failed command changed in another worktree, with no exit code', () => {
+    const own = { files: [{ filePath: '/work/task/b.cs', hunks: [oneLine] }], moreFiles: 0, changedFiles: ['/work/task/b.cs'] };
+    const metadata = mapClaudeToolResult('bash', 'Exit code 1', 'Error: Exit code 1', own).metadata;
+    expect(metadata.files.map((entry) => entry.filePath)).toEqual(['/work/task/b.cs']);
+    expect(metadata.recordedFileChanges).toEqual({ withoutDiff: [], unnamed: 0 });
+    expect(metadata.exit).toBeUndefined();
+  });
+
   it('reads the record only on a Bash call', () => {
     const record = { files: [file('a.cs', [oneLine])], moreFiles: 0, changedFiles: [path('a.cs')] };
     expect(mapClaudeToolResult('read', 'text', commandResult(record)).metadata).toEqual({});
