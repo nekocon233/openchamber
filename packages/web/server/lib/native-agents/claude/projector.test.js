@@ -99,8 +99,11 @@ describe('Claude history projection', () => {
 
   it('keeps the uploaded text as a file in live and saved messages', () => {
     const file = { type: 'file', filename: 'notes.md', mime: 'text/markdown', url: 'data:text/markdown;base64,SGVsbG8=' };
+    const noteText = 'File saved on disk: [image-1.png](/tmp/opencode/openchamber/abc/image-1.png)\nThe same file is attached to this message.\n';
+    const notePayload = Buffer.from(noteText).toString('base64');
+    const pathNote = { type: 'file', filename: '/tmp/opencode/openchamber/abc/image-1.png', mime: 'text/plain', url: `data:text/plain;x-openchamber=path-note;base64,${notePayload}` };
     const typed = 'Attached file notes.md:\n\nThis heading is part of my prompt.';
-    const blocks = claudePromptBlocks([{ type: 'text', text: typed }, file]);
+    const blocks = claudePromptBlocks([{ type: 'text', text: typed }, file, pathNote]);
     const legacy = { type: 'text', text: 'Attached file archive.txt:\n\nOld notes.' };
     const sendRecordFor = (id) => id === USER_ID ? { modelID: 'haiku', agent: 'build' } : null;
     const projection = createClaudeProjection({ sessionId: SESSION_ID, cwd: '/work/project', sendRecordFor });
@@ -109,7 +112,8 @@ describe('Claude history projection', () => {
     const expectedParts = [
       { id: `${USER_ID}_p0`, type: 'text', text: typed },
       { id: `${USER_ID}_f0`, ...file },
-      { id: `${USER_ID}_f1`, type: 'file', filename: 'archive.txt', url: `data:text/plain;base64,${Buffer.from('Old notes.').toString('base64')}` },
+      { id: `${USER_ID}_f1`, type: 'file', filename: pathNote.filename, mime: 'text/plain', url: `data:text/plain;base64,${notePayload}` },
+      { id: `${USER_ID}_f2`, type: 'file', filename: 'archive.txt', url: `data:text/plain;base64,${Buffer.from('Old notes.').toString('base64')}` },
     ];
     expect(projection.records()[0].parts).toMatchObject(expectedParts);
     const [saved] = projectHistory([

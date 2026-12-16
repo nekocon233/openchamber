@@ -6,7 +6,10 @@ import { invalidRequestError } from './errors.js';
 import type { NativeAgentError } from './errors.js';
 import type { AgentModel } from './agent-configuration.js';
 
-const DATA_URL = /^data:([^;,]+)(;base64)?,(.*)$/s;
+const DATA_URL_SCHEME = /^data:/i;
+const MIME_TYPE = /^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9._+-]*$/i;
+const MIME_TOKEN = "[!#$%&'*+.^_`|~0-9A-Za-z-]+";
+const MIME_PARAMETER = new RegExp(`^${MIME_TOKEN}=(?:${MIME_TOKEN}|"(?:[^"\\\\\\r\\n]|\\\\[^\\r\\n])*")$`);
 
 export type PromptFilePart = {
   type: 'file';
@@ -46,12 +49,48 @@ export type CodexPromptInputItem =
   | { type: 'localImage'; path: string }
   | { type: 'image'; url: string };
 
-const decodeDataUrl = (url: string): { mime: string; base64: string } | null => {
-  const match = DATA_URL.exec(url);
-  if (!match) return null;
-  const [, mime, base64, payload] = match;
-  if (mime === undefined || payload === undefined) return null;
-  return { mime, base64: base64 ? payload : Buffer.from(decodeURIComponent(payload)).toString('base64') };
+const splitHeaderSegments = (header: string): string[] | null => {
+  const segments: string[] = [];
+  let start = 0;
+  let quoted = false;
+  let escaped = false;
+  for (let index = 0; index < header.length; index += 1) {
+    const char = header[index];
+    if (quoted) {
+      if (escaped) escaped = false;
+      else if (char === '\\') escaped = true;
+      else if (char === '"') quoted = false;
+    } else if (char === '"') {
+      quoted = true;
+    } else if (char === ';') {
+      segments.push(header.slice(start, index));
+      start = index + 1;
+    }
+  }
+  if (quoted) return null;
+  segments.push(header.slice(start));
+  return segments;
+};
+
+export const decodeDataUrl = (url: string): { mime: string; base64: string } | null => {
+  if (!DATA_URL_SCHEME.test(url)) return null;
+  const comma = url.indexOf(',');
+  if (comma === -1) return null;
+  const segments = splitHeaderSegments(url.slice(5, comma));
+  if (!segments) return null;
+  const rawMime = segments[0]?.trim();
+  if (!rawMime || !MIME_TYPE.test(rawMime)) return null;
+  const parameters = segments.slice(1).map((segment) => segment.trim());
+  const isBase64 = parameters.at(-1)?.toLowerCase() === 'base64';
+  const mediaParameters = isBase64 ? parameters.slice(0, -1) : parameters;
+  if (mediaParameters.some((parameter) => !MIME_PARAMETER.test(parameter))) return null;
+  const payload = url.slice(comma + 1);
+  if (isBase64) return { mime: rawMime.toLowerCase(), base64: payload };
+  try {
+    return { mime: rawMime.toLowerCase(), base64: Buffer.from(decodeURIComponent(payload)).toString('base64') };
+  } catch {
+    return null;
+  }
 };
 
 const ATTACHMENT_TAG = 'openchamber-attachment-';
@@ -133,13 +172,10 @@ export const readPromptTextBlock = (text: string, allowLegacy: boolean): PromptT
 };
 
 export const inlinePromptFileText = (part: Pick<PromptFilePart, 'mime' | 'url'>): string | null => {
-  if (!part.mime.startsWith('text/') || !part.url.startsWith('data:text/')) return null;
-  try {
-    const data = decodeDataUrl(part.url);
-    return data ? Buffer.from(data.base64, 'base64').toString('utf8') : null;
-  } catch {
-    return null;
-  }
+  if (!part.mime.toLowerCase().startsWith('text/')) return null;
+  const data = decodeDataUrl(part.url);
+  if (!data?.mime.startsWith('text/')) return null;
+  return Buffer.from(data.base64, 'base64').toString('utf8');
 };
 
 const INSTRUCTIONS_OPEN = '<openchamber-instructions>';
@@ -206,7 +242,7 @@ export const codexPromptInput = (parts: ReadonlyArray<PromptPart>): CodexPromptI
     }
     const data = decodeDataUrl(part.url);
     if (data?.mime.startsWith('image/')) {
-      input.push({ type: 'image', url: part.url });
+      input.push({ type: 'image', url: `data:${data.mime};base64,${data.base64}` });
     } else if (data?.mime.startsWith('text/')) {
       input.push({ type: 'text', text: fileTextBlock(part.filename ?? 'file', data) });
     } else {

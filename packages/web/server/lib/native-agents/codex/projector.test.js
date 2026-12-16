@@ -27,12 +27,14 @@ const project = (turns, options = {}) => projectCodexTurns({
 describe('Codex history projection', () => {
   const records = project(fixture('gpt55-tools.turns.json').data);
 
-  it.each(['current', 'legacy'])('keeps %s text attachments out of the user message text', (format) => {
+  it.each(['current', 'path-note', 'legacy'])('keeps %s text attachments out of the user message text', (format) => {
     const text = 'File contents stay in the preview.\n';
-    const url = `data:text/plain;base64,${Buffer.from(text).toString('base64')}`;
-    const [attachment] = format === 'current'
-      ? codexPromptInput([{ type: 'file', filename: 'notes.txt', mime: 'text/plain', url }])
-      : [{ type: 'text', text: `Attached file notes.txt:\n\n${text}` }];
+    const base64 = Buffer.from(text).toString('base64');
+    const url = `data:text/plain;base64,${base64}`;
+    const inputUrl = format === 'path-note' ? `data:text/plain;x-openchamber=path-note;base64,${base64}` : url;
+    const [attachment] = format === 'legacy'
+      ? [{ type: 'text', text: `Attached file notes.txt:\n\n${text}` }]
+      : codexPromptInput([{ type: 'file', filename: 'notes.txt', mime: 'text/plain', url: inputUrl }]);
     const typed = 'Attached file notes.txt:\n\nThis heading is part of my prompt.';
     const savedImage = 'data:image/png;base64,AAAA';
     const [user, cliUser] = project([{ id: 'attachment-turn', items: [

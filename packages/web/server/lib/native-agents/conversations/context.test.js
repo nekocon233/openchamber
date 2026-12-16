@@ -15,6 +15,7 @@ describe('conversation context model aliases', () => {
         { segmentId: 'claude', record: { info: { id: 'recent', role: 'user' }, parts: [
           { type: 'text', text: 'Continue this work' },
           { type: 'file', mime: 'text/plain', filename: 'notes.txt', url: 'data:text/plain;base64,UmV0YWluZWQgbm90ZXMu' },
+          { type: 'file', mime: 'text/plain', filename: '/tmp/opencode/openchamber/abc/image-1.png', url: `data:text/plain;x-openchamber=path-note;base64,${Buffer.from('File saved on disk: /tmp/opencode/openchamber/abc/image-1.png').toString('base64')}` },
         ] } },
       ],
       target: { model: { providerID: 'codex-native', modelID: 'codex-model' } },
@@ -26,6 +27,7 @@ describe('conversation context model aliases', () => {
     expect(context).toContain('Native Claude checkpoint');
     expect(context).toContain('Continue this work');
     expect(context).toContain('Attached file notes.txt:\n\nRetained notes.');
+    expect(context).toContain('Attached file /tmp/opencode/openchamber/abc/image-1.png:\n\nFile saved on disk: /tmp/opencode/openchamber/abc/image-1.png');
     expect(context).not.toContain('Covered history');
   });
   it('hands off validated Antigravity tasks and child reports while keeping reasoning at the source', async () => {

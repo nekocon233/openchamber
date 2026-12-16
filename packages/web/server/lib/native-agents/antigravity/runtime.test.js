@@ -126,6 +126,8 @@ describe('Antigravity native runtime', () => {
     const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aW/0AAAAASUVORK5CYII=', 'base64');
     const existing = path.join(directory, 'existing.png');
     fs.writeFileSync(existing, image);
+    const savedCopyPath = '/tmp/opencode/openchamber/facb7a9d537cce34/uploaded.png';
+    const savedCopyNote = `File saved on disk: [uploaded.png](${savedCopyPath})\nThe same file is attached to this message.\n`;
     const app = express();
     app.use(express.json());
     registerNativeAgentRoutes(app, { runtime });
@@ -136,6 +138,7 @@ describe('Antigravity native runtime', () => {
       parts: [
         { type: 'text', text: 'Compare the two images.' },
         { type: 'file', filename: 'uploaded.png', mime: 'image/png', url: `data:image/png;base64,${image.toString('base64')}` },
+        { type: 'file', filename: savedCopyPath, mime: 'text/plain', url: `data:text/plain;x-openchamber=path-note;base64,${Buffer.from(savedCopyNote).toString('base64')}` },
         { type: 'file', filename: 'existing.png', mime: 'image/png', url: pathToFileURL(existing).href },
       ],
     };
@@ -146,13 +149,21 @@ describe('Antigravity native runtime', () => {
     expect(stagedPath).toBeTruthy();
     cleanups.unshift(() => fs.rmSync(path.dirname(stagedPath), { recursive: true, force: true }));
     expect(fs.readFileSync(stagedPath)).toEqual(image);
+    expect(delivered.visible).toContain(savedCopyNote);
     expect(delivered.visible).toContain(`Attached image: ${existing}`);
     expect(delivered.visible).not.toContain('data:image');
     await request(app).post(endpoint).send(payload).expect(200, { accepted: true });
     expect(fs.readFileSync(requestsFile, 'utf8').trim().split('\n')).toHaveLength(1);
     await runtime.shutdown();
     const history = await runtime.loadMessages(session.id, directory, { limit: 20 });
-    expect(history.records.find(({ info }) => info.id === payload.messageID).parts[0].text).toContain(stagedPath);
+    const savedPrompt = history.records.find(({ info }) => info.id === payload.messageID);
+    expect(savedPrompt.parts[0].text).toContain(stagedPath);
+    expect(savedPrompt.parts).toContainEqual(expect.objectContaining({
+      type: 'file',
+      filename: savedCopyPath,
+      mime: 'text/plain',
+      url: `data:text/plain;base64,${Buffer.from(savedCopyNote).toString('base64')}`,
+    }));
   });
 
   it('compacts a unified Antigravity session and resumes ordinary prompts on the same source', async () => {

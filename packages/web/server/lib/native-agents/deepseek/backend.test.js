@@ -258,11 +258,12 @@ describe('DeepSeek Harness Web adapter', () => {
       { type: 'text', text: 'Read these files' },
       { type: 'file', mime: 'text/plain', url: pathToFileURL(file).href, filename: '报告.txt' },
       { type: 'file', mime: 'application/pdf', url: 'data:application/pdf;base64,cGRm', filename: 'document.pdf' },
+      { type: 'file', mime: 'text/plain', url: `data:text/plain;x-openchamber=path-note;base64,${Buffer.from('File saved on disk: [image-1.png](/tmp/opencode/openchamber/abc/image-1.png)\n').toString('base64')}`, filename: '/tmp/opencode/openchamber/abc/image-1.png' },
     ], model: { providerID: 'deepseek-native', modelID: 'deepseek-official/test-model' }, agent: 'build' });
     const page = await backend.loadMessages(created.id, directory, { limit: 50 });
     const user = page.records.find((record) => record.info.id === messageID);
-    expect(user.parts.map((part) => part.id)).toEqual([`${messageID}_p0`, `${messageID}_f0`, `${messageID}_f1`]);
-    expect(user.parts.map((part) => part.type)).toEqual(['text', 'file', 'file']);
+    expect(user.parts.map((part) => part.id)).toEqual([`${messageID}_p0`, `${messageID}_f0`, `${messageID}_f1`, `${messageID}_f2`]);
+    expect(user.parts.map((part) => part.type)).toEqual(['text', 'file', 'file', 'file']);
     expect(user.parts[1].filename).toBe('报告.txt');
   });
 

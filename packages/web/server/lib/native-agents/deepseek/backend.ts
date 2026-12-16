@@ -7,7 +7,7 @@ import { z } from 'zod';
 import type { JsonObject, JsonValue } from '../../shared/json-values.js';
 import { NativeAgentError, invalidRequestError, sessionNotFoundError } from '../errors.js';
 import { encodeDeepseekSessionId, isNativeClientUserMessageId } from '../ids.js';
-import { isInstructionsBlock, withInstructions } from '../prompt-parts.js';
+import { decodeDataUrl, isInstructionsBlock, withInstructions } from '../prompt-parts.js';
 import type { PromptPart } from '../prompt-parts.js';
 import type { NativeEventPublisher } from '../publisher.js';
 import type { QuestionAskInput, QuestionRegistry } from '../questions.js';
@@ -1129,11 +1129,9 @@ export const createDeepseekBackend = ({
         content.push({ type: 'file', receiptId: uploaded.receiptId });
         continue;
       }
-      const match = /^data:([^;,]+)(;base64)?,([\s\S]*)$/.exec(part.url);
-      if (!match?.[1] || match[3] === undefined) throw invalidRequestError('DeepSeek Harness requires an inline attachment or a local file reference');
-      const mime = match[1];
-      const payload = match[3];
-      const data = match[2] ? payload : Buffer.from(decodeURIComponent(payload)).toString('base64');
+      const decoded = decodeDataUrl(part.url);
+      if (!decoded) throw invalidRequestError('DeepSeek Harness requires an inline attachment or a local file reference');
+      const { mime, base64: data } = decoded;
       if (mime.startsWith('image/')) {
         const image: JsonObject = { type: 'image', mediaType: mime, data };
         if (part.filename) image.name = part.filename;
