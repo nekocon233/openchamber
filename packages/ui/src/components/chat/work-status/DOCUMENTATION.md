@@ -96,8 +96,10 @@ own data fetching and reconciliation.
   discovery. Credential changes invalidate that absence.
 - Whole-session token totals remain unavailable when counters are stripped from
   a persisted snapshot or contain only zeros, until live usage arrives.
-- Telemetry unions overlapping tool intervals before subtracting tool time, so
-  parallel tools cannot subtract the same time twice. TTFT excludes creation
+- Telemetry unions overlapping tool intervals across the whole turn before
+  subtracting tool time, so parallel tools and tools of different steps cannot
+  subtract the same time twice. A step's tools stop counting as a blocking wait
+  where the turn's next step starts. TTFT excludes creation
   stamps copied onto parts, because they are not observed first-output times.
   Trailing plumbing records do not move a turn's conversation boundary. Positive
   waits below 50ms remain distinguishable from zero when formatting seconds.
@@ -510,9 +512,11 @@ Codex supplies measured blocking waits in the assistant message's
 execution interval can overlap model work, so its process lifetime cannot be
 subtracted from model time. A missing, null or invalid measurement hides model
 duration and throughput while preserving tokens, cache and tool execution
-duration. Other backends continue to use the union of their completed and failed
-tool intervals. The tool execution row retains its own meaning and can overlap
-model duration. Average speed uses this rule.
+duration. Other backends derive blocking waits from their completed and failed
+tool intervals: each step's intervals are cut where the turn's next step
+starts, and the cut intervals of all steps are unioned. The tool execution row
+is the uncut union of every tool interval in the turn; it retains its own
+meaning and can overlap model duration. Average speed uses this rule.
 
 "Average first output" is a separate row from OpenCode's `time.firstToken`
 on each step: when the provider streamed its first output of any kind, a tool
@@ -549,6 +553,18 @@ Both paths exclude the entire running user-bounded turn, including completed
 tool steps, from the selected turn and the averages. Streaming message and part
 updates do not resample or aggregate that history, and the section fetches no
 messages. With no complete previous turn, it keeps the existing waiting row.
+
+#### Why a tool's wait ends at the next step and not at the tool's end
+
+The model cannot be waiting on a step's tools once it has produced the next
+step. Antigravity runs long commands in the background while later steps
+generate, its live projection completes every step at the end of the turn, and
+late tool frames arrive stamped after the next step began. Summing each step's
+own tool union therefore subtracted the same minutes several times: a 293 s
+turn lost 284 s to "tool waits" and read 2,915 tok/s, and the 23 Antigravity
+turns that had a reading showed a median of 431. Cutting at the next step
+brings them to 21 to 96 tok/s and leaves OpenCode, Claude Code and Codex turns
+unchanged, because their tools finish before the next step starts.
 
 The latest turn replaces every readout together after idle and completed records
 are both available. If idle arrives before the final records, the previous turn

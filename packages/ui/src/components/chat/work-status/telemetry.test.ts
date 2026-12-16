@@ -119,6 +119,26 @@ describe('turn telemetry', () => {
       inputTokens: 2500, cost: 0.015, tokensPerSecond: 600 / 21, responseTokensPerSecond: null, avgTtftMs: 1000, avgFirstOutputMs: null, cacheHitPercent: 44 });
   });
 
+  test('a tool stops blocking when the next step starts, and overlapping tools count once', () => {
+    // Antigravity's shape: every step completes at the turn's end, a background
+    // command keeps running while later steps generate, and a late tool frame
+    // is stamped after the next step started.
+    const step = (id: string, created: number) => assistant({
+      id, providerID: 'antigravity-native', time: { created, completed: 100_000 },
+      tokens: { ...baseTokens(), output: 2000 },
+    });
+    const stats = getLatestCompletedTurnStats([
+      { info: user, parts: [] },
+      { info: step('a1', 1000), parts: [tool(2000, 40_000)] },
+      { info: step('a2', 5000), parts: [tool(6000, 45_000), tool(60_000, 60_002)] },
+      { info: step('a3', 20_000), parts: [text(21_000)] },
+    ]);
+    expect(stats?.totalToolDurationMs).toBe(43_002);
+    // Blocking: 2000..5000 before a2 starts, 6000..20000 before a3 starts.
+    expect(stats?.totalLlmDurationMs).toBe(83_000);
+    expect(stats?.tokensPerSecond).toBeCloseTo(6000 / 83, 6);
+  });
+
   test('measures from the prompt when the first content block lands late', () => {
     const stats = getLatestCompletedTurnStats(turn(assistant({
       time: { created: 4000, completed: 5000 },

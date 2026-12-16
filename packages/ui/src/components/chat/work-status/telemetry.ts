@@ -13,8 +13,8 @@ type SessionMessageRecord = {
 };
 
 type CompletedStepStats = {
-  toolDurationMs: number | null;
-  toolWaitDurationMs: number | null;
+  tools: { startMs: number; intervals: Array<[number, number]> } | null;
+  measuredToolWaitMs: number | null | undefined;
   ttftMs: number | null;
   firstOutputMs: number | null;
   inputTokens: number | null;
@@ -196,13 +196,13 @@ function calculateCompletedStepStats(info: AssistantMessage, parts: readonly Par
     rawToolIntervals.push([start, end]);
   }
 
-  const toolDurationMs = validTools ? nonnegative(sumIntervalsDuration(mergeTimeIntervals(rawToolIntervals))) : null;
+  const tools = validTools ? { startMs: created, intervals: mergeTimeIntervals(rawToolIntervals) } : null;
   // Codex command items can outlive the tool call that yielded them. Only
   // the native call/return ledger measures how long the model was blocked.
   const measuredWait = codexToolWaitMeasurement.safeParse(info.metadata).data?.openchamber.telemetry.toolWaitDurationMs;
-  const toolWaitDurationMs = info.providerID === 'codex-native'
+  const measuredToolWaitMs = info.providerID === 'codex-native'
     ? measuredWait !== undefined && validWindow && measuredWait <= completed - created ? measuredWait : null
-    : toolDurationMs;
+    : undefined;
 
   let ttftMs: number | null = null;
   for (const part of parts) {
@@ -229,8 +229,8 @@ function calculateCompletedStepStats(info: AssistantMessage, parts: readonly Par
   const cost = nonnegative(info.cost);
 
   return {
-    toolDurationMs,
-    toolWaitDurationMs,
+    tools,
+    measuredToolWaitMs,
     ttftMs,
     firstOutputMs,
     inputTokens,
@@ -268,6 +268,35 @@ function calculateIdleDurationMs(
   }
   if (turnEndMs - cursor > IDLE_GAP_MS) idle += turnEndMs - cursor;
   return idle;
+}
+
+function calculateTurnToolTime(steps: readonly CompletedStepStats[], turnEndMs: number | null) {
+  const starts = steps.flatMap((step) => (step.tools ? [step.tools.startMs] : [])).sort((a, b) => a - b);
+  const execution: Array<[number, number]> = [];
+  const blocking: Array<[number, number]> = [];
+  let executionValid = true;
+  let waitMs: number | null = 0;
+  for (const step of steps) {
+    if (step.tools) execution.push(...step.tools.intervals);
+    else executionValid = false;
+    if (step.measuredToolWaitMs !== undefined) {
+      waitMs = add(waitMs, step.measuredToolWaitMs);
+      continue;
+    }
+    if (!step.tools) {
+      waitMs = null;
+      continue;
+    }
+    const { startMs } = step.tools;
+    const until = starts.find((start) => start > startMs) ?? turnEndMs ?? Number.POSITIVE_INFINITY;
+    for (const [start, end] of step.tools.intervals) {
+      if (start < until) blocking.push([start, Math.min(end, until)]);
+    }
+  }
+  return {
+    executionMs: executionValid ? sumIntervalsDuration(mergeTimeIntervals(execution)) : null,
+    waitMs: add(waitMs, sumIntervalsDuration(mergeTimeIntervals(blocking))),
+  };
 }
 
 /**
@@ -339,8 +368,6 @@ function calculateTurnStats(
 
   if (stepStatsList.length === 0) return null;
 
-  let totalToolDurationMs: number | null = 0;
-  let totalToolWaitDurationMs: number | null = 0;
   let totalInputTokens: number | null = 0;
   let totalOutputTokens: number | null = 0;
   let totalReasoningTokens: number | null = 0;
@@ -352,8 +379,6 @@ function calculateTurnStats(
 
   for (const step of stepStatsList) {
     totalFirstOutput = add(totalFirstOutput, step.firstOutputMs);
-    totalToolDurationMs = add(totalToolDurationMs, step.toolDurationMs);
-    totalToolWaitDurationMs = add(totalToolWaitDurationMs, step.toolWaitDurationMs);
     totalInputTokens = add(totalInputTokens, step.inputTokens);
     totalOutputTokens = add(totalOutputTokens, step.outputTokens);
     totalReasoningTokens = add(totalReasoningTokens, step.reasoningTokens);
@@ -365,6 +390,7 @@ function calculateTurnStats(
 
   const avgTtftMs = totalTtft === null ? null : totalTtft / stepStatsList.length;
   const avgFirstOutputMs = totalFirstOutput === null ? null : totalFirstOutput / stepStatsList.length;
+  const { executionMs: totalToolDurationMs, waitMs: totalToolWaitDurationMs } = calculateTurnToolTime(stepStatsList, turnEndMs);
 
   // Measure the turn from the user's prompt to the last completed step, minus
   // tool time and long pauses. Steps leave the time between them unaccounted;
