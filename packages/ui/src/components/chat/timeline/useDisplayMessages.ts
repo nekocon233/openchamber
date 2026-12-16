@@ -3,6 +3,7 @@ import React from 'react';
 import { useRunningSubagentRuns, withRunningSubagentRuns } from '../lib/runningSubagentRuns';
 import { getNormalizedMessageForDisplay } from '../lib/messageDisplayNormalization';
 import { attachSyntheticContext } from '../lib/attachSyntheticContext';
+import { foldCompactionSummaries } from '../lib/compactionSummaries';
 import { applyRetryOverlay } from '../lib/turns/applyRetryOverlay';
 import { streamPerfMeasure } from '@/stores/utils/streamDebug';
 import type { ChatMessageEntry } from '../lib/turns/types';
@@ -40,7 +41,7 @@ export const useDisplayMessages = (
             ));
         }
 
-        return attachSyntheticContext(dedupedMessages);
+        return attachSyntheticContext(foldCompactionSummaries(dedupedMessages));
     }), [messages, runningSubagentRuns]);
 
     const displayMessages = React.useMemo(() => streamPerfMeasure('ui.message_list.retry_overlay_ms', () => {

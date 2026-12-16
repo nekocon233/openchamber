@@ -1,6 +1,7 @@
 import { formatMessageText } from '@/lib/messages/messageMarkdown';
 import { assistantTextSegments } from '@/lib/messages/messageText';
 import { attachSyntheticContext } from '../lib/attachSyntheticContext';
+import { foldCompactionSummaries } from '../lib/compactionSummaries';
 import { projectTurnRecords } from '../lib/turns/projectTurnRecords';
 import type { ChatMessageEntry } from '../lib/turns/types';
 import { isHiddenUserMessage } from '../message/hiddenUserMessage';
@@ -28,7 +29,7 @@ const answerSegments = (messages: readonly ChatMessageEntry[]): string[] => mess
 ));
 
 export const listSelectableUnits = (records: ChatMessageEntry[]): SelectableUnit[] => {
-    const { turns } = projectTurnRecords(attachSyntheticContext(records), { mergeHiddenUserTurns: true });
+    const { turns } = projectTurnRecords(attachSyntheticContext(foldCompactionSummaries(records)), { mergeHiddenUserTurns: true });
     const units: SelectableUnit[] = [];
     for (const turn of turns) {
         const prompt = turn.userMessage;

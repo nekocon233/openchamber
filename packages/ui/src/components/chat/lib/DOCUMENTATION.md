@@ -26,6 +26,13 @@ remain with the OpenCode integration and sync modules.
   Notices awaiting the first step stay in the prompt's turn until it arrives;
   notices after an answer remain between turns unless they open the next step's
   turn.
+- A native CLI writes its compaction summary as an assistant message with
+  `summary: true` whose `parentID` is the compaction marker. The display
+  records move its text into the marker's `summary` and leave the message out
+  (`compactionSummaries.ts`), so the marker folds it the way it folds an
+  OpenCode summary, in both transcript styles, and message selection leaves
+  it out too. A marker that already has a summary, a failed one, or a summary
+  whose marker is not loaded stays as it is.
 - Background reports and compactions open turns so the agent's reaction appears
   below them. The last skipped notice between an answer ending with `stop` and
   the next assistant message separates their turns; notices between `tool-calls`

@@ -62,6 +62,19 @@ describe('listSelectableUnits', () => {
         expect(units.map((unit) => unit.key)).toEqual(['prompt:u1']);
     });
 
+    test('leaves out a compaction summary the timeline folds into its marker', () => {
+        const marker: ChatMessageEntry = {
+            info: { id: 'k1', sessionID: 's', role: 'compaction', time: { created: 2 }, status: 'completed', reason: 'auto', summary: '' },
+            parts: [],
+        };
+        const summary: ChatMessageEntry = {
+            info: { id: 'k1_summary', sessionID: 's', role: 'assistant', agent: 'build', providerID: 'p', modelID: '', parentID: 'k1', summary: true, time: { created: 3, completed: 3 } },
+            parts: [text('Work so far.')],
+        };
+        const units = listSelectableUnits([user('u1', text('Go on')), assistant('a1', text('Done.')), marker, summary, user('u2', text('Next'))]);
+        expect(units.map((unit) => unit.key)).toEqual(['prompt:u1', 'answer:u1', 'prompt:u2']);
+    });
+
     test('reports a selected unit that is gone', () => {
         const records = [user('u1', text('Hi')), assistant('a1', text('Hello'))];
         expect(pickSelectedUnits(records, new Set(['answer:u1', 'prompt:u1'])).complete).toBe(true);
