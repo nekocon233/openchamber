@@ -58,6 +58,32 @@ describe('session export', () => {
     ]);
   });
 
+  test('writes each compaction summary under its own heading, from a native session or OpenCode', () => {
+    const compaction = (id: string, summary: string, status: 'completed' | 'failed' = 'completed'): SessionRecord => ({
+      info: { id, sessionID: 'session', role: 'compaction', time: { created: 4 }, status, reason: 'auto', summary },
+      parts: [],
+    });
+    // A native Claude Code session keeps the summary in a message after an empty marker.
+    const nativeSummary: SessionRecord = {
+      info: {
+        id: 'k1_summary', sessionID: 'session', role: 'assistant', agent: 'build', providerID: 'claude-native', modelID: '',
+        parentID: 'k1', summary: true, time: { created: 5, completed: 5 },
+      },
+      parts: [text('k1_summary', 'Work so far.')],
+    };
+
+    const markdown = formatSessionAsMarkdown([
+      user(), answer(), compaction('k1', ''), nativeSummary, compaction('c1', 'OpenCode wrote this.'), compaction('c2', 'Half written.', 'failed'),
+    ], 'Session');
+
+    expect(markdown.match(/\*\*Compaction summary\*\*/g)).toHaveLength(2);
+    expect(markdown).toContain('Work so far.');
+    expect(markdown).toContain('OpenCode wrote this.');
+    expect(markdown).not.toContain('Half written.');
+    expect(markdown).not.toContain('claude-native');
+    expect(assistantDetails(markdown)).toEqual(['anthropic/claude-opus-4-1']);
+  });
+
   test('keeps the model alone when no thinking level was picked', () => {
     const markdown = [undefined, 'default', 'none']
       .map((variant) => formatSessionAsMarkdown([answer(variant)], 'Session'))

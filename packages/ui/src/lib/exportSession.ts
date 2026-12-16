@@ -35,8 +35,16 @@ function formatTimestamp(timestamp: number | undefined): string {
   return `${monthPart} ${dayPart}, ${yearPart}, ${hours}:${minutes}`;
 }
 
+const isCompactionSummary = (info: Message): boolean => info.role === 'compaction' || (info.role === 'assistant' && info.summary === true);
+
+const headerLabel = (info: Message): string => {
+  if (info.role === 'user') return 'User';
+  if (info.role === 'synthetic') return 'Context';
+  return isCompactionSummary(info) ? 'Compaction summary' : 'Assistant';
+};
+
 function formatAssistantModel(record: SessionMessageRecord): string {
-  if (record.info.role !== 'assistant') {
+  if (record.info.role !== 'assistant' || record.info.summary === true) {
     return '';
   }
 
@@ -53,7 +61,7 @@ function formatAssistantModel(record: SessionMessageRecord): string {
 }
 
 function formatMessageHeader(record: SessionMessageRecord): string {
-  const label = record.info.role === 'user' ? 'User' : record.info.role === 'synthetic' ? 'Context' : 'Assistant';
+  const label = headerLabel(record.info);
   const timestamp = formatTimestamp(record.info.time?.created);
   const assistantModel = formatAssistantModel(record);
   const details = timestamp && assistantModel
@@ -72,6 +80,10 @@ function formatMessageAsMarkdown(record: SessionMessageRecord): string {
     if (!readContextPart(record.info)) return '';
     const context = formatContextMessage(record.info).trim();
     return context ? `${formatMessageHeader(record)}\n\n${context}` : '';
+  }
+  if (record.info.role === 'compaction') {
+    const summary = record.info.status === 'failed' ? '' : record.info.summary.trim();
+    return summary ? `${formatMessageHeader(record)}\n\n${summary}` : '';
   }
   if (!hasParts(record.info)) return '';
 
