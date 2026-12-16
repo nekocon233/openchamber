@@ -14,6 +14,13 @@ export const readPlanQuestion = (part: Part) => {
     return questionMetadata.safeParse(part.state.metadata).data ?? null;
 };
 
+const decidedStatus = z.object({ questionStatus: z.enum(['answered', 'dismissed']) });
+
+export const isPlanDecided = (part: Part): boolean => (
+    part.type === 'tool' && part.state.status !== 'pending' && readPlanQuestion(part) !== null
+    && decidedStatus.safeParse(part.state.metadata).success
+);
+
 /** Only explicit plan tools and native plan decisions can be plan content. */
 export const readPlanPart = (part: Part): { callID: string; text: string } | null => {
     if (part.type !== 'tool' || (part.state.status !== 'pending' && part.state.metadata?.openchamberToolSource === 'mcp')) return null;

@@ -841,7 +841,11 @@ consumers; the message role owns the current context-window boundary.
   such question and keeps its own row. This is a rendering rule, not a data
   one: the part stays in the record, so the model choice recovered from it on
   a Claude turn still resolves.
-- Every turn's last nonempty plan is expanded by default. `planPart.ts` uses
+- Every turn's last nonempty plan is expanded by default while it awaits a
+  decision. Once its approval question records `answered` or `dismissed`
+  (`isPlanDecided`), the plan starts folded: the user has acted on it, and the
+  execution or the next proposal is what they read next. An `interrupted`
+  approval keeps the plan open, because nothing was decided. `planPart.ts` uses
   explicit plan tools and native plan-question metadata, not ordinary question
   text. A question's optional `nativePlanCallID` links it to the original call;
   that call owns proposal order even when an older answer arrives late.

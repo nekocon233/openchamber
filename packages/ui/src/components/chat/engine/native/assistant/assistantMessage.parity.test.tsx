@@ -441,6 +441,23 @@ test('each slice keeps its answer range, selection key and footer placement', as
 test('tool rows keep their order with text', async () => {
     await compare(assistant([tool('read'), text('A comment on the work.', 'lead'), tool('bash'), response]));
 });
+
+const planQuestion = (questionStatus: string): ToolPart => ({
+    ...record, id: 'plan', callID: 'call-plan', type: 'tool', tool: 'question',
+    state: {
+        status: 'completed', output: '', time: { start: created, end: completed },
+        input: { questions: [{ question: '# Plan\n\nDocument both helpers.', options: [{ label: 'build' }, { label: 'plan' }] }] },
+        metadata: { nativeQuestionKind: 'claude-plan-exit', nativePlanCallID: 'call-plan', questionAnswers: [['build']], questionStatus },
+    },
+});
+for (const [questionStatus, open] of [['interrupted', true], ['answered', false], ['dismissed', false]] as const) {
+    test(`a final plan whose decision is ${questionStatus} starts ${open ? 'open' : 'folded'}`, async () => {
+        const { react, native } = await draw({ ...assistant([planQuestion(questionStatus), response]), turnGroupingContext: { ...turn, finalPlanPartID: 'plan' } });
+        expect(markup(native)).toBe(markup(react));
+        expect([native.textContent?.includes('Document both helpers.'), react.textContent?.includes('Document both helpers.')]).toEqual([open, open]);
+    });
+}
+
 const reasoningBlock = '[data-reasoning-block-id="reasoning"]';
 function reasoningHeader(message: Element) {
     const header = message.querySelector(`${reasoningBlock} > [role="button"]`);

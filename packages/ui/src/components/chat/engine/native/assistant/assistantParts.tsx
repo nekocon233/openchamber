@@ -8,7 +8,7 @@ import { useMessageSelectionStore } from '@/stores/useMessageSelectionStore';
 import { isToolRowShown } from '../../../lib/turns/activityRows';
 import type { MessageSlice } from '../../../lib/turns/timelineRows';
 import type { ChatMessageEntry, TurnGroupingContext } from '../../../lib/turns/types';
-import { readPlanPart } from '../../../message/planPart';
+import { isPlanDecided, readPlanPart } from '../../../message/planPart';
 import { PlanToolPart } from '../../../message/parts/PlanToolPart';
 import { StaticToolRow } from '../../../message/parts/ProgressiveGroup';
 import { ShownToolCard } from '../../../message/parts/ShownToolCard';
@@ -227,7 +227,7 @@ export function createAssistantParts(content: HTMLDivElement, end: Comment, onSh
                 }
                 const plan = readPlanPart(part);
                 if (plan) {
-                    const defaultExpanded = part.id === turnGroupingContext?.finalPlanPartID;
+                    const defaultExpanded = part.id === turnGroupingContext?.finalPlanPartID && !isPlanDecided(part);
                     const alwaysShowActions = context.device.isMobile || context.device.isTablet;
                     island(
                         `plan:${part.id}`,

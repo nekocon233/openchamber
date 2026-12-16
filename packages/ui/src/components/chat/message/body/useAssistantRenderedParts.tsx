@@ -11,7 +11,7 @@ import { SessionNoticeBlock, SessionReportBlock } from '../SessionNoticeBlock';
 import { readSessionNoticePart, readSessionReportPart } from '@/lib/opencode/session-notices';
 import { StaticToolRow } from '../parts/ProgressiveGroup';
 import { PlanToolPart } from '../parts/PlanToolPart';
-import { findFinalPlan, readPlanPart } from '../planPart';
+import { findFinalPlan, isPlanDecided, readPlanPart } from '../planPart';
 import { isExpandableTool } from '../parts/toolRenderUtils';
 import { ShownToolCard } from '../parts/ShownToolCard';
 import { McpAppViews } from '../parts/McpAppViews';
@@ -200,7 +200,7 @@ export const useAssistantRenderedParts = ({
                                 <PlanToolPart
                                     part={toolPart}
                                     callID={plan.callID}
-                                    defaultExpanded={toolPart.id === finalPlanPartID}
+                                    defaultExpanded={toolPart.id === finalPlanPartID && !isPlanDecided(toolPart)}
                                     isMobile={isMobile}
                                     alwaysShowActions={alwaysShowMessageActions}
                                     onShowPopup={onShowPopup}
