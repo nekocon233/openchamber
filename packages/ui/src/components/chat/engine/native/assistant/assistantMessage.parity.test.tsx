@@ -446,7 +446,7 @@ const planQuestion = (questionStatus: string): ToolPart => ({
     ...record, id: 'plan', callID: 'call-plan', type: 'tool', tool: 'question',
     state: {
         status: 'completed', output: '', time: { start: created, end: completed },
-        input: { questions: [{ question: '# Plan\n\nDocument both helpers.', options: [{ label: 'build' }, { label: 'plan' }] }] },
+        input: { questions: [{ question: '# Plan: Document the helpers\n\nAdd a JSDoc block to greet and farewell.', options: [{ label: 'build' }, { label: 'plan' }] }] },
         metadata: { nativeQuestionKind: 'claude-plan-exit', nativePlanCallID: 'call-plan', questionAnswers: [['build']], questionStatus },
     },
 });
@@ -454,7 +454,8 @@ for (const [questionStatus, open] of [['interrupted', true], ['answered', false]
     test(`a final plan whose decision is ${questionStatus} starts ${open ? 'open' : 'folded'}`, async () => {
         const { react, native } = await draw({ ...assistant([planQuestion(questionStatus), response]), turnGroupingContext: { ...turn, finalPlanPartID: 'plan' } });
         expect(markup(native)).toBe(markup(react));
-        expect([native.textContent?.includes('Document both helpers.'), react.textContent?.includes('Document both helpers.')]).toEqual([open, open]);
+        expect(native.querySelector('[role="button"]')?.textContent).toBe('PlanDocument the helpers');
+        expect([native.textContent?.includes('Add a JSDoc block'), react.textContent?.includes('Add a JSDoc block')]).toEqual([open, open]);
     });
 }
 

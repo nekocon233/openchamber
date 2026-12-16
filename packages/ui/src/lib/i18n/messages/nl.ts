@@ -3050,6 +3050,7 @@ export const dict: LocaleDictionary = {
   'chat.toolPart.awaitingResponse': 'Wachten op antwoord...',
   'chat.toolPart.noOutputProduced': 'Geen uitvoer',
   'chat.toolPart.questionsAsked': 'Gestelde vragen: {count}',
+  'chat.toolPart.plan.title': 'Plan',
   'chat.toolPart.filesCount': 'Bestanden: {count}',
   'chat.toolPart.moreToolCalls': '+{count} meer',
   'chat.toolPart.scriptCalls': 'Toolaanroepen',

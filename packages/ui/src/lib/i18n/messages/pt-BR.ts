@@ -3173,6 +3173,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.toolPart.awaitingResponse": "Aguardando resposta...",
   "chat.toolPart.noOutputProduced": "Nenhuma saída produzida",
   "chat.toolPart.questionsAsked": 'Perguntas feitas: {count}',
+  "chat.toolPart.plan.title": "Plano",
   "chat.toolPart.filesCount": 'Arquivos: {count}',
   "chat.toolPart.moreToolCalls": '+{count} mais',
   "chat.toolPart.scriptCalls": 'Chamadas de ferramentas',

@@ -2682,6 +2682,7 @@ export const dict = {
   'chat.toolPart.awaitingResponse': "In attesa di risposta...",
   'chat.toolPart.noOutputProduced': "Nessun output prodotto",
   'chat.toolPart.questionsAsked': "Domande poste: {count}",
+  'chat.toolPart.plan.title': 'Piano',
   'chat.toolPart.filesCount': "File: {count}",
   'chat.toolPart.moreToolCalls': "+{count} altri",
   'chat.toolPart.scriptCalls': "Chiamate agli strumenti",

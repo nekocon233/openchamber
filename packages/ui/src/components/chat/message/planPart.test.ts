@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import type { AssistantMessage, Metadata, ToolInput, ToolPart } from '@/lib/opencode/model';
 import { projectTurnRecords } from '../lib/turns/projectTurnRecords';
 import { hasLiveActivity } from '../lib/turns/liveActivity';
-import { findFinalPlan, readPlanPart } from './planPart';
+import { findFinalPlan, planTitleOf, readPlanPart } from './planPart';
 import { filterVisibleParts } from './partUtils';
 
 const tool = (id: string, name: string, input: ToolInput, metadata?: Metadata): ToolPart => ({
@@ -70,4 +70,20 @@ test('plan selection remains lazy for long histories and is reused within a turn
     expect(reads).toBe(1);
     expect(turns[999].finalPlan).toBe(final);
     expect(reads).toBe(1);
+});
+
+test('a plan is named by its first line without heading marks or a leading Plan label', () => {
+    expect([
+        '# Plan: JSDoc comments for util.js\n\n## Context',
+        '## JSDoc comments for util.js ##',
+        '# Plan\n\nAdd **docs** to `util.js`',
+        '计划：修复登录超时',
+        'Planning the migration',
+        '# Fix `__init__.py` and `src/**/*.ts` loading',
+        '---\n<!-- draft -->\n```md\n# Rename the cache',
+        '  \n',
+    ].map(planTitleOf)).toEqual([
+        'JSDoc comments for util.js', 'JSDoc comments for util.js', 'Add docs to util.js', '修复登录超时', 'Planning the migration',
+        'Fix __init__.py and src/**/*.ts loading', 'Rename the cache', '',
+    ]);
 });

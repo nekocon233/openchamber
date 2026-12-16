@@ -2889,6 +2889,7 @@ export const dict: LocaleDictionary = {
   'chat.toolPart.awaitingResponse': 'En attente de réponse...',
   'chat.toolPart.noOutputProduced': 'Aucune sortie produite',
   'chat.toolPart.questionsAsked': 'Questions posées : {count}',
+  'chat.toolPart.plan.title': 'Plan',
   'chat.toolPart.filesCount': 'Fichiers : {count}',
   'chat.toolPart.moreToolCalls': '+{count} de plus',
   'chat.toolPart.scriptCalls': 'Appels d’outils',

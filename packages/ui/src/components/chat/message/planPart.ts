@@ -21,6 +21,21 @@ export const isPlanDecided = (part: Part): boolean => (
     && decidedStatus.safeParse(part.state.metadata).success
 );
 
+const PLAN_WORD = /^(?:plan|计划)(?:\s*[:：]\s*|\s*$)/i;
+const MARKUP_LINE = /^(?:[-*_]{3,}|(?:```|~~~).*|<!--.*-->)$/;
+
+export const planTitleOf = (text: string): string => {
+    for (const line of text.split('\n')) {
+        const trimmed = line.trim();
+        if (MARKUP_LINE.test(trimmed)) continue;
+        const title = trimmed.replace(/^#{1,6}\s+/, '').replace(/\s+#+$/, '')
+            .split('`').map((segment, index) => (index % 2 ? segment : segment.replace(/\*\*/g, ''))).join('')
+            .replace(PLAN_WORD, '').trim();
+        if (title) return title.slice(0, 120);
+    }
+    return '';
+};
+
 /** Only explicit plan tools and native plan decisions can be plan content. */
 export const readPlanPart = (part: Part): { callID: string; text: string } | null => {
     if (part.type !== 'tool' || (part.state.status !== 'pending' && part.state.metadata?.openchamberToolSource === 'mcp')) return null;

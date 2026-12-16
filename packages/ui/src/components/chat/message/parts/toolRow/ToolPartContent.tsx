@@ -20,6 +20,7 @@ import { isMonitorTool } from './coordinationToolModel';
 import { ConciseVerificationFailurePreview, ShellInsightQuickLink } from './ShellInsightViews';
 import { shellInsightIconName, shellInsightTitle } from './shellInsightModel';
 import { useStructuredToolRow } from './useStructuredToolRow';
+import { planTitleOf, readPlanPart } from '../../planPart';
 import { FileContextBadges } from './FileContextBadges';
 import React from 'react';
 import { z } from 'zod';
@@ -289,12 +290,13 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         ? fileLocationMeta.displayPath
         : baseDescriptionPath;
 
-    const description = guestHeader?.subtitle ?? shellFiles?.summary ?? (checklistItems !== null
+    const planTitle = React.useMemo(() => planTitleOf(readPlanPart(part)?.text ?? ''), [part]);
+    const description = planTitle || (guestHeader?.subtitle ?? shellFiles?.summary ?? (checklistItems !== null
         ? t('chat.nativeTasks.summary.checklist', { completed: checklistItems.filter((item) => item.status === 'completed').length, total: checklistItems.length })
-        : (structuredDescription || builtInDescription));
+        : (structuredDescription || builtInDescription)));
     const rowTool = fileTool ?? scriptNamespace ?? (normalizedPartTool || part.tool);
     const isNativeImageView = metadata?.nativeImageView === true;
-    const displayName = guestHeader?.title
+    const displayName = (planTitle ? t('chat.toolPart.plan.title') : guestHeader?.title)
         ?? (primaryShellInsight ? shellInsightTitle(primaryShellInsight, t)
             : isNativeImageView ? t('chat.toolVis.media.viewImage')
                 : isChecklistTool(part.tool) ? t('chat.toolPart.checklist.title') : toolDisplayName(rowTool, t));
@@ -477,7 +479,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                 : descriptionPath && !justificationText && !guestHeader?.subtitle && isFileChangeTool(rowTool)
                     ? <span className="flex min-w-0 max-w-full">{renderAnimatedPathWithIcon(descriptionPath, false, true, false)}</span>
                     : argument;
-        const conciseToolName = guestHeader?.title
+        const conciseToolName = (planTitle ? displayName : guestHeader?.title)
             ?? (primaryShellInsight ? shellInsightTitle(primaryShellInsight, t)
                 : isNativeImageView ? displayName
                     : isChecklistTool(part.tool) ? displayName

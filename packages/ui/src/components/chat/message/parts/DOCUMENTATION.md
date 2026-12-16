@@ -845,7 +845,13 @@ consumers; the message role owns the current context-window boundary.
   decision. Once its approval question records `answered` or `dismissed`
   (`isPlanDecided`), the plan starts folded: the user has acted on it, and the
   execution or the next proposal is what they read next. An `interrupted`
-  approval keeps the plan open, because nothing was decided. `planPart.ts` uses
+  approval keeps the plan open, because nothing was decided. Both
+  representations of a plan name their row by the plan, in both transcript
+  styles: the localized Plan label and `planTitleOf`, the plan's first text
+  line (rules, comments and fences skipped) without heading marks, bold outside
+  code spans or a leading "Plan:". The generic
+  Question/Build Mode name and the question count said nothing about which plan
+  a folded row holds. `planPart.ts` uses
   explicit plan tools and native plan-question metadata, not ordinary question
   text. A question's optional `nativePlanCallID` links it to the original call;
   that call owns proposal order even when an older answer arrives late.
