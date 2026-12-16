@@ -289,6 +289,10 @@ The selected directory's live record owns the chat header; a blank live title sh
 
 The switcher wrapper sits beside the header and uses the header's stacking level. At the chat's level, the later collapsed lead digest can paint over the first session title and intercept its taps.
 
+### Why phone standalone PWAs fix an opaque mobile header at top: 0
+
+iOS 26 standalone PWAs paint a system progressive blur along the top edge unless WebKit's `fixedContainerEdges` sampler hits an opaque, full-width `position: fixed` element at `top: 0` over an opaque root canvas. `MobileHeader` sits above `<main>` in normal flow so nothing scrolls behind it. Keeping its background opaque, fixing it at `top: 0` on phone standalone PWAs, and reserving the same height with `padding-top` on the chat column lets WebKit extend the solid bar color while keeping chat geometry unchanged and leaving tablet side-panel layouts in flow.
+
 ### Why mobile Changes navigation is owned by the project root and not the active repository
 
 The owner key was the runtime and the active repository's directory, so picking another repository in the old picker reset the mode and the route and gave the list another saved offset. With every repository in one list, a stage in another repository makes it active while the user is still reading that list, and opening its file must come back to the same place. The key is now the runtime and the project root; a working-tree route names its repository itself, and what belongs to one repository (the comparison pickers, the commit form, the sync state) is keyed by the active directory.

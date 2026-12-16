@@ -74,7 +74,7 @@ export const MobileHeader: React.FC<{
     <>
       <header
         data-theme-part="header"
-        className="oc-mobile-header relative z-30 flex shrink-0 items-center gap-1 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80"
+        className="oc-mobile-header relative z-30 flex shrink-0 items-center gap-1 bg-background"
         style={{ paddingTop: 'var(--oc-safe-area-top, 0px)' }}
       >
         <div className="flex h-[var(--oc-header-height,56px)] w-full items-center gap-1 px-2">

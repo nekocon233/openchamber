@@ -952,6 +952,38 @@
     height: 100lvh;
   }
 
+  /* Paint the root canvas in standalone PWAs with the live theme background
+     (matching Capacitor's canvas rule) so iOS WebKit's top-edge sampler never
+     falls back to a transparent <html> element. */
+  :root.device-mobile:not(.desktop-runtime):not(.oc-capacitor-app),
+  :root.device-tablet:not(.desktop-runtime):not(.oc-capacitor-app),
+  :root.mobile-pointer:not(.desktop-runtime):not(.oc-capacitor-app),
+  :root.device-mobile:not(.desktop-runtime):not(.oc-capacitor-app) body,
+  :root.device-tablet:not(.desktop-runtime):not(.oc-capacitor-app) body,
+  :root.mobile-pointer:not(.desktop-runtime):not(.oc-capacitor-app) body,
+  :root.device-mobile:not(.desktop-runtime):not(.oc-capacitor-app) #root,
+  :root.device-tablet:not(.desktop-runtime):not(.oc-capacitor-app) #root,
+  :root.mobile-pointer:not(.desktop-runtime):not(.oc-capacitor-app) #root {
+    background-color: var(--background);
+  }
+
+  /* Anchor the opaque mobile header at top: 0 on phone standalone PWAs so
+     WebKit's fixedContainerEdges sampler sees a full-width, opaque, fixed
+     header instead of painting a progressive status-bar blur over it. Tablet
+     layouts mount .oc-ipad-sidebar beside the chat column and keep the header
+     in flow. */
+  :root:not(.oc-capacitor-app) .oc-mobile-app-shell:not(:has(> .oc-ipad-sidebar)) > :has(> .oc-mobile-header) {
+    padding-top: calc(var(--oc-safe-area-top, 0px) + var(--oc-header-height, 56px));
+  }
+
+  :root:not(.oc-capacitor-app) .oc-mobile-app-shell:not(:has(> .oc-ipad-sidebar)) .oc-mobile-header {
+    position: fixed;
+    top: 0;
+    inset-inline: 0;
+    padding-left: var(--oc-safe-area-left, 0px);
+    padding-right: var(--oc-safe-area-right, 0px);
+  }
+
   /* Top toasts: same offset the Capacitor shell already applies — without it
      they render under the clock / Dynamic Island. */
   :root:not(.oc-capacitor-app) [data-sonner-toaster][data-y-position='top'] {
