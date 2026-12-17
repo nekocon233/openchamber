@@ -43,6 +43,7 @@ export const Radio = React.memo<RadioProps>(function Radio({
   return (
     <button
       type="button"
+      data-slot="radio"
       role={deselectable ? undefined : 'radio'}
       onClick={handleClick}
       onKeyDown={handleKeyDown}

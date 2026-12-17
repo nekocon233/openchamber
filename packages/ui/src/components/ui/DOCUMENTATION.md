@@ -73,7 +73,7 @@ This folder owns runtime-independent controls and their Base UI integration, inc
 - Scrollbar visibility remains separate from positioning. Suppressed programmatic motion does no DOM work, and revealing a thumb refreshes overflow and position; hover visibility spans both the scroller and its sibling thumb so the hide timer cannot fire between their pointer events.
 - `useScrollShadow` tolerates fractional end offsets, avoids observing the attributes it writes, and clears those attributes when a retained scroller stops owning the shared fade. Opaque scrollers use sibling fade bands inside a positioned frame, with the same surface colour.
 - `ActionToolbar` callers keep the status slot's width stable and report menu openings to focus owners. Button recognition attributes also reach folded menu items; `onMenuSelect` handles actions whose transient completion check would disappear with the menu.
-- Checkbox and radio fill follows React props from the first paint. Their selected marks stay neutral, primary colour stays reserved for primary actions, and a real outline remains visible during hover and press.
+- Checkbox and radio fill follows React props from the first paint. Their selected marks stay neutral, primary colour stays reserved for primary actions, and a real outline remains visible during hover and press. `Radio` marks its button with `data-slot="radio"` so the mobile touch-target rule in `styles/mobile.css` excludes both `role="radio"` and `deselectable` toggle-button radios from the 36px floor; their enclosing option row provides the touch target.
 - Dropdown trigger callers add layout classes only. Shared trigger geometry and interaction colours come from `dropdownTriggerVariants`; raised controls use the canvas tone in light themes because the elevated tone is darker than the page.
 - Exact Ctrl+N/P remain dropdown navigation commands during composition; other composing keys pass through. Physical key codes preserve those commands on non-Latin layouts.
 - Dates use local ISO dates, and a date picker that becomes disabled closes its calendar so an answer from another device cannot change a frozen field. Mobile sheet search stays above the list and avoids autofocus so the keyboard does not cover the choices.
@@ -301,3 +301,7 @@ Web fallback commands apply only to package-manager installations because they c
 ### Why a hidden row keeps its size and not the 0 it measures
 
 Virtual lists measure rows through `lib/measure-shown-row.ts`. Every row of a hidden list measures 0, so the list mounted more rows to fill the space, measured those as 0 too, and React stopped it with too many updates: a large JSON tree hidden at its end lost its whole view.
+
+### Why `mobile.css` excludes `[data-slot="radio"]` alongside `[role="radio"]`
+
+`Radio` drops `role="radio"` and uses `aria-pressed` when `deselectable` is enabled because WAI-ARIA radio buttons cannot be unchecked. Relying on `:not([role="radio"])` alone let the unlayered 36px touch-target floor override `Radio`'s 14px size classes on touch devices, while keeping `:not([role="radio"])` still covers inline `<button role="radio">` pickers that do not use `Radio`.
