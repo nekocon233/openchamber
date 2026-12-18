@@ -41,10 +41,9 @@ export const MagpieUsage = ({ accounts, compact = false, trends }: {
         const used = window.usedPercent;
         const tone = used !== null && used >= 80 ? 'error' : used !== null && used >= 50 ? 'warning' : 'default';
         const trend = trends ? magpieWorkStatusTrend(label, window) : undefined;
-        const paceCycle = trends === 'current' && !account.error ? magpieWorkStatusPaceCycle(label, window) : null;
+        const paceCycle = trends ? magpieWorkStatusPaceCycle(label, window) : null;
         const left = window.remainingPercent;
-        const current = paceCycle && left !== null ? { cycle: paceCycle, left, at: account.sampledAt } : null;
-        const comparison = current ? magpieQuotaComparison(current.cycle, current.left, now) : null;
+        const comparison = trends === 'current' && !account.error ? magpieQuotaComparison(paceCycle, left, now) : null;
         const pace = comparison?.difference ?? null;
         const paceLabel = pace === null || pace === 0
           ? null
@@ -70,8 +69,14 @@ export const MagpieUsage = ({ accounts, compact = false, trends }: {
             </span>}
           </>}
         />;
-        return trend === undefined ? row : (
-          <MagpieQuotaTrendPopover key={label} trend={trend} current={comparison ? current : null} label={windowLabel} mobile={isMobile}
+        if (trend === undefined) return row;
+        const chart = trend && {
+          points: trend.points,
+          cycle: paceCycle ?? trend.cycle ?? null,
+          current: comparison && left !== null ? { left, at: account.sampledAt } : null,
+        };
+        return (
+          <MagpieQuotaTrendPopover key={label} chart={chart} label={windowLabel} mobile={isMobile}
             rowLabel={[title, windowLabel, value, paceLabel, resetFull].filter(Boolean).join(' · ')}>
             {row}
           </MagpieQuotaTrendPopover>

@@ -14,28 +14,31 @@ import { useQuotaStore } from '@/stores/useQuotaStore';
 import { useUIStore } from '@/stores/useUIStore';
 import type { MagpieQuotaTrend } from '@/types/quota';
 
-export type MagpieCurrentReading = { cycle: MagpiePaceCycle; left: number; at: number | null };
+type MagpieTrendChartProps = {
+  points: MagpieQuotaTrend['points'];
+  cycle: MagpiePaceCycle | null;
+  current: { left: number; at: number | null } | null;
+};
 
 const CHART_WIDTH = 256;
 const CHART_HEIGHT = 78;
 const INSET = 4;
 
-function MagpieTrendChart({ trend, current }: { trend: MagpieQuotaTrend; current: MagpieCurrentReading | null }) {
+function MagpieTrendChart({ points, cycle, current }: MagpieTrendChartProps) {
   const { t } = useI18n();
   const timeFormat = useUIStore(state => state.timeFormatPreference);
   const showRemaining = useQuotaStore(state => state.displayMode === 'remaining');
   const [sampleIndex, setSampleIndex] = React.useState<number | null>(null);
   const live = sampleIndex === null ? current : null;
   const now = useDurationTickerNow(live !== null);
-  const { points, cycle } = trend;
   const first = points[0];
   const latest = points.at(-1);
   if (!first || !latest) return null;
 
   const index = Math.min(sampleIndex ?? points.length - 1, points.length - 1);
   const sample = live ? { at: live.at ?? latest.at, left: live.left } : points[index] ?? latest;
-  const start = Math.min(cycle?.start ?? first.at, sample.at);
-  const end = Math.max(cycle?.reset ?? latest.at, sample.at);
+  const start = Math.min(first.at, current?.at ?? first.at, cycle?.start ?? first.at);
+  const end = Math.max(latest.at, current?.at ?? latest.at, cycle?.reset ?? latest.at);
   const liveIsRecorded = live === null || (sample.at === latest.at && sample.left === latest.left);
   const available = end > start;
   const x = (at: number) => INSET + (CHART_WIDTH - 2 * INSET) * (at - start) / (end - start);
@@ -49,8 +52,9 @@ function MagpieTrendChart({ trend, current }: { trend: MagpieQuotaTrend; current
   const stamp = (at: number) => formatDateTimeForPreference(at, timeFormat, {
     month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit',
   });
-  const comparison = live ? magpieQuotaComparison(live.cycle, live.left, now) : null;
-  const reference = comparison?.referenceLeft ?? (cycle ? magpieReferenceLeft(cycle, sample.at) : null);
+  const comparison = live ? magpieQuotaComparison(cycle, live.left, now) : null;
+  const reference = comparison?.referenceLeft ?? (cycle && cycle.start <= sample.at && sample.at < cycle.reset
+    ? magpieReferenceLeft(cycle, sample.at) : null);
   const readingAt = stamp(sample.at);
   const actual = percent(display(sample.left));
   const comparisonKey = comparison
@@ -63,7 +67,7 @@ function MagpieTrendChart({ trend, current }: { trend: MagpieQuotaTrend; current
   const referenceLabel = t(showRemaining ? 'chat.workStatus.magpie.trend.reference' : 'chat.workStatus.magpie.trend.referenceUsage');
   const difference = comparison?.difference ?? (reference === null ? null : magpiePaceDifference(reference, sample.left));
   const summary = difference === null
-    ? t('chat.workStatus.magpie.trend.unknownCycle')
+    ? cycle ? actualLabel : t('chat.workStatus.magpie.trend.unknownCycle')
     : difference === 0 ? t('chat.workStatus.magpie.trend.onPace') : t(
       difference > 0 ? 'chat.workStatus.magpie.trend.ahead' : 'chat.workStatus.magpie.trend.behind',
       { difference: pacePercentages.format(Math.abs(difference) / 100) },
@@ -120,7 +124,7 @@ function MagpieTrendChart({ trend, current }: { trend: MagpieQuotaTrend; current
                 <line key={left} x1={x(start)} x2={x(end)} y1={y(left)} y2={y(left)}
                   className="stroke-[var(--interactive-border)]" vectorEffect="non-scaling-stroke" />
               ))}
-              {cycle && <line x1={x(start)} x2={x(end)} y1={sampleY(100)} y2={sampleY(0)}
+              {cycle && <line x1={x(cycle.start)} x2={x(cycle.reset)} y1={sampleY(100)} y2={sampleY(0)}
                 strokeDasharray="4 3" className="stroke-muted-foreground" vectorEffect="non-scaling-stroke" />}
               <line x1={x(sample.at)} x2={x(sample.at)} y1={y(100)} y2={y(0)}
                 className="stroke-muted-foreground opacity-45" vectorEffect="non-scaling-stroke" />
@@ -149,9 +153,8 @@ function MagpieTrendChart({ trend, current }: { trend: MagpieQuotaTrend; current
   );
 }
 
-export function MagpieQuotaTrendPopover({ trend, current, label, rowLabel, mobile, children }: {
-  trend: MagpieQuotaTrend | null;
-  current: MagpieCurrentReading | null;
+export function MagpieQuotaTrendPopover({ chart, label, rowLabel, mobile, children }: {
+  chart: MagpieTrendChartProps | null;
   label: string;
   rowLabel: string;
   mobile: boolean;
@@ -186,7 +189,7 @@ export function MagpieQuotaTrendPopover({ trend, current, label, rowLabel, mobil
               <Icon name="line-chart" className="size-[13px] shrink-0 text-muted-foreground" />
               <span dir="auto" className="truncate oc-ui-start-align" title={label}>{label}</span>
             </Popover.Title>
-            {trend ? <MagpieTrendChart trend={trend} current={current} /> : (
+            {chart ? <MagpieTrendChart {...chart} /> : (
               <p className="typography-meta text-muted-foreground">{t('chat.workStatus.magpie.trend.unavailable')}</p>
             )}
           </Popover.Popup>

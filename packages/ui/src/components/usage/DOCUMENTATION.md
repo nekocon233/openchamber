@@ -31,25 +31,23 @@ external response parsing and source identity.
   never waits for history to match the reading, so a row has one whenever it
   has a percentage, a reset and a length. A live pace label ends at reset. Low
   balances keep their quota tone in either display mode.
-- The plot follows time from left to right and always spans the reading it
-  marks, including a reading newer than the last recorded sample. Both series
-  and sample readouts follow the selected quota display mode. The default
-  popup shows the row's comparison with the timestamp of that reading.
-  Inspecting a sample compares it at its recorded time. A stale or expired
-  cycle can still show its historical readings.
+- The plot runs from left to right and includes every recorded sample and the
+  current reading. The dashed line and reference text use the row's cycle.
+  The popup compares the latest reading against the pace now. Selecting a
+  sample compares it at its recorded time. Samples outside the cycle keep
+  their actual value only. A failed refresh or reset ends the live comparison
+  and leaves the historical reference intact. A row with no known reset can
+  still use the recorded cycle for history. Both series follow the selected
+  quota display mode.
 
 ## Decisions
 
-### Why the pace label comes from the reset time and not from history
+### Why the row and chart share the same reset time
 
-The label used to take the cycle's start from Magpie's recorded history and
-showed nothing unless the account's reading matched the latest recorded
-sample. A busy account whose history could not confirm a cycle start lost its
-label every week. The maintainer wants the label to be the plain comparison:
-used share against the share of the week that has passed. A Magpie window
-names its length and reports its reset, which is all the comparison needs.
-History still draws the chart and lends its cycle's length to a window whose
-name gives none.
+An increase in remaining quota can split the recorded history within a week.
+Requiring a confirmed start from history hid the reference line even when
+the row could calculate the pace from the window length and reset time.
+The line spans exactly that window, even if the plot includes older samples.
 
 ### When the current pace redraws the row
 

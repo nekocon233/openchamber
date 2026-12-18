@@ -114,8 +114,12 @@ test('the trend opens with the current reference and keeps each selected sample 
   const trendAccounts: QuotaAccount[] = [{
     id: 'weekly', providerId: 'claude', providerName: 'Claude Code', accountLabel: null, planLabel: null, sampledAt, error: null,
     windows: { '7d': { ...window, usedPercent: 49, remainingPercent: 51, resetAt: reset,
-      magpieTrend: { cycle: { start, reset }, matchesSnapshot: true,
-        points: [{ at: start + duration * 0.35, left: 65 }, { at: sampledAt, left: 51 }] } } },
+      magpieTrend: { cycle: { start: start - duration * 0.1, reset }, matchesSnapshot: true,
+        points: [
+          { at: start - duration * 0.05, left: 95 },
+          { at: start + duration * 0.35, left: 65 },
+          { at: sampledAt, left: 51 },
+        ] } } },
   }];
   try {
     await act(async () => root.render(<I18nProvider><MagpieUsage accounts={trendAccounts} compact trends="current" /></I18nProvider>));
@@ -127,6 +131,13 @@ test('the trend opens with the current reference and keeps each selected sample 
     expect(popup?.textContent).toContain('3.3% below even usage');
     expect(reading()).toContain('49% used · 52.3% at even pace now');
     await act(async () => slider?.dispatchEvent(new globalThis.window.KeyboardEvent('keydown', { key: 'Home', bubbles: true })));
+    expect(reading()).toContain('5% used');
+    expect(reading()).not.toContain('at even pace');
+    expect(popup?.textContent).not.toContain('Cycle timing unknown');
+    const olderPoint = Number(slider?.querySelector('circle')?.getAttribute('cx'));
+    expect(olderPoint).toBeGreaterThan(0);
+    expect(olderPoint).toBeLessThan(Number(slider?.querySelector('line[stroke-dasharray]')?.getAttribute('x1')));
+    await act(async () => slider?.dispatchEvent(new globalThis.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })));
     expect(reading()).toContain('35% used · 35% at even pace');
     expect(reading()).not.toContain('now');
     await act(async () => slider?.dispatchEvent(new globalThis.window.KeyboardEvent('keydown', { key: 'End', bubbles: true })));
@@ -136,7 +147,7 @@ test('the trend opens with the current reference and keeps each selected sample 
   }
 });
 
-test('a reading newer than the recorded history stays on the chart, and stepping back starts at the newest record', async () => {
+test('without a recorded cycle the reference line and readings use the same week, including a newer current reading', async () => {
   const day = 24 * 60 * 60_000;
   const reset = Date.parse('2026-12-20T07:00:00Z');
   const clock = spyOn(Date, 'now');
@@ -159,9 +170,15 @@ test('a reading newer than the recorded history stays on the chart, and stepping
     const dot = Number(popup?.querySelector('circle')?.getAttribute('cx'));
     expect(dot).toBeGreaterThan(0);
     expect(dot).toBeLessThanOrEqual(256);
-    expect(slider?.getAttribute('aria-valuetext')).toContain('39% used');
+    expect(slider?.getAttribute('aria-valuetext')).toContain('39% used · 50% at even pace now');
+    expect(popup?.textContent).toContain('Reference usage');
+    expect(slider?.querySelector('line[stroke-dasharray]')).toBeTruthy();
     await act(async () => slider?.dispatchEvent(new globalThis.window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })));
-    expect(slider?.getAttribute('aria-valuetext')).toContain('30% used');
+    expect(slider?.getAttribute('aria-valuetext')).toContain('30% used · 35.7% at even pace');
+    clock.mockReturnValue(reset);
+    await act(async () => root.render(<I18nProvider><MagpieUsage accounts={busy} compact trends="current" /></I18nProvider>));
+    expect(slider?.getAttribute('aria-valuetext')).toContain('30% used · 35.7% at even pace');
+    expect(slider?.querySelector('line[stroke-dasharray]')).toBeTruthy();
   } finally {
     clock.mockRestore();
   }
