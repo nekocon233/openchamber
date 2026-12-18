@@ -255,5 +255,34 @@ describe('edge swipe selection isolation', () => {
       touch('touchend', endX);
       expect(opened).toEqual([]);
     });
+
+    test(`${side}: shadow DOM horizontal scroller owns the gesture while it can scroll`, () => {
+      const host = document.createElement('div');
+      const shadow = host.attachShadow({ mode: 'open' });
+      const code = document.createElement('div');
+      code.style.overflowX = 'auto';
+      Object.defineProperty(code, 'clientWidth', { value: 390 });
+      Object.defineProperty(code, 'scrollWidth', { value: 900 });
+      code.scrollLeft = side === 'left' ? 510 : 0;
+      const line = document.createElement('span');
+      code.append(line);
+      shadow.append(code);
+      scroller.parentElement?.append(host);
+      try {
+        const startEvent = Object.assign(new Event('touchstart', { bubbles: true, cancelable: true, composed: true }), {
+          touches: [{ clientX: startX, clientY: 100 }],
+          changedTouches: [{ clientX: startX, clientY: 100 }],
+        });
+        const endEvent = Object.assign(new Event('touchend', { bubbles: true, cancelable: true, composed: true }), {
+          touches: [],
+          changedTouches: [{ clientX: endX, clientY: 100 }],
+        });
+        line.dispatchEvent(startEvent);
+        line.dispatchEvent(endEvent);
+        expect(opened).toEqual([]);
+      } finally {
+        host.remove();
+      }
+    });
   }
 });

@@ -46,7 +46,7 @@ export function PullRequestComparisonSelector({ comparison, mobile = false }: {
   };
   const selected = comparison.selectedSource;
   const selectedLabel = selected ? `${reference(selected.number)}${revisionSuffix(selected)}` : label;
-  const trigger = <Button variant="ghost" className={cn(dropdownTriggerVariants({ size: mobile ? 'mobile' : 'default' }), 'min-w-0 max-w-48')}
+  const trigger = <Button variant="ghost" className={cn(dropdownTriggerVariants({ size: mobile ? 'mobile' : 'default' }), 'min-w-0 shrink max-w-48')}
     data-mobile-comparison-trigger={mobile || undefined}
     onClick={sheet ? () => changeOpen(true) : undefined}
     aria-haspopup={sheet ? 'dialog' : undefined} aria-expanded={sheet ? open : undefined}

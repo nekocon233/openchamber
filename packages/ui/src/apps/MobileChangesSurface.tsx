@@ -64,7 +64,6 @@ import { useRequestedCommitComparison } from '@/hooks/useRequestedCommitComparis
 import { usePullRequestComparison } from '@/hooks/usePullRequestComparison';
 import { PullRequestComparisonSelector } from '@/components/views/git/PullRequestComparisonSelector';
 import { useMobileChangesReview as useMobilePrReview } from './useMobilePullRequestReview';
-import { ChangeRequestDiffUnavailable } from '@/components/views/git/ChangeRequestDiffUnavailable';
 import { useGitComparison, type GitComparisonSource } from '@/hooks/useGitComparison';
 import { useGitBaseBranchStore } from '@/stores/useGitBaseBranchStore';
 import { usePullRequestSelectionStore } from '@/stores/usePullRequestSelectionStore';
@@ -108,10 +107,13 @@ import { findFileRepository } from '@/lib/nestedRepositories';
 import { isFilePathWithinDirectory, isSameRepoFile, toAbsoluteFilePath } from '@/lib/path-utils';
 import { MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS, MOBILE_HEADER_TITLE_CLASS } from '@/components/ui/mobileHeader';
 import { MobileComparisonFileList } from './MobileChangesFiles';
+import { MobileComparisonFallback } from './MobileComparisonFallback';
 import { MobileChangesState, MobileCleanState, MobileDiffDetail } from './MobileDiffDetail';
+import { MobilePullRequestHeaderActions } from './MobilePullRequestHeaderActions';
+import { filterMobilePrFiles, hasMobileComparisonFallback, orderMobilePrFiles, useMobilePrReviewPrefs } from './mobilePrReviewPrefs';
 
-const PullRequestReviewSidebar = lazyWithChunkRecovery(() => import('@/components/views/diffView/PullRequestReviewSidebar')
-  .then(({ PullRequestReviewSidebar }) => ({ default: PullRequestReviewSidebar })));
+const MobilePullRequestReview = lazyWithChunkRecovery(() => import('./MobilePullRequestReview')
+  .then(({ MobilePullRequestReview }) => ({ default: MobilePullRequestReview })));
 
 type SyncAction = 'fetch' | 'pull' | 'sync' | 'publish' | null;
 
@@ -244,6 +246,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
   });
   const [comparisonListMode, setComparisonListMode] = React.useState<'tree' | 'flat'>('tree');
   const isComparisonTree = comparisonListMode === 'tree';
+  const { wrapLines: prWrapLines, setWrapLines: setPrWrapLines, listMode: prListMode, setListMode: setPrListMode } = useMobilePrReviewPrefs();
 
   React.useEffect(() => {
     if (!initialCommit || takenCommitRequests.has(initialCommit) || !commitRequestShown(currentDirectory, initialCommit)) return;
@@ -338,7 +341,9 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
   const requestedPr = usePullRequestSelectionStore((state) => (rootDirectory ? state.diffRequests.get(rootDirectory) : undefined));
   React.useEffect(() => {
     if (!requestedPr) return;
-    setNavigation({ ownerKey, mode: 'pr', route: LIST_ROUTE });
+    setNavigation((current) => (current.ownerKey === ownerKey && current.mode === 'pr' && current.route.type !== 'walkthrough'
+      ? current
+      : { ownerKey, mode: 'pr', route: LIST_ROUTE }));
   }, [ownerKey, requestedPr]);
   const prComparison = usePullRequestComparison(currentDirectory || null, currentBranch, binding.contexts[0] ?? null, visible && mode === 'pr' && isGitRepo === true, requestedPr);
   const prChangeRequestTerm = useChangeRequestTerm(prComparison.provider);
@@ -416,9 +421,32 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
       action: { label: t('diffFilter.restoreType'), onClick: () => restoreType(path) },
     });
   }, [isFileHidden, restoreType, route, setRoute, t, visible]);
+  const selectedDiff = useGitStore(React.useCallback((state) => {
+    if (!detail || route.type !== 'diff') return null;
+    return state.directories.get(detail.directory)?.diffCache.get(diffCacheKey(detail.path, route.staged)) ?? null;
+  }, [detail, route]));
+  const visibleTurnFiles = React.useMemo(() => turnFiles.filter((file) => isFileVisible(file.path)), [isFileVisible, turnFiles]);
+  const visibleComparisonFiles = React.useMemo(() => (comparisonFiles ? comparisonFiles.filter((file) => isFileVisible(file.path)) : null), [comparisonFiles, isFileVisible]);
+  const prFileOrder = React.useMemo(() => orderMobilePrFiles(visibleComparisonFiles, Boolean(reviewContext), prListMode), [prListMode, reviewContext, visibleComparisonFiles]);
+  const comparisonOrder = mode === 'turn' ? visibleTurnFiles : prFileOrder;
+  const { unreviewedOnly, setUnreviewedOnly, shownChangeGroups, isWorkingReviewed, comparisonReviewedPaths,
+    toggleWorkingReview, toggleComparisonReview, toggleComparisonReviewInPlace } = useMobileReviewedFiles({
+    runtimeKey, mode, groups: working.groups, selectedDiff, setRoute,
+    openWorkingFile: (entry) => working.openDiff(entry.path, entry.section === 'staged', entry.repository),
+    comparison: {
+      files: comparisonOrder, key: comparison.key, activeDiffScope: mode,
+      directory: mode === 'working' ? null : mode === 'turn' ? turnDirectory : currentDirectory,
+      filesReady: mode === 'turn' ? hasTurnData : comparisonFiles !== null,
+      qualifiedBranchBase: branchComparison.base, currentBranch, selectedCommitHash, selectedPr,
+      turnSessionId, turnId: selectedTurn?.turnId, comparisonFiles: comparison.files, lastTurnDiffData: turnDiffData,
+    },
+  });
+  const [commentOpenNonce, setCommentOpenNonce] = React.useState(0);
   const openCommentFile = React.useCallback((path: string, sourceKey: string) => {
+    if (unreviewedOnly && comparisonReviewedPaths.has(path)) setUnreviewedOnly(false);
+    setCommentOpenNonce((value) => value + 1);
     setRoute({ type: 'comparison', path, sourceKey });
-  }, [setRoute]);
+  }, [comparisonReviewedPaths, setRoute, setUnreviewedOnly, unreviewedOnly]);
   const {
     commentTarget, unavailablePath: commentUnavailablePath, onTargetReached: onCommentTargetDone, clearCommentTargets,
   } = useMobileChangesCommentNavigation({
@@ -427,9 +455,15 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     comparisonKey: comparison.key, comparisonFiles: comparison.files, comparisonError: comparison.error,
     commentOrigin, openComparison: changeMode, openComparisonFile: openCommentFile,
   });
+  const advanceComparisonReview = (path: string) => toggleComparisonReview(path, clearCommentTargets);
+  const prFilesState = React.useMemo(
+    () => filterMobilePrFiles(prFileOrder, unreviewedOnly, comparisonReviewedPaths),
+    [comparisonReviewedPaths, prFileOrder, unreviewedOnly],
+  );
   const activeComparisonPath = route.type === 'comparison' && route.sourceKey === comparison.key && isFileVisible(route.path)
+    && (!reviewContext || !unreviewedOnly || !comparisonReviewedPaths.has(route.path))
     ? route.path
-    : reviewContext && route.type !== 'walkthrough' ? comparisonFiles?.find((file) => isFileVisible(file.path))?.path ?? null : null;
+    : reviewContext && route.type !== 'walkthrough' ? prFilesState.shownFiles[0]?.path ?? null : null;
   const comparisonDiff = useMobileComparisonDiff(comparison, {
     activeComparisonPath,
     visible,
@@ -447,15 +481,15 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
       : current);
   }, [comparison.key, ownerKey]);
 
-  const listKey = route.type !== 'list'
+  const listMounted = Boolean(reviewContext) || route.type === 'list';
+  const listKey = !listMounted
     ? null
     : mode === 'working'
       ? `${ownerKey}|working`
       : mode === 'turn'
         ? `${ownerKey}|turn|${currentSessionId ?? ''}`
         : comparison.key ? `${ownerKey}|${comparison.key}` : null;
-  const listReady = route.type === 'list'
-    && (mode === 'working' || (mode === 'turn' ? turnDiffSettled : comparisonFiles !== null));
+  const listReady = listMounted && (mode === 'working' || (mode === 'turn' ? turnDiffSettled : comparisonFiles !== null));
 
   React.useEffect(() => {
     if (!turnFileRequest || !visible || turnFileRequest.origin !== initialDiff) return;
@@ -517,11 +551,6 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     () => changeEntries.filter(isStagedStatusFile),
     [changeEntries],
   );
-
-  const selectedDiff = useGitStore(React.useCallback((state) => {
-    if (!detail || route.type !== 'diff') return null;
-    return state.directories.get(detail.directory)?.diffCache.get(diffCacheKey(detail.path, route.staged)) ?? null;
-  }, [detail, route]));
 
   const selectedFileEntry = React.useMemo(() => {
     if (route.type !== 'diff') return null;
@@ -830,27 +859,6 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     openConflictDialog(currentDirectory, filesWithConflicts, mergeInProgress ? 'merge' : 'rebase');
   }, [currentDirectory, mergeInProgress, openConflictDialog, status?.files]);
 
-  const visibleTurnFiles = React.useMemo(
-    () => turnFiles.filter((file) => isFileVisible(file.path)),
-    [isFileVisible, turnFiles],
-  );
-  const visibleComparisonFiles = React.useMemo(
-    () => (comparisonFiles ? comparisonFiles.filter((file) => isFileVisible(file.path)) : null),
-    [comparisonFiles, isFileVisible],
-  );
-  const comparisonOrder = mode === 'turn' ? visibleTurnFiles : visibleComparisonFiles;
-  const { unreviewedOnly, setUnreviewedOnly, shownChangeGroups, isWorkingReviewed, comparisonReviewedPaths,
-    toggleWorkingReview, toggleComparisonReview } = useMobileReviewedFiles({
-    runtimeKey, mode, groups: working.groups, selectedDiff, setRoute, clearCommentTargets,
-    openWorkingFile: (entry) => working.openDiff(entry.path, entry.section === 'staged', entry.repository),
-    comparison: {
-      files: comparisonOrder, key: comparison.key, activeDiffScope: mode,
-      directory: mode === 'working' ? null : mode === 'turn' ? turnDirectory : currentDirectory,
-      filesReady: mode === 'turn' ? hasTurnData : comparisonFiles !== null,
-      qualifiedBranchBase: branchComparison.base, currentBranch, selectedCommitHash, selectedPr,
-      turnSessionId, turnId: selectedTurn?.turnId, comparisonFiles: comparison.files, lastTurnDiffData: turnDiffData,
-    },
-  });
   const allReviewed = () => <MobileChangesState message={t('diffView.reviewed.allReviewed')} />;
   const workingRowsFor = working.rowsFor;
   const everyFileReviewed = shownChangeGroups.length === 0 && working.groups.length > 0;
@@ -969,7 +977,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         diff={turnDiffData.get(route.path) ?? null}
         fileExists={turnFiles.some((file) => file.path === route.path)}
         isReviewed={comparisonReviewedPaths.has(route.path)}
-        onToggleReviewed={() => toggleComparisonReview(route.path)}
+        onToggleReviewed={() => advanceComparisonReview(route.path)}
         onBack={() => setRoute(LIST_ROUTE)} visible={visible}
       />
     );
@@ -993,69 +1001,47 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
       </ChangeRequestReviewContext.Provider>
     );
   }
+  const activeComparisonFile = activeComparisonPath ? comparison.files?.find((file) => file.path === activeComparisonPath) ?? null : null;
   const comparisonDetail = activeComparisonPath ? (
     <MobileDiffDetail
-      key={activeComparisonPath}
-      path={activeComparisonPath}
-      previousPath={comparison.files?.find((file) => file.path === activeComparisonPath)?.previousPath}
-      subtitle={[modeLabel, sourceLabel].filter(Boolean).join(' · ')}
-      commentOrigin={commentOrigin}
-      fileExists={!comparison.files || comparison.files.some((file) => file.path === activeComparisonPath)}
+      key={activeComparisonPath} path={activeComparisonPath} previousPath={activeComparisonFile?.previousPath}
+      subtitle={reviewContext ? undefined : [modeLabel, sourceLabel].filter(Boolean).join(' · ')}
+      insertions={reviewContext ? activeComparisonFile?.insertions : undefined} deletions={reviewContext ? activeComparisonFile?.deletions : undefined}
+      commentOrigin={commentOrigin} fileExists={!comparison.files || comparison.files.some((file) => file.path === activeComparisonPath)}
       isReviewed={comparisonReviewedPaths.has(activeComparisonPath)}
-      onToggleReviewed={comparison.files ? () => toggleComparisonReview(activeComparisonPath) : undefined}
+      onToggleReviewed={comparison.files ? () => advanceComparisonReview(activeComparisonPath) : undefined}
+      showReviewedInHeader={!reviewContext} compactHeader={Boolean(reviewContext)} compactPadding={Boolean(reviewContext)}
+      wrapLines={reviewContext ? prWrapLines : true} onToggleWrapLines={reviewContext ? () => setPrWrapLines(!prWrapLines) : undefined}
       targetLine={commentTarget && commentTarget.sourceKey === comparison.key && commentTarget.path === activeComparisonPath
-        ? { line: commentTarget.line, side: commentTarget.side, nonce: commentTarget.nonce }
-        : null}
-      onTargetReached={onCommentTargetDone}
-      onBack={reviewContext ? undefined : () => { clearCommentTargets(); setRoute(LIST_ROUTE); }} visible={visible}
-      {...comparisonDiff}
+        ? { line: commentTarget.line, side: commentTarget.side, nonce: commentTarget.nonce } : null}
+      onTargetReached={onCommentTargetDone} onBack={reviewContext ? undefined : () => { clearCommentTargets(); setRoute(LIST_ROUTE); }}
+      visible={visible} {...comparisonDiff}
     />
   ) : null;
   if (comparisonDetail && !reviewContext) {
     return <ChangeRequestReviewContext.Provider value={changeRequestReview}>{comparisonDetail}</ChangeRequestReviewContext.Provider>;
   }
 
+  const shownComparisonFiles = reviewContext
+    ? prFilesState.shownFiles
+    : (unreviewedOnly ? (visibleComparisonFiles ?? []).filter((file) => !comparisonReviewedPaths.has(file.path)) : (visibleComparisonFiles ?? []));
+  const fallbackProps = {
+    mode, prComparison, hasSelectedPr: Boolean(selectedPr), prTerm: prChangeRequestTerm, branchComparison,
+    hasSelectedCommit: Boolean(selectedCommitHash), commitComparison, onRefreshCommit: () => void commitComparison.refresh(),
+    comparison, onRefreshComparison: () => void comparison.refresh(),
+    fileCount: comparisonFiles ? comparisonFiles.length : null, sourceLabel,
+    allHiddenByFilter: Boolean(comparisonFiles && fileFilter.hiddenCount === comparisonFiles.length),
+    onRestoreFilter: fileFilter.restoreAll, shownCount: shownComparisonFiles.length,
+  };
+  const comparisonFallbackNode = hasMobileComparisonFallback(fallbackProps) ? <MobileComparisonFallback {...fallbackProps} /> : null;
+
   const renderComparison = () => {
-    if (mode === 'pr' && prComparison.diffUnavailable) return <ChangeRequestDiffUnavailable provider={prComparison.provider} className="h-full" />;
-    if (mode === 'pr' && !selectedPr) return <MobileChangesState loading={prComparison.loading} message={prComparison.error ?? (prComparison.loading
-      ? t(changeRequestCopy('session.githubPrPicker.loading.pullRequests', prChangeRequestTerm))
-      : t(changeRequestCopy('pullRequestComparison.select', prChangeRequestTerm)))} />;
-    if (mode === 'branch' && !branchComparison.base) {
-      return <MobileChangesState
-        loading={!branchComparison.resolved}
-        message={branchComparison.resolved ? t('gitView.pr.toast.baseBranchRequired') : t('diffView.branch.resolvingBase')}
-      />;
-    }
-    if (mode === 'commit' && !selectedCommitHash) {
-      return <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-        {commitComparison.loading && <Icon name="loader-4" className="size-5 animate-spin text-muted-foreground" />}
-        <p className="typography-ui-label text-muted-foreground">{commitComparison.loading ? t('diffView.state.loadingChanges') : commitComparison.error ?? t('commitComparison.noCommits')}</p>
-        {commitComparison.error && <Button variant="outline" size="lg" onClick={() => void commitComparison.refresh()}>{t('diffView.actions.retry')}</Button>}
-      </div>;
-    }
-    if (comparison.error) {
-      return <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-        <p className="typography-ui-label font-semibold">{t('diffView.state.failedToLoadDiff')}</p>
-        <p className="typography-meta text-muted-foreground">{comparison.error}</p>
-        <Button variant="outline" size="lg" onClick={() => void comparison.refresh()}>{t('diffView.actions.retry')}</Button>
-      </div>;
-    }
-    if (!comparisonFiles) return <MobileChangesState loading message={t('diffView.state.loadingChanges')} />;
-    if (comparisonFiles.length === 0) {
-      return <MobileChangesState icon={mode === 'branch'} message={mode === 'pr' ? t('walkthrough.blocked.emptyDiff.description') : mode === 'commit'
-        ? t('commitComparison.emptyDiff')
-        : t('diffView.branch.empty', { base: sourceLabel ?? '' })} />;
-    }
-    if (fileFilter.hiddenCount === comparisonFiles.length) return <DiffFileFilterEmpty onRestore={fileFilter.restoreAll} />;
-    const visibleFiles = visibleComparisonFiles ?? [];
-    const shownFiles = unreviewedOnly ? visibleFiles.filter((file) => !comparisonReviewedPaths.has(file.path)) : visibleFiles;
-    if (shownFiles.length === 0) return allReviewed();
+    if (comparisonFallbackNode) return comparisonFallbackNode;
     return <MobileComparisonFileList
-      viewMode={reviewContext ? 'tree' : comparisonListMode}
-      selectedPath={reviewContext ? activeComparisonPath : null}
+      viewMode={comparisonListMode}
       collapsedDirectories={collapsedDirectories}
       onToggleDirectory={toggleTreeDirectory}
-      files={shownFiles}
+      files={shownComparisonFiles}
       memoryKey={listKey}
       memoryReady={listReady}
       onSelect={(path) => {
@@ -1091,7 +1077,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
   return (
     <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
       {networkDialogs}
-      <header className={cn('flex shrink-0 flex-wrap items-center border-b border-edge py-2', mode === 'pr' ? 'gap-0.5 px-2 sm:gap-2 sm:px-3' : 'gap-2 px-3')}>
+      <header className={cn('flex shrink-0 items-center border-b border-edge', reviewContext ? 'flex-nowrap gap-1 border-edge-muted px-2 py-1.5' : cn('flex-wrap py-2', mode === 'pr' ? 'gap-0.5 px-2 sm:gap-2 sm:px-3' : 'gap-2 px-3'))}>
         {onClose ? (
           <button
             type="button"
@@ -1106,7 +1092,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         {navigationButtons}
         <DropdownMenu open={modeMenuOpen} onOpenChange={setModeMenuOpen}>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" className={dropdownTriggerVariants({ size: 'mobile' })} data-mobile-comparison-trigger aria-label={t('diffView.scope.selectorAria')}>
+            <Button variant="ghost" className={cn(dropdownTriggerVariants({ size: 'mobile' }), reviewContext && 'px-2')} data-mobile-comparison-trigger aria-label={t('diffView.scope.selectorAria')}>
               <span>{mode === 'pr' && prChangeRequestTerm === 'pullRequest' ? 'PR' : mode === 'pr' && prChangeRequestTerm === 'mergeRequest' ? 'MR' : modeLabel}</span>
               <Icon name="arrow-down-s" className="size-4" />
             </Button>
@@ -1126,9 +1112,8 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
             </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>
-        {repositoryName}
-        <DiffFileTypeFilter mobile options={fileFilter.options} excludedTypes={fileFilter.excludedTypes}
-          hiddenCount={fileFilter.hiddenCount} onChange={fileFilter.setTypes} />
+        {!reviewContext ? repositoryName : null}
+        {!reviewContext ? <DiffFileTypeFilter mobile options={fileFilter.options} excludedTypes={fileFilter.excludedTypes} hiddenCount={fileFilter.hiddenCount} onChange={fileFilter.setTypes} /> : null}
         {mode !== 'working' && !reviewContext && activeFiles.length > 0 ? (
           <Button
             variant="ghost"
@@ -1148,7 +1133,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
             <Icon name="node-tree" className="size-4" />
           </Button>
         ) : null}
-        {(mode === 'working' ? working.groups.length > 0 : Boolean(comparisonOrder?.length)) && (
+        {!reviewContext && (mode === 'working' ? working.groups.length > 0 : Boolean(comparisonOrder?.length)) && (
           <UnreviewedFilesToggle enabled={unreviewedOnly} onChange={setUnreviewedOnly} />
         )}
         {visible && mode === 'branch' && (
@@ -1166,10 +1151,10 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         )}
         {visible && mode === 'pr' && <>
           <PullRequestComparisonSelector mobile key={JSON.stringify([ownerKey, currentDirectory, currentBranch])} comparison={prComparison} />
-          {selectedPr && <Button variant="ghost" size="sm" disabled={comparison.loading} aria-label={t('session.githubIssuePicker.actions.refresh')}
+          {!reviewContext && selectedPr && <Button variant="ghost" size="sm" disabled={comparison.loading} aria-label={t('session.githubIssuePicker.actions.refresh')}
             onClick={() => void comparison.refresh()}><Icon name="refresh" className="size-4" /></Button>}
         </>}
-        {walkthroughTarget && (
+        {!reviewContext && walkthroughTarget && (
           <Button
             variant="ghost"
             size="icon"
@@ -1182,7 +1167,15 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
             <Icon name="route" className="size-5" />
           </Button>
         )}
-        {renderPullActions(walkthroughTarget ? undefined : 'ms-auto')}
+        {reviewContext ? (
+          <MobilePullRequestHeaderActions
+            reviewActions={renderPullActions()} canRefresh={Boolean(selectedPr)} refreshLoading={comparison.loading}
+            onRefresh={() => void comparison.refresh()} canOpenWalkthrough={Boolean(walkthroughTarget)}
+            onOpenWalkthrough={() => setRoute({ type: 'walkthrough' })} wrapLines={prWrapLines}
+            onToggleWrapLines={() => setPrWrapLines(!prWrapLines)} hasFiles={(prFileOrder?.length ?? 0) > 0}
+            unreviewedOnly={unreviewedOnly} onToggleUnreviewedOnly={() => setUnreviewedOnly(!unreviewedOnly)} fileFilter={fileFilter}
+          />
+        ) : renderPullActions(walkthroughTarget ? undefined : 'ms-auto')}
         {mode === 'working' && currentSessionId && (status?.files?.length ?? 0) > 0 ? (
           <Button
             variant="outline"
@@ -1276,17 +1269,21 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         <div className="min-h-0 flex-1">{renderTurn()}</div>
       ) : reviewContext && selectedPr?.sourceRepo ? (
         <ChangeRequestReviewContext.Provider value={changeRequestReview}>
-          <div className="flex min-h-0 flex-1 flex-col" data-mobile-pr-review="">
-            <React.Activity mode={visible ? 'visible' : 'hidden'}>
-              <React.Suspense fallback={null}>
-                <PullRequestReviewSidebar key={comparison.key} mobile context={reviewContext} sourceRepo={selectedPr.sourceRepo}
-                  number={selectedPr.number} retryBinding={binding.retry} onSubmitted={onSubmitted} comparisonHead={comparison.headSha}>
-                  {renderComparison()}
-                </PullRequestReviewSidebar>
-              </React.Suspense>
-            </React.Activity>
-            <div className="min-h-0 flex-1 overflow-hidden">{comparisonDetail}</div>
-          </div>
+          <React.Suspense fallback={null}>
+            <MobilePullRequestReview
+              key={comparison.key} visible={visible} context={reviewContext} sourceRepo={selectedPr.sourceRepo}
+              number={selectedPr.number} retryBinding={binding.retry} onSubmitted={onSubmitted} comparisonHead={comparison.headSha}
+              files={prFilesState.shownFiles} totalVisibleCount={visibleComparisonFiles?.length ?? 0}
+              reviewedVisibleCount={prFilesState.reviewedCount} reviewedPaths={comparisonReviewedPaths}
+              listMode={prListMode} onListModeChange={setPrListMode} unreviewedOnly={unreviewedOnly}
+              onUnreviewedOnlyChange={setUnreviewedOnly} fileFilter={fileFilter} activePath={activeComparisonPath}
+              onSelectFile={(path) => { if (comparison.key) setRoute({ type: 'comparison', path, sourceKey: comparison.key }); }}
+              onToggleReviewedInPlace={toggleComparisonReviewInPlace} onToggleReviewedAndAdvance={advanceComparisonReview}
+              commentJumpNonce={commentOpenNonce}
+              filesFallback={comparisonFallbackNode} diffContent={comparisonDetail ?? comparisonFallbackNode}
+              memoryKey={listKey} memoryReady={listReady}
+            />
+          </React.Suspense>
         </ChangeRequestReviewContext.Provider>
       ) : mode !== 'working' ? (
         <div className="min-h-0 flex-1">{renderComparison()}</div>

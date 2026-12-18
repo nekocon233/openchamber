@@ -21,23 +21,21 @@ const SECTION_MIN_HEIGHT = 72;
 const COMPACT_MIN_SHARE = 0.4;
 const LIVE_FILE_SHARE = '--pr-review-file-share';
 
-function ReviewSection({ id, label, mobile, expanded, onToggle, split, children }: {
+function ReviewSection({ id, label, expanded, onToggle, children }: {
     id: string;
     label: string;
-    mobile: boolean;
     expanded: boolean;
     onToggle: () => void;
-    split: boolean;
     children: React.ReactNode;
 }) {
     return (
-        <section className={cn('flex min-h-0 flex-col overflow-hidden', !expanded && 'shrink-0', expanded && !mobile && 'flex-1')}>
-            <Button type="button" variant="ghost" size={mobile ? 'lg' : 'sm'} className="w-full shrink-0 justify-start rounded-none px-3"
+        <section className={cn('flex min-h-0 flex-col overflow-hidden', expanded ? 'flex-1' : 'shrink-0')}>
+            <Button type="button" variant="ghost" size="sm" className="w-full shrink-0 justify-start rounded-none px-3"
                 aria-expanded={expanded} aria-controls={id} onClick={onToggle}>
                 <Icon name={expanded ? 'arrow-down-s' : 'arrow-right-s'} className="size-4 shrink-0" />
                 <span className="truncate">{label}</span>
             </Button>
-            <div id={id} hidden={!expanded} className={cn('min-h-0 flex-col', expanded && 'flex', mobile && !split ? 'h-[min(8rem,16dvh)] flex-auto' : 'flex-1')}>
+            <div id={id} hidden={!expanded} className={cn('min-h-0 flex-1 flex-col', expanded && 'flex')}>
                 <React.Activity mode={expanded ? 'visible' : 'hidden'}>{children}</React.Activity>
             </div>
         </section>
@@ -62,13 +60,13 @@ function reviewSplitRows(dividerHeight: number, fileShare: number): string {
 
 const clampFileShare = (share: number) => Math.max(0, Math.min(100, share));
 
-function ReviewDetails({ context, sourceRepo, number, retryBinding, onSubmitted, mobile, comparisonHead }: {
+export function PullRequestReviewDetails({ context, sourceRepo, number, retryBinding, onSubmitted, scrollEntirePreview = false, comparisonHead }: {
     context: SourceControlReadContext;
     sourceRepo: { owner: string; repo: string };
     number: number;
     retryBinding: () => void;
     onSubmitted: () => void;
-    mobile: boolean;
+    scrollEntirePreview?: boolean;
     comparisonHead?: string | null;
 }) {
     const descriptor = useSourceControlProvider(context.provider);
@@ -87,7 +85,7 @@ function ReviewDetails({ context, sourceRepo, number, retryBinding, onSubmitted,
     if (reference && authorized) {
         return <PullRequestDetail reference={reference} context={context} githubDetail={detail}
             now={now} onChanged={lookup.retry} onSubmitted={onSubmitted} refreshDetail={refresh}
-            pullLinks={null} scrollEntirePreview={mobile} comparisonHead={comparisonHead} />;
+            pullLinks={null} scrollEntirePreview={scrollEntirePreview} comparisonHead={comparisonHead} />;
     }
     const state = binding === null ? 'loading'
         : !authorized ? 'disconnected'
@@ -99,13 +97,12 @@ function ReviewDetails({ context, sourceRepo, number, retryBinding, onSubmitted,
         onRetry={() => void (authorized ? lookup.retry() : retryBinding())} />;
 }
 
-export function PullRequestReviewSidebar({ context, sourceRepo, number, retryBinding, onSubmitted, mobile = false, comparisonHead, children }: {
+export function PullRequestReviewSidebar({ context, sourceRepo, number, retryBinding, onSubmitted, comparisonHead, children }: {
     context: SourceControlReadContext;
     sourceRepo: { owner: string; repo: string };
     number: number;
     retryBinding: () => void;
     onSubmitted: () => void;
-    mobile?: boolean;
     comparisonHead?: string | null;
     children: React.ReactNode;
 }) {
@@ -115,7 +112,7 @@ export function PullRequestReviewSidebar({ context, sourceRepo, number, retryBin
     const filesId = React.useId();
     const drag = React.useRef<ReviewDrag | null>(null);
     const split = detailsOpen && filesOpen;
-    const dividerHeight = mobile ? 24 : 8;
+    const dividerHeight = 8;
 
     const attachDivider = React.useCallback((handle: HTMLDivElement | null) => {
         if (!handle) return;
@@ -171,13 +168,12 @@ export function PullRequestReviewSidebar({ context, sourceRepo, number, retryBin
     };
 
     return (
-        <div className={cn('min-h-0', split ? 'grid grid-cols-1' : 'flex flex-col',
-            mobile ? 'max-h-[52%] shrink-0' : 'flex-1', mobile && split && 'h-[calc(min(16rem,32dvh)_+_4.5rem)]')}
+        <div className={cn('min-h-0 flex-1', split ? 'grid grid-cols-1' : 'flex flex-col')}
             style={split ? { gridTemplateRows: reviewSplitRows(dividerHeight, fileShare) } : undefined}>
-            <ReviewSection id={detailsId} label={t('contextPanel.mode.pr')} mobile={mobile} split={split}
+            <ReviewSection id={detailsId} label={t('contextPanel.mode.pr')}
                 expanded={detailsOpen} onToggle={() => useUIStore.getState().togglePullRequestReviewSection('detailsOpen')}>
-                <ReviewDetails context={context} sourceRepo={sourceRepo} number={number} retryBinding={retryBinding}
-                    onSubmitted={onSubmitted} mobile={mobile} comparisonHead={comparisonHead} />
+                <PullRequestReviewDetails context={context} sourceRepo={sourceRepo} number={number} retryBinding={retryBinding}
+                    onSubmitted={onSubmitted} comparisonHead={comparisonHead} />
             </ReviewSection>
             {split ? (
                 <div ref={attachDivider} role="separator" tabIndex={0} aria-orientation="horizontal" aria-label={t('diffView.fileTree.resizeHeight')}
@@ -191,7 +187,7 @@ export function PullRequestReviewSidebar({ context, sourceRepo, number, retryBin
                         'hover:after:bg-[var(--primary-base)] active:after:bg-[var(--primary-base)] focus-visible:after:bg-[var(--primary-base)]',
                     )} />
             ) : <div className="h-px shrink-0 bg-edge-muted" />}
-            <ReviewSection id={filesId} label={t('diffView.section.files')} mobile={mobile} split={split}
+            <ReviewSection id={filesId} label={t('diffView.section.files')}
                 expanded={filesOpen} onToggle={() => useUIStore.getState().togglePullRequestReviewSection('filesOpen')}>{children}</ReviewSection>
         </div>
     );

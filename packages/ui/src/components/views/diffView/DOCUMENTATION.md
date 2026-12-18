@@ -49,13 +49,16 @@ remain in their existing neighbouring modules.
   section folds independently. The resident diff keeps its file and scroll
   while either section is folded. Closing the tool zone returns file navigation
   to the resident document.
-- The separator between open review sections redistributes their height by
-  pointer or keyboard. All projects and pull requests on the device share
-  both fold states and the saved split. Drag updates stay in the sidebar so
-  the diff keeps its layout and scroll position. The split saves on release.
-- The phone web review uses the same foldable sections with a bounded height
-  above the full-width file diff. The entire mobile preview scrolls, including
-  its header and actions. Review submission follows the comparison's head.
+- The separator between open review sections in the desktop editor sidebar
+  redistributes their height by pointer or keyboard. All projects and pull
+  requests on the device share both fold states and the saved split. Drag
+  updates stay in the sidebar so the diff keeps its layout and scroll position.
+  The split saves on release.
+- Phone web PR review shares `PullRequestReviewDetails` inside its own
+  three-tab layout (`apps/MobilePullRequestReview.tsx`) rather than stacking
+  the desktop sidebar above the diff. The entire mobile preview scrolls,
+  including its header and actions. Review submission follows the comparison's
+  head.
 - A docked PR detail reads the exact reference against the comparison's current
   repository binding. The detail can retry a failed lookup while the comparison
   retains its own selection and controls.

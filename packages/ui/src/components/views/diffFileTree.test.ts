@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { buildDiffTreeRows } from './diffFileTree';
+import { buildDiffTreeRows, diffTreeFileOrder } from './diffFileTree';
 
 const files = [
   { path: 'packages/ui/src/a.ts' },
@@ -56,5 +56,14 @@ describe('buildDiffTreeRows', () => {
       .filter((row) => row.kind === 'file' && row.viewerCommented).map((row) => row.key);
     expect(markedRows(['packages/ui/src'])).toEqual([]);
     expect(markedRows([])).toEqual(['file:packages/ui/src/widget.ts']);
+  });
+
+  test('returns files in exact tree display order', () => {
+    expect(diffTreeFileOrder(files).map((file) => file.path)).toEqual([
+      'packages/ui/src/lib/b.ts',
+      'packages/ui/src/a.ts',
+      'packages/web/c.js',
+      'README.md',
+    ]);
   });
 });

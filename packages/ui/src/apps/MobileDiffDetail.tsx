@@ -7,6 +7,7 @@ import { MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS, MOBILE_HEADER_TITLE_CL
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { OfficeDocumentDiff } from '@/components/views/files/OfficeDocumentDiff';
 import { isDocumentVersions } from '@/components/views/files/documentVersions';
+import { ChangeStats } from '@/components/views/git/ChangeRow';
 import { PierreDiffViewer, type ContextExpansionRequest, type PierreDiffViewerHandle } from '@/components/views/PierreDiffViewer';
 import { SubmoduleDiffSummary } from '@/components/views/SubmoduleDiffSummary';
 import { DiffScrollbarMarkersContext, useDiffScrollbarMarkers } from '@/hooks/useDiffScrollbarMarkers';
@@ -59,6 +60,8 @@ export const MobileDiffDetail: React.FC<{
   path: string;
   previousPath?: string;
   subtitle?: string;
+  insertions?: number;
+  deletions?: number;
   diff: MobileDiffData | null;
   staged?: boolean;
   fileExists: boolean;
@@ -75,8 +78,41 @@ export const MobileDiffDetail: React.FC<{
   onTargetReached?: () => void;
   isReviewed?: boolean;
   onToggleReviewed?: () => void;
+  showReviewedInHeader?: boolean;
+  compactHeader?: boolean;
+  compactPadding?: boolean;
+  wrapLines?: boolean;
+  onToggleWrapLines?: () => void;
   visible?: boolean;
-}> = ({ path, previousPath, subtitle, diff, staged = false, fileExists, unavailableReason = null, error = null, onBack, onRetry, onExpandContextRequest, pendingContextExpansion, contextLoading, commentOrigin, commentLabel, targetLine = null, onTargetReached, isReviewed = false, onToggleReviewed, visible = true }) => {
+}> = ({
+  path,
+  previousPath,
+  subtitle,
+  insertions,
+  deletions,
+  diff,
+  staged = false,
+  fileExists,
+  unavailableReason = null,
+  error = null,
+  onBack,
+  onRetry,
+  onExpandContextRequest,
+  pendingContextExpansion,
+  contextLoading,
+  commentOrigin,
+  commentLabel,
+  targetLine = null,
+  onTargetReached,
+  isReviewed = false,
+  onToggleReviewed,
+  showReviewedInHeader = true,
+  compactHeader = false,
+  compactPadding = false,
+  wrapLines = true,
+  onToggleWrapLines,
+  visible = true,
+}) => {
   const { t } = useI18n();
   const language = React.useMemo(() => getLanguageFromExtension(path) || 'text', [path]);
   const wholeFileComment = useWholeFileComment({ fileLabel: commentLabel ?? path, origin: commentOrigin });
@@ -92,32 +128,65 @@ export const MobileDiffDetail: React.FC<{
   const fileName = trimmedPath.slice(lastSlash + 1);
   const folder = lastSlash > 0 ? trimmedPath.slice(0, lastSlash) : null;
   const location = previousPath ? `${previousPath} → ${folder ?? fileName}` : folder;
+  const hasStats = (insertions ?? 0) > 0 || (deletions ?? 0) > 0;
+  const headerButtonClass = compactHeader
+    ? 'relative flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground touch-manipulation transition-colors hover:bg-interactive-hover hover:text-foreground active:bg-interactive-hover'
+    : MOBILE_HEADER_BUTTON_CLASS;
+  const headerIconClass = compactHeader ? 'size-4' : 'size-5';
+  const scrollPaddingClass = compactPadding ? 'px-1.5 py-2' : 'p-3';
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
-      <header className={cn(MOBILE_HEADER_CLASS, 'border-b border-edge text-foreground')}>
+      <header className={cn(
+        compactHeader ? 'flex min-h-11 shrink-0 items-center gap-1 border-b border-edge-muted px-2 py-1 text-foreground' : cn(MOBILE_HEADER_CLASS, 'border-b border-edge text-foreground'),
+      )}>
         {onBack ? (
           <button
             type="button"
-            className={MOBILE_HEADER_BUTTON_CLASS}
+            className={headerButtonClass}
             aria-label={t('header.actions.backAria')}
             onClick={onBack}
           >
-            <Icon name="arrow-left" className="size-5" />
+            <Icon name="arrow-left" className={headerIconClass} />
           </button>
         ) : null}
         <div className="min-w-0 flex-1 px-1" title={previousPath ? `${previousPath} → ${path}` : path}>
           <h2 dir="ltr" className={cn('oc-ui-start-align truncate', MOBILE_HEADER_TITLE_CLASS)}>{fileName}</h2>
-          <p className="flex min-w-0 items-baseline gap-1.5 typography-micro text-muted-foreground">
-            {location ? <span dir="ltr" className="oc-ui-start-align min-w-0 truncate">{location}</span> : null}
-            {location && subtitle ? <span aria-hidden className="shrink-0 opacity-60">·</span> : null}
-            {subtitle ? <span className="min-w-0 max-w-full shrink-0 truncate">{subtitle}</span> : null}
-          </p>
+          {(location || subtitle || hasStats) ? (
+            <p className="flex min-w-0 items-baseline gap-1.5 typography-micro text-muted-foreground">
+              {location ? <span dir="ltr" className="oc-ui-start-align min-w-0 truncate">{location}</span> : null}
+              {location && subtitle ? <span aria-hidden className="shrink-0 opacity-60">·</span> : null}
+              {subtitle ? <span className="min-w-0 max-w-full shrink-0 truncate">{subtitle}</span> : null}
+              {hasStats ? (
+                <>
+                  {(location || subtitle) ? <span aria-hidden className="shrink-0 opacity-60">·</span> : null}
+                  <ChangeStats insertions={insertions ?? 0} deletions={deletions ?? 0} hideZero />
+                </>
+              ) : null}
+            </p>
+          ) : null}
         </div>
+        {onToggleWrapLines ? (
+          <button
+            type="button"
+            className={cn(
+              headerButtonClass,
+              wrapLines
+                ? 'bg-interactive-selection text-interactive-selection-foreground'
+                : 'text-muted-foreground',
+            )}
+            aria-label={t(wrapLines ? 'diffView.actions.disableLineWrap' : 'diffView.actions.enableLineWrap')}
+            aria-pressed={wrapLines}
+            title={t(wrapLines ? 'diffView.actions.disableLineWrap' : 'diffView.actions.enableLineWrap')}
+            onClick={onToggleWrapLines}
+          >
+            <Icon name="text-wrap" className={headerIconClass} />
+          </button>
+        ) : null}
         <button
           type="button"
           className={cn(
-            MOBILE_HEADER_BUTTON_CLASS,
+            headerButtonClass,
             wholeFileComment.isOpen ? 'text-foreground' : 'text-muted-foreground',
           )}
           aria-label={t('inlineComment.actions.commentOnFile')}
@@ -125,13 +194,13 @@ export const MobileDiffDetail: React.FC<{
           title={t('inlineComment.actions.commentOnFile')}
           onClick={wholeFileComment.toggle}
         >
-          <Icon name="chat-1" className="size-5" />
+          <Icon name="chat-1" className={headerIconClass} />
         </button>
-        {fileExists && onToggleReviewed && (
+        {showReviewedInHeader && fileExists && onToggleReviewed && (
           <button
             type="button"
             className={cn(
-              MOBILE_HEADER_BUTTON_CLASS,
+              headerButtonClass,
               isReviewed ? 'text-[var(--status-success)]' : 'text-muted-foreground',
             )}
             aria-label={isReviewed ? t('diffView.actions.unmarkReviewed') : t('diffView.actions.markReviewed')}
@@ -139,7 +208,7 @@ export const MobileDiffDetail: React.FC<{
             title={isReviewed ? t('diffView.actions.unmarkReviewed') : t('diffView.actions.markReviewed')}
             onClick={onToggleReviewed}
           >
-            <Icon name={isReviewed ? 'checkbox-circle' : 'checkbox-blank-circle'} className="size-5" />
+            <Icon name={isReviewed ? 'checkbox-circle' : 'checkbox-blank-circle'} className={headerIconClass} />
           </button>
         )}
       </header>
@@ -171,7 +240,7 @@ export const MobileDiffDetail: React.FC<{
             key="office"
             ref={diffScrollRef}
             outerClassName="h-full"
-            className="p-3"
+            className={scrollPaddingClass}
             disableHorizontal
             verticalMarkers={scrollbarMarkersSource}
             data-diff-virtual-root
@@ -191,7 +260,7 @@ export const MobileDiffDetail: React.FC<{
                     commentOrigin={commentOrigin}
                     ref={viewerRef}
                     renderSideBySide={false}
-                    wrapLines={true}
+                    wrapLines={wrapLines}
                     layout="inline"
                   />
                 )}
@@ -207,7 +276,7 @@ export const MobileDiffDetail: React.FC<{
             key="diff"
             ref={diffScrollRef}
             outerClassName="h-full"
-            className="p-3"
+            className={scrollPaddingClass}
             useScrollShadow
             disableHorizontal
             verticalMarkers={scrollbarMarkersSource}
@@ -225,7 +294,7 @@ export const MobileDiffDetail: React.FC<{
                 commentOrigin={commentOrigin}
                 ref={viewerRef}
                 renderSideBySide={false}
-                wrapLines={true}
+                wrapLines={wrapLines}
                 layout="inline"
                 onExpandContextRequest={onExpandContextRequest}
                 pendingContextExpansion={pendingContextExpansion}

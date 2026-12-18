@@ -16,11 +16,23 @@ interface EdgeSwipeOptions {
 
 type GestureOwner = 'drawer' | 'content' | 'content-end';
 
-const resolveGestureOwner = (target: EventTarget | null, container: HTMLElement, fromLeftEdge: boolean): GestureOwner => {
+const resolveGestureOwner = (event: TouchEvent, container: HTMLElement, fromLeftEdge: boolean): GestureOwner => {
   const view = container.ownerDocument.defaultView;
   if (!view) return 'drawer';
+  const nodes: Element[] = [];
+  const path = event.composedPath?.() ?? [];
+  if (path.length > 0) {
+    for (const entry of path) {
+      if (entry === container) break;
+      if (entry instanceof view.Element) nodes.push(entry);
+    }
+  } else {
+    for (let node = event.target instanceof view.Element ? event.target : null; node && node !== container; node = node.parentElement) {
+      nodes.push(node);
+    }
+  }
   let contentEnd = false;
-  for (let node = target instanceof view.Element ? target : null; node && node !== container; node = node.parentElement) {
+  for (const node of nodes) {
     const range = node.scrollWidth - node.clientWidth;
     if (range <= 1) continue;
     const style = view.getComputedStyle(node);
@@ -75,7 +87,7 @@ export const useEdgeSwipe = (
       const nearLeft = touch.clientX <= edgeZone;
       const nearRight = touch.clientX >= width - edgeZone;
       fromLeftEdge = nearLeft;
-      owner = (nearLeft || nearRight) ? resolveGestureOwner(event.target, element, fromLeftEdge) : 'drawer';
+      owner = (nearLeft || nearRight) ? resolveGestureOwner(event, element, fromLeftEdge) : 'drawer';
       tracking = (nearLeft || nearRight) && owner !== 'content';
       startX = touch.clientX;
       startY = touch.clientY;

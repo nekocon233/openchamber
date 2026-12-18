@@ -44,7 +44,7 @@ export function useMobileTurnFiles(diffs: TurnSnapshotDiff[]) {
 type ComparisonReviewInput = Omit<Parameters<typeof useDiffReviewedFiles>[0], 'runtimeKey' | 'changedFiles'>;
 
 export function useMobileChangesReview({
-  runtimeKey, mode, groups, selectedDiff, comparison, openWorkingFile, setRoute, clearCommentTargets,
+  runtimeKey, mode, groups, selectedDiff, comparison, openWorkingFile, setRoute,
 }: {
   runtimeKey: string;
   mode: ChangesMode;
@@ -53,7 +53,6 @@ export function useMobileChangesReview({
   comparison: ComparisonReviewInput & { files: GitComparisonFile[] | null; key: string | null };
   openWorkingFile: (entry: WorkingEntry) => void;
   setRoute: (route: ChangesRoute) => void;
-  clearCommentTargets: () => void;
 }) {
   const [unreviewedOnly, setUnreviewedOnly] = React.useState(false);
   const changesInTreeOrder = useUIStore((state) => state.gitChangesViewMode === 'tree');
@@ -86,18 +85,22 @@ export function useMobileChangesReview({
     if (next) openWorkingFile(next);
     else finishReviewStep();
   };
-  const toggleComparisonReview = (path: string) => {
+  const toggleComparisonReviewInPlace = (path: string) => {
     compared.toggleReviewed(path, null);
-    if (compared.reviewedPaths.has(path)) return;
+  };
+  const toggleComparisonReview = (path: string, beforeNavigate?: () => void) => {
+    const wasReviewed = compared.reviewedPaths.has(path);
+    compared.toggleReviewed(path, null);
+    if (wasReviewed) return;
     const index = comparison.files?.findIndex((entry) => entry.path === path) ?? -1;
     const next = comparison.files?.find((entry, position) => position > index && !compared.reviewedPaths.has(entry.path));
-    clearCommentTargets();
+    beforeNavigate?.();
     if (next && mode === 'turn') setRoute({ type: 'turn', path: next.path });
     else if (next && comparison.key) setRoute({ type: 'comparison', path: next.path, sourceKey: comparison.key });
     else finishReviewStep();
   };
   return {
-    unreviewedOnly, setUnreviewedOnly, shownChangeGroups, toggleWorkingReview, toggleComparisonReview,
+    unreviewedOnly, setUnreviewedOnly, shownChangeGroups, toggleWorkingReview, toggleComparisonReview, toggleComparisonReviewInPlace,
     isWorkingReviewed,
     comparisonReviewedPaths: compared.reviewedPaths,
   };

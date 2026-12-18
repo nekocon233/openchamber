@@ -5,6 +5,11 @@ type DiffTreeRow<F extends DiffTreeFile> =
   | { kind: 'directory'; key: string; depth: number; path: string; label: string; fileCount: number; expanded: boolean }
   | { kind: 'file'; key: string; depth: number; name: string; file: F; viewerCommented: boolean };
 
+const EMPTY_COLLAPSED: ReadonlySet<string> = new Set();
+
+export const diffTreeFileOrder = <F extends DiffTreeFile>(files: F[]): F[] =>
+  buildDiffTreeRows(files, EMPTY_COLLAPSED).flatMap((row) => (row.kind === 'file' ? [row.file] : []));
+
 export const buildDiffTreeRows = <F extends DiffTreeFile>(
   files: F[],
   collapsed: ReadonlySet<string>,
