@@ -448,6 +448,12 @@ Only a full `session.created` record with no parent proves that a session has no
 
 An execution can drain steering input after a step ends with `stop`, so only its terminal idle announces readiness; an aborted idle announces nothing. The start and end of an assistant step contribute different metadata, which the runtime joins by message id and retains for the idle event's agent, model and reply text.
 
+### Why Antigravity errors follow the turn outcome
+
+Antigravity can restore a failed attempt after a successful reply and records a user stop as a failed step. Those updates stay in the transcript without notifying or replacing the reply target. Native turns start with a `busy` status that carries no timestamp. It clears the previous target so a failure before the first token can supply its own message ID.
+
+Native sessions report a failed turn through `session.error` with the reason in `error.data.message`. An empty reason keeps the generic error text because the latest reply may describe a previous success.
+
 ### Why every permission request notifies
 
 OpenCode's permission hook settles Safety and Auto before a request exists, so every `permission.asked` waits for the user and is announced after the debounce unless a reply arrives first. A reply without a request id clears the session debounce to avoid a stale alert. Permissions share custom question templates but retain permission-specific defaults when a field is empty.

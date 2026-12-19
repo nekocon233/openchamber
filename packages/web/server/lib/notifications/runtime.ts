@@ -20,6 +20,7 @@ import {
 import type { JsonValue, NotificationPayload, StoredSessionMetadata } from './contracts.js';
 import { createPushTags, isPluginTag, keepNewest, OPEN_PUSH_TAGS_LIMIT, type PushClaim, type PushTagsStore } from './push-tags.js';
 import { createPluginPush } from './plugin-push.js';
+import { isAntigravityErrorStep, turnErrorMessage } from './turn-error.js';
 import { createTurnDecisions, isPushOnly, pushesHere, type TurnPushDependencies } from './turn-push.js';
 import { createTriggerSource, type TriggerSourceDependencies } from './trigger-source.js';
 import { createPushFanout, type NotificationKind, type PushOptions, type TriggerPushPayload } from './push-fanout.js';
@@ -53,6 +54,7 @@ interface TriggerInfo extends NotificationTemplateInfo {
   sessionId?: JsonField;
   directory?: JsonField;
   parentID?: JsonField;
+  providerID?: JsonField;
   role?: JsonField;
   finish?: JsonField;
   error?: JsonField;
@@ -558,10 +560,10 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     const sessionId = extractSessionIdFromPayload(payload);
     const sessionKey = sessionId ? notificationKey(spaceId, sessionId) : '';
 
-    if (payload.type === 'session.status' && sessionId
-      && payload.properties?.status?.type === 'busy' && Number.isFinite(payload.properties?.turnStartedAt)) {
-      turnReplies.forget(sessionKey);
-      await clearSessionPushNotifications(sessionId, { turnStart: true, spaceId });
+    if (payload.type === 'session.status' && sessionId && payload.properties?.status?.type === 'busy') {
+      const started = Number.isFinite(payload.properties.turnStartedAt);
+      if (started || (!spaceId && nativeSessions?.isNativeSessionId(sessionId))) turnReplies.forget(sessionKey);
+      if (started) await clearSessionPushNotifications(sessionId, { turnStart: true, spaceId });
       return;
     }
 
@@ -590,11 +592,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
       if (payload.type === 'session.idle' && !isPushOnly(payload) && await isPausedForSubagents(sessionId, spaceId)) {
         return;
       }
-      const error = payload.properties?.error;
-      const message = jsonField(error, 'message');
-      const errorText = isString(message)
-        ? message
-        : isString(error) ? error : '';
+      const errorText = turnErrorMessage(payload.properties?.error);
       const info: TriggerInfo = {
         id: turnDecisions.start(payload, sessionId, spaceId, turnEndedAt, () => replyId),
         sessionID: sessionId,
@@ -616,6 +614,10 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     }
 
     if (payload.type === 'message.updated') {
+      if (isAntigravityErrorStep(payload, sessionId)) {
+        if (!turnReplies.peek(sessionKey)) rememberAssistantStep(payload.properties?.info, spaceId);
+        return;
+      }
       if (payload.properties?.turnEnded !== true) rememberAssistantStep(payload.properties?.info, spaceId);
       const info = withRememberedStep(payload.properties?.info, spaceId);
       if (info?.role === 'assistant' && info?.finish === 'stop' && sessionId && payload.properties?.turnEnded === true) {
@@ -753,9 +755,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
       }
 
       if (info?.role === 'assistant' && info?.finish === 'error' && sessionId) {
-        if (jsonField(info.error, 'type') === 'aborted') {
-          return;
-        }
+        if (jsonField(info.error, 'type') === 'aborted') return;
 
         const settings = await readSettingsFromDisk();
         if (settings.notifyOnError === false) return;
@@ -785,10 +785,9 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         try {
           const variables = await buildTemplateVariables(payload, sessionId, source);
           sessionName = isString(variables.session_name) ? variables.session_name : sessionName;
-          let lastMessage = extractLastMessageText(payload);
-          if (!lastMessage) {
-            lastMessage = await fetchLastAssistantMessageText(sessionId, info?.id, undefined, source);
-          }
+          const nativeFailure = payload.properties?.turnEnded === true && nativeSessions?.isNativeSessionId(sessionId);
+          const lastMessage = extractLastMessageText(payload)
+            || (nativeFailure ? '' : await fetchLastAssistantMessageText(sessionId, info?.id, undefined, source));
 
           variables.last_message = await prepareNotificationLastMessage({
             message: lastMessage,

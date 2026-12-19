@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { HUB_PUSH_DEADLINE_MS, createTurnPushGate } from '../nodes/push-rule.js';
+import { isNativeSessionId } from '../native-agents/ids.js';
+import { stoppedError, unknownError } from '../native-agents/records.js';
+import { prepareNotificationLastMessage } from './message.js';
 import { createNotificationTriggerRuntime } from './runtime.js';
 import { createNotificationTemplateRuntime } from './template-runtime.js';
 import { translateWireEvent } from '../event-stream/translate-v2.js';
@@ -159,7 +162,44 @@ describe('ready notification on v2 step events', () => {
   });
 });
 
-describe('error notification on v2 step failures', () => {
+describe('error notifications', () => {
+  it('only announces terminal Antigravity errors, even when failed attempts arrive after the reply', async () => {
+    const sessionID = 'ncv_f1033b7a-88c5-4b77-bbec-6d63ec3a1188';
+    const reply = { sessionID, id: 'final', role: 'assistant', providerID: 'antigravity-native', finish: 'stop' };
+    const deps = {
+      readSettingsFromDisk: async () => ({ notifyOnError: true }),
+      nativeSessions: {
+        isNativeSessionId,
+        getSession: async () => ({ id: sessionID, title: 'Release' }),
+        loadMessages: async () => ({ records: [{ info: reply, parts: [{ type: 'text', text: 'Release passed' }] }] }),
+      },
+    };
+    const sendPushToAllUiSessions = vi.fn();
+    const runtime = createNotificationTriggerRuntime({
+      ...deps, ...createNotificationTemplateRuntime(deps), prepareNotificationLastMessage,
+      sendPushToAllUiSessions, sendApnsToAllUiSessions: vi.fn(), readSessionMetadata: async () => ({}),
+    });
+    const trigger = (type, properties) => runtime.maybeSendPushForTrigger({ type, properties: { sessionID, ...properties } }, '/project');
+    const failure = (id, error) => trigger('message.updated', { info: { ...reply, id, finish: 'error', error } });
+
+    await trigger('message.updated', { info: reply });
+    await failure('retry', unknownError('Connection timed out'));
+    expect(sendPushToAllUiSessions).not.toHaveBeenCalled();
+    await trigger('session.idle', {});
+    await failure('stopped', stoppedError());
+    await trigger('message.updated', { info: reply });
+    await trigger('session.status', { status: { type: 'busy' } });
+    const error = unknownError('Provider unavailable');
+    await failure('failed', error);
+    await trigger('session.error', { error });
+    await trigger('session.error', { sessionID: 'nag_other', error: unknownError('') });
+    expect(sendPushToAllUiSessions.mock.calls.map(([push]) => push)).toMatchObject([
+      { data: { type: 'ready', messageId: 'final' } },
+      { data: { type: 'error', messageId: 'failed' }, body: 'Provider unavailable' },
+      { data: { type: 'error' }, body: 'An error occurred' },
+    ]);
+  });
+
   const stepFailed = (sessionID, id, error) => translateWireEvent({
     type: 'session.step.failed',
     id: `evt_${id}`,
