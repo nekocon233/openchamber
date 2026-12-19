@@ -4,6 +4,8 @@ import { keepNewest } from './push-tags.js';
 import type { ExtensionNotificationDelivery } from './extension-channels.js';
 import type { JsonValue, StoredSessionMetadata } from './contracts.js';
 import type { JsonObject } from '../shared/json-values.js';
+import type { createSessionAssistRuntime } from '../session-assist/runtime.js';
+import type { NotificationTriggerEvent } from './runtime.js';
 
 export interface SessionDeepLinkOptions {
   messageId?: string | null | undefined;
@@ -73,18 +75,42 @@ export const resolveReplyTarget = async (info: { id?: unknown } | null | undefin
   return metadata != null && !btwSessionSchema.safeParse(metadata).success ? messageId : undefined;
 };
 
-export const createTurnReplies = (limit: number) => {
-  const replyBySession = new Map<string, string>();
+type ProcessAssist = ReturnType<typeof createSessionAssistRuntime>['processPayload'];
+type TurnReply = { id: string; completed: boolean; verdict?: ReturnType<ProcessAssist> };
+
+export const createTurnReplies = (
+  limit: number,
+  notify: (event: NotificationTriggerEvent, options: { directory: string; verdict: ReturnType<ProcessAssist> }) => Promise<void>,
+) => {
+  const replyBySession = new Map<string, TurnReply>();
+  const remember = (sessionId: string, id: string, completed: boolean) => {
+    if (!sessionId) return;
+    replyBySession.delete(sessionId);
+    replyBySession.set(sessionId, { id, completed });
+    keepNewest(replyBySession, limit);
+  };
   return {
-    peek: (sessionId: string) => replyBySession.get(sessionId),
-    remember(sessionId: string, messageId: string) {
-      if (!sessionId) return;
-      replyBySession.delete(sessionId);
-      replyBySession.set(sessionId, messageId);
-      keepNewest(replyBySession, limit);
+    peek: (sessionId: string) => replyBySession.get(sessionId)?.id,
+    remember,
+    processNativeEvent(payload: NotificationTriggerEvent, directory: string, assist: ProcessAssist) {
+      const props = payload.properties;
+      if (payload.type === 'session.idle' && isString(props?.sessionID)) {
+        const reply = replyBySession.get(props.sessionID);
+        if (reply?.completed) return notify(payload, { directory, verdict: reply.verdict });
+        return;
+      }
+      if (payload.type === 'session.status' && props?.status?.type === 'idle' && isString(props.sessionID)) {
+        if (isString(props.messageID) && props.messageID) remember(props.sessionID, props.messageID, props.turnOutcome === 'success');
+        const reply = replyBySession.get(props.sessionID);
+        if (reply?.completed) {
+          reply.verdict = assist(payload, directory, reply.id);
+          return;
+        }
+      }
+      assist(payload, directory);
     },
     take(sessionId: string) {
-      const messageId = replyBySession.get(sessionId);
+      const messageId = replyBySession.get(sessionId)?.id;
       replyBySession.delete(sessionId);
       return messageId;
     },

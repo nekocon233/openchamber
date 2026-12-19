@@ -88,7 +88,7 @@ A pushed notification is removed from the phones and browsers once its cause is 
 
 | Tag | Cleared when |
 |---|---|
-| `ready-<sessionId>`, `error-<sessionId>`, `goal-<sessionId>`, `review-<sessionId>`, `share-<sessionId>` | the session's next turn starts (`session.status` busy with `turnStartedAt`, which only `session.execution.started` carries), or the session is viewed or sent a message from any OpenChamber client (`POST /api/sessions/:id/view`, `/message-sent`) |
+| `ready-<sessionId>`, `error-<sessionId>`, `goal-<sessionId>`, `review-<sessionId>`, `share-<sessionId>` | the session's next turn starts (native `busy` or OpenCode `busy` with `turnStartedAt`), or the session is viewed or sent a message from any OpenChamber client (`POST /api/sessions/:id/view`, `/message-sent`) |
 | `question-<sessionId>` | the form it shows settles (`form.settled`) or the page it shows stops waiting (`openchamber:page-settled`), or as above |
 | `permission-<sessionId>` | the request it shows is replied to (`permission.replied`), or as above |
 | `plugin-<id or digest>` with a session | the session is viewed or sent a message from any OpenChamber client; a turn start leaves it |
@@ -448,9 +448,15 @@ Only a full `session.created` record with no parent proves that a session has no
 
 An execution can drain steering input after a step ends with `stop`, so only its terminal idle announces readiness; an aborted idle announces nothing. The start and end of an assistant step contribute different metadata, which the runtime joins by message id and retains for the idle event's agent, model and reply text.
 
+### Why native idle needs a successful reply
+
+Native agents emit an idle `session.status` and then `session.idle` even when the user stopped the turn or the provider failed. The native subscription uses the final reply ID and outcome when the status supplies them. Otherwise it requires a live assistant reply with `finish: 'stop'`, no error and no compaction summary. The status starts classification for that reply. The following `session.idle` consumes the reply and its pending classification together. An unsuccessful idle leaves the target available for a subsequent `session.error`.
+
+A new turn invalidates outstanding delivery for that session, including any pending classification. A clear increments a revision so a start and a finish in the same millisecond still have a definite order. Wall time controls the delivery delay.
+
 ### Why Antigravity errors follow the turn outcome
 
-Antigravity can restore a failed attempt after a successful reply and records a user stop as a failed step. Those updates stay in the transcript without notifying or replacing the reply target. Native turns start with a `busy` status that carries no timestamp. It clears the previous target so a failure before the first token can supply its own message ID.
+Antigravity can restore a failed attempt after a successful reply or republish earlier progress before reporting a failure. Only the final turn outcome establishes success. A user stop stays silent, as does a child that went idle because its parent stopped observing it. Native turns start with a `busy` status that carries no timestamp. It clears the previous target so a failure before the first token can supply its own message ID.
 
 Native sessions report a failed turn through `session.error` with the reason in `error.data.message`. An empty reason keeps the generic error text because the latest reply may describe a previous success.
 

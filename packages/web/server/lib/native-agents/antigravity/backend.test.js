@@ -723,7 +723,7 @@ describe('Antigravity CLI adapter', () => {
   });
 
   it.each(['stop-after-commentary', 'stop-after-output-limit'])('keeps an explicit stop after %s from recovering as success', async (text) => {
-    const { backend, directory } = await setup();
+    const { backend, directory, events } = await setup();
     const session = await backend.createSession({ directory });
     await backend.prompt(session.id, {
       directory, messageID: `nag_u_${randomUUID()}`, agent: 'build',
@@ -733,7 +733,10 @@ describe('Antigravity CLI adapter', () => {
     await vi.waitFor(() => expect(backend.liveRecords(session.id).some((record) => record.parts.some((part) => part.type === 'text' && part.text.includes('Waiting for completion')))).toBe(true));
     await backend.abort(session.id);
     await backend.whenIdle(session.id);
-    expect(backend.liveRecords(session.id).at(-1).info.error.name).toBe('MessageAbortedError');
+    const reply = backend.liveRecords(session.id).at(-1).info;
+    expect(reply.error.name).toBe('MessageAbortedError');
+    expect(events.findLast(({ payload }) => payload.type === 'session.status').payload.properties)
+      .toMatchObject({ status: { type: 'idle' }, messageID: reply.id, turnOutcome: 'aborted' });
   });
 
   it('uses the native final response to settle sticky stream errors without retrying', async () => {
@@ -743,6 +746,8 @@ describe('Antigravity CLI adapter', () => {
     const history = await backend.loadHistory(session.id, directory);
     expect(history.records.at(-1).parts[0].text).toBe('Recovered response\n');
     expect(history.records.at(-1).info.error).toBeUndefined();
+    expect(events.findLast(({ payload }) => payload.type === 'session.status').payload.properties)
+      .toMatchObject({ status: { type: 'idle' }, messageID: history.records.at(-1).info.id, turnOutcome: 'success' });
     expect(events.some((event) => event.payload.type === 'session.error' && event.payload.properties.error.data.message.includes('stream was interrupted'))).toBe(false);
     await prompt(session, 'after sticky');
     expect((await backend.loadHistory(session.id, directory)).records.at(-1).parts[0].text).toBe('Reply to after sticky\n');

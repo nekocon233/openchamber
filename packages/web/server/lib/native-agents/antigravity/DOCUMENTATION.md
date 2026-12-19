@@ -252,6 +252,9 @@ progress messages. A truncated final step keeps the live result instead.
 At turn completion, history fills records and tool parts absent from the
 stream, including skipped `ask_question` calls. Their native outcomes remain
 unchanged; separate application question/plan parts carry human decisions.
+The idle status pairs the final reply ID with the turn's actual outcome.
+Replaying earlier steps can put a progress message or a failed retry last in
+the event stream, so the last update alone cannot identify the final reply.
 Saved per-message token counters also fill live records whose generation
 frames omitted usage. agy's output includes thinking and its `input_tokens`
 excludes `cache_read_tokens`; the shared projection subtracts thinking from

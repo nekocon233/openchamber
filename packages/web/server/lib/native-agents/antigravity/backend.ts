@@ -265,7 +265,7 @@ export const createAntigravityBackend = ({
             publisher.error(session.directory, session.id, unknownError(failure instanceof Error ? failure.message : String(failure)));
           }
         }
-        if (!session.turn) publisher.status(session.directory, session.id, 'idle');
+        if (!session.turn) publisher.status(session.directory, session.id, 'idle', reply ? { messageID: reply.info.id, turnOutcome: outcome } : undefined);
         if (outcome === 'error') publisher.error(session.directory, session.id, unknownError(error));
         await publishTurnSession(session);
       } finally {

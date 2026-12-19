@@ -1505,7 +1505,7 @@ globalMessageStreamHub.subscribeEvent((event) => {
 });
 globalMessageStreamHub.subscribeEvent((event) => {
   for (const payload of event.translated()) {
-    sessionAssistRuntime.processPayload(payload, event.directory);
+    void notificationTriggerRuntime.processNativeEvent(payload, event.directory, sessionAssistRuntime.processPayload);
     sessionGoalRuntime.processPayload(payload, event.directory);
     sessionWorkRuntime.processPayload(payload, event.directory);
   }

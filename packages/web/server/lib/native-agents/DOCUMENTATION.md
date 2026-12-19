@@ -612,6 +612,9 @@ Streamed text goes out as `message.part.delta`. Events carry copies, because
 projectors keep mutating their records and the hub serializes an event later,
 after delta coalescing. A turn publishes `session.status` busy, then idle with
 `session.idle`, and `session.error` when it failed (not when it was stopped).
+An idle status can name the turn's final `messageID` and `turnOutcome` together.
+Unified conversations translate that ID to the visible reply just as they do
+for message parts. The following `session.idle` keeps its session-only shape.
 After every finished turn the runtime confirms the session in the registry and
 publishes its fresh record as `session.updated`, which carries the CLI's title
 for a new session.

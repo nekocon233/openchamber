@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { HUB_PUSH_DEADLINE_MS, createTurnPushGate } from '../nodes/push-rule.js';
 import { isNativeSessionId } from '../native-agents/ids.js';
+import { createNativeEventPublisher } from '../native-agents/publisher.js';
 import { stoppedError, unknownError } from '../native-agents/records.js';
+import { createSessionAssistRuntime } from '../session-assist/runtime.js';
 import { prepareNotificationLastMessage } from './message.js';
 import { createNotificationTriggerRuntime } from './runtime.js';
 import { createNotificationTemplateRuntime } from './template-runtime.js';
@@ -16,7 +18,7 @@ import { sealPushContent } from './push-seal.js';
  * agent and model from the start, a user abort announces nothing, and an
  * active goal (which lives in OpenChamber's own metadata) silences the push.
  */
-const makeRuntime = ({ metadata = {}, settings = {}, isInAutoReview, isAnyUiVisible } = {}) => {
+const makeRuntime = ({ metadata = {}, settings = {}, isInAutoReview, isAnyUiVisible, nativeSessions } = {}) => {
   const emitDesktopNotification = vi.fn(() => true);
   const broadcastUiNotification = vi.fn();
   const runtime = createNotificationTriggerRuntime({
@@ -36,6 +38,7 @@ const makeRuntime = ({ metadata = {}, settings = {}, isInAutoReview, isAnyUiVisi
     buildOpenCodeUrl: (path) => `http://opencode.test${path}`,
     getOpenCodeAuthHeaders: () => ({}),
     readSessionMetadata: async () => metadata,
+    nativeSessions,
     isInAutoReview,
   });
   return { runtime, emitDesktopNotification, broadcastUiNotification };
@@ -159,6 +162,86 @@ describe('ready notification on v2 step events', () => {
     focused.runtime.setGetIsWindowFocused(() => true);
     await focused.runtime.notifyAutoReviewEnded({ sessionId: 'ses_reviewed', directory: '/repo', status: 'clean' });
     expect(focused.emitDesktopNotification).not.toHaveBeenCalled();
+  });
+});
+
+describe('native turn notifications', () => {
+  it('drops a pending verdict when a native follow-up begins, even in the same millisecond', async () => {
+    const nativeSessions = { isNativeSessionId, getSession: async (id) => ({ id }) };
+    const { runtime, broadcastUiNotification } = makeRuntime({ nativeSessions, settings: { notifyOnWaitingOnYou: true } });
+    const sessionID = 'ncx_main';
+    const busy = () => runtime.maybeSendPushForTrigger({ type: 'session.status', properties: { sessionID, status: { type: 'busy' } } });
+    const verdict = Promise.withResolvers();
+    vi.useFakeTimers();
+    try {
+      await busy();
+      await runtime.maybeSendPushForTrigger(stepEnded(sessionID, 'first'));
+      const delivery = runtime.maybeSendPushForTrigger(turnEnded(sessionID), { directory: '/project', verdict: verdict.promise });
+      await busy();
+      verdict.resolve(null);
+      await delivery;
+      expect(broadcastUiNotification).not.toHaveBeenCalled();
+      await runtime.maybeSendPushForTrigger(stepEnded(sessionID, 'second'));
+      await runtime.maybeSendPushForTrigger(turnEnded(sessionID), '/project');
+      expect(broadcastUiNotification.mock.calls.map(([notice]) => notice.messageId)).toEqual(['second']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('announces only a successful reply when a native session goes idle', async () => {
+    const nativeSessions = { isNativeSessionId, getSession: async (id) => ({ id }) };
+    const { runtime, broadcastUiNotification } = makeRuntime({ nativeSessions });
+    const assist = createSessionAssistRuntime({ nativeSessions, getTargets: () => ({ recap: false, suggestion: false }) });
+    const deliveries = [];
+    const publisher = createNativeEventPublisher({
+      publishNativeEvent: ({ payload, directory }) => {
+        deliveries.push(runtime.processNativeEvent(payload, directory, assist.processPayload));
+        if (payload.type !== 'session.idle') deliveries.push(runtime.maybeSendPushForTrigger(payload, { directory }));
+      },
+    });
+    const directory = '/project';
+    const sessionID = 'ncv_f1033b7a-88c5-4b77-bbec-6d63ec3a1188';
+    const status = (value, turn) => publisher.status(directory, sessionID, value, turn);
+    const answer = (id, fields) => publisher.records(directory, sessionID, [{
+      info: { id, sessionID, role: 'assistant', providerID: 'antigravity-native', ...fields }, parts: [],
+    }]);
+
+    status('busy');
+    answer('stopped', { finish: 'stop' });
+    answer('progress', { finish: 'stop' });
+    answer('stopped', { finish: 'error', error: stoppedError() });
+    status('idle', { messageID: 'stopped', turnOutcome: 'aborted' });
+    await Promise.all(deliveries);
+    status('busy');
+    answer('child-progress', { finish: 'stop' });
+    status('idle');
+    await Promise.all(deliveries);
+    status('busy');
+    answer('compact', { providerID: 'claude-native', finish: 'stop', summary: true });
+    status('idle');
+    await Promise.all(deliveries);
+    status('busy');
+    const error = unknownError('Provider unavailable');
+    answer('progress-2', { finish: 'stop' });
+    answer('failed', { finish: 'error', error });
+    status('idle', { messageID: 'failed', turnOutcome: 'error' });
+    publisher.error(directory, sessionID, error);
+    await Promise.all(deliveries);
+    status('busy');
+    answer('final', { finish: 'stop' });
+    answer('previous', { finish: 'stop' });
+    answer('retry', { finish: 'error', error: unknownError('Previous attempt') });
+    await Promise.all(deliveries);
+    expect(broadcastUiNotification.mock.calls.map(([notice]) => notice.kind)).toEqual(['error']);
+
+    status('idle', { messageID: 'final', turnOutcome: 'success' });
+    status('idle');
+    await Promise.all(deliveries);
+    expect(broadcastUiNotification.mock.calls.map(([notice]) => notice)).toMatchObject([
+      { kind: 'error', sessionId: sessionID, messageId: 'failed' },
+      { kind: 'ready', sessionId: sessionID, directory, messageId: 'final' },
+    ]);
   });
 });
 

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
 import { sessionParentId } from '../session-lineage.js';
+import { NATIVE_PROVIDER_ANTIGRAVITY } from '../native-agents/ids.js';
 import { isEnterpriseMode } from '../enterprise-mode.js';
 import { genericNotificationTitle, truncateNotificationText } from './message.js';
 import { createPullRequestNotifier } from './pull-request-notice.js';
@@ -57,6 +58,7 @@ interface TriggerInfo extends NotificationTemplateInfo {
   providerID?: JsonField;
   role?: JsonField;
   finish?: JsonField;
+  summary?: JsonField;
   error?: JsonField;
 }
 
@@ -65,6 +67,8 @@ export interface NotificationTriggerEvent extends NotificationTemplateEvent {
     info?: TriggerInfo;
     sessionID?: JsonField;
     sessionId?: JsonField;
+    messageID?: JsonField;
+    turnOutcome?: JsonField;
     status?: { type?: JsonField } | null;
     turnStartedAt?: JsonField;
     turnEnded?: JsonField;
@@ -223,7 +227,9 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
   const {
     claimTag: claimPushTag, release: releaseClaim, clearTag: clearPushTag, clearPendingBadge: clearPendingPushBadge, isCurrent: isClaimCurrent,
   } = pushTags;
-  const sessionClearedAt = new Map<string, number>();
+  const sessionClearRevisions = new Map<string, number>();
+  let clearRevision = 0;
+  const wasHandled = (sessionKey: string, revision: number) => (sessionClearRevisions.get(sessionKey) ?? 0) > revision;
   const turnDecisions = createTurnDecisions(gateTurnPush, subscribeRemoteTurnEnds, (payload, spaceId) => { void maybeSendPushForTrigger(payload, { spaceId }); });
   const pendingWorkDone = createWorkDoneQueue();
   let connectionGeneration = 0;
@@ -253,9 +259,9 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     if (!sessionId) return;
     const effectiveSpaceId = spaceId !== undefined ? spaceId : (getSpacesHost()?.index?.claimedBy(sessionId) ?? null);
     const sessionKey = notificationKey(effectiveSpaceId, sessionId);
-    sessionClearedAt.delete(sessionKey);
-    sessionClearedAt.set(sessionKey, Date.now());
-    keepNewest(sessionClearedAt, OPEN_PUSH_TAGS_LIMIT);
+    sessionClearRevisions.delete(sessionKey);
+    sessionClearRevisions.set(sessionKey, ++clearRevision);
+    keepNewest(sessionClearRevisions, OPEN_PUSH_TAGS_LIMIT);
     dropPendingShareAnswers(sessionId, turnStart);
     pendingWorkDone.cancel(sessionId);
     await pushTags.restored;
@@ -358,17 +364,15 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
 
   const ASSISTANT_STEP_CACHE_LIMIT = 500;
   const assistantStepMeta = new Map<string, { agent: string; modelID: string }>();
-  const turnReplies = createTurnReplies(ASSISTANT_STEP_CACHE_LIMIT);
-  const rememberAssistantStep = (info: TriggerInfo | undefined, spaceId: string | null) => {
-    if (!info || info.role !== 'assistant') return;
-    const id = String(info.id ?? '');
-    if (!id) return;
-    const sessionId = String(info.sessionID ?? '');
-    if (sessionId) turnReplies.remember(notificationKey(spaceId, sessionId), id);
+  const turnReplies = createTurnReplies(ASSISTANT_STEP_CACHE_LIMIT, (event, options) => maybeSendPushForTrigger(event, options));
+  const rememberAssistantStep = (info: TriggerInfo | undefined, spaceId: string | null, sessionKey: string) => {
+    if (info?.role !== 'assistant' || !isString(info.id) || !info.id) return;
+    const completed = info.providerID !== NATIVE_PROVIDER_ANTIGRAVITY && info.finish === 'stop' && !info.error && !info.summary;
+    turnReplies.remember(sessionKey, info.id, completed);
     const agent = String(info.agent ?? info.mode ?? '');
     const modelID = String(info.modelID ?? '');
     if (!agent && !modelID) return;
-    const messageKey = notificationKey(spaceId, id);
+    const messageKey = notificationKey(spaceId, info.id);
     assistantStepMeta.delete(messageKey);
     assistantStepMeta.set(messageKey, { agent, modelID });
     keepNewest(assistantStepMeta, ASSISTANT_STEP_CACHE_LIMIT);
@@ -542,12 +546,11 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
       verdict?: Promise<TurnNotificationVerdict | null> | undefined;
       workDoneElapsed?: boolean;
       generation?: number;
+      clearRevision?: number;
     } = {},
   ) => {
-    if (!isTriggerEvent(payload)) {
-      return;
-    }
-
+    if (!isTriggerEvent(payload)) return;
+    const revision = isString(options) ? clearRevision : (options.clearRevision ?? clearRevision);
     const spaceId = isString(options) ? null : (options.spaceId ?? null);
     const verdict = isString(options) ? undefined : options.verdict;
     const workDoneElapsed = isString(options) ? false : (options.workDoneElapsed ?? false);
@@ -561,9 +564,9 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     const sessionKey = sessionId ? notificationKey(spaceId, sessionId) : '';
 
     if (payload.type === 'session.status' && sessionId && payload.properties?.status?.type === 'busy') {
-      const started = Number.isFinite(payload.properties.turnStartedAt);
-      if (started || (!spaceId && nativeSessions?.isNativeSessionId(sessionId))) turnReplies.forget(sessionKey);
-      if (started) await clearSessionPushNotifications(sessionId, { turnStart: true, spaceId });
+      if (!Number.isFinite(payload.properties.turnStartedAt) && (spaceId || !nativeSessions?.isNativeSessionId(sessionId))) return;
+      turnReplies.forget(sessionKey);
+      await clearSessionPushNotifications(sessionId, { turnStart: true, spaceId });
       return;
     }
 
@@ -609,16 +612,16 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
           turnEndedAt,
           info,
         },
-      }, { spaceId, directory: notificationDirectory, verdict, generation });
+      }, { spaceId, directory: notificationDirectory, verdict, generation, clearRevision: revision });
       return;
     }
 
     if (payload.type === 'message.updated') {
       if (isAntigravityErrorStep(payload, sessionId)) {
-        if (!turnReplies.peek(sessionKey)) rememberAssistantStep(payload.properties?.info, spaceId);
+        if (!turnReplies.peek(sessionKey)) rememberAssistantStep(payload.properties?.info, spaceId, sessionKey);
         return;
       }
-      if (payload.properties?.turnEnded !== true) rememberAssistantStep(payload.properties?.info, spaceId);
+      if (payload.properties?.turnEnded !== true) rememberAssistantStep(payload.properties?.info, spaceId, sessionKey);
       const info = withRememberedStep(payload.properties?.info, spaceId);
       if (info?.role === 'assistant' && info?.finish === 'stop' && sessionId && payload.properties?.turnEnded === true) {
         payload = { ...payload, properties: { ...payload.properties, info } };
@@ -646,18 +649,17 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         const classified = verdict ? await verdict : null;
         if (verdict && generation !== connectionGeneration) return;
         const endedAt = payload.properties?.turnEndedAt ?? Date.now();
-        const wasHandled = () => (sessionClearedAt.get(sessionKey) ?? 0) >= endedAt;
         const activeVerdict = classified?.isCurrent() && info.id === classified.messageId ? classified : null;
         let event: 'completion' | 'workDone' | 'waitingOnYou' = 'completion';
         if (activeVerdict?.kind === 'waitingOnYou' && settings.notifyOnWaitingOnYou === true) event = 'waitingOnYou';
         if (activeVerdict?.kind === 'workDone' && settings.notifyOnWorkDone === true) event = 'workDone';
         if (workDoneElapsed && event !== 'workDone') return;
         if (event === 'completion' && settings.notifyOnCompletion === false) return;
-        if (wasHandled()) return;
+        if (wasHandled(sessionKey, revision)) return;
 
         if (event === 'workDone' && !workDoneElapsed) {
           pendingWorkDone.schedule(sessionId, endedAt, () => {
-            void maybeSendPushForTrigger(payload, { spaceId, directory: notificationDirectory, verdict, workDoneElapsed: true, generation })
+            void maybeSendPushForTrigger(payload, { spaceId, directory: notificationDirectory, verdict, workDoneElapsed: true, generation, clearRevision: revision })
               .catch((error) => console.warn('[Notification] Work completion delivery failed:', errorMessage(error) ?? error));
           });
           return;
@@ -675,7 +677,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         if (!isPushOnly(payload)) lastReadyNotificationAt.set(sessionKey, now);
         const readyTag = `ready-${sessionId}`;
         const claim = pushesHere(spaceId, payload) ? await claimPushTag(readyTag, { sessionId, spaceId }) : undefined;
-        if ((sessionClearedAt.get(sessionKey) ?? 0) >= (payload.properties?.turnEndedAt ?? now)) {
+        if (wasHandled(sessionKey, revision)) {
           if (claim) releaseClaim(readyTag, claim);
           return;
         }
@@ -771,7 +773,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
 
         const errorTag = `error-${sessionId}`;
         const claim = pushesHere(spaceId, payload) ? await claimPushTag(errorTag, { sessionId, spaceId }) : undefined;
-        if ((sessionClearedAt.get(sessionKey) ?? 0) >= (payload.properties?.turnEndedAt ?? now)) {
+        if (wasHandled(sessionKey, revision)) {
           if (claim) releaseClaim(errorTag, claim);
           return;
         }
@@ -845,7 +847,6 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
       : payload.type === 'openchamber:page-waiting' ? readPageAsk(payload)
         : null;
     if (ask && sessionId) {
-      const askedAt = Date.now();
       const existingTimer = pushQuestionDebounceTimers.get(sessionKey);
       if (existingTimer) {
         clearTimeout(existingTimer.timer);
@@ -855,7 +856,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         pushQuestionDebounceTimers.delete(sessionKey);
         const questionTag = `question-${sessionId}`;
         const claim = await claimPushTag(questionTag, { sessionId, cause: ask.id, spaceId });
-        if ((sessionClearedAt.get(sessionKey) ?? 0) >= askedAt) {
+        if (wasHandled(sessionKey, revision)) {
           releaseClaim(questionTag, claim);
           return;
         }
@@ -974,9 +975,8 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
       if (requestKey && notifiedPermissionRequests.has(requestKey)) {
         return;
       }
-      const askedAt = Date.now();
       const isHandledSince = () => (requestKey !== null && notifiedPermissionRequests.has(requestKey))
-        || (sessionClearedAt.get(sessionKey) ?? 0) >= askedAt;
+        || wasHandled(sessionKey, revision);
 
       if (isHandledSince()) return;
 
@@ -1198,10 +1198,10 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     batch.timer.unref?.();
   };
 
-
   return {
     notifyShareAnswer,
     maybeSendPushForTrigger,
+    processNativeEvent: turnReplies.processNativeEvent,
     peekTurnReply: turnReplies.peek,
     forgetTurnReplies: () => {
       connectionGeneration += 1;

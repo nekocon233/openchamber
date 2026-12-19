@@ -84,6 +84,11 @@ export type NativePublishedError = {
   data: { message: string };
 };
 
+export type NativeTurnResult = {
+  messageID: string;
+  turnOutcome: 'success' | 'error' | 'aborted';
+};
+
 export interface NativeEventPublisherOptions {
   publishNativeEvent: (event: NativePublishedEvent) => void;
   now?: (() => number) | undefined;
@@ -94,7 +99,7 @@ export interface NativeEventPublisher {
   emit: (directory: string, type: string, properties: JsonObject) => void;
   records: (directory: string, sessionId: string, records: Iterable<NativePublishableMessage>) => void;
   delta: (directory: string, payload: NativePartDelta) => void;
-  status: (directory: string, sessionID: string, type: 'busy' | 'idle') => void;
+  status: (directory: string, sessionID: string, type: 'busy' | 'idle', turn?: NativeTurnResult) => void;
   error: (directory: string, sessionID: string, error: NativePublishedError) => void;
   session: (directory: string, info: NativeIdentifiableRecord, options: { created: boolean }) => void;
   sessionDeleted: (directory: string, info: NativeIdentifiableRecord) => void;
@@ -153,8 +158,8 @@ export const createNativeEventPublisher = ({
       if (delta === '') return;
       emit(directory, 'message.part.delta', { sessionID, messageID, partID, field, delta });
     },
-    status(directory, sessionID, type) {
-      emit(directory, 'session.status', { sessionID, status: { type } });
+    status(directory, sessionID, type, turn) {
+      emit(directory, 'session.status', { sessionID, status: { type }, ...turn });
       if (type === 'idle') emit(directory, 'session.idle', { sessionID });
     },
     error(directory, sessionID, error) {

@@ -3,7 +3,7 @@ import type { NativeCommandChanges } from '../command-changes.js';
 import { encodeAntigravitySessionId, NATIVE_PROVIDER_ANTIGRAVITY } from '../ids.js';
 import { buildSessionRecord, unknownError } from '../records.js';
 import type { NativeMessageRecord, NativeSessionRecord, NativeTextPart } from '../records.js';
-import type { NativeEventPublisher } from '../publisher.js';
+import type { NativeEventPublisher, NativeTurnResult } from '../publisher.js';
 import { agySubagentReferences } from './protocol.js';
 import type { AgyStepUpdate, AgyStreamFrame, AgyTranscriptStep } from './protocol.js';
 import { createAntigravityLiveProjection } from './projector.js';
@@ -77,7 +77,7 @@ export const createAntigravitySubagents = ({
     child.session.time.updated = now();
     publisher.session(child.session.directory, child.session, { created });
   };
-  const publishPhase = (child: AgySubagentChild, phase: AgySubagentChild['phase'], error: ReturnType<typeof unknownError> | null = null) => {
+  const publishPhase = (child: AgySubagentChild, phase: AgySubagentChild['phase'], error: ReturnType<typeof unknownError> | null = null, turn?: NativeTurnResult) => {
     if (child.phase === phase && !error) return;
     const { directory, id } = child.session;
     if (child.phase !== phase) {
@@ -85,8 +85,8 @@ export const createAntigravitySubagents = ({
       child.session.metadata.openchamber.native.activityKnown = phase !== 'unknown';
       publishSession(child);
     }
+    publisher.status(directory, id, phase === 'running' ? 'busy' : 'idle', turn);
     if (error) publisher.error(directory, id, error);
-    publisher.status(directory, id, phase === 'running' ? 'busy' : 'idle');
   };
   const refreshActivity = () => {
     let readings: ReturnType<AgyStore['readChildActivity']>;
@@ -234,7 +234,9 @@ export const createAntigravitySubagents = ({
         });
         if (history) projection.restoreMissingHistory(history.records, { scope: 'session' });
         captureRecords(child);
-        publishPhase(child, 'settled', outcome === 'error' ? unknownError(result.error || 'Antigravity subagent failed') : null);
+        const reply = projection.finalReply();
+        const error = outcome === 'error' ? unknownError(result.error || 'Antigravity subagent failed') : null;
+        publishPhase(child, 'settled', error, reply ? { messageID: reply.info.id, turnOutcome: outcome } : undefined);
         return true;
       }
       const step = frame.step_update;
