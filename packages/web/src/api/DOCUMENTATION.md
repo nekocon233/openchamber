@@ -62,7 +62,11 @@ Background push is the delivery channel when the web/PWA client is not focused. 
 
 ### Why tagged notifications request renotify
 
-A session keeps the same notification tag across turns so its latest notification replaces the old one. Tagged notifications set `renotify` so a later turn alerts again when the old notification is still present. Untagged notifications omit it because browsers reject `renotify: true` without a nonempty tag. The short delivery-deduplication window still suppresses duplicate copies of the same event.
+A session keeps the same notification tag across turns so its latest notification replaces the old one. Tagged notifications set `renotify` so a later turn alerts again when the old notification is still present. Untagged notifications omit it because browsers reject `renotify: true` without a nonempty tag.
+
+### Why windows share a lock per notification tag
+
+Two tabs can both read an empty local storage entry before either sees the other's write. With `renotify`, each replacement alerts again. The first window holds a Web Lock through display. Concurrent copies of that tag skip delivery while other sessions can alert independently. The five-second claim covers later copies and remains the fallback where Web Locks are unavailable.
 
 ### Why the legacy Linear adapter mirrors the server's descriptor
 

@@ -218,6 +218,45 @@ describe('web notifications API', () => {
     expect(created[0]?.title).toBe('Ready');
   });
 
+  it('shows one alert across windows that have not seen shared storage writes yet', async () => {
+    installWindowMock();
+    installFocusedDocument();
+    installNotificationMock(() => undefined);
+    Object.defineProperty(window, 'localStorage', { value: { getItem: () => null, setItem: vi.fn() } });
+    const held = new Set<string>();
+    const locks = {
+      async request<T>(name: string, options: LockOptions, run: LockGrantedCallback<T>) {
+        if (held.has(name) && options.ifAvailable) return run(null);
+        held.add(name);
+        try {
+          return await run({ name, mode: 'exclusive' });
+        } finally {
+          held.delete(name);
+        }
+      },
+    };
+    const shown: string[] = [];
+    const registration = {
+      active: {},
+      showNotification: async (title: string) => { shown.push(title); },
+    };
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { locks, serviceWorker: { getRegistration: async () => registration } },
+    });
+    const windows = [];
+    for (let index = 0; index < 3; index += 1) {
+      vi.resetModules();
+      windows.push((await import('./notifications')).createWebNotificationsAPI());
+    }
+
+    await Promise.all([
+      ...windows.map((api) => api.notifyAgentCompletion({ title: 'First', tag: 'ready-one' })),
+      windows[0].notifyAgentCompletion({ title: 'Second', tag: 'ready-two' }),
+    ]);
+    expect(shown.sort()).toEqual(['First', 'Second']);
+  });
+
   it('focuses and navigates when the main-thread notification fallback is clicked', async () => {
     const { assign, focus } = installWindowMock();
     const { getLastNotification } = installNotificationMock(() => undefined);

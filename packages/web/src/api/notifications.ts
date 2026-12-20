@@ -253,6 +253,21 @@ const notifyWithWebAPI = async (payload?: NotificationPayload): Promise<boolean>
     return true;
   }
 
+  const tag = payload?.tag?.trim();
+  try {
+    const locks = globalThis.navigator?.locks;
+    if (!tag || !locks) return showWebNotification(payload);
+    return await locks.request(
+      `${NOTIFICATION_DEDUPE_STORAGE_PREFIX}${tag}`,
+      { ifAvailable: true },
+      (lock) => lock ? showWebNotification(payload) : true,
+    );
+  } catch {
+    return showWebNotification(payload);
+  }
+};
+
+const showWebNotification = async (payload?: NotificationPayload): Promise<boolean> => {
   if (!claimNotificationPayload(payload)) {
     return true;
   }
