@@ -114,4 +114,22 @@ describe('normalizeUserDisplayParts', () => {
 
     expect(normalizeUserDisplayParts([mentioned, copy], generic)).toEqual([mentioned]);
   });
+
+  test('an unnamed native image takes its filename from a following saved-copy note and hides the note', () => {
+    const file = (id: string, mime: string, filename: string, url: string): Part => ({ id, sessionID: 'ses_1', messageID: 'msg_1', type: 'file', mime, filename, url });
+    const note = (name: string, path: string, detail: string) => `data:text/plain;base64,${btoa(savedFileNoteText(name, path, detail))}`;
+    const codexImage = file('prt_img0', 'image/*', 'image', 'data:image/png;base64,AAAA');
+    const codexCopy = file('prt_copy0', 'text/plain', '/tmp/opencode/openchamber/abc/image-1.png', note('image-1.png', '/tmp/opencode/openchamber/abc/image-1.png', 'The same file is attached to this message.'));
+    const claudeImage = file('prt_img1', 'image/jpeg', 'image-1', 'data:image/jpeg;base64,BBBB');
+    const claudeCopy = file('prt_copy1', 'text/plain', '/tmp/opencode/openchamber/def/shot (2).jpg', note('shot (2).jpg', '/tmp/opencode/openchamber/def/shot (2).jpg', 'The same file is attached to this message.'));
+    const standalonePath = file('prt_path', 'text/plain', '/tmp/opencode/openchamber/ghi/clip.mp3', note('clip.mp3', '/tmp/opencode/openchamber/ghi/clip.mp3', 'The model cannot read this attachment directly.'));
+    const plainText = file('prt_text', 'text/plain', 'notes.txt', `data:text/plain;base64,${btoa('regular file contents')}`);
+
+    expect(normalizeUserDisplayParts([codexImage, codexCopy, claudeImage, claudeCopy], generic)).toEqual([
+      { ...codexImage, filename: 'image-1.png' },
+      { ...claudeImage, filename: 'shot (2).jpg' },
+    ]);
+    expect(normalizeUserDisplayParts([codexImage, standalonePath], generic)).toEqual([codexImage, standalonePath]);
+    expect(normalizeUserDisplayParts([codexImage, plainText], generic)).toEqual([codexImage, plainText]);
+  });
 });

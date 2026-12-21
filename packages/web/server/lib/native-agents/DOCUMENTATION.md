@@ -254,7 +254,11 @@ depends on:
   settled as interrupted.
 - Native prompt adapters preserve text uploads as file parts in live turns and
   saved history. The transcript presents the filename and the attachment viewer
-  reads the file body. The backend receives the complete text upload.
+  reads the file body. The backend receives the complete text upload. When
+  Codex or Claude Code echoes an inline image without its filename immediately
+  before its `File saved on disk` saved-copy note, projection restores the
+  image's filename from that note (and Codex keeps the data URL's image MIME
+  type) while retaining the path note for handoff and display deduplication.
 - Codex history recovers each item's start and end from the rollout's
   `item_completed` records. Synthesized question and skill rows take the time
   of the response record that produced them. An item without a recorded time

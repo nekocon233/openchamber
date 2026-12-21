@@ -122,6 +122,48 @@ describe('Claude history projection', () => {
     expect(saved.parts).toMatchObject(expectedParts);
   });
 
+  it('restores inline image filenames from paired saved-copy notes in live and saved messages', () => {
+    const png = { type: 'file', filename: 'image-1.png', mime: 'image/png', url: 'data:image/png;base64,AAAA' };
+    const savedNoteText = 'File saved on disk: [image-1.png](/tmp/opencode/openchamber/abc/image-1.png)\nThe same file is attached to this message.\n';
+    const savedNotePayload = Buffer.from(savedNoteText).toString('base64');
+    const savedNote = {
+      type: 'file',
+      filename: '/tmp/opencode/openchamber/abc/image-1.png',
+      mime: 'text/plain',
+      url: `data:text/plain;x-openchamber=path-note;base64,${savedNotePayload}`,
+    };
+    const unreadableText = 'File saved on disk: [clip.mp3](/tmp/opencode/openchamber/def/clip.mp3)\nThe model cannot read this attachment directly. Open the file with your tools if you need it.\n';
+    const unreadablePayload = Buffer.from(unreadableText).toString('base64');
+    const unreadableNote = {
+      type: 'file',
+      filename: '/tmp/opencode/openchamber/def/clip.mp3',
+      mime: 'text/plain',
+      url: `data:text/plain;x-openchamber=path-note;base64,${unreadablePayload}`,
+    };
+    const blocks = claudePromptBlocks([
+      { type: 'text', text: 'Inspect [image-1.png]' },
+      png,
+      savedNote,
+      { type: 'file', filename: 'second.jpg', mime: 'image/jpeg', url: 'data:image/jpeg;base64,BBBB' },
+      unreadableNote,
+    ]);
+    const sendRecordFor = (id) => id === USER_ID ? { modelID: 'haiku', agent: 'build' } : null;
+    const projection = createClaudeProjection({ sessionId: SESSION_ID, cwd: '/work/project', sendRecordFor });
+    projection.startUserPrompt(USER_ID, { kind: 'blocks', blocks });
+    const expectedParts = [
+      { id: `${USER_ID}_p0`, type: 'text', text: 'Inspect [image-1.png]' },
+      { id: `${USER_ID}_f0`, type: 'file', filename: 'image-1.png', mime: 'image/png', url: png.url },
+      { id: `${USER_ID}_f1`, type: 'file', filename: savedNote.filename, mime: 'text/plain', url: `data:text/plain;base64,${savedNotePayload}` },
+      { id: `${USER_ID}_f2`, type: 'file', filename: 'image-3', mime: 'image/jpeg', url: 'data:image/jpeg;base64,BBBB' },
+      { id: `${USER_ID}_f3`, type: 'file', filename: unreadableNote.filename, mime: 'text/plain', url: `data:text/plain;base64,${unreadablePayload}` },
+    ];
+    expect(projection.records()[0].parts).toMatchObject(expectedParts);
+    const [saved] = projectHistory([
+      { type: 'user', uuid: USER_ID.slice('ncl_u_'.length), message: { role: 'user', content: blocks } },
+    ], { sendRecordFor });
+    expect(saved.parts).toMatchObject(expectedParts);
+  });
+
   it.each([{}, { plan: 'Fix the parser.' }])('projects an ExitPlanMode call with input %j', (input) => {
     const entries = fixture('haiku-tools.session-messages.json');
     const original = entries.find((entry) => entry.type === 'assistant');

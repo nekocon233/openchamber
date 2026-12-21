@@ -6,7 +6,7 @@ import { commandChangesMetadata } from '../command-changes.js';
 import type { BashEditDiffRecord } from '../command-changes.js';
 import { codexFileEntry, fileDiffMetadata } from '../file-diff.js';
 import { codexPartId, encodeCodexSessionId, isNativeClientUserMessageId } from '../ids.js';
-import { readPromptTextBlock, type PromptTextAttachment } from '../prompt-parts.js';
+import { dataUrlImageMime, readPromptTextBlock, savedCopyNoteFilename, type PromptTextAttachment } from '../prompt-parts.js';
 import { buildReasoningPart, buildTextPart, buildToolPart } from '../records.js';
 import type { NativeFilePart } from '../records.js';
 import { buildSkillReadPart, shellSkillReads, skillManifest } from '../skill-records.js';
@@ -397,26 +397,43 @@ export const parseCodexUserMessageItem = (rawItem: CodexRawItem): ParsedCodexUse
   const files: ParsedCodexUserMessage['files'] = [];
   const skills: ParsedCodexUserSkill[] = [];
   const allowLegacy = isNativeClientUserMessageId(parsed.data.clientId ?? '');
+  let unnamedImage: Pick<NativeFilePart, 'mime' | 'url' | 'filename'> | null = null;
   for (const entry of parsed.data.content) {
     const skill = skillInput.safeParse(entry);
-    if (skill.success) { skills.push(skill.data); continue; }
+    if (skill.success) {
+      unnamedImage = null;
+      skills.push(skill.data);
+      continue;
+    }
     const text = textInput.safeParse(entry);
     if (text.success) {
       const part = readPromptTextBlock(text.data.text, allowLegacy);
-      if (part?.type === 'text') texts.push(part.text);
-      else if (part) files.push(part);
+      if (part === null) continue;
+      if (part.type === 'text') {
+        unnamedImage = null;
+        texts.push(part.text);
+      } else {
+        const savedName = unnamedImage ? savedCopyNoteFilename(part) : null;
+        if (savedName !== null && unnamedImage) unnamedImage.filename = savedName;
+        unnamedImage = null;
+        files.push(part);
+      }
       continue;
     }
     const image = imageInput.safeParse(entry);
     if (image.success) {
       const source = image.data.url ?? image.data.path ?? '';
       const inline = source.startsWith('data:');
-      files.push({
-        mime: 'image/*',
+      const file = {
+        mime: inline ? dataUrlImageMime(source) : 'image/*',
         url: inline ? source : '',
         filename: inline ? 'image' : source.split('/').at(-1) || 'image',
-      });
+      };
+      files.push(file);
+      unnamedImage = inline ? file : null;
+      continue;
     }
+    unnamedImage = null;
   }
   return { id: parsed.data.id, clientId: parsed.data.clientId ?? null, texts, files, skills };
 };

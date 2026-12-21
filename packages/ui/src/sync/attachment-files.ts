@@ -14,7 +14,9 @@ export const isPathNoteDataUrl = (url: string): boolean => url.startsWith(`data:
 
 const REFERENCE_NOTE_OPENING = "File on disk: "
 const SAVED_NOTE_OPENING = "File saved on disk: "
+const SAVED_NOTE_OPENING_BASE64 = "RmlsZSBzYXZlZCBvbiBkaXNrOiBb"
 const PLAIN_TEXT_BASE64 = "data:text/plain;base64,"
+const SAVED_COPY_NOTE_DETAIL = "The same file is attached to this message."
 
 export const fileReferenceNoteText = (path: string, size: string): string => (
   `${REFERENCE_NOTE_OPENING}${path} (${size}). Its content is not in this message. Read what you need from it with your tools.\n`
@@ -39,6 +41,22 @@ export const savedFileNoteName = (text: string): string | null => {
   if (!text.startsWith(opening)) return null
   const end = text.indexOf("](", opening.length)
   return end === -1 ? null : text.slice(opening.length, end)
+}
+
+export const savedCopyNoteName = (text: string): string | null => {
+  const name = savedFileNoteName(text)
+  if (!name) return null
+  const lineEnd = text.indexOf("\n", SAVED_NOTE_OPENING.length + name.length + 3)
+  if (lineEnd === -1) return null
+  if (!text.slice(0, lineEnd).replace(/\r$/, "").endsWith(")")) return null
+  const detail = text.slice(lineEnd + 1).replace(/\r\n/g, "\n")
+  return detail === `${SAVED_COPY_NOTE_DETAIL}\n` || detail === SAVED_COPY_NOTE_DETAIL ? name : null
+}
+
+export const hasSavedFileNoteOpening = (url: string): boolean => {
+  const marker = ";base64,"
+  const index = url.indexOf(marker)
+  return index !== -1 && url.startsWith(SAVED_NOTE_OPENING_BASE64, index + marker.length)
 }
 
 export const withRestoredPathNoteMarker = (url: string): string => {

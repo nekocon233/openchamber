@@ -47,10 +47,61 @@ describe('Codex history projection', () => {
     expect(user.parts).toMatchObject([
       { type: 'text', text: 'Review the attachments.' },
       { type: 'text', text: typed },
-      { id: `${CLIENT_MESSAGE_ID}_f0`, type: 'file', filename: 'image', url: savedImage },
+      { id: `${CLIENT_MESSAGE_ID}_f0`, type: 'file', filename: 'image', mime: 'image/png', url: savedImage },
       { id: `${CLIENT_MESSAGE_ID}_f1`, type: 'file', filename: 'notes.txt', mime: 'text/plain', url },
     ]);
     expect(cliUser.parts).toMatchObject([{ type: 'text', text: 'Attached file notes.txt:\n\nA prompt typed in the CLI.' }]);
+  });
+
+  it('restores inline image filenames from paired saved-copy notes without stealing standalone path notes', () => {
+    const pngUrl = 'data:image/png;base64,AAAA';
+    const jpgUrl = 'data:image/jpeg;base64,BBBB';
+    const notePart = (filename, path, detail) => {
+      const text = `File saved on disk: [${filename}](${/[\s()]/.test(path) ? `<${path}>` : path})\n${detail}\n`;
+      return {
+        type: 'file',
+        filename: path,
+        mime: 'text/plain',
+        url: `data:text/plain;x-openchamber=path-note;base64,${Buffer.from(text).toString('base64')}`,
+      };
+    };
+    const [paired, standalone] = project([{ id: 'saved-copy-turn', items: [
+      {
+        type: 'userMessage',
+        id: 'paired',
+        clientId: CLIENT_MESSAGE_ID,
+        content: codexPromptInput([
+          { type: 'text', text: 'Compare [image-1.png] and [my shot (2).jpg]' },
+          { type: 'file', filename: 'image-1.png', mime: 'image/png', url: pngUrl },
+          notePart('image-1.png', '/tmp/opencode/openchamber/a/image-1.png', 'The same file is attached to this message.'),
+          { type: 'file', filename: 'my shot (2).jpg', mime: 'image/jpeg', url: jpgUrl },
+          notePart('my shot (2).jpg', '/tmp/opencode/openchamber/b/my shot (2).jpg', 'The same file is attached to this message.'),
+        ]),
+      },
+      {
+        type: 'userMessage',
+        id: 'standalone',
+        clientId: CLIENT_MESSAGE_ID,
+        content: codexPromptInput([
+          { type: 'text', text: 'Look at image and audio' },
+          { type: 'file', filename: 'photo.png', mime: 'image/png', url: pngUrl },
+          notePart('clip.mp3', '/tmp/opencode/openchamber/c/clip.mp3', 'The model cannot read this attachment directly. Open the file with your tools if you need it.'),
+        ]),
+      },
+    ] }]);
+
+    expect(paired.parts).toMatchObject([
+      { type: 'text', text: 'Compare [image-1.png] and [my shot (2).jpg]' },
+      { type: 'file', filename: 'image-1.png', mime: 'image/png', url: pngUrl },
+      { type: 'file', filename: '/tmp/opencode/openchamber/a/image-1.png', mime: 'text/plain' },
+      { type: 'file', filename: 'my shot (2).jpg', mime: 'image/jpeg', url: jpgUrl },
+      { type: 'file', filename: '/tmp/opencode/openchamber/b/my shot (2).jpg', mime: 'text/plain' },
+    ]);
+    expect(standalone.parts).toMatchObject([
+      { type: 'text', text: 'Look at image and audio' },
+      { type: 'file', filename: 'image', mime: 'image/png', url: pngUrl },
+      { type: 'file', filename: '/tmp/opencode/openchamber/c/clip.mp3', mime: 'text/plain' },
+    ]);
   });
 
   it('keeps the user message id OpenChamber sent and answers it with one assistant message', () => {

@@ -9,12 +9,10 @@ import {
   claudeUserMessageId,
   NATIVE_PROVIDER_CLAUDE,
   toolPartId,
-  userFilePartId,
   userTextPartId,
 } from '../ids.js';
 import {
   buildAssistantMessage,
-  buildFilePart,
   buildReasoningPart,
   buildTextPart,
   buildToolPart,
@@ -40,12 +38,11 @@ import {
 } from './compaction.js';
 import { finishClaudeToolPart, mapClaudeToolUse } from './tools.js';
 import type { BashEditDiffRecord, SlimClaudeToolResult } from './tools.js';
-import { promptTextAttachmentFile, readPromptTextBlock } from '../prompt-parts.js';
 import type { ClaudePromptBlock } from '../prompt-parts.js';
 import { skillReadsForTool } from '../skill-records.js';
+import { claudeUserPromptParts } from './user-content.js';
 
 const DEFAULT_AGENT = 'build';
-const MAX_INLINE_IMAGE_BYTES = 2 * 1024 * 1024;
 
 const opaqueJson = z.custom<JsonValue>(() => true);
 
@@ -126,15 +123,6 @@ const toolResultBlock = z.object({
   tool_use_id: z.string(),
   content: opaqueJson.optional(),
   is_error: z.boolean().nullish(),
-}).passthrough();
-const imageBlock = z.object({
-  type: z.literal('image'),
-  source: z.object({ type: z.literal('base64'), media_type: z.string(), data: z.string() }).passthrough(),
-}).passthrough();
-const documentBlock = z.object({
-  type: z.literal('document'),
-  source: z.object({ type: z.literal('base64'), media_type: z.string(), data: z.string() }).passthrough(),
-  title: z.string().optional(),
 }).passthrough();
 
 const streamFrameSchema = z.object({
@@ -347,8 +335,6 @@ const publishAccumulatedUsage = (state: AssistantState): boolean => {
   return true;
 };
 
-const byteLengthOfBase64 = (data: string): number => Math.floor((data.length * 3) / 4);
-
 const messageStartEventSchema = z.object({ message: opaqueJson.optional() }).passthrough();
 
 export const createClaudeProjection = ({
@@ -470,42 +456,9 @@ export const createClaudeProjection = ({
   };
 
   const applyUserContent = (record: NativeMessageRecord, content: ClaudePromptContent, time: number): void => {
-    let textIndex = 0;
-    let fileIndex = 0;
-    const identity = { sessionID: sessionId, messageID: record.info.id };
-    const isBlocks = content.kind === 'blocks';
-    const blocks = isBlocks ? content.blocks : [{ type: 'text', text: content.text }];
-    const allowLegacy = isBlocks && sendRecordFor(record.info.id) !== null;
-    for (const block of blocks) {
-      const text = textBlock.safeParse(block).data?.text;
-      if (text !== undefined) {
-        const part = isBlocks ? readPromptTextBlock(text, allowLegacy) : { type: 'text' as const, text };
-        if (part === null) continue;
-        if (part.type === 'file') {
-          const id = userFilePartId(identity.messageID, fileIndex++);
-          upsertPart(record, buildFilePart({ ...identity, ...promptTextAttachmentFile(part), id }));
-          continue;
-        }
-        upsertPart(record, buildTextPart({
-          ...identity,
-          id: userTextPartId(identity.messageID, textIndex++),
-          text: part.text,
-          start: time,
-          end: time,
-        }));
-        continue;
-      }
-      const media = imageBlock.safeParse(block).data ?? documentBlock.safeParse(block).data;
-      if (!media) continue;
-      const tooLarge = byteLengthOfBase64(media.source.data) > MAX_INLINE_IMAGE_BYTES;
-      upsertPart(record, buildFilePart({
-        ...identity,
-        id: userFilePartId(identity.messageID, fileIndex),
-        mime: media.source.media_type,
-        url: tooLarge ? '' : `data:${media.source.media_type};base64,${media.source.data}`,
-        filename: media.type === 'document' ? (media.title ?? 'document') : `image-${fileIndex + 1}`,
-      }));
-      fileIndex += 1;
+    const allowLegacy = content.kind === 'blocks' && sendRecordFor(record.info.id) !== null;
+    for (const part of claudeUserPromptParts({ sessionId, messageId: record.info.id, content, time, allowLegacy })) {
+      upsertPart(record, part);
     }
   };
 

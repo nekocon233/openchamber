@@ -10,7 +10,7 @@ import { readSourceControlProvider, type SourceControlDescriptorOf } from '@/lib
 import { sourceControlProviderIdSchema } from '@/lib/source-control/providers/descriptor';
 import { decodeDataUrlText, repositoryIssueLinkMime, trackerItemLinkMime } from '@/lib/messages/attachmentPreview';
 import { attachmentBasename } from '@/lib/attachmentIdentity';
-import { savedFileNoteName } from '@/sync/attachment-files';
+import { hasSavedFileNoteOpening, savedCopyNoteName, savedFileNoteName } from '@/sync/attachment-files';
 import { findWebLinks } from '../composer/referenceLinks';
 
 const LEGACY_ISSUE_PROVIDER = 'github';
@@ -115,22 +115,52 @@ const repeatsCodeComment = (url: string, comments: readonly CodeComment[]): bool
     });
 };
 
+const UNNAMED_NATIVE_IMAGE = /^image(?:-\d+)?$/;
+
 const isNote = (part: Part): boolean => {
     return part.type === 'file' && Boolean(part.filename) && (part.mime?.startsWith('text/plain') ?? false) && part.url.startsWith('data:')
 };
 
-const savedCopyNotes = (parts: Part[]): Set<Part> => {
-    const notes = parts.filter((part): part is FilePart => isNote(part));
-    if (notes.length === 0) return new Set();
+const isUnnamedNativeImage = (part: FilePart): boolean => (
+    (part.mime?.startsWith('image/') ?? false)
+    && Boolean(part.filename && UNNAMED_NATIVE_IMAGE.test(part.filename))
+);
+
+const savedCopyResolution = (parts: Part[]) => {
+    const drop = new Set<Part>();
+    const rename = new Map<Part, string>();
+    if (!parts.some(isNote)) return { drop, rename };
     const carried = new Set(parts.flatMap((part) => (
         part.type === 'file' && part.filename && !isNote(part) ? [attachmentBasename(part.filename)] : []
     )));
-    return new Set(notes.filter((note) => {
-        const name = attachmentBasename(note.filename ?? '');
-        if (!carried.has(name)) return false;
-        const text = decodeDataUrlText(note.url);
-        return text !== null && savedFileNoteName(text) === name;
-    }));
+    let pendingUnnamed: FilePart | null = null;
+    for (const part of parts) {
+        if (part.type !== 'file') {
+            pendingUnnamed = null;
+            continue;
+        }
+        if (isUnnamedNativeImage(part)) {
+            pendingUnnamed = part;
+            continue;
+        }
+        if (isNote(part)) {
+            const name = attachmentBasename(part.filename ?? '');
+            if (carried.has(name)) {
+                const text = decodeDataUrlText(part.url);
+                if (text !== null && savedFileNoteName(text) === name) drop.add(part);
+            } else if (pendingUnnamed !== null && hasSavedFileNoteOpening(part.url)) {
+                const text = decodeDataUrlText(part.url);
+                if (text !== null && savedCopyNoteName(text) === name) {
+                    rename.set(pendingUnnamed, name);
+                    drop.add(part);
+                }
+            }
+            pendingUnnamed = null;
+            continue;
+        }
+        pendingUnnamed = null;
+    }
+    return { drop, rename };
 };
 
 export type InlineLinkedItem = Extract<ContextPartPayload, { kind: 'repository-issue' | 'repository-discussion' | 'change-request' }>
@@ -212,7 +242,7 @@ const displayPartOf = (part: TextPart, payload: ContextPartPayload, descriptorOf
 
 export const normalizeUserDisplayParts = (parts: Part[], descriptorOf: SourceControlDescriptorOf = readSourceControlProvider): Part[] => {
     const comments = parts.map(readContextPart).filter((payload) => payload?.kind === 'code-comment');
-    const copyNotes = savedCopyNotes(parts);
+    const { drop: copyNotes, rename: imageNames } = savedCopyResolution(parts);
     const prompt = parts.find((part) => part.type === 'text');
     const promptLinks = prompt && !echoedReferenceHeader(prompt.text) && !readContextPart(prompt)
         && parts.some(part => part !== prompt && part.type === 'text' && echoedReferenceHeader(part.text))
@@ -224,5 +254,9 @@ export const normalizeUserDisplayParts = (parts: Part[], descriptorOf: SourceCon
             if (isEmptyTextPart(part) && readContextPart(part) === null) return false;
             return !(part.type === 'file' && repeatsCodeComment(part.url, comments));
         })
-        .map((part) => (part.type === 'text' ? linkAttachmentPart(part, descriptorOf, promptLinks) ?? part : part));
+        .map((part) => {
+            if (part.type === 'text') return linkAttachmentPart(part, descriptorOf, promptLinks) ?? part;
+            const filename = imageNames.get(part);
+            return filename === undefined ? part : { ...part, filename };
+        });
 };

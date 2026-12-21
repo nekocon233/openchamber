@@ -96,9 +96,38 @@ export const decodeDataUrl = (url: string): { mime: string; base64: string } | n
 const ATTACHMENT_TAG = 'openchamber-attachment-';
 const USER_TEXT_TAG = 'openchamber-user-text-';
 const LEGACY_ATTACHMENT_HEADER = /^Attached file ([^\r\n]+):\r?\n\r?\n/;
+const SAVED_COPY_NOTE_OPENING = 'File saved on disk: [';
+const SAVED_COPY_NOTE_DETAIL = 'The same file is attached to this message.';
+const IMAGE_MIME_TYPE = /^image\/[a-z0-9][a-z0-9._+-]*$/;
 const attachmentFieldsSchema = z.object({ filename: z.string(), mime: z.string().regex(/^text\/[\w.+-]+$/) });
 
 export type PromptTextAttachment = { type: 'file'; filename: string; mime: string; text: string | null };
+
+const attachmentBasename = (value: string): string => {
+  const normalized = /^(?:[A-Za-z]:\\|\\\\)/.test(value) ? value.replace(/\\/g, '/') : value;
+  return normalized.split('/').at(-1) || value;
+};
+
+export const dataUrlImageMime = (url: string): string => {
+  if (!DATA_URL_SCHEME.test(url)) return 'image/*';
+  const comma = url.indexOf(',');
+  if (comma === -1) return 'image/*';
+  const mime = url.slice(5, comma).split(';', 1)[0]?.trim().toLowerCase() ?? '';
+  return IMAGE_MIME_TYPE.test(mime) ? mime : 'image/*';
+};
+
+export const savedCopyNoteFilename = (part: Pick<PromptTextAttachment, 'filename' | 'mime' | 'text'>): string | null => {
+  if (part.mime !== 'text/plain' || part.text === null || !part.text.startsWith(SAVED_COPY_NOTE_OPENING)) return null;
+  const nameEnd = part.text.indexOf('](', SAVED_COPY_NOTE_OPENING.length);
+  if (nameEnd === -1) return null;
+  const name = part.text.slice(SAVED_COPY_NOTE_OPENING.length, nameEnd);
+  if (!name || attachmentBasename(part.filename) !== name) return null;
+  const lineEnd = part.text.indexOf('\n', nameEnd + 2);
+  if (lineEnd === -1) return null;
+  if (!part.text.slice(0, lineEnd).replace(/\r$/, '').endsWith(')')) return null;
+  const detail = part.text.slice(lineEnd + 1).replace(/\r\n/g, '\n');
+  return detail === `${SAVED_COPY_NOTE_DETAIL}\n` || detail === SAVED_COPY_NOTE_DETAIL ? name : null;
+};
 
 const framedText = (prefix: string, fields: string, text: string): string => {
   const tag = prefix + createHash('sha256').update(text).digest('hex').slice(0, 16);

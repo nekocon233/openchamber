@@ -90,12 +90,17 @@ turn projection and scroll-follow policy.
 - A note to a saved copy ("File saved on disk: [name](path)", from
   `savedFileNoteText`) is dropped from display when the same message carries a
   file of that name, so audio, video or an image saved as a copy shows once
-  and its citation opens nothing rather than the note. A path note that stands
+  and its citation opens nothing rather than the note. When an older server or
+  cached transcript supplies an unnamed native image (`image` or `image-N`)
+  immediately followed by its saved-copy note ("The same file is attached to
+  this message."), display normalization gives the image that note's filename
+  and drops the note. A path note that stands
   in for its file stays. A note is a `text/plain` data URL; a file mentioned by
   path is also `text/plain` until OpenCode reads it, but its URL is `file://`,
   so it counts as the carried file. Only `text/plain` data URLs whose name
-  matches a carried file are decoded, so large inline attachments are never
-  read.
+  matches a carried file, or whose base64 payload opens with the saved-file
+  note prefix after an unnamed image, are decoded, so large inline attachments
+  are never read.
 - Message comparison includes assistant error identity, tool output, synthetic
   shell-action state, pending inbox state and compaction summaries, so
   error-only, delivery-only and streamed changes reach memoized rows.
