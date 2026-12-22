@@ -139,11 +139,13 @@ server owns run state and report delivery in `packages/web/server/lib/workflows`
   session of an agent writing a workflow live in the panel store
   (`lib/workflows/panel.ts`), so reopening shows the same place and the list
   still refreshes when that agent finishes.
-- The panel's rail entry and phone tab show in every project where the
-  feature exists, also with the tool off (`selectWorkflowsSurfaceAvailable`).
-  With the tool off the panel explains workflows and turns the tool on; with
-  no runs and no saved workflows it explains them and offers New workflow and
-  three examples that fill the form.
+- The desktop panel's rail entry shows in every project where the feature
+  exists, also with the tool off (`selectWorkflowsSurfaceAvailable`). The phone
+  Workflows tab shows only while the workflow tool is enabled
+  (`selectWorkflowsShown`), and turning the tool off moves the drawer to its
+  first shown tab. With the tool off the desktop panel explains workflows and
+  turns the tool on; with no runs and no saved workflows it explains them and
+  offers New workflow and three examples that fill the form.
 - A workflow with a webhook trigger shows, next to its switch, who can write
   what its agents read (`SavedWorkflowWebhook.tsx`), and once turned on its
   relay address, its direct path, its secret (hidden until shown; a field to
@@ -197,8 +199,8 @@ server owns run state and report delivery in `packages/web/server/lib/workflows`
 - An agent row shows the model the run asked for, else the latest assistant
   message that names a model, then the session record.
 - The panel exists on web and desktop, and on phones (hosted and native) as a
-  Workflows tab of the right drawer, shown when the project has runs or saved
-  workflows, with the same content and actions. Opening a run there
+  Workflows tab of the right drawer, shown while the workflow tool is enabled
+  (`selectWorkflowsShown`), with the same content and actions. Opening a run there
   (`openWorkflowRunInPanel`) opens that tab; `MobileWorkflowsPanel` gives the
   panel its own header row for the toolbar. A native push for a run without
   a session carries the sealed link `openchamber://workflow-run/<id>?dir=`. VS Code has no Workflows context panel or injected workflow

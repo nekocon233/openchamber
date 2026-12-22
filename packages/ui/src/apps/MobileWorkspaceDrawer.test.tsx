@@ -426,3 +426,143 @@ test('MobileWorkspaceDrawer exposes standalone PR and CI tabs, retains visited p
     container.remove();
   }
 });
+
+test('MobileWorkspaceDrawer hides Workflows when the workflow tool is off and useMobileWorkspace falls back when turned off', async () => {
+  const { createRoot } = await import('react-dom/client');
+  const { I18nProvider } = await import('@/lib/i18n');
+  const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
+  const { registerRuntimeAPIs } = await import('@/contexts/runtimeAPIRegistry');
+  const { createWebAPIs } = await import('../../../web/src/api/index');
+  const { useDirectoryStore } = await import('@/stores/useDirectoryStore');
+  const { useGuestsStore } = await import('@/lib/guests/store');
+  const { useUIStore } = await import('@/stores/useUIStore');
+  const { MobileWorkspaceDrawer } = await import('./MobileWorkspaceDrawer');
+  const { useMobileWorkspace } = await import('./useMobileWorkspace');
+
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
+    if (
+      url.pathname === '/api/fs/home'
+      || url.pathname === '/api/session-folders'
+      || url.pathname.includes('native')
+      || url.pathname.endsWith('/event')
+    ) {
+      return new Promise<Response>(() => {});
+    }
+    if (url.pathname === '/api/fs/git-dirs') return Response.json({ repositories: [] });
+    if (url.pathname === '/api/session-warming') return Response.json({ revision: 0, enabled: false, minutes: 30, sessions: [] });
+    if (url.pathname === '/api/git/identities') return Response.json([]);
+    if (url.pathname === '/api/git/global-identity') return Response.json({ userName: 'Test', userEmail: 'test@example.com' });
+    return Response.json({});
+  }, previousFetch);
+
+  useGuestsStore.setState({ guests: [] });
+  useDirectoryStore.setState({ currentDirectory: '/repo-workflows' });
+  useUIStore.setState({
+    agentWorkflowFeatureAvailable: true,
+    agentWorkflowToolEnabled: false,
+    mobileWorkspaceTabOrder: ['files', 'changes', 'terminal', 'notes'],
+    mobileWorkspaceHiddenTabs: [],
+  });
+
+  const apis = createWebAPIs();
+  registerRuntimeAPIs(apis);
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+
+  type MobileWorkspaceState = ReturnType<typeof useMobileWorkspace>;
+  let currentWorkspace: MobileWorkspaceState | null = null;
+  const getWorkspace = (): MobileWorkspaceState => {
+    if (!currentWorkspace) throw new Error('Expected useMobileWorkspace harness to mount');
+    return currentWorkspace;
+  };
+  const Harness: React.FC = () => {
+    const workspace = useMobileWorkspace();
+    currentWorkspace = workspace;
+    return (
+      <MobileWorkspaceDrawer
+        open={workspace.workspaceOpen}
+        onClose={workspace.closeWorkspace}
+        tab={workspace.workspaceTab}
+        onTabChange={workspace.setWorkspaceTab}
+        pendingChangesDiff={null}
+        variant="panel"
+      />
+    );
+  };
+
+  const tabLabels = () => {
+    const tablist = container.querySelector('[role="tablist"]');
+    return [...(tablist?.querySelectorAll('[role="tab"]') ?? [])].map(
+      (button) => button.getAttribute('aria-label') ?? button.textContent?.trim(),
+    );
+  };
+
+  const renderHarness = () => act(async () => {
+    root.render(
+      <SyncProvider sdk={SYNC_SDK} directory="/repo-workflows">
+        <I18nProvider>
+          <RuntimeAPIContext.Provider value={apis}>
+            <DedicatedMobileAppProvider
+              actions={{
+                openChanges: () => {},
+                openFiles: () => {},
+                openSourceBoard: () => {},
+                openWorkspaceTab: () => {},
+                openChangeRequest: () => {},
+                closeWorkStatusSheet: () => {},
+                openPlan: () => {},
+                openReceivedPage: () => {},
+              }}
+            >
+              <Harness />
+            </DedicatedMobileAppProvider>
+          </RuntimeAPIContext.Provider>
+        </I18nProvider>
+      </SyncProvider>,
+    );
+  });
+
+  try {
+    await renderHarness();
+    await act(async () => getWorkspace().openWorkspace());
+    expect(tabLabels()).not.toContain('Workflows');
+
+    // Enabling the workflow tool shows the Workflows tab again.
+    await act(async () => {
+      useUIStore.setState({ agentWorkflowToolEnabled: true });
+    });
+    expect(tabLabels()).toContain('Workflows');
+
+    // Turning the tool off while Workflows is open falls back to the first shown tab and hides Workflows.
+    await act(async () => {
+      getWorkspace().setWorkspaceTab('workflows');
+    });
+    expect(getWorkspace().workspaceTab).toBe('workflows');
+    await act(async () => {
+      useUIStore.setState({ agentWorkflowToolEnabled: false });
+    });
+    expect(getWorkspace().workspaceTab).toBe('files');
+    expect(tabLabels()).not.toContain('Workflows');
+    // Reopening from a closed drawer still lands on the first shown tab, never a hidden Workflows tab.
+    await act(async () => {
+      getWorkspace().closeWorkspace();
+      getWorkspace().setWorkspaceTab('workflows');
+    });
+    await act(async () => {
+      getWorkspace().openWorkspace();
+    });
+    expect(getWorkspace().workspaceTab).toBe('files');
+    expect(tabLabels()).not.toContain('Workflows');
+  } finally {
+    await act(async () => {
+      await Promise.resolve();
+    });
+    useUIStore.setState({ agentWorkflowFeatureAvailable: false, agentWorkflowToolEnabled: false, mobileWorkspaceTabOrder: [] });
+    await act(async () => root.unmount());
+    container.remove();
+    globalThis.fetch = previousFetch;
+  }
+});
