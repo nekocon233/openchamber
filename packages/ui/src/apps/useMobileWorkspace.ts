@@ -7,6 +7,7 @@ import { useGuestsStore } from '@/lib/guests/store';
 import { shownMobileWorkspaceTabs } from '@/lib/mobileWorkspaceTabs';
 import { readBackGuardWorkspaceTab } from '@/lib/router/backGuard';
 import { isPluginContextPanelMode } from '@/lib/surfaces/modes';
+import { selectWorkflowsShown } from '@/lib/workflows/availability';
 import { useUIStore } from '@/stores/useUIStore';
 import { isCapacitorMobileApp } from './mobileNativeChrome';
 import type { MobileWorkspaceTab } from './MobileWorkspaceDrawer';
@@ -23,8 +24,9 @@ export const useMobileWorkspace = () => {
     const extensions = phoneGuestPanelModes(useGuestsStore.getState().guests);
     const shown = shownMobileWorkspaceTabs(mobileWorkspaceTabOrder, mobileWorkspaceHiddenTabs, extensions);
     const pagesShown = hasReceivedPages(useReceivedPagesStore.getState());
+    const workflowsShown = selectWorkflowsShown(useUIStore.getState());
     setWorkspaceTab((current) => (
-      shown.some((id) => id === current) || (current === 'pages' && pagesShown) || current === 'workflows'
+      shown.some((id) => id === current) || (current === 'pages' && pagesShown) || (current === 'workflows' && workflowsShown)
         ? current
         : shown[0]
     ));
@@ -32,11 +34,14 @@ export const useMobileWorkspace = () => {
   }, []);
   const closeWorkspace = React.useCallback(() => setWorkspaceOpen(false), []);
   const extensionTabs = usePhoneGuestPanelModes();
+  const workflowsShown = useUIStore(selectWorkflowsShown);
   React.useEffect(() => {
-    if (!isPluginContextPanelMode(workspaceTab) || extensionTabs.includes(workspaceTab)) return;
+    const pluginGone = isPluginContextPanelMode(workspaceTab) && !extensionTabs.includes(workspaceTab);
+    const workflowsHidden = workspaceTab === 'workflows' && !workflowsShown;
+    if (!pluginGone && !workflowsHidden) return;
     const { mobileWorkspaceTabOrder, mobileWorkspaceHiddenTabs } = useUIStore.getState();
     setWorkspaceTab(shownMobileWorkspaceTabs(mobileWorkspaceTabOrder, mobileWorkspaceHiddenTabs, extensionTabs)[0]);
-  }, [extensionTabs, workspaceTab]);
+  }, [extensionTabs, workflowsShown, workspaceTab]);
 
   return { workspaceOpen, setWorkspaceOpen, workspaceTab, setWorkspaceTab, openWorkspace, closeWorkspace };
 };

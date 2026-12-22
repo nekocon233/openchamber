@@ -26,7 +26,7 @@ import {
   type MobileWorkspaceTab as BaseMobileWorkspaceTab,
 } from '@/lib/mobileWorkspaceTabs';
 import { MobileWorkflowsPanel } from '@/components/chat/workflows/MobileWorkflowsPanel';
-import { useWorkflowsSurfaceShown } from '@/lib/workflows/panel';
+import { selectWorkflowsShown } from '@/lib/workflows/availability';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { usePhoneGuestPanelModes } from '@/hooks/useGuestSurfaces';
 import { useGuestBadgeStore } from '@/lib/guests/badge-store';
@@ -150,7 +150,7 @@ export const MobileWorkspaceDrawer: React.FC<{
   const receivedPagesShown = useSharedPagesSurfaceShown();
   const waitingPagesCount = useReceivedPagesStore(countWaitingReceivedPages);
   const directory = useEffectiveDirectory() ?? null;
-  const workflowsShown = useWorkflowsSurfaceShown(directory);
+  const workflowsShown = useUIStore(selectWorkflowsShown) && directory !== null;
   const guests = useGuestsStore((state) => state.guests);
   const guestRuntimeKey = useGuestsStore((state) => state.runtimeKey);
   const guestCatalogUnavailable = useGuestsStore(
