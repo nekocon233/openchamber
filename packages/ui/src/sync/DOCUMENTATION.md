@@ -2193,6 +2193,10 @@ with a native branch (`sync/native-send.ts`):
   conversation when supported (`materializeOpenDraftSession` passes the backend
   and selection through `createSession`). Native sessions skip the draft's permission policy: the
   CLI owns execution permissions. Antigravity launches Build and Plan with full tool access.
+  When the first send to that materialized session fails, `sendMessage` rejects with
+  `DraftSendError` (`sessionCreated: true`) so the composer restores the prompt text,
+  mentions, attachments and context onto the created session. Definite native server
+  error codes display their localized refusal toast before soft-network filtering runs.
 - Native tool names (`Bash`, `Task`, `apply_patch`) map to the shared
   shell, subagent, and patch semantics without changing the native CLI protocol.
 - Abort, question replies and rejections go to the native API.

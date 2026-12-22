@@ -129,8 +129,9 @@ model context is small. Page/count bounds are not a network-byte quota.
 
 ## Generation and lifecycle
 
-1. The server's existing global event fan-out calls `processPayload`. At an
-   idle event the runtime first asks the injected `evaluateTurn` (the
+1. The server's existing global event fan-out calls `processPayload`. Idle status
+   events carrying `turnOutcome: 'error'` or `'aborted'` skip turn-end handling.
+   At any other idle event the runtime first asks the injected `evaluateTurn` (the
    session-work runtime, `../session-work/DOCUMENTATION.md`): one Jev call says
    which enabled fields are worth the Small Model. It then arms the quiet window
    for those fields only, and arms nothing when Jev ruled both out.

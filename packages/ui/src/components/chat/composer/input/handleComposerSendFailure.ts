@@ -10,6 +10,7 @@ import { createChatDraftIdentity, readChatDraft, getChatDraftIdentityKey, clearC
 import { toast } from '@/components/ui';
 import { useLinkedReferenceDrafts } from '../../composer/linkedReferenceDrafts';
 import { AgentUnavailableError } from '@/lib/opencode/client';
+import { NativeAgentsRequestError, nativeSessionActionErrorKey } from '@/lib/native-agents/errors';
 import { failedSkillLoad } from '@/lib/opencode/skill-load-error';
 import { isLocationNotFoundError } from '@/lib/opencode/location-errors';
 import { isAmbiguousTransportFailure, isUndeliveredTransportFailure } from '@/lib/relay/transport-error';
@@ -83,6 +84,18 @@ export function handleComposerSendFailure(error: unknown, {
             return;
         }
 
+        const nativeError = error instanceof NativeAgentsRequestError ? error
+            : error instanceof Error && error.cause instanceof NativeAgentsRequestError ? error.cause
+                : null;
+        if (nativeError && nativeError.code !== null) {
+            if (allAttachments.length > 0) {
+                useInputStore.getState().restoreAttachedFiles(allAttachments, restoreTarget);
+            }
+            const key = nativeSessionActionErrorKey(nativeError, failedDraftSend?.sessionId ?? chatDraftIdentity?.sessionId);
+            toast.error(key ? t(key) : rawMessage || t('chat.chatInput.toast.messageSendFailed'));
+            return;
+        }
+
         if (isSoftNetworkError) {
             if (allAttachments.length > 0) {
                 useInputStore.getState().restoreAttachedFiles(allAttachments, restoreTarget);
@@ -138,7 +151,9 @@ export function handleComposerSendFailure(error: unknown, {
             return;
         }
 
-        if (sessionFolder.tracked && !isBtwActive && error instanceof Error && isLocationNotFoundError(error)) {
+        const locationMissing = (error instanceof Error && isLocationNotFoundError(error))
+            || (error instanceof Error && error.cause instanceof Error && isLocationNotFoundError(error.cause));
+        if (sessionFolder.tracked && !isBtwActive && locationMissing) {
             sessionFolder.markMissing();
             return;
         }

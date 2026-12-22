@@ -242,6 +242,13 @@ describe('native turn notifications', () => {
       { kind: 'error', sessionId: sessionID, messageId: 'failed' },
       { kind: 'ready', sessionId: sessionID, directory, messageId: 'final' },
     ]);
+
+    const assistSpy = vi.fn();
+    runtime.processNativeEvent({
+      type: 'session.status',
+      properties: { sessionID, status: { type: 'idle' }, turnOutcome: 'error', preparation: true },
+    }, directory, assistSpy);
+    expect(assistSpy).not.toHaveBeenCalled();
   });
 });
 

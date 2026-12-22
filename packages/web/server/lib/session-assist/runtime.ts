@@ -73,6 +73,8 @@ export interface AssistEvent {
     info?: unknown;
     sessionID?: unknown;
     directory?: unknown;
+    turnOutcome?: unknown;
+    preparation?: unknown;
   } | null;
 }
 
@@ -182,6 +184,7 @@ const extractJsonObject = (value: string | undefined) => {
 const extractSessionStatus = (payload: AssistEvent | null | undefined) => {
   if (!payload || payload.type !== 'session.status') return null;
   const properties = isEventProperties(payload.properties) ? payload.properties : {};
+  if (properties.preparation === true) return null;
   const status = isEventInfo(properties.status) ? properties.status : {};
   const info = isEventInfo(properties.info) ? properties.info : {};
   const sessionId = isString(properties.sessionID) ? properties.sessionID.trim() : '';
@@ -192,7 +195,8 @@ const extractSessionStatus = (payload: AssistEvent | null | undefined) => {
   const directory = isString(properties.directory) && properties.directory
     ? properties.directory
     : (isString(info.directory) ? info.directory : '');
-  return { sessionId, type, directory };
+  const turnOutcome = isString(properties.turnOutcome) ? properties.turnOutcome : undefined;
+  return { sessionId, type, directory, turnOutcome };
 };
 
 const extractUserMessage = (payload: AssistEvent | null | undefined) => {
@@ -512,6 +516,7 @@ export const createSessionAssistRuntime = ({
     }
     if (status) {
       if (status.type === 'idle') {
+        if (status.turnOutcome === 'error' || status.turnOutcome === 'aborted') return;
         if (lineage?.isChild(status.sessionId) !== true) return onTurnEnd(status.sessionId, status.directory || directoryHint, notificationReplyId);
       }
       else {

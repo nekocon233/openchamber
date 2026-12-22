@@ -1,6 +1,8 @@
 import type { ContextPartMetadata } from "@/lib/messages/contextParts"
 import { readEffortRevision, rememberEffort } from "@/lib/modelEfforts"
 import { draftSessionMetadata } from "./draft-session-metadata"
+import { DraftSendError, materializedDraftSendError } from "./draft-send-error"
+export { DraftSendError }
 import { promptParts } from "./lead-return"
 import { create } from "zustand"
 import type { Metadata, Part, Session, TextPart } from "@/lib/opencode/model"
@@ -1147,18 +1149,6 @@ export function materializeOpenDraftSession(selection: {
   return materialization
 }
 
-export class DraftSendError extends Error {
-  constructor(
-    readonly sessionId: string,
-    readonly directory: string,
-    readonly sessionCreated: boolean,
-    cause: unknown,
-  ) {
-    super(cause instanceof Error ? cause.message : String(cause), { cause })
-    this.name = "DraftSendError"
-  }
-}
-
 const sentDraftIds = new Set<number>()
 
 const setPendingDraftSend = (sessionId: string, state: PendingDraftSend | null): void => {
@@ -2261,7 +2251,8 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
         : undefined
 
       if (targetSessionId) {
-        await applyArmedGoal(targetSessionId, currentSessionDirectory)
+        try { await applyArmedGoal(targetSessionId, currentSessionDirectory) }
+        catch (error) { throw materializedDraftSendError(materialized, getSyncSessionDirectory(targetSessionId) ?? currentSessionDirectory, error) ?? error }
       }
       const historyIdentity = createInputHistoryIdentity(
         capturedRuntimeKey,
@@ -2334,7 +2325,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
           && selection.getSessionAgentSelection(carriedPick.sessionId) === carriedPick.agent) {
           selection.pickSessionAgent(carriedPick.sessionId, carriedPick.agent)
         }
-        throw error
+        throw materializedDraftSendError(materialized, targetSessionId ? getSyncSessionDirectory(targetSessionId) ?? currentSessionDirectory : currentSessionDirectory, error) ?? error
       })
       if (targetSessionId) options?.onSent?.({ route: routed, sessionId: targetSessionId })
       if (routed !== "shell" && options?.recordEffort && isCurrentRuntimeInstance()) {

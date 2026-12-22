@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { isString } from './inputs.js';
+import { isJsonObject, isString } from './inputs.js';
 import { keepNewest } from './push-tags.js';
 import type { ExtensionNotificationDelivery } from './extension-channels.js';
 import type { JsonValue, StoredSessionMetadata } from './contracts.js';
@@ -100,6 +100,7 @@ export const createTurnReplies = (
         return;
       }
       if (payload.type === 'session.status' && props?.status?.type === 'idle' && isString(props.sessionID)) {
+        if (isJsonObject(props) && props.preparation === true) return;
         if (isString(props.messageID) && props.messageID) remember(props.sessionID, props.messageID, props.turnOutcome === 'success');
         const reply = replyBySession.get(props.sessionID);
         if (reply?.completed) {

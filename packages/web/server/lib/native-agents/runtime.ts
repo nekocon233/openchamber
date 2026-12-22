@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import { z } from 'zod';
 
-import { codexVariantSettings, nativeModelSupportsVariant } from './catalog.js';
+import { codexVariantSettings, createNativeCatalogReader, nativeModelSupportsVariant } from './catalog.js';
 import type { VariantCapableModel } from './catalog.js';
 import { createAntigravityBackend } from './antigravity/backend.js';
 import { createAntigravityDecisions } from './antigravity/decisions.js';
@@ -780,6 +780,13 @@ export const createNativeAgentsRuntime = ({
     antigravity: { retire: (id: string) => { delegation?.retire(id); return antigravity.closeSession(id); }, stop: stopConversationSource, delete: false, compact: true, rewind: false },
   } satisfies Record<NativeBackend, ConversationSourceLifecycle>;
 
+  const catalogs = createNativeCatalogReader({
+    claude: () => claudeConnections.catalog(),
+    codex: async () => [...await codexCatalog(), ...await codexConnections.catalog()],
+    deepseek: () => deepseek.catalog(),
+    antigravity: () => antigravity.catalog(),
+  });
+
   const native = {
     ...createNativeSessionMetadataWriter({
       registry, assertDelegationRoot, adoptSession, publishSession,
@@ -885,22 +892,7 @@ export const createNativeAgentsRuntime = ({
       };
     },
 
-    async catalog() {
-      const [codexList, claudeList, deepseekList, antigravityList] = await Promise.all([
-        settled((async () => [...await codexCatalog(), ...await codexConnections.catalog()])()),
-        settled(claudeConnections.catalog()),
-        settled(deepseek.catalog()),
-        settled(antigravity.catalog()),
-      ]);
-      return {
-        backends: {
-          [NATIVE_BACKEND_CLAUDE]: claudeList.status === 'ok' ? { status: 'ok' as const, models: claudeList.value } : claudeList,
-          [NATIVE_BACKEND_DEEPSEEK]: deepseekList.status === 'ok' ? { status: 'ok' as const, models: deepseekList.value } : deepseekList,
-          [NATIVE_BACKEND_CODEX]: codexList.status === 'ok' ? { status: 'ok' as const, models: codexList.value } : codexList,
-          [NATIVE_BACKEND_ANTIGRAVITY]: antigravityList.status === 'ok' ? { status: 'ok' as const, models: antigravityList.value } : antigravityList,
-        },
-      };
-    },
+    catalog: catalogs.all,
 
     async listSessions(directory: string) {
       const [claudeSessions, codexSessions, deepseekSessions, antigravitySessions] = await Promise.all([
@@ -1419,7 +1411,7 @@ export const createNativeAgentsRuntime = ({
   delegation = createNativeDelegation({
     dataDir,
     registry,
-    native: { ...native, prompt },
+    native: { ...native, catalogBackend: catalogs.backend, prompt },
     createSession,
     adoptSession,
     stopChild: (id) => sourceLifecycle[decode(id).backend].stop(id),
@@ -1464,7 +1456,7 @@ export const createNativeAgentsRuntime = ({
       const backend = nativeBackendOfProviderId(execution.model.providerID);
       if (!backend || (!unified && backend !== decode(sessionId).backend)) throw invalidRequestError('The execution model does not belong to this session');
       if (route === 'reply') return;
-      const partition = (await native.catalog()).backends[backend];
+      const partition = await catalogs.backend(backend);
       const models: ReadonlyArray<CatalogModelDescriptor> = partition?.status === 'ok' ? partition.models : [];
       const model = models.find((candidate) => candidate.id === execution.model.modelID || candidate.aliases?.some((alias) => alias.id === execution.model.modelID)) ?? null;
       if (!model) throw new NativeAgentError('The selected execution model is unavailable. Select another model and retry.', { status: 409, code: 'NATIVE_CONVERSATION_MODEL_UNAVAILABLE' });
@@ -1510,6 +1502,7 @@ export const createNativeAgentsRuntime = ({
   conversations = createNativeConversations({
     dataDir,
     native,
+    catalogBackend: catalogs.backend,
     registry,
     reverts,
     publishNativeEvent,

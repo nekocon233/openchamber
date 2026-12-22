@@ -77,6 +77,7 @@ export type DelegationCatalogPartition =
 
 export interface DelegationNativeAdapter {
   catalog: () => Promise<{ backends: Record<string, DelegationCatalogPartition> }>;
+  catalogBackend?: ((backend: NativeBackend) => Promise<DelegationCatalogPartition>) | undefined;
   loadMessages: (
     sessionId: string,
     directory: string,
@@ -303,7 +304,9 @@ export const createNativeDelegation = ({
     const selected = agentModelSchema.parse(choice);
     const backend = nativeBackendOfProviderId(selected.model.providerID);
     if (!backend) throw failure('The selected native model is unavailable. Select another model and retry.', 'NATIVE_CONVERSATION_MODEL_UNAVAILABLE');
-    const partition = (await native.catalog()).backends[backend];
+    const partition = native.catalogBackend
+      ? await native.catalogBackend(backend)
+      : (await native.catalog()).backends[backend];
     const model = partition?.status === 'ok'
       ? partition.models.find((candidate) => candidate.id === selected.model.modelID || candidate.aliases?.some((alias) => alias.id === selected.model.modelID))
       : undefined;

@@ -136,6 +136,18 @@ CLI, so startup can restore it. A `dispatched` admission requires native-history
 confirmation after an ambiguous result and never blindly resends. Definite
 refusals restore the previous segment binding and pending rewind. Failed
 cleanup retains registry ownership so conversation deletion can retry.
+While preparation is in flight, `statuses()` reports the conversation as `busy`;
+if preparation fails with a definite refusal or is aborted before a source turn
+starts, and no active source remains running or already settled, the controller
+publishes an idle `session.status` with `preparation: true` and `turnOutcome: 'error'`
+or `'aborted'`. Clients that polled `busy` during preparation clear it, while
+ambiguous post-dispatch outcomes keep idle withheld and notification, goal and
+assist subscribers skip preparation-only idle events.
+
+A fresh conversation or a rewind to before the first message has no retained
+history to transfer, so prompt preparation skips catalog lookup and context
+generation. Non-empty handoffs read only the destination backend's catalog
+partition.
 
 Source-bound stops check `expectedSourceSessionId` under the conversation's
 mutation lock before interrupting anything. A changed source rejects with

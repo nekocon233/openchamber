@@ -44,8 +44,8 @@ import {
   conversationPrefix, messageHistoryPosition,
 } from './history.js';
 import type { ConversationHistory, ConversationNativeMessagePage, ConversationPage } from './history.js';
-import { prepareConversationContext } from './context.js';
 import type { ContextCatalogModel, ContextSmallModelService } from './context.js';
+import { createConversationPreparations, prepareHandoffInstructions } from './preparation.js';
 import { agentConfigurationWriteSchema } from '../agent-configuration.js';
 import type { AgentConfiguration, AgentConfigurationWrite, AgentModel } from '../agent-configuration.js';
 import { createConversationMetadataWriter } from './session-metadata.js';
@@ -290,6 +290,7 @@ export interface ConversationNativeRuntime {
 export interface NativeConversationsOptions<Native extends ConversationNativeRuntime> {
   dataDir: string;
   native: Native;
+  catalogBackend?: ((backend: NativeBackend) => Promise<ConversationCatalogBackend>) | undefined;
   registry: Pick<NativeRegistry, 'listSessions' | 'updateSession' | 'dropTurns' | 'removeSession'>;
   reverts: NativeReverts;
   publishNativeEvent: (event: NativePublishedEvent) => void;
@@ -362,6 +363,7 @@ export interface NativeConversationsController<Native extends ConversationNative
 export const createNativeConversations = <Native extends ConversationNativeRuntime>({
   dataDir,
   native,
+  catalogBackend,
   registry,
   reverts,
   publishNativeEvent,
@@ -385,8 +387,7 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
   const background = new Map<string, ReadonlyArray<{ id: string; type: string; description: string }>>();
   const waiting = new Map<string, Set<string>>();
   const questionOwners = new Map<string, { id: string; selection: ConversationSelection; plan: boolean }>();
-  const preparing = new Map<string, AbortController>();
-  const handoffs = new Set<string>();
+  const preparations = createConversationPreparations();
   const operations = new Map<string, Promise<void>>();
   const clocks = new Map<string, number>();
   const sourcePrefixes = new Map<string, { from: string | undefined; ids: Set<string> }>();
@@ -449,7 +450,7 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
   const retryUnavailable = async (): Promise<void> => {
     for (const manifest of await store.retryUnavailable()) {
       index(manifest);
-      if (manifest.admission?.phase === 'preparing' && !preparing.has(manifest.id)) recoveryFailures.add(manifest.id);
+      if (manifest.admission?.phase === 'preparing' && !preparations.has(manifest.id)) recoveryFailures.add(manifest.id);
     }
     for (const id of [...recoveryFailures]) {
       try { await restorePreparation(store.get(id)); recoveryFailures.delete(id); }
@@ -516,8 +517,8 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
       recordRevision: manifest.revision,
       historyRevision: manifest.historyRevision,
       sourceSessionID: active?.sessionId ?? null,
-      switchReady: !blocked(manifest) && !preparing.has(manifest.id) && !manifest.admission && !manifest.deletion,
-      preparing: handoffs.has(manifest.id),
+      switchReady: !blocked(manifest) && !preparations.has(manifest.id) && !manifest.admission && !manifest.deletion,
+      preparing: preparations.isHandoff(manifest.id),
       actions: { revert: !manifest.deletion, delete: canDelete(manifest), fork: !manifest.deletion, compact: lifecycles[backend].compact },
     };
     if (manifest.agents) nativeMeta.agents = manifest.agents;
@@ -645,7 +646,7 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
     let delegationError: unknown;
     try { await native.cancelDelegations?.(manifest.id); }
     catch (error) { delegationError = error; }
-    preparing.get(manifest.id)?.abort(new Error('Conversation preparation stopped'));
+    preparations.abort(manifest.id, 'Conversation preparation stopped');
     const active = activeOf(manifest);
     if (!active) { if (delegationError) throw delegationError; return false; }
     try { await lifecycles[active.backend].stop(active.sessionId); }
@@ -663,7 +664,7 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
   const recoverAdmission = async (manifest: ConversationManifest, messageId?: string): Promise<boolean> => {
     if (!manifest.admission) return false;
     if (manifest.admission.phase === 'preparing') {
-      if (preparing.has(manifest.id)) throw unknownAdmission();
+      if (preparations.has(manifest.id)) throw unknownAdmission();
       await restorePreparation(manifest);
       return false;
     }
@@ -731,18 +732,14 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
     if (!request.preserveSelection && !automaticSource && JSON.stringify(manifest.selection) !== JSON.stringify(target)) {
       manifest = await update(id, (current) => ({ ...current, selection: target, selectionRevision: current.selectionRevision + 1 }));
     }
-    const controller = new AbortController();
-    const abort = () => controller.abort(signal?.reason);
-    if (signal?.aborted) abort();
-    else signal?.addEventListener('abort', abort, { once: true });
-    preparing.set(id, controller);
-    if (switching && manifest.segments.length > 0) handoffs.add(id);
+    const { controller, markDispatched, release } = preparations.begin(id, signal, switching && manifest.segments.length > 0);
     publish(manifest);
     const prior = buildRollback(manifest);
     let segment: ConversationSegment | undefined = old;
     let nativeMessageId: string | null = automaticSource && old?.backend !== backend ? null : automaticMessageId;
     let dispatched = false;
     let accepted = false;
+    let refused = false;
     let reverting = false;
     let rewindSource: string | undefined;
     let createdSource = false;
@@ -833,17 +830,9 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
           }
         }
         if (!prepared) {
-          const catalog = (await native.catalog()).backends[backend];
-          if (catalog?.status !== 'ok' || !catalog.models) throw new NativeAgentError('The selected native model catalog is unavailable. Retry after reconnecting the backend.', {
-            status: 503, code: 'NATIVE_CONVERSATION_MODEL_UNAVAILABLE',
-          });
-          instructions = await prepareConversationContext({
-            manifest,
-            entries: history.entries.slice(0, end),
-            target,
-            catalog: { models: catalog.models },
-            smallModels,
-            signal: controller.signal,
+          instructions = await prepareHandoffInstructions({
+            manifest, entries: history.entries.slice(0, end), backend, target, smallModels, signal: controller.signal,
+            readCatalog: (targetBackend) => (catalogBackend ? catalogBackend(targetBackend) : native.catalog().then((result) => result.backends[targetBackend])),
             saveCheckpoint: async (checkpoint) => { await update(id, (current) => ({ ...current, checkpoint })); },
           });
           controller.signal.throwIfAborted();
@@ -906,6 +895,7 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
       await approval?.onDispatched?.();
       controller.signal.throwIfAborted();
       dispatched = true;
+      markDispatched();
       await native.prompt(updatedSegment.sessionId, {
         ...request,
         directory: manifest.directory,
@@ -924,6 +914,7 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
       if (!foreground.has(updatedSegment.sessionId)) void titles.generate(id);
     } catch (error) {
       const definitelyRefused = !accepted && (!dispatched || definiteRefusal(error));
+      refused = definitelyRefused;
       if (definitelyRefused) {
         let rewindCommitted = false;
         if (rewindSource && dispatched) {
@@ -974,10 +965,11 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
       }
       throw error;
     } finally {
-      signal?.removeEventListener('abort', abort);
-      preparing.delete(id);
-      handoffs.delete(id);
-      publish(get(id));
+      const current = get(id);
+      const activeSource = activeOf(current)?.sessionId;
+      const idleStatus = release({ accepted, dispatched, refused, activeBusy: Boolean(activeSource && foreground.has(activeSource)) });
+      if (idleStatus) emit(current, 'session.status', idleStatus);
+      publish(current);
     }
   });
 
@@ -1131,7 +1123,7 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
         if (directoryKey(manifest.directory) !== directoryKey(directory)) continue;
         const source = activeOf(manifest)?.sessionId;
         const sourceStatus = source ? statuses[source] : undefined;
-        if (preparing.has(manifest.id) || sourceStatus) result[manifest.id] = sourceStatus ?? { type: 'busy' };
+        if (preparations.has(manifest.id) || sourceStatus) result[manifest.id] = sourceStatus ?? { type: 'busy' };
       }
       return result;
     },
@@ -1199,16 +1191,15 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
         });
         return native.abort(source);
       });
-      const controller = preparing.get(id);
-      controller?.abort(new Error('Conversation preparation stopped'));
+      const stoppedPreparing = preparations.abort(id, 'Conversation preparation stopped');
       const source = activeOf(get(id))?.sessionId;
-      return source ? await native.abort(source) || Boolean(controller) : Boolean(controller);
+      return source ? await native.abort(source) || stoppedPreparing : stoppedPreparing;
     },
     async updateSession(id: string, directory: string, patch: ConversationSessionPatch): Promise<NativeSessionRecord | null> {
       await load();
       if (!isConversationId(id)) { assertStandalone(id); return native.updateSession(id, directory, patch); }
       if (patch.title !== undefined || patch.archived) titles.cancel(id);
-      if (patch.archived) preparing.get(id)?.abort(new Error('Conversation archived'));
+      if (patch.archived) preparations.abort(id, 'Conversation archived');
       return locked(id, async () => {
         const manifest = get(id, directory);
         if (patch.archived) await stop(manifest);
@@ -1229,7 +1220,7 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
       await load();
       if (!isConversationId(id)) { assertStandalone(id); return native.revert(id, messageId, directory); }
       titles.cancel(id);
-      preparing.get(id)?.abort(new Error('Conversation rewound'));
+      preparations.abort(id, 'Conversation rewound');
       return locked(id, async () => {
         const manifest = get(id, directory);
         await stop(manifest);
@@ -1279,7 +1270,7 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
       await load();
       if (!isConversationId(id)) { assertStandalone(id); return native.deleteSession(id, directory); }
       await native.assertDelegatedDeletion?.(id);
-      preparing.get(id)?.abort(new Error('Conversation deleted'));
+      preparations.abort(id, 'Conversation deleted');
       return locked(id, async () => {
         let manifest = get(id, directory);
         if (!canDelete(manifest)) throw new NativeAgentError('A native source does not support deletion. Archive this conversation instead.', {
@@ -1437,7 +1428,7 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
     },
     async shutdown(): Promise<void> {
       stopping = true;
-      for (const controller of preparing.values()) controller.abort(new Error('Native conversations are shutting down'));
+      preparations.abortAll('Native conversations are shutting down');
       const closing = native.shutdown();
       await Promise.allSettled([closing, titles.stop(), ...operations.values()]);
       await store.drain();
@@ -1659,11 +1650,14 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
         };
       }
       publishNativeEvent({ ...event, payload: { ...payload, properties: projected } });
+      if (payload.type === 'session.idle' || (payload.type === 'session.status' && statusRecord?.type === 'idle')) {
+        preparations.markSourceSettled(manifest.id);
+      }
       if (payload.type === 'session.idle') {
         if (!hasLiveWork(manifest)) void reverts.afterTurn(manifest.id);
         void update(manifest.id, (current) => current).then((current) => { publish(current); void titles.generate(current.id); }).catch(() => undefined);
       } else if (payload.type === 'session.status' || payload.type === 'session.background.updated' || payload.type.startsWith('question.')) {
-        if (!hasLiveWork(manifest) && !preparing.has(manifest.id)) void reverts.afterTurn(manifest.id);
+        if (!hasLiveWork(manifest) && !preparations.has(manifest.id)) void reverts.afterTurn(manifest.id);
         publish(manifest);
       }
     },

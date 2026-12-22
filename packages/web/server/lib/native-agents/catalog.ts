@@ -1,5 +1,13 @@
 import { z } from 'zod';
 import type { JsonValue } from '../shared/json-values.js';
+import {
+  NATIVE_BACKEND_ANTIGRAVITY,
+  NATIVE_BACKEND_CLAUDE,
+  NATIVE_BACKEND_CODEX,
+  NATIVE_BACKEND_DEEPSEEK,
+  type NativeBackend,
+} from './ids.js';
+import { settled } from './settled.js';
 
 export type NativeModelInputCapabilities = {
   image: boolean;
@@ -130,4 +138,42 @@ export const nativeModelSupportsVariant = (model: VariantCapableModel, variant: 
   if (model.efforts.includes(variant) || model.defaultEffortVariants?.includes(variant)) return true;
   const { effort, serviceTier } = codexVariantSettings(variant);
   return effort !== null && model.efforts.includes(effort) && model.serviceTiers?.includes(serviceTier) === true;
+};
+
+export const createNativeCatalogReader = <Claude, Codex, Deepseek, Antigravity>(sources: {
+  claude: () => Promise<Claude[]>;
+  codex: () => Promise<Codex[]>;
+  deepseek: () => Promise<Deepseek[]>;
+  antigravity: () => Promise<Antigravity[]>;
+}) => {
+  const read = async <Model>(load: () => Promise<Model[]>) => {
+    const result = await settled(load());
+    return result.status === 'ok' ? { status: 'ok' as const, models: result.value } : result;
+  };
+  return {
+    all: async () => {
+      const [codex, claude, deepseek, antigravity] = await Promise.all([
+        read(sources.codex),
+        read(sources.claude),
+        read(sources.deepseek),
+        read(sources.antigravity),
+      ]);
+      return {
+        backends: {
+          [NATIVE_BACKEND_CLAUDE]: claude,
+          [NATIVE_BACKEND_DEEPSEEK]: deepseek,
+          [NATIVE_BACKEND_CODEX]: codex,
+          [NATIVE_BACKEND_ANTIGRAVITY]: antigravity,
+        },
+      };
+    },
+    backend: (backend: NativeBackend) => {
+      switch (backend) {
+        case NATIVE_BACKEND_CODEX: return read(sources.codex);
+        case NATIVE_BACKEND_CLAUDE: return read(sources.claude);
+        case NATIVE_BACKEND_DEEPSEEK: return read(sources.deepseek);
+        case NATIVE_BACKEND_ANTIGRAVITY: return read(sources.antigravity);
+      }
+    },
+  };
 };

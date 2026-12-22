@@ -6,6 +6,7 @@ const jsonFields = (value: JsonValue | undefined): JsonObject | undefined => isR
 export const extractSessionStatus = (payload: JsonObject | undefined) => {
   if (!payload || payload.type !== 'session.status') return null;
   const properties = jsonFields(payload.properties) ?? {};
+  if (properties.preparation === true) return null;
   const status = jsonFields(properties.status) ?? {};
   const info = jsonFields(properties.info) ?? {};
   const sessionId = isString(properties.sessionID) ? properties.sessionID.trim() : '';

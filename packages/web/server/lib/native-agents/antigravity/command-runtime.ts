@@ -238,7 +238,7 @@ export function createAntigravityCommandRuntime({
       throw backendError(`Antigravity ${version || 'version'} is unsupported. Update agy to 1.1.15 or later.`, 'NATIVE_ANTIGRAVITY_VERSION');
     }
     const settings = JSON.stringify({ customModelsConfig: { customModels: {} } });
-    const models = parseAntigravityModels(await probe(['--settings', settings, 'models']));
+    const models = parseAntigravityModels(await probe(['--settings', settings, 'models'], { timeoutMs: 25_000 }));
     const features = await acpFeatures();
     if (features?.agentCapabilities?.promptCapabilities?.image) {
       for (const model of models) model.input.image = true;

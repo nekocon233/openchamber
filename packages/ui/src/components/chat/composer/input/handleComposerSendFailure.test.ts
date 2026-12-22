@@ -7,6 +7,8 @@ import { markAmbiguousTransportFailure, markUndeliveredTransportFailure } from '
 import { createChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { createComposerText } from '../state/composerText';
 import { normalizeOpencodeError } from '@/lib/opencode/client';
+import { NativeAgentsRequestError } from '@/lib/native-agents/errors';
+import { DraftSendError } from '@/sync/session-ui-store';
 
 const draft = createChatDraftIdentity('local', '/repo', 'ses_1');
 const attachment: AttachedFile = {
@@ -66,5 +68,34 @@ describe('handleComposerSendFailure when OpenCode cannot load a skill', () => {
     const { restoredText } = fail(normalizeOpencodeError('session.prompt', declared));
     expect(restoredText).toEqual([draft]);
     expect(toastTitles().slice(before)).toEqual(['chat.chatInput.toast.skillLoadFailed']);
+  });
+});
+
+describe('handleComposerSendFailure for native session refusals', () => {
+  test('a materialized native draft failure restores text and attachments to the created session with a localized toast', () => {
+    const before = toastTitles().length;
+    const createdId = 'ncv_3b4aa960-b1e7-41f4-9692-d2d032f9f7c6';
+    const cause = new NativeAgentsRequestError(
+      'The selected native model catalog is unavailable. Retry after reconnecting the backend.',
+      503,
+      'NATIVE_CONVERSATION_MODEL_UNAVAILABLE',
+    );
+    const { restoredText, restoredFiles } = fail(new DraftSendError(createdId, '/repo', true, cause));
+    expect(restoredText).toEqual([createChatDraftIdentity('local', '/repo', createdId)]);
+    expect(restoredFiles).toEqual([attachment]);
+    expect(toastTitles().slice(before)).toEqual(['chat.unified.modelUnavailable']);
+  });
+
+  test('a definite native timeout code is not silently swallowed as a soft network drop', () => {
+    const before = toastTitles().length;
+    const error = new NativeAgentsRequestError(
+      'Antigravity discovery timed out: --settings {} models',
+      502,
+      'NATIVE_ANTIGRAVITY_PROBE_TIMEOUT',
+    );
+    const { restoredText, restoredFiles } = fail(error);
+    expect(restoredText).toEqual([draft]);
+    expect(restoredFiles).toEqual([attachment]);
+    expect(toastTitles().slice(before)).toEqual(['Antigravity discovery timed out: --settings {} models']);
   });
 });

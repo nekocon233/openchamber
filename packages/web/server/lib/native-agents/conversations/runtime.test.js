@@ -27,7 +27,7 @@ const selection = (backend) => ({ model: { providerID: nativeProviderIdOf(backen
 const pairs = NATIVE_BACKENDS.flatMap((from) => NATIVE_BACKENDS.filter((to) => to !== from).map((to) => [from, to]));
 
 /** Scripted native operations exercise the controller through its production boundary. */
-const setup = async ({ readAgyTitle, smallModels = async () => { throw new Error('This fixture must not use a third model'); } } = {}) => {
+const setup = async ({ readAgyTitle, catalogBackend, smallModels = async () => { throw new Error('This fixture must not use a third model'); } } = {}) => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-conversations-'));
   const directory = dataDir;
   const registry = createNativeRegistry({ filePath: path.join(dataDir, 'registry.json') });
@@ -157,7 +157,7 @@ const setup = async ({ readAgyTitle, smallModels = async () => { throw new Error
     async unrevert(id) { rewinds.delete(id); },
     async revert() { return { files: [] }; },
   };
-  const create = () => createNativeConversations({ dataDir, native, registry, reverts, sourceLifecycle,
+  const create = () => createNativeConversations({ dataDir, native, catalogBackend, registry, reverts, sourceLifecycle,
     publishNativeEvent: (event) => events.push(event), managedChatsRoots: [], now: () => clock++,
     smallModels, readAgyTitle,
   });
@@ -976,5 +976,87 @@ describe('unified native backend contract', () => {
     await expect(h.send(session.id, 'antigravity')).rejects.toMatchObject({ code: 'enterprise_mode', status: 403 });
     expect(h.requests).toEqual([]);
     expect((await h.api.listSessions(h.directory)).unified.sessions.map((entry) => entry.id)).toEqual([session.id]);
+  });
+
+  it('skips catalog probes on a fresh first send and queries only the destination backend on handoff', async () => {
+    const queriedBackends = [];
+    const fullCatalog = vi.fn(async () => { throw new Error('Full multi-backend catalog must not run'); });
+    const h = await setup({
+      catalogBackend: async (backend) => {
+        queriedBackends.push(backend);
+        return {
+          status: 'ok',
+          models: [{ id: `${backend}-model`, name: backend, contextWindow: 64000, outputLimit: 8192, efforts: ['high'], defaultEffort: 'high', input: { image: false, pdf: false } }],
+        };
+      },
+    });
+    h.native.catalog = fullCatalog;
+    const session = await h.conversation('antigravity');
+    await h.send(session.id, 'antigravity', 'First prompt');
+    expect(queriedBackends).toEqual([]);
+    expect(fullCatalog).not.toHaveBeenCalled();
+
+    await h.send(session.id, 'codex', 'Handoff prompt');
+    expect(queriedBackends).toEqual(['codex']);
+    expect(fullCatalog).not.toHaveBeenCalled();
+    expect(h.requests.at(-1).request.instructions).toContain('First prompt');
+  });
+
+  it('publishes idle status when preparation fails or aborts without affecting an already-running source', async () => {
+    const h = await setup();
+    const session = await h.conversation('antigravity');
+    const createGate = Promise.withResolvers();
+    const originalCreate = h.native.createSession;
+    h.native.createSession = async () => {
+      await createGate.promise;
+      throw new NativeAgentError('Startup failed', { status: 502, code: 'NATIVE_ANTIGRAVITY_ERROR' });
+    };
+    const failing = h.send(session.id, 'antigravity', 'Fails during create');
+    await vi.waitFor(async () => expect(await h.api.statuses(h.directory)).toEqual({ [session.id]: { type: 'busy' } }));
+    createGate.resolve();
+    await expect(failing).rejects.toMatchObject({ code: 'NATIVE_ANTIGRAVITY_ERROR' });
+    expect(await h.api.statuses(h.directory)).toEqual({});
+    expect(h.events.filter((event) => event.payload.type === 'session.status' && event.payload.properties.sessionID === session.id).map((event) => event.payload.properties))
+      .toEqual([{ sessionID: session.id, status: { type: 'idle' }, turnOutcome: 'error', preparation: true }]);
+
+    const abortGate = Promise.withResolvers();
+    h.native.createSession = async () => {
+      await abortGate.promise;
+      return originalCreate({ backend: 'antigravity', directory: h.directory });
+    };
+    const beforeAbort = h.events.length;
+    const aborting = h.send(session.id, 'antigravity', 'Aborted during create');
+    await vi.waitFor(async () => expect(await h.api.statuses(h.directory)).toEqual({ [session.id]: { type: 'busy' } }));
+    expect(await h.api.abort(session.id)).toBe(true);
+    abortGate.resolve();
+    await expect(aborting).rejects.toThrow();
+    expect(h.events.slice(beforeAbort).filter((event) => event.payload.type === 'session.status' && event.payload.properties.sessionID === session.id).map((event) => event.payload.properties))
+      .toEqual([{ sessionID: session.id, status: { type: 'idle' }, turnOutcome: 'aborted', preparation: true }]);
+
+    h.native.createSession = originalCreate;
+    const alreadyAborted = new AbortController();
+    alreadyAborted.abort(new Error('Already cancelled'));
+    const opsBeforePreAborted = h.operations.length;
+    await expect(h.api.prompt(session.id, {
+      directory: h.directory, messageID: `ncv_u_${randomUUID()}`, parts: [{ type: 'text', text: 'Pre-aborted first send' }], ...selection('antigravity'),
+    }, alreadyAborted.signal)).rejects.toThrow('Already cancelled');
+    expect(h.operations.slice(opsBeforePreAborted)).toEqual([]);
+    expect((await h.api.getSession(session.id, h.directory)).metadata.openchamber.native.actions.delete).toBe(true);
+
+    const originalPrompt = h.native.prompt;
+    const beforeAmbiguous = h.events.length;
+    h.native.prompt = async () => { throw new NativeAgentError('Outcome unknown', { status: 502, code: 'NATIVE_PROMPT_OUTCOME_UNKNOWN' }); };
+    await expect(h.send(session.id, 'antigravity', 'Ambiguous without busy')).rejects.toMatchObject({ code: 'NATIVE_PROMPT_OUTCOME_UNKNOWN' });
+    expect(h.events.slice(beforeAmbiguous).filter((event) => event.payload.type === 'session.status' && event.payload.properties.status?.type === 'idle')).toEqual([]);
+    h.native.prompt = originalPrompt;
+
+    const busySession = await h.conversation('antigravity');
+    h.hold();
+    await h.send(busySession.id, 'antigravity', 'Running turn');
+    const beforeBusyRefusal = h.events.length;
+    h.refuse(new NativeAgentError('Busy', { status: 409, code: 'NATIVE_SESSION_BUSY' }));
+    await expect(h.send(busySession.id, 'antigravity', 'Follow-up refused', { steer: true })).rejects.toMatchObject({ code: 'NATIVE_SESSION_BUSY' });
+    expect(h.events.slice(beforeBusyRefusal).filter((event) => event.payload.type === 'session.status' && event.payload.properties.status?.type === 'idle')).toEqual([]);
+    expect(await h.api.statuses(h.directory)).toEqual({ [busySession.id]: { type: 'busy' } });
   });
 });

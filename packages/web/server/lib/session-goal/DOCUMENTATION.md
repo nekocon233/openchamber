@@ -139,7 +139,8 @@ before touching the filesystem). Rationale: metadata rides every
 1. `createSessionGoalRuntime` subscribes to the global SSE hub (same pattern
    as session-assist — it needs the envelope's `directory`).
 2. `session.status: idle` arms a 3s per-session timer; `busy`/`retry` clears
-   it. The window only lets a burst of status events settle: every check
+   it. Idle status events carrying `preparation: true` are ignored so a failed
+   or aborted native preparation never re-audits a prior turn. The window only lets a burst of status events settle: every check
    after it reads live state. Rechecks while work goes on without the parent,
    and retries after a failed read, wait 15s instead. A `session.updated` carrying a fresh active goal (`turnsUsed === 0` or
    `statusReason === 'resumed'`) arms a kickoff timer — 3s for fresh goals,

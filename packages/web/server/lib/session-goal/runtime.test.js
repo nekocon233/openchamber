@@ -1914,4 +1914,23 @@ describe('session goal on native CLI sessions', () => {
     expect(prompts).toEqual([]);
     runtime.stop();
   });
+
+  it('ignores preparation-failure idle status events so prior completed turns are not re-audited', async () => {
+    const { runtime, stored, prompts } = createNativeHarness({
+      messages: [
+        nativePrompt('ncl_u_1', { providerID: 'claude-native', modelID: 'haiku' }),
+        nativeReply('ncl_a_k_msg_1', 2, { input: 90, output: 10, cache: { read: 0 } }),
+      ],
+    });
+
+    runtime.processPayload({
+      type: 'session.status',
+      properties: { sessionID: NATIVE_ID, status: { type: 'idle' }, turnOutcome: 'error', preparation: true },
+    }, DIRECTORY);
+    await vi.runAllTimersAsync();
+
+    expect(prompts).toEqual([]);
+    expect(stored.metadata.openchamber.goal.turnsUsed).toBe(1);
+    runtime.stop();
+  });
 });

@@ -591,4 +591,22 @@ describe('session assist runtime', () => {
     expect(logged).not.toContain('\n');
     vi.unstubAllGlobals();
   });
+
+  it('ignores idle status events carrying an error or aborted turnOutcome', async () => {
+    const evaluateTurn = vi.fn(async () => ({ recap: true, suggestion: true }));
+    const getSmallModelService = vi.fn(async () => { throw new Error('Should not run on failed or aborted idle'); });
+    const { runtime } = makeRuntime({
+      persistSessionAssist: vi.fn(async () => undefined),
+      evaluateTurn,
+      getSmallModelService,
+    });
+
+    runtime.processPayload({ type: 'session.status', properties: { sessionID: 'ncv_1', directory: '/repo', status: { type: 'idle' }, turnOutcome: 'error' } });
+    runtime.processPayload({ type: 'session.status', properties: { sessionID: 'ncv_1', directory: '/repo', status: { type: 'idle' }, turnOutcome: 'aborted' } });
+    await vi.advanceTimersByTimeAsync(QUIET_MS);
+
+    expect(runtime.hasLiveWork()).toBe(false);
+    expect(evaluateTurn).not.toHaveBeenCalled();
+    expect(getSmallModelService).not.toHaveBeenCalled();
+  });
 });

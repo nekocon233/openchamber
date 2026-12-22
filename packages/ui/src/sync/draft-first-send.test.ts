@@ -19,6 +19,10 @@ import { DraftSendError, useSessionUIStore, type NewSessionDraftState, type Pend
 import { readLastActiveSession } from "./last-session-cache"
 import { setSyncRefs } from "./sync-refs"
 import { useSelectionStore } from "./selection-store"
+import { registerRuntimeAPIs } from "@/contexts/runtimeAPIRegistry"
+import { createTestNativeAgentsAPI, createTestRuntimeAPIs } from "@/lib/native-agents/test-utils/runtime"
+import { NativeAgentsRequestError } from "@/lib/native-agents/errors"
+import { NATIVE_BACKENDS } from "@/lib/native-agents/ids"
 
 // The first message of a new session, sent from the draft. The real stores,
 // loader and send path run; only OpenCode's answers are scripted, and the
@@ -530,6 +534,57 @@ describe("the first message of a draft", () => {
     expect(state.pendingDraftSends.size).toBe(0)
     expect(messagesOf(sessionId)).toEqual([])
     expect(childStores.getChild(DIRECTORY)?.getState().session.map((session) => session.id)).toContain(sessionId)
+  })
+
+  test("a materialized native draft whose first prompt fails rejects with DraftSendError on the created session", async () => {
+    const createdId = "ncv_3b4aa960-b1e7-41f4-9692-d2d032f9f7c6"
+    const promptError = new NativeAgentsRequestError(
+      "The selected native model catalog is unavailable. Retry after reconnecting the backend.",
+      503,
+      "NATIVE_CONVERSATION_MODEL_UNAVAILABLE",
+    )
+    registerRuntimeAPIs(createTestRuntimeAPIs(createTestNativeAgentsAPI({
+      capabilities: async () => ({
+        supported: true,
+        unifiedSessions: true,
+        unifiedBackends: [...NATIVE_BACKENDS],
+        backends: { claude: { cli: true }, codex: { cli: true }, antigravity: { cli: true } },
+        registry: { reset: false },
+      }),
+      createSession: async () => sessionRecord(createdId, DIRECTORY),
+      prompt: async () => { throw promptError },
+    })))
+    try {
+      const draft = openDraft(15)
+      useSessionUIStore.setState({ newSessionDraft: draft, currentSessionId: null, currentSessionDirectory: null })
+      const error = await useSessionUIStore.getState().sendMessage(
+        "first native prompt",
+        "antigravity-native",
+        "gemini-4-neon",
+        "build",
+        undefined,
+        undefined,
+        undefined,
+        "xhigh",
+        "normal",
+        { userInitiated: true, draftSnapshot: draft },
+      ).then(() => null, (reason: unknown) => reason)
+
+      expect(error).toBeInstanceOf(DraftSendError)
+      expect(error).toMatchObject({
+        sessionId: createdId,
+        directory: DIRECTORY,
+        sessionCreated: true,
+        cause: promptError,
+      })
+      const state = useSessionUIStore.getState()
+      expect(state.currentSessionId).toBe(createdId)
+      expect(state.newSessionDraft.open).toBe(false)
+      expect(messagesOf(createdId)).toEqual([])
+      expect(childStores.getChild(DIRECTORY)?.getState().session_status[createdId]).toEqual({ type: "idle" })
+    } finally {
+      registerRuntimeAPIs(null)
+    }
   })
 
   test("a draft opened meanwhile keeps the view when the first session gets created", async () => {
