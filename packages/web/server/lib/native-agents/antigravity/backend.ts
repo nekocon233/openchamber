@@ -39,7 +39,8 @@ import type { AgyResult, AgyStreamFrame, AgyTranscriptStep } from './protocol.js
 import { agyMissingFileDetails } from './tools.js';
 import { captureAntigravityMeasurements } from './measurements.js';
 import { antigravityChecklistSnapshot } from './checklist.js';
-import type { AgyChecklistSnapshot } from './checklist.js';
+import { createAntigravityBackground } from './background.js';
+import { agyTaskReceipt } from './tasks.js';
 import { prepareAgyContextSettings } from './context-settings.js';
 import type {
   AgyTurnFinishedSummary,
@@ -136,30 +137,6 @@ export const createAntigravityBackend = ({
     return run;
   };
 
-  const settleIdle = (session: AgySessionState): void => {
-    if (session.turn) return;
-    for (const resolve of session.idleWaiters) resolve();
-    session.idleWaiters.clear();
-  };
-
-  const clearIdleTimer = (session: AgySessionState): void => {
-    if (session.idleTimer !== null) {
-      clearTimeout(session.idleTimer);
-      session.idleTimer = null;
-    }
-  };
-
-  const scheduleIdleClose = (session: AgySessionState): void => {
-    clearIdleTimer(session);
-    if (!session.process || session.turn) return;
-    session.idleTimer = setTimeout(() => {
-      const activeProcess = session.process;
-      if (!activeProcess || session.turn) return;
-      void activeProcess.stop('close');
-    }, IDLE_CLOSE_MS);
-    session.idleTimer.unref?.();
-  };
-
   const publishTurnSession = async (session: AgySessionState): Promise<void> => {
     if (store.hasTranscript(session.nativeId)) await registry.confirmSession(session.id);
     const fresh = await store.getSession(session.id, session.nativeId, session.directory).catch(() => null);
@@ -170,6 +147,11 @@ export const createAntigravityBackend = ({
     session.record = record;
     publisher.session(session.directory, await decorateSession(record), { created: false });
   };
+
+  const background = createAntigravityBackground({
+    store, publisher, enqueue, onTurnFinished, onSessionUpdated: publishTurnSession, now, idleCloseMs: IDLE_CLOSE_MS,
+  });
+  const { clearIdleTimer, scheduleIdleClose, settleIdle } = background;
 
   const activateTurn = (session: AgySessionState, turn: AgyTurnState): void => {
     session.turn = turn;
@@ -216,22 +198,7 @@ export const createAntigravityBackend = ({
       try {
         history = await store.loadHistory(session.id, session.nativeId, session.directory);
         if (history) turn.projection.restoreMissingHistory(history.records);
-        if (history) {
-          let checklist: AgyChecklistSnapshot | null = null;
-          try {
-            checklist = antigravityChecklistSnapshot({
-              sessionId: session.id,
-              records: history.records,
-              complete: history.metadataComplete !== false,
-              observedAt: now(),
-            });
-          } catch {
-            checklist = null;
-          }
-          if (checklist?.state === 'ready') publisher.checklist(session.directory, session.id, checklist);
-        }
-        const tasks = await store.taskSnapshot(session.id, session.nativeId, session.directory);
-        if (tasks) publisher.tasks(session.directory, session.id, tasks);
+        background.publishChecklist(session, history, now());
       } catch {
         history = null;
       }
@@ -257,15 +224,24 @@ export const createAntigravityBackend = ({
         session.turn = null;
         session.abortRequested = false;
       }
+      const backgroundState = turn.process && session.process === turn.process && !turn.send.antigravity?.manualCompaction
+        ? background.afterTurn(session, turn.process, { send: turn.send, history, nextTurnQueued: Boolean(next) })
+        : null;
+      if (backgroundState === null) {
+        const tasks = await store.taskSnapshot(session.id, session.nativeId, session.directory).catch(() => null);
+        if (tasks) publisher.tasks(session.directory, session.id, tasks);
+      }
       try {
-        if (!next && outcome === 'success' && completionSaved && history?.interactionProposal) {
+        if (!next && backgroundState !== 'waking' && outcome === 'success' && completionSaved && history?.interactionProposal) {
           try {
             await onInteraction(history.interactionProposal);
           } catch (failure) {
             publisher.error(session.directory, session.id, unknownError(failure instanceof Error ? failure.message : String(failure)));
           }
         }
-        if (!session.turn) publisher.status(session.directory, session.id, 'idle', reply ? { messageID: reply.info.id, turnOutcome: outcome } : undefined);
+        if (!session.turn && backgroundState !== 'waking') {
+          publisher.status(session.directory, session.id, 'idle', reply ? { messageID: reply.info.id, turnOutcome: outcome } : undefined);
+        }
         if (outcome === 'error') publisher.error(session.directory, session.id, unknownError(error));
         await publishTurnSession(session);
       } finally {
@@ -323,19 +299,22 @@ export const createAntigravityBackend = ({
   };
 
   const handleExit = async (session: AgySessionState, process: AgyProcessHandle, error: Error | null): Promise<void> => {
+    const abortRequested = session.abortRequested;
     subagents.release(session.id, process);
     subagents.forget(session.id, process);
+    if (session.process === process) clearIdleTimer(session);
+    while (session.turn?.process === process) {
+      await finishTurn(session, {
+        outcome: abortRequested ? 'aborted' : 'error',
+        error: abortRequested ? 'aborted' : error?.message ?? 'Antigravity process exited',
+      });
+    }
+    await background.onProcessExit(session, process, error, abortRequested);
     if (session.process === process) {
-      clearIdleTimer(session);
       session.process = null;
       session.firstPrompt = true;
     }
-    while (session.turn?.process === process) {
-      await finishTurn(session, {
-        outcome: session.abortRequested ? 'aborted' : 'error',
-        error: session.abortRequested ? 'aborted' : error?.message ?? 'Antigravity process exited',
-      });
-    }
+    if (!session.turn && !background.isWaking(session.id)) session.abortRequested = false;
   };
 
   const handleFrame = async (session: AgySessionState, process: AgyProcessHandle, frame: AgyStreamFrame): Promise<void> => {
@@ -357,6 +336,9 @@ export const createAntigravityBackend = ({
       });
     });
     const settledTool = tool && (step.state === 'DONE' || step.state === 'ERROR' || step.state === 'INVALID');
+    if (step.step_type === 'tool' && agyTaskReceipt(session.nativeId, step.step_index, step.tool_info?.output ?? '')) {
+      background.onToolReceipt(session, process);
+    }
     if (step.step_type === 'agent_response' && step.state === 'DONE') {
       refreshReasoning(session, turn.projection);
       turn.reasoningAfterTool = true;
@@ -407,7 +389,7 @@ export const createAntigravityBackend = ({
     if (!sameDirectory(activeSession.directory, directory)) {
       throw invalidRequestError('Antigravity session directory does not match the request');
     }
-    if (activeSession.turn) throw sessionBusyError();
+    if (activeSession.turn || background.isWaking(activeSession.id)) throw sessionBusyError();
     if (activeSession.process && !activeSession.process.acceptsInput()) {
       const previous = activeSession.process;
       await previous.exited;
@@ -422,6 +404,7 @@ export const createAntigravityBackend = ({
       if (activeSession.process && (manualCompaction || activeSession.manualCompactionProcess || activeSession.model !== model || activeSession.agent !== agent || activeSession.effort !== effort
         || (activeSession.toolKey ?? '') !== toolKey
         || !isDeepStrictEqual(activeSession.contextSettings ?? null, context?.data ?? null))) {
+        background.assertSettingsMutable(activeSession.id, 'Wait for active Antigravity background tasks before changing session settings');
         const previous = activeSession.process;
         await previous.stop('close');
         if (activeSession.process === previous) activeSession.process = null;
@@ -448,11 +431,15 @@ export const createAntigravityBackend = ({
               };
               void enqueue(activeSession, agyProcess, () => storeTitle().catch(eventFailure));
             },
+            onIdleUpdate: (update) => {
+              background.onIdleUpdate(activeSession, agyProcess, update);
+            },
           },
           onFrame: (frame) => {
             void enqueue(activeSession, agyProcess, () => handleFrame(activeSession, agyProcess, frame));
           },
           onExit: (error) => {
+            background.markExiting(activeSession, agyProcess);
             void enqueue(activeSession, agyProcess, async () => {
               if (context) await context.cleanup().catch(eventFailure);
               await handleExit(activeSession, agyProcess, error);
@@ -468,6 +455,7 @@ export const createAntigravityBackend = ({
         activeSession.toolKey = toolKey;
         activeSession.contextSettings = context?.data ?? null;
         activeSession.globalInstructions = globalInstructions;
+        background.attach(activeSession, agyProcess);
         try {
           const init = await agyProcess.ready;
           if (init.conversation_id !== activeSession.nativeId) {
@@ -492,9 +480,16 @@ export const createAntigravityBackend = ({
 
   const openSession = createAgySessionOpener({
     registry, launch, checklistLaunch, readGlobalInstructions, startupTimeoutMs, now,
-    observe: (session) => { sessions.set(session.id, session); scheduleIdleClose(session); },
+    observe: (session) => {
+      sessions.set(session.id, session);
+      if (session.process) background.attach(session, session.process);
+      scheduleIdleClose(session);
+    },
     frame: (session, process, value) => { void enqueue(session, process, () => handleFrame(session, process, value)); },
-    exit: (session, process, error) => { void enqueue(session, process, () => handleExit(session, process, error)); },
+    exit: (session, process, error) => {
+      background.markExiting(session, process);
+      void enqueue(session, process, () => handleExit(session, process, error));
+    },
   });
   const supportsFork = async (): Promise<boolean> => Boolean((await acpFeatures())?.agentCapabilities?.sessionCapabilities?.fork);
   const getSession = (sessionId: string, directory?: string): Promise<NativeSessionRecord | null> | null => {
@@ -526,6 +521,8 @@ export const createAntigravityBackend = ({
     async sessionTasks(sessionId, directory) {
       const decoded = decodeNativeSessionId(sessionId);
       if (decoded?.backend !== 'antigravity') throw sessionNotFoundError(sessionId);
+      const live = background.sessionTasks(sessionId, directory);
+      if (live) return live;
       const snapshot = await store.taskSnapshot(sessionId, decoded.conversationId, directory);
       if (!snapshot) throw sessionNotFoundError(sessionId);
       return snapshot;
@@ -549,7 +546,8 @@ export const createAntigravityBackend = ({
     taskOutput(sessionId, directory, taskId, generation) {
       const decoded = decodeNativeSessionId(sessionId);
       if (decoded?.backend !== 'antigravity') throw sessionNotFoundError(sessionId);
-      return store.taskOutput(sessionId, decoded.conversationId, directory, taskId, generation);
+      const resolved = background.outputGeneration(sessionId, decoded.conversationId, generation);
+      return store.taskOutput(sessionId, decoded.conversationId, directory, taskId, resolved);
     },
 
     async loadHistory(sessionId, directory) {
@@ -582,7 +580,8 @@ export const createAntigravityBackend = ({
         if (source?.backend !== 'antigravity') throw sessionNotFoundError(sessionId);
         const record = await store.getSession(sessionId, source.conversationId, directory);
         if (!record || record.parentID) throw sessionNotFoundError(sessionId);
-        if (sessions.get(sessionId)?.turn) throw sessionBusyError();
+        if (sessions.get(sessionId)?.turn || background.isWaking(sessionId)) throw sessionBusyError();
+        background.assertSettingsMutable(sessionId, 'Wait for active Antigravity background tasks before forking the session');
         if (!await supportsFork()) throw new NativeAgentError('Antigravity native fork is unavailable', { status: 409, code: 'NATIVE_ANTIGRAVITY_UNSUPPORTED' });
         await sessions.get(sessionId)?.process?.stop('close');
         const forkFrom = await store.forkSource(sessionId, source.conversationId, record.directory);
@@ -730,59 +729,53 @@ export const createAntigravityBackend = ({
     async abort(sessionId) {
       if (subagents.session(sessionId)) throw invalidRequestError('Antigravity subagents cannot be stopped independently');
       const session = sessions.get(sessionId);
-      const turn = session?.turn;
-      if (!session || !turn) return false;
+      if (!session) return false;
+      const turn = session.turn;
+      const held = !turn && background.holdsProcess(sessionId);
+      if (!turn && !held) return false;
       session.abortRequested = true;
       const activeProcess = session.process;
       if (activeProcess) await activeProcess.stop('interrupt');
       await session.queue;
-      if (session.turn === turn) await finishTurn(session, { outcome: 'aborted', error: 'aborted' });
+      if (turn && session.turn === turn) await finishTurn(session, { outcome: 'aborted', error: 'aborted' });
       return true;
     },
-
     async whenIdle(sessionId) {
       const session = sessions.get(sessionId);
-      if (!session?.turn) return;
+      if (!session || (!session.turn && !background.isWaking(sessionId))) return;
       await new Promise<void>((resolve) => session.idleWaiters.add(resolve));
     },
-
-    isBusy: (sessionId) => Boolean(sessions.get(sessionId)?.turn),
-
+    isBusy: (sessionId) => Boolean(sessions.get(sessionId)?.turn || background.isWaking(sessionId)),
     async closeSession(sessionId) {
       const session = sessions.get(sessionId);
       if (!session) return;
-      if (session.turn || admissions.has(sessionId)) throw sessionBusyError();
+      if (session.turn || background.isWaking(sessionId) || admissions.has(sessionId)) throw sessionBusyError();
       clearIdleTimer(session);
       const activeProcess = session.process;
       if (activeProcess) await activeProcess.stop('close');
       await session.queue;
       if (session.process === activeProcess) session.process = null;
     },
-
     liveRecords(sessionId) {
       const session = sessions.get(sessionId);
-      return session?.turn?.projection.records() ?? session?.lastProjection?.records() ?? subagents.records(sessionId);
+      return session?.turn?.projection.records() ?? background.liveRecords(sessionId) ?? session?.lastProjection?.records() ?? subagents.records(sessionId);
     },
-
-    childSession(sessionId) {
-      return subagents.session(sessionId);
-    },
-
-    busySessionIds(directory) {
-      return [...sessions.values()]
-        .filter((session) => session.turn && sameDirectory(session.directory, directory))
-        .map((session) => session.id)
-        .concat(subagents.busyIds(directory));
-    },
+    childSession: (sessionId) => subagents.session(sessionId),
+    busySessionIds: (directory) => [...sessions.values()]
+      .filter((session) => (session.turn || background.isWaking(session.id)) && sameDirectory(session.directory, directory))
+      .map((session) => session.id)
+      .concat(subagents.busyIds(directory)),
+    backgroundTaskSnapshot: () => background.snapshot(),
 
     async shutdown() {
       const running = [...sessions.values()];
       await Promise.all(running.map(async (session) => {
-        if (session.turn) session.abortRequested = true;
-        if (session.process) await session.process.stop(session.turn ? 'interrupt' : 'close');
+        if (session.turn || background.isWaking(session.id)) session.abortRequested = true;
+        if (session.process) await session.process.stop(session.turn || background.isWaking(session.id) ? 'interrupt' : 'close');
         await session.queue;
         if (session.turn) await finishTurn(session, { outcome: 'aborted', error: 'aborted' });
       }));
+      background.clear();
       sessions.clear();
       subagents.clear();
     },

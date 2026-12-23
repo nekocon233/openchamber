@@ -1277,9 +1277,7 @@ export const createNativeAgentsRuntime = ({
       return Object.fromEntries(busy.map((sessionId) => [sessionId, { type: 'busy' }]));
     },
 
-    async backgroundTasks() {
-      return claudeLive.backgroundTaskSnapshot();
-    },
+    async backgroundTasks() { return { ...claudeLive.backgroundTaskSnapshot(), ...antigravity.backgroundTaskSnapshot() }; },
 
     async checklist(sessionId: string, directory: string): Promise<NativeChecklistSnapshot> {
       const decoded = decode(sessionId);

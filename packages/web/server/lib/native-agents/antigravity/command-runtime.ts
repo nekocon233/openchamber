@@ -96,7 +96,7 @@ export function createAntigravityCommandRuntime({
 
   const launch = async (
     { acp, env, ...options }: Omit<StartAgyProcessOptions, 'executable' | 'args' | 'acp'> & {
-      acp?: Pick<AgyAcpOptions, 'askQuestion' | 'onTitle'>;
+      acp?: Pick<AgyAcpOptions, 'askQuestion' | 'onTitle' | 'onIdleUpdate'>;
     },
     selection: AgyProcessArgsOptions,
   ) => {

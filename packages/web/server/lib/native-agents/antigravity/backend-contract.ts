@@ -16,6 +16,8 @@ import type { AgyCommandListResult } from './commands.js';
 import type { AntigravityProposal } from './decisions.js';
 import type { QuotaResult } from '../../quota/utils/contracts.js';
 
+import type { AgyBackgroundActivity } from './tasks.js';
+
 export interface AgyToolConfiguration extends AgyMcpToolCommand {
   key?: string | undefined;
   env?: Record<string, string> | undefined;
@@ -29,7 +31,7 @@ export type AgyBackendRegistry = Pick<
 
 export type AgyBackendPublisher = Pick<
   NativeEventPublisher,
-  'records' | 'delta' | 'checklist' | 'emit' | 'session' | 'status' | 'error' | 'tasks'
+  'records' | 'delta' | 'checklist' | 'emit' | 'session' | 'status' | 'error' | 'tasks' | 'backgroundTasks'
 >;
 
 export interface AgyTurnFinishedSummary {
@@ -71,6 +73,11 @@ export interface CreateAntigravityBackendOptions {
   commandHooks?: NativeCommandHooks | null | undefined;
 }
 
+export type AgyBackgroundTaskDirectorySnapshot = Record<string, {
+  directory: string;
+  tasks: AgyBackgroundActivity[];
+}>;
+
 export interface AntigravityBackend {
   store: AgyStore;
   commands: (directory: string, options?: { fresh?: boolean | undefined; sessionId?: string | undefined }) => Promise<AgyCommandListResult>;
@@ -97,6 +104,7 @@ export interface AntigravityBackend {
   liveRecords: (sessionId: string) => NativeMessageRecord[];
   childSession: (sessionId: string) => NativeSessionRecord | null;
   busySessionIds: (directory: string) => string[];
+  backgroundTaskSnapshot: () => AgyBackgroundTaskDirectorySnapshot;
   shutdown: () => Promise<void>;
 }
 

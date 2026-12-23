@@ -719,8 +719,10 @@ kept open between turns.
   the session after it. `GET /api/native/sessions/background` returns every
   open query's set as `{ [sessionId]: { directory, tasks } }` for clients
   that missed the events. The map is complete: no task outlives its query.
-  Status, notifications and suggestions still follow turns only. Codex
-  reports no background work, and Claude's scheduled wakeups are not tasks.
+  Status, notifications and suggestions still follow turns only. Antigravity
+  publishes live background tasks dispatched on its running process (see
+  `antigravity/DOCUMENTATION.md`); Codex reports no background work, and
+  Claude's scheduled wakeups are not tasks.
 - The Stop route (`POST .../abort`) interrupts the running turn. When no
   turn runs, it stops the session's background tasks one by one with
   `stopTask`; the CLI marks a task the user stopped as notified, so the model

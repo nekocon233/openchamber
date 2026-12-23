@@ -26,6 +26,14 @@ import { antigravityStatisticsRecords } from './statistics.js';
 import type { AgyStatisticsRecord } from './statistics.js';
 import { AGY_CUSTOM_API_MODEL, readAgyGenerationContext } from './context-metadata.js';
 import { createAgyForkHistory, type AgyForkSource } from './fork-history.js';
+import {
+  agyFileVersion,
+  agyTaskLogPath,
+  agyTranscriptVersion,
+  createAgyAcpTrace,
+  readAgyLastSqliteStep,
+  readAgyRunActivity,
+} from './native-state.js';
 
 export type AgyStoreRegistry = Pick<
   NativeRegistry,
@@ -51,7 +59,7 @@ export interface AgyStatisticsLoadResult {
 }
 
 export type AgyTaskSnapshot = {
-  state: 'history' | 'unknown';
+  state: 'active' | 'history' | 'unknown';
   generation: string;
   revision: number;
   tasks: AgySavedTask[];
@@ -94,6 +102,11 @@ export interface AgyStore {
   getSession: (sessionId: string, nativeId: string, directory?: string) => Promise<NativeSessionRecord | null>;
   sessionExists: (sessionId: string, nativeId: string, directory?: string) => Promise<boolean>;
   forkSource: (sessionId: string, nativeId: string, directory: string) => Promise<AgyForkSource>;
+  lastStepIndex: (nativeId: string) => number;
+  readRunActivity: (nativeId: string) => 'running' | 'idle' | 'unknown';
+  transcriptVersion: (nativeId: string) => string;
+  readTranscriptEntries: (nativeId: string) => { entries: AgyTranscriptStep[]; complete: boolean } | null;
+  hasTaskLog: (nativeId: string, stepIndex: number) => boolean;
   taskSnapshot: (sessionId: string, nativeId: string, directory: string) => Promise<AgyTaskSnapshot | null>;
   taskOutput: (sessionId: string, nativeId: string, directory: string, taskId: string, generation: string) => Promise<AgyTaskOutputResult>;
   loadHistory: (sessionId: string, nativeId: string, directory: string) => Promise<AgyHistoryResult | null>;
@@ -138,10 +151,6 @@ const ACTIVE_TRANSCRIPT_CHECK_MS = 1_000;
 
 const fileError = z.object({ code: z.string() });
 
-const fileVersion = ({ dev, ino, size, mtimeNs, ctimeNs }: fs.BigIntStats): string => (
-  `${dev}:${ino}:${size}:${mtimeNs}:${ctimeNs}`
-);
-
 const mergeTranscripts = (older: AgyParsedTranscript, newer: AgyParsedTranscript): AgyParsedTranscript => {
   const entries = new Map(older.entries.map((entry) => [entry.step_index, entry]));
   for (const entry of newer.entries) entries.set(entry.step_index, entry);
@@ -161,10 +170,10 @@ const readTranscriptFile = (
   try {
     fd = fs.openSync(file, 'r');
     const before = fs.fstatSync(fd, { bigint: true });
-    const version = fileVersion(before);
+    const version = agyFileVersion(before);
     if (previous && version === previous.version) return previous;
     const bytes = fs.readFileSync(fd);
-    const stable = fileVersion(fs.fstatSync(fd, { bigint: true })) === version && BigInt(bytes.length) === before.size;
+    const stable = agyFileVersion(fs.fstatSync(fd, { bigint: true })) === version && BigInt(bytes.length) === before.size;
     const prefix = previous?.bytes;
     const append = Boolean(
       previous
@@ -413,6 +422,21 @@ export const createAntigravityStore = ({
     }
   };
 
+  const hasTaskLog = (nativeId: string, stepIndex: number): boolean => fs.existsSync(agyTaskLogPath(root, nativeId, stepIndex));
+
+  const transcriptVersion = (nativeId: string): string => agyTranscriptVersion([
+    transcriptPath(nativeId, 'transcript_full.jsonl'),
+    transcriptPath(nativeId),
+  ]);
+
+  const lastStepIndex = (nativeId: string): number => {
+    const lastSaved = (() => {
+      try { return readOwnedTranscript(nativeId)?.entries.at(-1)?.step_index ?? -1; }
+      catch { return -1; }
+    })();
+    return Math.max(readAgyLastSqliteStep(root, nativeId), lastSaved);
+  };
+
   const savedTasks = async (
     sessionId: string,
     nativeId: string,
@@ -427,12 +451,9 @@ export const createAntigravityStore = ({
       throw unavailable(`Antigravity transcript is missing: ${nativeId}`);
     }
     const transcript = readTranscript(nativeId);
-    const records = agySavedTasks(transcript.entries, nativeId);
-    for (const record of records) {
-      if (fs.existsSync(path.join(root, 'brain', nativeId, '.system_generated', 'tasks', `task-${record.stepIndex}.log`))) {
-        record.task.outputAvailable = true;
-      }
-    }
+    const records = agySavedTasks(transcript.entries, nativeId, {
+      hasLog: (stepIndex) => hasTaskLog(nativeId, stepIndex),
+    });
     return {
       records,
       revision: (transcript.entries.at(-1)?.step_index ?? -1) + 1,
@@ -563,6 +584,18 @@ export const createAntigravityStore = ({
       if (!history.complete || own && (own.malformed > 0 || own.unknownTypes.length > 0)) throw unavailable('Antigravity fork source history is incomplete');
       return { nativeId, throughStep: history.entries.at(-1)?.step_index ?? -1 };
     },
+    lastStepIndex,
+    transcriptVersion,
+    hasTaskLog,
+    readTranscriptEntries(nativeId) {
+      const transcript = readOwnedTranscript(nativeId);
+      if (!transcript) return null;
+      return {
+        entries: transcript.entries,
+        complete: transcript.malformed === 0 && transcript.unknownTypes.length === 0,
+      };
+    },
+    readRunActivity: (nativeId) => readAgyRunActivity(summaries, nativeId),
     async taskSnapshot(sessionId, nativeId, directory) {
       const saved = await savedTasks(sessionId, nativeId, directory);
       if (!saved) return null;
@@ -687,57 +720,12 @@ export const createAntigravityStore = ({
       }
       return entries;
     },
-    acpTrace(nativeId) {
-      const nativeIndex = z.number().int().nonnegative().nullish();
-      const file = path.join(root, 'conversations', `${nativeId}.db`);
-      let db: DatabaseSync | null = null;
-      const database = (): DatabaseSync | null => {
-        if (!db && fs.existsSync(file)) db = new DatabaseSync(file, { readOnly: true });
-        return db;
-      };
-      const savedEntries = () => readOwnedTranscript(nativeId)?.entries ?? [];
-      const offsetAfter = (entries: readonly AgyTranscriptStep[], after: number): number => {
-        let start = 0;
-        let end = entries.length;
-        while (start < end) {
-          const index = Math.floor((start + end) / 2);
-          const step = entries[index];
-          if (!step || step.step_index > after) end = index;
-          else start = index + 1;
-        }
-        return start;
-      };
-      return {
-        lastIndex() {
-          const idx = database()?.prepare('SELECT MAX(idx) AS idx FROM steps').get()?.idx;
-          const lastSaved = savedEntries().at(-1)?.step_index;
-          return Math.max(nativeIndex.parse(idx) ?? -1, lastSaved ?? -1);
-        },
-        firstIndex(type, after) {
-          const stepType = { user: 14, planner: 15, error: 17 }[type];
-          const idx = database()?.prepare('SELECT idx FROM steps WHERE idx > ? AND step_type = ? ORDER BY idx LIMIT 1')
-            .get(after, stepType)?.idx;
-          const indexed = nativeIndex.parse(idx) ?? null;
-          const savedType = { user: 'USER_INPUT', planner: 'PLANNER_RESPONSE', error: 'ERROR_MESSAGE' }[type];
-          const entries = savedEntries();
-          for (let offset = offsetAfter(entries, after); offset < entries.length; offset += 1) {
-            const entry = entries[offset];
-            if (!entry || indexed !== null && entry.step_index >= indexed) break;
-            if (entry.type === savedType) return entry.step_index;
-          }
-          return indexed;
-        },
-        savedAfter(after) {
-          const entries = savedEntries();
-          return entries.slice(offsetAfter(entries, after));
-        },
-        finalResponse: (userStepIndex) => finalResponse(nativeId, userStepIndex),
-        close() {
-          db?.close();
-          db = null;
-        },
-      };
-    },
+    acpTrace: (nativeId) => createAgyAcpTrace({
+      root,
+      nativeId,
+      savedEntries: () => readOwnedTranscript(nativeId)?.entries ?? [],
+      finalResponse: (userStepIndex) => finalResponse(nativeId, userStepIndex),
+    }),
     watchTurnResponses(nativeId, userStepIndex, onResponses) {
       const files = [transcriptPath(nativeId, 'transcript_full.jsonl'), transcriptPath(nativeId)];
       let lastVersion: string | undefined;
@@ -746,7 +734,7 @@ export const createAntigravityStore = ({
         try {
           const versions = files.map((file) => {
             const stat = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
-            return stat ? fileVersion(stat) : '';
+            return stat ? agyFileVersion(stat) : '';
           });
           if (!versions.some(Boolean)) return;
           const version = versions.join('|');
