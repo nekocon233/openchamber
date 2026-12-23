@@ -84,7 +84,7 @@ export const nativePromptParts = (
   for (const part of additionalParts ?? []) {
     // Context the user attached carries its metadata; the rest is OpenChamber's.
     if (!part.metadata) continue
-    parts.push({ type: "text", text: part.text })
+    if (part.text.trim().length > 0) parts.push({ type: "text", text: part.text })
     for (const file of part.files ?? []) parts.push({ type: "file", mime: file.mime, url: file.url, filename: file.filename })
   }
   return parts

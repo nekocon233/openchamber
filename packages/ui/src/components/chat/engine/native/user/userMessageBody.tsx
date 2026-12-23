@@ -218,9 +218,9 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
         const user = context.user;
         const references = user ? referenceLinkChipsOf(
             parts.flatMap((part) => readContextPart(part) ? [] : [extractTextContent(part)]),
-            input.parts, user.urls, user.trackerUrls,
+            input.parts, user.urls, user.trackerUrls, user.linkedIssues,
         ) : NO_REFERENCES;
-        const inlineReferenceParts = new Set([...references.values()].map(({ part }) => part));
+        const inlineReferenceParts = new Set([...references.values()].flatMap(({ part }) => (part ? [part] : [])));
         const fileStripParts = input.parts.filter((part) => part.type === 'file' && (part.mime || part.url) && !inlineReferenceParts.has(part));
         if (fileStripParts.length) {
             const strip = <MessageFilesDisplay files={fileStripParts} onShowPopup={showPopup} compact compactTilesOnly showImageThumbnails={false} />;
@@ -316,7 +316,7 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
             const contentChanged = input.parts !== previousInput?.parts || input.agentMention !== previousInput?.agentMention
                 || next.i18n.t !== old?.i18n.t || next.settings?.userMessageRenderingMode !== old?.settings?.userMessageRenderingMode
                 || next.directory !== old?.directory || user?.urls !== oldUser?.urls || user?.trackerUrls !== oldUser?.trackerUrls
-                || user?.descriptorOf !== oldUser?.descriptorOf
+                || user?.descriptorOf !== oldUser?.descriptorOf || user?.linkedIssues !== oldUser?.linkedIssues
                 || user?.skillPaths !== oldUser?.skillPaths || user?.themeVariant !== oldUser?.themeVariant
                 || user?.theme !== oldUser?.theme || user?.guestLinks !== oldUser?.guestLinks
                 || user?.commentSource !== oldUser?.commentSource || user?.quoteHighlights !== oldUser?.quoteHighlights

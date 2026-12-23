@@ -2171,12 +2171,15 @@ the link's host, the way a single repository reads an item of another one
 (`linkReadContext`). A folder that is a repository is never scanned for others:
 its submodules' links already read through it.
 
-- The text decides what is sent, as with session links: each linked item once,
-  as the same context part the picker sends, and the session records it as a
-  linked issue. An item the picker chose keeps the picker's version, so its
-  diff choice stands. A link deleted from the text is not sent. The model reads the link where the user
-  put it. A send waits for a paste still being read, so a quick Enter never
-  sends the link bare; a second Enter meanwhile does nothing.
+- The text decides what is sent, as with session links: each linked item is
+  recorded on the session as a linked issue, and its link in the text is what
+  reaches the model unless the picker explicitly checked **Also send the diff**
+  (which attaches the change request context and diff without duplicating
+  `files[].patch`). An item the picker chose keeps the picker's version, so its
+  diff choice stands. A link deleted from the text is not sent. The model reads
+  the link where the user put it. A send waits for a paste still being read, so
+  a quick Enter never sends the link bare; a second Enter meanwhile does
+  nothing.
 - Only a paste that lands in the text reads a link, afresh each time, as the
   picker does; a large paste that goes as a file reads none. A link
   typed by hand stays text: typing passes through `/issues/1` on the way to
@@ -2199,13 +2202,15 @@ its submodules' links already read through it.
   A click on the chip opens the item in the Tracker; an extension's item goes
   back to its extension, a shared page opens its card.
 - The sent message draws the same chips where the links stand
-  (`message/parts/referenceLinkChips.tsx`, from the message's context parts;
-  in Markdown mode through `MarkdownLink`, by the link's `href`). A link names
-  an item whatever page of it opens (`isSameRepositoryItemLink`, the tracker's
-  identifier), so a picker item whose link the user also typed draws there too.
-  A change request can also carry optional `sourceLinks` in its existing context
-  metadata. These original portal addresses take precedence over template
-  matching, so every address draws inline while the MR context stays deduplicated.
+  (`message/parts/referenceLinkChips.tsx`, from the message's context parts or,
+  when no JSON context part was sent to the model, from the session's
+  `openchamber.linked_issues` metadata; in Markdown mode through `MarkdownLink`,
+  by the link's `href`). A link names an item whatever page of it opens
+  (`isSameRepositoryItemLink`, the tracker's identifier), so a picker item
+  whose link the user also typed draws there too. A change request can also
+  carry optional `sourceLinks` in its context metadata and linked issue entry.
+  These original portal addresses take precedence over template matching, so
+  every address draws inline while the MR context stays deduplicated.
   Sending and restoring a queued message preserve this association without
   rewriting the user's text or adding source links to the model's context text.
   History display makes no resolver request; older messages without the field

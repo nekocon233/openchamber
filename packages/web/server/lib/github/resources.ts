@@ -428,7 +428,7 @@ export function createGitHubResources({
             throw responseError(409, { error: 'Pull request changed; refresh and try again', code: 'STALE_CONFIG' });
           }
         }
-        return { diff, files: entries.map(mapFile) };
+        return { diff, files: entries.map((file) => mapFile(file, { includePatch: Boolean(includeDiff) })) };
       };
       const sha = prData.head?.sha;
       const settled = <T>(read: PromiseSettledResult<T>): T => {

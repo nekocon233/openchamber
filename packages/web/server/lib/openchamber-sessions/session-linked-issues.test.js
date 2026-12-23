@@ -61,6 +61,29 @@ describe('buildLinkedIssuesPatch', () => {
     ]);
   });
 
+  test('re-linking a pull request preserves and merges existing sourceLinks', () => {
+    const prUrl = 'https://github.com/owner/repo/pull/42';
+    const first = issue({ id: 'owner/repo#42', number: 42, kind: 'pull', url: prUrl, sourceLinks: ['https://portal.example/a'] });
+    const withSecond = buildLinkedIssuesPatch(
+      { openchamber: { linked_issues: [first] } },
+      [issue({ id: 'owner/repo#42', number: 42, kind: 'pull', url: prUrl, sourceLinks: ['https://portal.example/b', prUrl] })],
+      true,
+    );
+    expect(withSecond.openchamber.linked_issues[0].sourceLinks).toEqual([
+      'https://portal.example/a',
+      'https://portal.example/b',
+    ]);
+    const withoutNewLinks = buildLinkedIssuesPatch(
+      { openchamber: { linked_issues: withSecond.openchamber.linked_issues } },
+      [issue({ id: 'owner/repo#42', number: 42, kind: 'pull', url: prUrl, title: 'Updated' })],
+      true,
+    );
+    expect(withoutNewLinks.openchamber.linked_issues[0].sourceLinks).toEqual([
+      'https://portal.example/a',
+      'https://portal.example/b',
+    ]);
+  });
+
   test('unlinking removes by id', () => {
     const patch = buildLinkedIssuesPatch(stored, [issue()], false);
     expect(patch.openchamber.linked_issues).toEqual([]);

@@ -48,7 +48,7 @@ const detail: RepositoryReferenceDetail = {
 };
 
 describe('resolveComposerReferences', () => {
-    test('attaches a discussion with its comments, their replies and which one is the answer', async () => {
+    test('attaches a discussion with its link metadata only and no JSON context for the model', async () => {
         const asked: Array<RepositoryItemRef & { kind?: 'discussion' }> = [];
         const unexpected = () => Promise.reject(new Error('not read for a discussion'));
         const sourceControl: Pick<SourceControlAPI, 'issueGet' | 'issueComments' | 'changeRequestContext' | 'referenceDetail'> = {
@@ -70,16 +70,52 @@ describe('resolveComposerReferences', () => {
         expect(result.failures).toEqual([]);
         expect(asked).toEqual([{ owner: 'acme', repo: 'app', number: 5, kind: 'discussion' }]);
         const [reference] = result.references;
-        expect(reference).toMatchObject({ kind: 'repository-discussion', provider: 'github', number: 5, url: discussion.url, author: { login: 'asker' } });
-        if (reference?.kind !== 'repository-discussion') throw new Error('expected a discussion');
-        const [header, ...json] = reference.contextText.split('\n');
-        expect(header).toBe('Source control discussion context (JSON)');
-        expect(JSON.parse(json.join('\n'))).toMatchObject({
-            project: { owner: 'acme', name: 'app' },
-            discussion: { number: 5, state: 'open', category: 'Q&A', answered: true, labels: ['question'], body: 'Steps', bodyTruncated: false },
-            commentTotal: 1,
-            comments: [{ author: 'helper', body: 'Use export', isAnswer: true, replies: [{ author: 'helper', body: 'Thanks' }] }],
-        });
+        expect(reference).toMatchObject({ kind: 'repository-discussion', provider: 'github', number: 5, url: discussion.url, author: { login: 'asker' }, contextText: '' });
+    });
+
+    test('attaches a pull request with link metadata only when diff is unchecked, and omits duplicate file patches when diff is included', async () => {
+        const project = { provider: 'github', instance: 'github.com', id: 'acme/app', owner: 'acme', name: 'app', url: 'https://github.com/acme/app' };
+        const changeRequest = {
+            provider: 'github', instance: 'github.com', project, id: '42', number: 42, title: 'Fix diff bloat',
+            url: 'https://github.com/acme/app/pull/42', state: 'open' as const, draft: false, head: 'feat', base: 'main',
+        };
+        const listItem = {
+            kind: 'pull' as const, provider: 'github', number: 42, title: changeRequest.title, url: changeRequest.url,
+            body: '', bodyTruncated: false, createdAt: '2026-10-01T10:00:00Z', updatedAt: '2026-10-02T10:00:00Z',
+            author: { login: 'dev' }, labels: [], commentCount: 0, sourceRepo: { owner: 'acme', repo: 'app', source: 'origin' as const },
+            state: 'open' as const, draft: false, head: 'feat', base: 'main', headSha: 'a'.repeat(40), headRepo: null,
+        };
+        const unexpected = () => Promise.reject(new Error('not read for a pull request'));
+        const deps = {
+            context, readTrackerDetail: unexpected, trackerName: () => '',
+            sourceControl: {
+                issueGet: unexpected, issueComments: unexpected, referenceDetail: unexpected,
+                changeRequestContext: async (_through: SourceControlReadContext, _number: number, options?: { includeDiff?: boolean }) => {
+                    if (options?.includeDiff) {
+                        return {
+                            identity: context, project, changeRequest, issueComments: [], reviewComments: [],
+                            files: [{ path: 'a.ts', status: 'modified', additions: 1, deletions: 0, changes: 1, patch: '@@ -1 +1 @@' }],
+                            diff: 'diff --git a/a.ts b/a.ts\n@@ -1 +1 @@\n+x',
+                        };
+                    }
+                    return {
+                        identity: context, project, changeRequest, issueComments: [], reviewComments: [],
+                        files: [{ path: 'a.ts', status: 'modified', additions: 1, deletions: 0, changes: 1 }],
+                    };
+                },
+            },
+        };
+        const withoutDiff = await resolveComposerReferences([{ source: 'repository', reference: listItem, includeDiff: false }], deps);
+        expect(withoutDiff.references[0]).toMatchObject({ kind: 'change-request', number: 42, includeDiff: false, contextText: '' });
+
+        const withDiff = await resolveComposerReferences([{ source: 'repository', reference: listItem, includeDiff: true }], deps);
+        expect(withDiff.references[0]?.kind).toBe('change-request');
+        if (withDiff.references[0]?.kind !== 'change-request') throw new Error('expected change request');
+        const [header, ...json] = withDiff.references[0].contextText.split('\n');
+        expect(header).toBe('Source control change request context (JSON)');
+        const payload = JSON.parse(json.join('\n'));
+        expect(payload.diff).toBe('diff --git a/a.ts b/a.ts\n@@ -1 +1 @@\n+x');
+        expect(payload.files).toEqual([{ path: 'a.ts', status: 'modified', additions: 1, deletions: 0, changes: 1 }]);
     });
 
     test('reports a discussion its host cannot read and attaches nothing for it', async () => {
@@ -132,13 +168,13 @@ describe('resolveReferenceLink', () => {
                     author: { provider: 'github', instance: 'github.com', id: '1', username: 'reporter' },
                 };
             },
-            issueComments: async () => [],
+            issueComments: unexpected,
             changeRequestContext: unexpected,
             referenceDetail: unexpected,
         };
         const reference = await resolveReferenceLink(issueLink, { sourceControl, context, readTrackerDetail: unexpected, trackerName: () => '' });
         expect(reads).toEqual([{ linked: false, project: { owner: 'other', name: 'lib' } }, { linked: true, project: { owner: 'other', name: 'lib' } }]);
-        expect(reference).toMatchObject({ kind: 'repository-issue', number: 9, title: 'Crash', author: { login: 'reporter' } });
+        expect(reference).toMatchObject({ kind: 'repository-issue', number: 9, title: 'Crash', author: { login: 'reporter' }, contextText: '' });
     });
 
     test('reads nothing for a link on another host than the project', async () => {
@@ -291,7 +327,7 @@ describe('resolveReferenceLink for a tracker item', () => {
             { sourceControl, context, readTrackerDetail: async (_provider, _id, instance) => { asked.push(instance); return { ...item, instance: 'https://a.example.com' }; }, trackerName: () => 'Jira' },
         );
         expect(asked).toEqual(['https://jira.alias.example']);
-        expect(reference).toMatchObject({ kind: 'tracker-item', identifier: 'PROJ-7', instance: 'https://a.example.com' });
+        expect(reference).toMatchObject({ kind: 'tracker-item', identifier: 'PROJ-7', instance: 'https://a.example.com', contextText: '' });
     });
 
     test('a built-in tracker item the server reads without a site stays without one', async () => {

@@ -137,15 +137,20 @@ export const toLinkedIssue = (reference: ComposerReference, linkedAt: number): L
         case 'shared-page':
             return null;
         case 'repository-issue':
-        case 'change-request':
-            return buildLinkedIssue({
+        case 'change-request': {
+            const input: Parameters<typeof buildLinkedIssue>[0] = {
                 url: reference.url,
                 number: reference.number,
                 title: reference.title,
                 kind: reference.kind === 'change-request' ? 'pull' : 'issue',
                 author: reference.author,
                 linkedAt,
-            });
+            };
+            if (reference.kind === 'change-request' && reference.sourceLinks?.length) {
+                input.sourceLinks = reference.sourceLinks;
+            }
+            return buildLinkedIssue(input);
+        }
         case 'repository-discussion':
             return buildLinkedDiscussion({ url: reference.url, number: reference.number, title: reference.title, linkedAt });
         case 'tracker-item':
@@ -186,15 +191,17 @@ export const toContextReference = (reference: ComposerReference): ComposerContex
                 opened: reference.opened,
                 contextText: reference.contextText,
             };
-        case 'repository-issue':
-            return {
+        case 'repository-issue': {
+            const entry: Extract<ComposerContextReference, { kind: 'repository-issue' }> = {
                 kind: 'repository-issue',
-                ...(reference.provider ? { provider: reference.provider } : {}),
                 number: reference.number,
                 title: reference.title,
                 url: reference.url,
                 contextText: reference.contextText,
             };
+            if (reference.provider) entry.provider = reference.provider;
+            return entry;
+        }
         case 'repository-discussion':
             return {
                 kind: 'repository-discussion',

@@ -2,16 +2,10 @@
 import type { ComposerReference, ComposerReferenceAuthor } from '@/components/chat/composer/composerReferences';
 import type {
     ChangeRequestContext,
-    Issue,
-    IssueComment,
-    RepositoryDiscussionReference,
-    RepositoryReferenceComment,
-    RepositoryReferenceDetail,
     SourceControlAPI,
     SourceControlReadContext,
     TrackerItem,
 } from '@/lib/api/types';
-import { buildTrackerItemContextText } from '@/lib/trackers/itemContext';
 import type { RepositoryUrlResolver } from '@/lib/source-control/repositoryUrlMatcher';
 
 import { referencePickerItemKey, type ReferencePickerSelection } from './referencePickerItems';
@@ -29,44 +23,15 @@ export type ResolvedReferences = {
     failures: Array<{ key: string; label: string; error: string }>;
 };
 
-const buildIssueContextText = (issue: Issue, comments: IssueComment[]) =>
-    `Source control issue context (JSON)\n${JSON.stringify({ project: issue.project, issue, comments }, null, 2)}`;
-
-const commentForAgent = (comment: RepositoryReferenceComment) => ({
-    author: comment.author?.login ?? null,
-    createdAt: comment.createdAt,
-    url: comment.url,
-    body: comment.body,
-});
-
-const buildDiscussionContextText = (discussion: RepositoryDiscussionReference, detail: RepositoryReferenceDetail) => JSON.stringify({
-    project: { owner: discussion.sourceRepo.owner, name: discussion.sourceRepo.repo },
-    discussion: {
-        number: discussion.number,
-        title: discussion.title,
-        url: discussion.url,
-        state: discussion.state,
-        category: discussion.category.name,
-        answered: discussion.answered,
-        upvotes: discussion.upvotes,
-        locked: discussion.locked,
-        author: discussion.author?.login ?? null,
-        createdAt: discussion.createdAt,
-        updatedAt: discussion.updatedAt,
-        labels: discussion.labels.map((label) => label.name),
-        body: discussion.body,
-        bodyTruncated: discussion.bodyTruncated,
-    },
-    commentTotal: detail.commentTotal,
-    comments: detail.comments.map((comment) => ({
-        ...commentForAgent(comment),
-        isAnswer: comment.answer?.chosen ?? null,
-        replies: (comment.thread?.replies ?? []).map(commentForAgent),
-    })),
-}, null, 2);
-
-const buildChangeRequestContextText = (payload: ChangeRequestContext) =>
-    `Source control change request context (JSON)\n${JSON.stringify(payload, null, 2)}`;
+const buildChangeRequestContextText = (payload: ChangeRequestContext) => {
+    const context = payload.diff
+        ? {
+            ...payload,
+            files: payload.files.map(({ patch: _patch, ...file }) => file),
+        }
+        : payload;
+    return `Source control change request context (JSON)\n${JSON.stringify(context, null, 2)}`;
+};
 
 const selectionLabel = (selection: ReferencePickerSelection): string => (
     selection.source === 'tracker' ? selection.item.identifier : `#${selection.reference.number}`
@@ -84,7 +49,7 @@ async function readTrackerItem(deps: ReferenceResolveDeps, provider: string, ite
         identifier: item.identifier,
         title: item.title,
         url: item.url,
-        contextText: buildTrackerItemContextText(item, deps.trackerName(provider)),
+        contextText: '',
         author: login ? { login, avatarUrl: item.assignee?.avatarUrl || undefined } : undefined,
     };
     if (site) reference.instance = site;
@@ -98,10 +63,7 @@ async function readIssue(
     number: number,
     author: ComposerReferenceAuthor | undefined,
 ): Promise<ComposerReference> {
-    const [issue, comments] = await Promise.all([
-        deps.sourceControl.issueGet(context, number, project),
-        deps.sourceControl.issueComments(context, number, project),
-    ]);
+    const issue = await deps.sourceControl.issueGet(context, number, project);
     if (!issue) throw new Error('Issue not found');
     return {
         kind: 'repository-issue',
@@ -109,7 +71,7 @@ async function readIssue(
         number: issue.number,
         title: issue.title,
         url: issue.url,
-        contextText: buildIssueContextText(issue, comments),
+        contextText: '',
         author: author ?? (issue.author ? { login: issue.author.username, avatarUrl: issue.author.avatarUrl } : undefined),
     };
 }
@@ -138,7 +100,7 @@ async function readChangeRequest(
         head: changeRequest.head,
         base: changeRequest.base,
         includeDiff,
-        contextText: buildChangeRequestContextText(changeRequestContext),
+        contextText: includeDiff ? buildChangeRequestContextText(changeRequestContext) : '',
         author: author ?? (changeRequest.author ? { login: changeRequest.author.username, avatarUrl: changeRequest.author.avatarUrl } : undefined),
     };
 }
@@ -165,7 +127,7 @@ async function resolveOne(selection: ReferencePickerSelection, deps: ReferenceRe
             number: reference.number,
             title: reference.title,
             url: reference.url,
-            contextText: `Source control discussion context (JSON)\n${buildDiscussionContextText(reference, result.detail)}`,
+            contextText: '',
             author,
         };
     }

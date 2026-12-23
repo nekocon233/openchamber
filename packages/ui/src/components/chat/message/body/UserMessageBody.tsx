@@ -15,6 +15,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { MobileSheetRow } from '@/components/ui/MobileSheetList';
 import { useUIStore } from '@/stores/useUIStore';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { useChatSessionSelection } from '../../chatColumnSession';
+import { getRawLinkedIssuesFromMetadata, parseLinkedIssues } from '@/lib/linkedIssues';
 import { useChatSurfaceMode } from '@/components/chat/useChatSurfaceMode';
 import { toast } from '@/components/ui';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -115,15 +118,18 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
     const clipsContextCard = userContentParts.some((part) => !contextPartsToHide.has(part) && contextPartClipsWhenCollapsed(part));
     const showMessageExpandToggle = collapsibleUserMessages && (messageExpanded || truncatedPartIndexes.size > 0 || hidesContextParts || clipsContextCard);
 
+    const { sessionId } = useChatSessionSelection();
+    const rawLinkedIssues = useGlobalSessionsStore((state) => (sessionId ? getRawLinkedIssuesFromMetadata(state.entityById.get(sessionId)?.metadata) : undefined));
+    const linkedIssues = React.useMemo(() => parseLinkedIssues(rawLinkedIssues), [rawLinkedIssues]);
     const sessionMentionChips = React.useMemo(() => sessionMentionChipsOf(parts), [parts]);
     const userTexts = React.useMemo(() => userContentParts.flatMap((part) => (
         readContextPart(part) ? [] : [extractTextContent(part)]
     )), [userContentParts]);
-    const referenceLinkChips = useReferenceLinkChips(userTexts, parts);
+    const referenceLinkChips = useReferenceLinkChips(userTexts, parts, linkedIssues);
     const attachmentRowParts = React.useMemo(() => {
         if (referenceLinkChips.size === 0) return parts;
-        const inline = new Set([...referenceLinkChips.values()].map(({ part }) => part));
-        return parts.filter((part) => !inline.has(part));
+        const inline = new Set([...referenceLinkChips.values()].flatMap(({ part }) => (part ? [part] : [])));
+        return inline.size === 0 ? parts : parts.filter((part) => !inline.has(part));
     }, [parts, referenceLinkChips]);
     const attachmentFilenames = React.useMemo(() => parts.flatMap((part) => (
         part.type === 'file' && part.filename ? [attachmentBasename(part.filename)] : []
