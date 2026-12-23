@@ -3,6 +3,7 @@ import { useOpenCommentSource } from '@/components/comments/useOpenCommentSource
 import { useOptionalThemeSystem } from '@/contexts/useThemeSystem';
 import { useGuestActions } from '@/hooks/useGuestSurfaces';
 import { getContextObligatoryMessages } from '@/lib/contextObligatoryMessages';
+import { getRawLinkedIssuesFromMetadata, parseLinkedIssues } from '@/lib/linkedIssues';
 import { guestMessageActionsFor } from '@/lib/guests/actions';
 import { useGuestLinkRules } from '@/lib/guests/links';
 import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
@@ -36,6 +37,8 @@ const watchPin = (sessionId: string, id: string, publish: () => void) => {
 export function useNativeUserEnvironment(directory: string | undefined) {
     const surface = useChatSurfaceMode();
     const { sessionId } = useChatSessionSelection();
+    const rawLinkedIssues = useGlobalSessionsStore((state) => (sessionId ? getRawLinkedIssuesFromMetadata(state.entityById.get(sessionId)?.metadata) : undefined));
+    const linkedIssues = React.useMemo(() => parseLinkedIssues(rawLinkedIssues), [rawLinkedIssues]);
     const selecting = useMessageSelecting(sessionId);
     const selectedKeys = useMessageSelectionKeys(sessionId);
     const skills = useSkillsStore((state) => state.skills);
@@ -64,10 +67,10 @@ export function useNativeUserEnvironment(directory: string | undefined) {
         return stop;
     }, [childStores]);
     return React.useMemo(() => ({
-        surface, sessionId, selecting, selectedKeys, skillPaths, urls, descriptorOf, trackerUrls, openAttachment,
+        surface, sessionId, linkedIssues, selecting, selectedKeys, skillPaths, urls, descriptorOf, trackerUrls, openAttachment,
         commentSource, quoteHighlights, theme, themeVariant, guestLinks, guestActions, focusInput, composerTarget, watchOriginTitle, isPinned, watchPin,
     }), [
-        surface, sessionId, selecting, selectedKeys, skillPaths, urls, descriptorOf, trackerUrls, openAttachment,
+        surface, sessionId, linkedIssues, selecting, selectedKeys, skillPaths, urls, descriptorOf, trackerUrls, openAttachment,
         commentSource, quoteHighlights, theme, themeVariant, guestLinks, guestActions, focusInput, composerTarget, watchOriginTitle,
     ]);
 }

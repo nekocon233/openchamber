@@ -219,6 +219,27 @@ describe('getLinkedIssues', () => {
     expect(getLinkedIssues(sessionWith(undefined))).toEqual([]);
   });
 
+  test('re-linking a pull request preserves and merges existing sourceLinks', () => {
+    const prUrl = 'https://github.com/owner/repo/pull/42';
+    const first = { id: 'owner/repo#42', number: 42, title: 'PR', url: prUrl, kind: 'pull' as const, sourceLinks: ['https://portal.example/a'], linkedAt: 1 };
+    const withSecond = withLinkedIssue(
+      { openchamber: { linked_issues: [first] } },
+      { ...first, sourceLinks: ['https://portal.example/b', prUrl], linkedAt: 2 },
+      true,
+    );
+    expect(getLinkedIssues(sessionWith(storedIssues(withSecond)))).toMatchObject([
+      { sourceLinks: ['https://portal.example/a', 'https://portal.example/b'] },
+    ]);
+    const withoutNewLinks = withLinkedIssue(
+      withSecond,
+      { id: 'owner/repo#42', number: 42, title: 'PR updated', url: prUrl, kind: 'pull', linkedAt: 3 },
+      true,
+    );
+    expect(getLinkedIssues(sessionWith(storedIssues(withoutNewLinks)))).toMatchObject([
+      { title: 'PR updated', sourceLinks: ['https://portal.example/a', 'https://portal.example/b'] },
+    ]);
+  });
+
   test('drops malformed entries instead of rendering them', () => {
     const good = issue();
     const session = sessionWith([

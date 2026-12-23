@@ -80,4 +80,43 @@ describe('referenceLinkChipsOf', () => {
     test('emphasis around a link is not part of it, so Markdown finds the chip by its href', () => {
         expect([...referenceLinkChipsOf([`**${ISSUE_URL}**`], displayParts, urls, trackers).keys()]).toEqual([ISSUE_URL]);
     });
+
+    test('falls back to session linkedIssues when the sent message omits context parts, while keeping part metadata ahead', () => {
+        const portal = 'https://portal.example/review/42';
+        const prUrl = 'https://github.com/acme/app/pull/42';
+        const discussionUrl = 'https://github.com/acme/app/discussions/5';
+        const linearUrl = 'https://linear.app/openchamber/issue/OPE-282/some-title';
+        const linked = [
+            { id: 'acme/app#42', number: 42, title: 'Portal PR', url: prUrl, kind: 'pull' as const, sourceLinks: [portal], linkedAt: 1 },
+            { id: `link:${discussionUrl}`, kind: 'external' as const, thread: 'issue' as const, identifier: '#5', title: 'How to', url: discussionUrl, linkedAt: 2 },
+            { id: 'linear:OPE-282', kind: 'tracker' as const, provider: 'linear', identifier: 'OPE-282', title: 'Tracked', url: linearUrl, linkedAt: 3 },
+            { id: 'openchamber/openchamber#6308', number: 6308, title: 'Fallback title', url: ISSUE_URL, kind: 'issue' as const, linkedAt: 4 },
+        ];
+        const chips = referenceLinkChipsOf(
+            [`${portal} ${discussionUrl} ${linearUrl} ${ISSUE_URL}`],
+            [displayParts[0]],
+            urls,
+            trackers,
+            linked,
+        );
+        expect(chips.get(portal)).toMatchObject({ chip: { label: '#42 Portal PR', icon: 'git-pull-request' }, url: prUrl });
+        expect(chips.get(portal)?.part).toBeUndefined();
+        expect(chips.get(discussionUrl)).toMatchObject({ chip: { label: '#5 How to' }, url: discussionUrl });
+        expect(chips.get(linearUrl)).toMatchObject({ chip: { label: 'OPE-282 Tracked' }, url: linearUrl });
+        expect(chips.get(ISSUE_URL)).toMatchObject({ chip: { label: '#6308 Let a project pick its model' }, url: ISSUE_URL, part: displayParts[0] });
+    });
+
+    test('an exact sourceLink in linkedIssues still wins over a template match in message parts', () => {
+        const aliasLink = 'https://github.com/acme/app/pull/42';
+        const canonical = 'https://github.com/acme/app/pull/77';
+        const parts = normalizeUserDisplayParts([
+            contextPart('native', { kind: 'change-request', provider: 'github', number: 42, title: 'Native', url: aliasLink }),
+        ], (id) => urls.descriptorOf(id ?? 'github'));
+        const linked = [
+            { id: 'acme/app#77', number: 77, title: 'Remapped', url: canonical, kind: 'pull' as const, sourceLinks: [aliasLink], linkedAt: 1 },
+        ];
+        const chip = referenceLinkChipsOf([aliasLink], parts, urls, trackers, linked).get(aliasLink);
+        expect(chip).toMatchObject({ chip: { label: '#77 Remapped' }, url: canonical });
+        expect(chip?.part).toBeUndefined();
+    });
 });

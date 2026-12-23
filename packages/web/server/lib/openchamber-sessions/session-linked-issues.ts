@@ -13,6 +13,7 @@ export interface LinkedEntryIdentity {
   url?: string | undefined;
   kind?: string | undefined;
   number?: unknown;
+  sourceLinks?: unknown;
 }
 
 export type LinkedIssuesPatch = {
@@ -87,11 +88,13 @@ const linkedIssuesSchema = z.looseObject({
   openchamber: linkListSchema.catch({ linked_issues: [] }),
 }).catch({ openchamber: { linked_issues: [] } });
 
+const sourceLinksListSchema = z.array(z.string().min(1));
 const storedEntrySchema = z.looseObject({
   id: z.string(),
   url: z.string(),
   kind: z.string(),
   number: z.number().optional(),
+  sourceLinks: sourceLinksListSchema.optional().catch(undefined),
 });
 
 const ownedEntrySchema = storedEntrySchema.extend({ extensionLinkOwner: extensionOwnerSchema });
@@ -126,16 +129,33 @@ const isSameLinkedEntry = (item: z.infer<typeof storedEntrySchema>, incoming: Li
     && normalizedThreadUrl(item.url) === normalizedThreadUrl(incoming.url);
 };
 
+const mergePullSourceLinks = (
+  replaced: readonly z.infer<typeof storedEntrySchema>[],
+  incoming: LinkedEntryIdentity,
+): LinkedEntryIdentity => {
+  if (incoming.kind !== 'pull') return incoming;
+  const incomingLinks = sourceLinksListSchema.safeParse(incoming.sourceLinks);
+  const merged = [...new Set([
+    ...replaced.flatMap((item) => item.sourceLinks ?? []),
+    ...(incomingLinks.success ? incomingLinks.data : []),
+  ])].filter((link) => link !== incoming.url);
+  if (merged.length === 0) return incoming;
+  return { ...incoming, sourceLinks: merged };
+};
+
 export const buildLinkedIssuesPatch = (metadata: SessionMetadata | JsonValue | undefined, entries: readonly LinkedEntryIdentity[], linked: boolean): LinkedIssuesPatch | null => {
   const current = linkList(metadata);
 
   let next = current;
   for (const entry of entries) {
+    const replaced: z.infer<typeof storedEntrySchema>[] = [];
     next = next.filter((item) => {
       const parsed = storedEntrySchema.safeParse(item);
-      return !parsed.success || !isSameLinkedEntry(parsed.data, entry);
+      const matched = parsed.success && isSameLinkedEntry(parsed.data, entry);
+      if (matched) replaced.push(parsed.data);
+      return !matched;
     });
-    if (linked) next = [...next, entry];
+    if (linked) next = [...next, mergePullSourceLinks(replaced, entry)];
   }
   if (next === current || JSON.stringify(next) === JSON.stringify(current)) return null;
   return { openchamber: { linked_issues: next } };

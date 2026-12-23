@@ -412,7 +412,10 @@ export function mapReviewComment(comment: ReviewComment, identity: Identity) {
   };
 }
 
-export function mapFile(file: Pick<PullFile, 'filename' | 'additions' | 'deletions' | 'changes'> & { status: string; patch?: string | null | undefined }) {
+export function mapFile(
+  file: Pick<PullFile, 'filename' | 'additions' | 'deletions' | 'changes'> & { status: string; patch?: string | null | undefined },
+  options?: { includePatch?: boolean },
+) {
   const result: FileDTO = {
     path: file.filename,
     status: file.status,
@@ -420,8 +423,10 @@ export function mapFile(file: Pick<PullFile, 'filename' | 'additions' | 'deletio
     deletions: file.deletions,
     changes: file.changes,
   };
-  const patch = text(file.patch);
-  if (patch) result.patch = patch;
+  if (options?.includePatch !== false) {
+    const patch = text(file.patch);
+    if (patch) result.patch = patch;
+  }
   return result;
 }
 

@@ -246,9 +246,11 @@ Git executor uses the exact bound account and revalidates the binding before
 credentials and transfer. There is no automatic retry for auth, rate-limit,
 malformed-data or unrelated provider failures.
 
-`/pulls/context` paginates files in groups of 100. A local snapshot supplies
-its complete file list, bypassing GitHub's 3,000-file list ceiling, and skips
-patch generation (`includePatch: false`) when `includeDiff` is false. A native
+`/pulls/context` paginates files in groups of 100. When `includeDiff` is false,
+it strips inline `patch` strings returned by `pulls.listFiles`, and a local
+snapshot fallback skips patch generation (`includePatch: false`). A local
+snapshot supplies its complete file list, bypassing GitHub's 3,000-file list
+ceiling. A native
 diff or multi-page file read checks the head/base again before returning; a
 changed revision or incomplete page sequence fails instead of publishing mixed
 or partial results. Complete-patch output above 20 MiB returns

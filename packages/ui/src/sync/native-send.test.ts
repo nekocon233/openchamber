@@ -123,6 +123,8 @@ describe("native prompt parts", () => {
     expect(nativePromptParts("Fix it", [file], [
       { text: "Pinned notes", synthetic: true, systemContext: "session-knowledge" },
       { text: "Respond briefly", synthetic: true },
+      { text: "", synthetic: true, metadata: CONTEXT_METADATA },
+      { text: "   ", synthetic: true, metadata: CONTEXT_METADATA },
       { text: "Issue #12: crash on start", synthetic: true, metadata: CONTEXT_METADATA, files: [file] },
     ])).toEqual([
       { type: "text", text: "Fix it" },

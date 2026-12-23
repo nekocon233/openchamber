@@ -46,6 +46,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - Switching primary agents keeps each agent's own model and level by default. Keeping the model and level on screen instead is an opt-in setting (`keepModelOnAgentSwitch`); an agent that pins a model still brings it, and subagents keep their own ([#6058](https://github.com/openchamber/openchamber/issues/6058)).
 - A model that can't read images always gets images as saved files and their paths, with no setting. `savePastedImagesAsFiles` only adds the saved copy for models that read images (Discord report on browser annotation screenshots, 2026-11). The inserted link confirms a successful path-only save.
 - Send goes to the model the composer shows. When the session's recorded model is gone from the live catalog (a disabled provider), Send uses the shown model and the session leaves Auto mode ([#7867](https://github.com/openchamber/openchamber/pull/7867)).
+- Pasted and attached PR, issue, discussion, and tracker links send only the link to the model by default, while keeping inline reference chips and session `linked_issues` metadata; change-request context and diff are sent only when "Also send the diff" is explicitly checked (decided in session, 2026-12-23).
 
 ## Chat
 

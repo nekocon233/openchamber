@@ -390,9 +390,9 @@ test('only a paste converts a portal link, only to a change request, and a send 
         changeRequest: { ...capturedChangeRequest, provider, instance, project, id: String(number), number, title: `Context ${number}`, url: `${instance}/acme/app/pulls/${number}` },
       });
       readIssue = async (number) => ({ ...issue, id: String(number), number, provider, instance, url: `${instance}/acme/app/issues/${number}`, title: `Context ${number}`, project });
-      const attempts: string[][] = [];
+      const attempts: Array<Array<{ text: string; metadata?: unknown }>> = [];
       useSessionUIStore.setState({ sendMessage: async (_text, _provider, _model, _agent, _files, _mention, parts) => {
-        attempts.push((parts ?? []).map((part) => part.text));
+        attempts.push((parts ?? []).map((part) => ({ text: part.text, metadata: part.metadata })));
       } });
       const content = container.querySelector<HTMLElement>('.cm-content');
       const view = content ? EditorView.findFromDOM(content) : null;
@@ -412,10 +412,12 @@ test('only a paste converts a portal link, only to a change request, and a send 
       await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
       expect(converted).toEqual([7, 8]);
       expect(attempts).toHaveLength(1);
-      const sent = attempts[0].join('\n');
-      expect(sent).toContain('Context 7');
-      expect(sent).not.toContain('Context 8');
-      expect(sent).not.toContain('Context 9');
+      const sentTexts = attempts[0].map((part) => part.text).join('\n');
+      const sentMeta = JSON.stringify(attempts[0].map((part) => part.metadata ?? null));
+      expect(sentTexts).toBe('');
+      expect(sentMeta).toContain('Context 7');
+      expect(sentMeta).not.toContain('Context 8');
+      expect(sentMeta).not.toContain('Context 9');
     });
   } finally {
     resolvePortalUrl = undefined;
@@ -451,9 +453,9 @@ for (const answer of ['remap', 'none'] as const) {
           project,
           changeRequest: { ...capturedChangeRequest, provider, instance, project, id: String(number), number, title: `Context ${number}`, url: `${instance}/acme/app/pulls/${number}` },
         });
-        const attempts: string[][] = [];
+        const attempts: Array<Array<{ text: string; metadata?: unknown }>> = [];
         useSessionUIStore.setState({ sendMessage: async (_text, _provider, _model, _agent, _files, _mention, parts) => {
-          attempts.push((parts ?? []).map((part) => part.text));
+          attempts.push((parts ?? []).map((part) => ({ text: part.text, metadata: part.metadata })));
         } });
         const content = container.querySelector<HTMLElement>('.cm-content');
         const view = content ? EditorView.findFromDOM(content) : null;
@@ -473,10 +475,15 @@ for (const answer of ['remap', 'none'] as const) {
         });
         await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
         expect(attempts).toHaveLength(1);
-        const sent = attempts[0].join('\n');
-        expect(sent).not.toContain('restored context 42');
-        if (answer === 'remap') expect(sent).toContain('Context 77');
-        else expect(sent).not.toContain('Context 77');
+        const sentTexts = attempts[0].map((part) => part.text).join('\n');
+        const sentMeta = JSON.stringify(attempts[0].map((part) => part.metadata ?? null));
+        expect(sentTexts).not.toContain('restored context 42');
+        if (answer === 'remap') {
+          expect(sentTexts).toBe('');
+          expect(sentMeta).toContain('Context 77');
+        } else {
+          expect(sentMeta).not.toContain('Context 77');
+        }
       });
     } finally {
       resolvePortalUrl = undefined;

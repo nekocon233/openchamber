@@ -556,6 +556,44 @@ describe('change request context reviews', () => {
     ]);
   });
 
+  test('omits file patches from pulls.listFiles when includeDiff is false and keeps them when true', async () => {
+    const rest = {
+      pulls: {
+        get: async () => ({ data: { ...openPull, user: { id: 1, login: 'contributor' }, requested_reviewers: [] } }),
+        listReviewComments: async () => ({ data: [] }),
+        listFiles: async () => ({ data: [{ filename: 'a.ts', status: 'modified', additions: 1, deletions: 0, changes: 1, patch: '@@ -1 +1 @@\n+x' }] }),
+      },
+      issues: { listComments: async () => ({ data: [] }) },
+    };
+    const make = () => createGitHubResources({
+      load: async () => ({ rateLimit: { isGitHubRateLimited: () => false, noteIfGitHubRateLimit: () => false, isGitHubRateLimitError } }),
+      accountOf: () => ({
+        user: { login: 'octocat' },
+        octokit: {
+          request: async () => ({ data: 'diff --git a/a.ts b/a.ts\n@@ -1 +1 @@\n+x' }),
+          graphql: async () => ({ repository: { pullRequest: { reviews: { totalCount: 0, nodes: [] } } } }),
+          rest,
+        },
+      }),
+      resolveRepo: async () => ({ repo: { owner: 'acme', repo: 'app', host: 'github.com' } }),
+      resolveNetwork: async () => null,
+      resolvePrStatus: async () => null,
+      invalidateAccount: () => {},
+    });
+
+    const withoutDiff = await make().changeRequestContext({
+      session, context: {}, directory: '/repo', number: 42, includeDiff: false, includeCIDetails: false, includeTimeline: false,
+    });
+    expect(withoutDiff.files).toEqual([{ path: 'a.ts', status: 'modified', additions: 1, deletions: 0, changes: 1 }]);
+    expect(withoutDiff.diff).toBeUndefined();
+
+    const withDiff = await make().changeRequestContext({
+      session, context: {}, directory: '/repo', number: 42, includeDiff: true, includeCIDetails: false, includeTimeline: false,
+    });
+    expect(withDiff.files).toEqual([{ path: 'a.ts', status: 'modified', additions: 1, deletions: 0, changes: 1, patch: '@@ -1 +1 @@\n+x' }]);
+    expect(withDiff.diff).toBe('diff --git a/a.ts b/a.ts\n@@ -1 +1 @@\n+x');
+  });
+
   test('a failed or unreadable reviews read keeps the requested reviewers without claiming a state', async () => {
     const read = (resources) => resources.changeRequestContext({
       session, context: {}, directory: '/repo', number: 42, includeDiff: false, includeCIDetails: false, includeTimeline: false,

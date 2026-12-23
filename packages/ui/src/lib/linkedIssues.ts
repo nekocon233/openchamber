@@ -14,6 +14,7 @@ type LinkedRepositoryIssue = {
   title: string;
   url: string;
   kind: 'issue' | 'pull';
+  sourceLinks?: string[];
   author?: string;
   authorAvatarUrl?: string;
   linkedAt: number;
@@ -75,6 +76,7 @@ const isLinkedRepositoryIssue = (value: unknown): value is LinkedRepositoryIssue
   && typeof value.title === 'string'
   && typeof value.url === 'string'
   && (value.kind === 'issue' || value.kind === 'pull')
+  && (value.sourceLinks === undefined || (Array.isArray(value.sourceLinks) && value.sourceLinks.every((link) => typeof link === 'string')))
   && typeof value.linkedAt === 'number'
   && Number.isFinite(value.linkedAt)
 );
@@ -158,6 +160,7 @@ export const buildLinkedIssue = (input: {
   number: number;
   title: string;
   kind: 'issue' | 'pull';
+  sourceLinks?: readonly string[];
   author?: { login?: string; avatarUrl?: string } | null;
   linkedAt: number;
 }): LinkedRepositoryIssue => {
@@ -181,7 +184,7 @@ export const buildLinkedIssue = (input: {
       ? buildLinkedIssueId(project.owner, project.name, input.number)
       : `${project.host}:${buildLinkedIssueId(project.owner, project.name, input.number)}`;
 
-  return {
+  const entry: LinkedRepositoryIssue = {
     id,
     number: input.number,
     title: input.title,
@@ -191,6 +194,10 @@ export const buildLinkedIssue = (input: {
     authorAvatarUrl: input.author?.avatarUrl ?? undefined,
     linkedAt: input.linkedAt,
   };
+  if (input.kind === 'pull' && input.sourceLinks?.length) {
+    entry.sourceLinks = [...new Set(input.sourceLinks)];
+  }
+  return entry;
 };
 
 export const buildLinkedGuestIssue = (input: {
@@ -282,10 +289,20 @@ export const toStoredLinkedIssue = (entry: LinkedIssue): StoredLinkedIssue => (
   entry.kind === 'tracker' ? { ...entry, kind: storedTrackerLinkKind(entry.provider) } : entry
 );
 
+const NO_LINKED_ISSUES: readonly LinkedIssue[] = [];
+
+export const getRawLinkedIssuesFromMetadata = (metadata: SessionMetadataRecord | undefined): readonly unknown[] | undefined => {
+  const openchamber = metadata?.openchamber;
+  return isRecord(openchamber) && Array.isArray(openchamber.linked_issues) ? openchamber.linked_issues : undefined;
+};
+
+export const parseLinkedIssues = (raw: readonly unknown[] | undefined): readonly LinkedIssue[] => (
+  raw && raw.length > 0 ? linkedIssueListSchema.parse(raw) : NO_LINKED_ISSUES
+);
+
 export const getLinkedIssues = (session: Session | null | undefined): LinkedIssue[] => {
-  const openchamber = getSessionMetadata(session).openchamber;
-  if (!isRecord(openchamber) || !Array.isArray(openchamber.linked_issues)) return [];
-  return linkedIssueListSchema.parse(openchamber.linked_issues);
+  const raw = getRawLinkedIssuesFromMetadata(getSessionMetadata(session));
+  return raw && raw.length > 0 ? linkedIssueListSchema.parse(raw) : [];
 };
 
 export type RepositoryThreadRef = {
@@ -566,6 +583,19 @@ const isSameLinkedEntry = (entry: LinkedIssue, issue: LinkedIssue): boolean => {
     && normalizedThreadUrl(entry.url) === normalizedThreadUrl(issue.url);
 };
 
+const mergePullSourceLinks = (
+  replaced: readonly LinkedIssue[],
+  incoming: LinkedIssue,
+): LinkedIssue => {
+  if (incoming.kind !== 'pull') return incoming;
+  const merged = [...new Set([
+    ...replaced.flatMap((entry) => (entry.kind === 'pull' && entry.sourceLinks ? entry.sourceLinks : [])),
+    ...(incoming.sourceLinks ?? []),
+  ])].filter((link) => link !== incoming.url);
+  if (merged.length === 0) return incoming;
+  return { ...incoming, sourceLinks: merged };
+};
+
 export const withLinkedIssue = (
   metadata: SessionMetadataRecord,
   issue: LinkedIssue,
@@ -575,8 +605,13 @@ export const withLinkedIssue = (
   const current = Array.isArray(openchamber.linked_issues)
     ? linkedIssueListSchema.parse(openchamber.linked_issues)
     : [];
-  const withoutIssue = current.filter((entry) => !isSameLinkedEntry(entry, issue));
-  const next = linked ? [...withoutIssue, issue] : withoutIssue;
+  const replaced: LinkedIssue[] = [];
+  const withoutIssue = current.filter((entry) => {
+    const matched = isSameLinkedEntry(entry, issue);
+    if (matched) replaced.push(entry);
+    return !matched;
+  });
+  const next = linked ? [...withoutIssue, mergePullSourceLinks(replaced, issue)] : withoutIssue;
 
   return {
     ...metadata,
