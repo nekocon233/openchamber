@@ -14,7 +14,7 @@ import { acpElicitationRequest, parseAgyAcpElicitation } from './acp-elicitation
 import { configuredAgyAcpMcpServers } from './acp-mcp.js';
 import { startAgyMcpFormBridge, type AgyMcpFormProxy, type AgyMcpFormResult } from './mcp-form-bridge.js';
 import { createAgyAcpTurn, sessionUpdateSchema } from './acp-turn.js';
-import type { AgyAcpTrace } from './acp-turn.js';
+import type { AgyAcpSessionUpdate, AgyAcpTrace } from './acp-turn.js';
 
 const object = z.record(z.string(), z.json());
 const requestId = z.number();
@@ -58,6 +58,7 @@ export interface AgyAcpOptions {
   resolveMcpFormProxy?: (() => Promise<AgyMcpFormProxy | null>) | undefined;
   onTitle?: ((title: string) => void) | undefined;
   onCommands?: ((nativeId: string, commands: readonly AgySkillCommand[]) => void) | undefined;
+  onIdleUpdate?: ((update: Exclude<AgyAcpSessionUpdate, { sessionUpdate: 'usage_update' }>) => void) | undefined;
 }
 
 interface AgyAcpTransport extends AgyAcpOptions {
@@ -92,7 +93,7 @@ const withdrawForms = (active: ActiveTurn): void => {
 };
 
 export const createAgyAcp = ({
-  cwd, conversationId, model, agent, effort, fork, trace, askQuestion, resolveMcpFormProxy, onTitle, onCommands, writeLine, emit, fail,
+  cwd, conversationId, model, agent, effort, fork, trace, askQuestion, resolveMcpFormProxy, onTitle, onCommands, onIdleUpdate, writeLine, emit, fail,
 }: AgyAcpTransport) => {
   const pending = new Map<number, PendingReply>();
   let nextId = 0;
@@ -328,9 +329,12 @@ export const createAgyAcp = ({
             return;
           }
         }
-        if (!turn) return;
         const supported = sessionUpdateSchema.safeParse(update);
         if (!supported.success) return;
+        if (!turn) {
+          if (supported.data.sessionUpdate !== 'usage_update') onIdleUpdate?.(supported.data);
+          return;
+        }
         if (supported.data.sessionUpdate === 'tool_call' && supported.data.name === 'ask_question') {
           turn.questionCalls.add(supported.data.toolCallId);
         }

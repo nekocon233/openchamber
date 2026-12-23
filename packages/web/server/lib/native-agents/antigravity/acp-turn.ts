@@ -15,10 +15,11 @@ export interface AgyAcpTrace {
 
 const argumentsSchema = z.record(z.string(), z.json());
 export const sessionUpdateSchema = z.discriminatedUnion('sessionUpdate', [
-  z.object({ sessionUpdate: z.enum(['agent_message_chunk', 'agent_thought_chunk']), content: z.object({ type: z.literal('text'), text: z.string().min(1) }) }),
+  z.object({ sessionUpdate: z.enum(['agent_message_chunk', 'agent_thought_chunk']), content: z.object({ type: z.literal('text'), text: z.string().min(1) }), messageId: z.string().optional() }),
   z.object({ sessionUpdate: z.enum(['tool_call', 'tool_call_update']), toolCallId: z.string().min(1), name: z.string().optional() }),
   z.object({ sessionUpdate: z.literal('usage_update') }),
 ]);
+export type AgyAcpSessionUpdate = z.infer<typeof sessionUpdateSchema>;
 
 type PendingUpdate =
   | { kind: 'text' | 'thought'; text: string }

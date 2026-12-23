@@ -621,7 +621,44 @@ and returns the last 256 KiB with a truncation flag. Missing log files can use
 the retained native result; unreadable files stay unavailable. Turn completion
 publishes `session.tasks.updated`; views also refresh manually or on reconnect,
 without idle polling. There is no independent task-stop protocol, so Stop
-remains unavailable for individual saved tasks.
+remains unavailable for individual tasks.
+
+### Why live background tracking uses the process baseline and transcript
+
+`background.js` owns live background-task tracking and idle wakeups for one
+running AGY process. Non-daemon `run_command` and one-shot `schedule` tasks
+normally keep `session/prompt` or headless `result` open until completion, while
+`IsDaemon: true` commands let the turn return first and then wake the model
+when they finish. In AGY 1.6.2, ACP emits unsolicited `session/update` frames
+without a trailing `usage_update` or `result`, and headless `stream-json` writes
+the wakeup steps only to the native transcript without stdout frames.
+
+Only tasks dispatched after the live process's recorded `baselineStep` can be
+`active: true` (`state: 'active'` with a process-local `generation` that
+`taskOutput` maps to `agy-history:<nativeId>`). Historical receipts from an
+earlier exited process stay read-only `history`. Non-recurring tasks clear when
+a later `SYSTEM_MESSAGE` arrives from `<nativeId>/task-<step>`; recurring cron
+`schedule` tasks stay active until the process stops. While any live task or
+wakeup exists, `backend.js` suppresses the five-minute idle close, publishes
+`session.background.updated` and `session.tasks.updated`, refuses setting/fork
+changes that would kill the running process (`409 NATIVE_CONNECTION_BUSY`), and
+treats `abort` with no foreground turn as stopping the process so the Stop
+button ends detached work. Once active tasks clear and no wakeup is running,
+monitoring stops and the five-minute idle close resumes.
+
+### Why idle wakeups reconcile from history instead of reusing `acp-turn.js`
+
+`acp-turn.js` binds every turn to a new `USER_INPUT` step, which a background
+wakeup does not write. `acp.js` therefore forwards unsolicited
+`agent_message_chunk`, `agent_thought_chunk`, `tool_call` and `tool_call_update`
+notifications (ignoring lone `usage_update` frames) to `background.js` only to
+trigger immediate sync and live streaming for `step-<N>` replies newer than the
+settled boundary. Transcript monitoring provides the unified wakeup state
+machine for both ACP and headless modes, publishing the deterministic
+`nag_a_<hex>_<step>` records and updated parent tool cards, marking the session
+`busy` until the response reaches a terminal step with the summary index no
+longer running, and settling idle via a short quiet or grace window when the
+index stays unknown or silent.
 
 agy does not retain OpenChamber's client message ID. Registry send records
 therefore carry an optional bounded `stepIndex` and prompt fingerprint. A live
