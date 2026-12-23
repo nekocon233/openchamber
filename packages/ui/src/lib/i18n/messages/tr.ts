@@ -246,6 +246,10 @@ export const dict = {
   "settings.codexConnections.effortsHint": "Yalnızca bu modelin desteklediği düzeyleri açın. Tümü kapalıyken modelin varsayılanı kullanılır.",
   "settings.codexConnections.removeModel": "Modeli kaldır",
   "settings.codexConnections.addModel": "Model ekle",
+  "settings.codexConnections.backgroundCommands": "Arka plan komutları",
+  "settings.codexConnections.backgroundWakeup": "Bir arka plan komutu bittiğinde Codex’i uyandır",
+  "settings.codexConnections.backgroundWakeupInfo": "Çıkış kodu ve çıktı varsa bunlarla yeni bir tur başlatır; komut yalnızca listeden düştüyse Codex’ten çıktıyı kontrol etmesini ister. Her uyandırma Codex kotası kullanır.",
+  "settings.codexConnections.backgroundWakeupLoadFailed": "Bu ayar yüklenemedi.",
 
   'chat.codexCommand.unsupported': "Bu Codex komutu veya becerisi burada kullanılamıyor. Komut menüsünü kontrol edin veya terminal komutlarını Codex CLI üzerinden çalıştırın.",
   'chat.codexCommand.diff': "Çalışma alanındaki değişiklikleri incele",

@@ -951,10 +951,10 @@ describe('native task runtime without process launches', () => {
     await expect(runtime.stopTask(session.id, DIRECTORY, 'a', 'closed')).rejects.toMatchObject({ code: 'NATIVE_TASK_QUERY_CLOSED' });
     const codexId = 'ncx_01a0d2a6-b55b-7162-a837-c62053537e00';
     expect(await runtime.checklist(codexId, DIRECTORY)).toEqual({ state: 'unavailable', reason: 'unsupported' });
-    expect(await runtime.sessionTasks(codexId, DIRECTORY)).toMatchObject({ state: 'unsupported', generation: null });
+    expect(await runtime.sessionTasks(codexId, DIRECTORY)).toMatchObject({ state: 'inactive', generation: null, tasks: [], omitted: 0 });
     expect(runtime.queries).toHaveLength(0);
     expect((await runtime.capabilities()).backends.claude.tasks).toEqual({ checklist: true, background: true, output: true, stop: true });
-    expect((await runtime.capabilities()).backends.codex.tasks).toEqual({ plan: true, todos: true });
+    expect((await runtime.capabilities()).backends.codex.tasks).toEqual({ plan: true, todos: true, background: true, stop: true });
     await runtime.shutdown();
   });
 

@@ -617,9 +617,13 @@ OpenAI Responses API.
 
 Saving or deleting restarts the app-server on the server side once no Codex turn
 is running, then refreshes the native catalog so the picker shows the connection's
-models without changing the chosen chat model. The form and search entry are
-absent in VS Code. `providers.codex-connections` prepares the native provider
-selection before highlighting the section.
+models without changing the chosen chat model. A separate Background commands
+section toggles `codexBackgroundWakeupEnabled` (profile scope, default off) to
+wake Codex automatically when a background terminal ends. A failed settings read
+disables that toggle with a Retry link instead of treating the error as off.
+The form, background toggle and search entries are absent in VS Code.
+`providers.codex-connections` and `providers.codex-background-wakeup` prepare
+the native provider selection before highlighting their sections.
 
 ### MCP OAuth
 

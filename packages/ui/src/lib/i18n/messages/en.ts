@@ -365,6 +365,10 @@ const enInline = {
   "settings.codexConnections.effortsHint": "Enable only levels supported by this model. Leave all off to use its default.",
   "settings.codexConnections.removeModel": "Remove model",
   "settings.codexConnections.addModel": "Add model",
+  "settings.codexConnections.backgroundCommands": "Background commands",
+  "settings.codexConnections.backgroundWakeup": "Wake Codex when a background command ends",
+  "settings.codexConnections.backgroundWakeupInfo": "Starts a new turn with the command exit code and output when available, or asks Codex to check its output if the command only left the background list. Each wakeup uses Codex quota.",
+  "settings.codexConnections.backgroundWakeupLoadFailed": "Could not load this setting.",
 
   'chat.codexCommand.unsupported': "This Codex command or skill is unavailable here. Check the command menu, or run terminal commands in Codex CLI.",
   'chat.codexCommand.diff': "Review workspace changes",

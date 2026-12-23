@@ -1667,7 +1667,7 @@ const nativeAgentsRuntime = createNativeAgentsRuntime({
   dataDir: OPENCHAMBER_DATA_DIR,
   resolveExecutable: createCliResolver({ searchPathFor, isExecutable, buildSearchPath: buildAugmentedPath }),
   buildChildEnv: () => buildCliChildEnv(process.env, buildAugmentedPath()),
-  clientVersion: OPENCHAMBER_VERSION,
+  clientVersion: OPENCHAMBER_VERSION, readSettings: readSettingsFromDiskMigrated,
   publishNativeEvent: (event) => globalMessageStreamHub.publishNativeEvent(event),
   readGlobalInstructions: createGlobalInstructionsReader({ filePath: path.join(OPENCODE_CONFIG_DIR, 'AGENTS.md') }),
   managedChatsRoots: [...new Set([path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'chats'), OPENCHAMBER_CHATS_DIR])],

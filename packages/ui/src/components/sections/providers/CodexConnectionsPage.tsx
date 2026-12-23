@@ -14,6 +14,7 @@ import {
 } from '@/lib/native-agents/connections';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useConfigStore } from '@/stores/useConfigStore';
+import { useCodexBackgroundWakeup } from '@/hooks/useCodexBackgroundWakeup';
 
 const CODEX_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const;
 
@@ -36,6 +37,7 @@ export const CodexConnectionsPage: React.FC<{ titleLeading?: React.ReactNode }> 
   const [draft, setDraft] = React.useState<CodexConnectionWrite | null>(null);
   const [editing, setEditing] = React.useState<string | null>(null);
   const [deleting, setDeleting] = React.useState<string | null>(null);
+  const wakeup = useCodexBackgroundWakeup();
   const mounted = React.useRef(true);
   const revision = React.useRef(0);
   const runtimeKey = getRuntimeKey();
@@ -59,8 +61,6 @@ export const CodexConnectionsPage: React.FC<{ titleLeading?: React.ReactNode }> 
   }, [nativeAgents, runtimeKey]);
   React.useEffect(() => { void load(); }, [load]);
 
-  // A saved connection changes the model catalog; the app-server restarts on
-  // the server side, so the picker has to be re-read to see its models.
   const refreshModels = async () => {
     if (getRuntimeKey() !== runtimeKey) return;
     await useConfigStore.getState().refreshNativeProviders();
@@ -111,7 +111,7 @@ export const CodexConnectionsPage: React.FC<{ titleLeading?: React.ReactNode }> 
     setDraft(newConnection()); setEditing(null); setInvalid(false); setDeleting(null);
   };
   return (
-    <SettingsPageLayout title={t('settings.codexConnections.title')} titleLeading={titleLeading} description={t('settings.codexConnections.description')}>
+    <SettingsPageLayout title={t('settings.codexConnections.title')} titleLeading={titleLeading} description={t('settings.codexConnections.description')} showSaveStatus>
       <SettingsSection title={t('settings.codexConnections.connections')} divider={false} settingsItem="providers.codex-connections" contentClassName="space-y-4">
         {loading ? <p role="status">{t('common.loading')}</p> : null}
         {error ? <p role="alert" className="text-[var(--status-error-text)]">{t('settings.codexConnections.failed')} <Button variant="link" disabled={busy} onClick={() => void load()}>{t('settings.codexConnections.retry')}</Button></p> : null}
@@ -173,6 +173,23 @@ export const CodexConnectionsPage: React.FC<{ titleLeading?: React.ReactNode }> 
           {invalid ? <p role="alert" className="text-[var(--status-error-text)]">{t('settings.codexConnections.invalid')}</p> : null}
         </fieldset>
       </form> : null}
+      <SettingsSection title={t('settings.codexConnections.backgroundCommands')} contentClassName="space-y-3">
+        <SettingsCheckboxRow
+          settingsItem="providers.codex-background-wakeup"
+          checked={wakeup.enabled}
+          disabled={wakeup.loading || wakeup.saving || wakeup.error}
+          onChange={(enabled) => { void wakeup.toggle(enabled); }}
+          label={t('settings.codexConnections.backgroundWakeup')}
+          ariaLabel={t('settings.codexConnections.backgroundWakeup')}
+          info={t('settings.codexConnections.backgroundWakeupInfo')}
+        />
+        {wakeup.error ? (
+          <p role="alert" className="text-[var(--status-error-text)]">
+            {t('settings.codexConnections.backgroundWakeupLoadFailed')}{' '}
+            <Button variant="link" disabled={wakeup.saving} onClick={() => void wakeup.reload()}>{t('settings.codexConnections.retry')}</Button>
+          </p>
+        ) : null}
+      </SettingsSection>
     </SettingsPageLayout>
   );
 };

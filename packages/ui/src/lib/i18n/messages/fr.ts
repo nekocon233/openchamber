@@ -247,6 +247,10 @@ export const dict: LocaleDictionary = {
   "settings.codexConnections.effortsHint": "N’activez que les niveaux pris en charge par ce modèle. Tout désactiver applique sa valeur par défaut.",
   "settings.codexConnections.removeModel": "Retirer le modèle",
   "settings.codexConnections.addModel": "Ajouter un modèle",
+  "settings.codexConnections.backgroundCommands": "Commandes en arrière-plan",
+  "settings.codexConnections.backgroundWakeup": "Réveiller Codex lorsqu’une commande en arrière-plan se termine",
+  "settings.codexConnections.backgroundWakeupInfo": "Démarre un nouveau tour avec le code de sortie et la sortie lorsqu’ils sont disponibles, ou demande à Codex de vérifier le résultat si la commande a seulement quitté la liste. Chaque réveil consomme du quota Codex.",
+  "settings.codexConnections.backgroundWakeupLoadFailed": "Impossible de charger ce réglage.",
 
   'chat.codexCommand.unsupported': "Cette commande ou compétence Codex est indisponible ici. Consultez le menu des commandes ou exécutez les commandes de terminal dans Codex CLI.",
   'chat.codexCommand.diff': "Examiner les modifications du projet",

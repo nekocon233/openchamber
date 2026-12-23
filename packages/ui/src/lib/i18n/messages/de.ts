@@ -246,6 +246,10 @@ export const dict = {
   "settings.codexConnections.effortsHint": "Aktiviere nur Stufen, die dieses Modell unterstützt. Alle aus lassen den Modellstandard gelten.",
   "settings.codexConnections.removeModel": "Modell entfernen",
   "settings.codexConnections.addModel": "Modell hinzufügen",
+  "settings.codexConnections.backgroundCommands": "Hintergrundbefehle",
+  "settings.codexConnections.backgroundWakeup": "Codex wecken, wenn ein Hintergrundbefehl endet",
+  "settings.codexConnections.backgroundWakeupInfo": "Startet einen neuen Zug mit Exit-Code und Ausgabe, falls verfügbar, oder bittet Codex, die Ausgabe zu prüfen, wenn der Befehl nur aus der Hintergrundliste verschwindet. Jedes Wecken verbraucht Codex-Kontingent.",
+  "settings.codexConnections.backgroundWakeupLoadFailed": "Diese Einstellung konnte nicht geladen werden.",
 
   'chat.codexCommand.unsupported': "Dieser Codex-Befehl oder Skill ist hier nicht verfügbar. Prüfe das Befehlsmenü oder führe Terminalbefehle in der Codex CLI aus.",
   'chat.codexCommand.diff': "Änderungen im Arbeitsbereich prüfen",

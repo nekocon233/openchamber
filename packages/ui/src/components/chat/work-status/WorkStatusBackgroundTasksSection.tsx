@@ -30,12 +30,13 @@ const TASK_STATUS_TONES = {
 export function WorkStatusBackgroundTasksSection({ sessionId, directory }: { sessionId: string | null; directory: string | null }) {
   const { t } = useI18n();
   const backend = useNativeSessionBackend(sessionId, directory);
-  const enabled = Boolean(sessionId && directory && (backend === 'claude' || backend === 'antigravity'));
+  const enabled = Boolean(sessionId && directory && (backend === 'claude' || backend === 'antigravity' || backend === 'codex'));
   const state = useSessionNativeTaskDetails(sessionId, directory, { enabled });
+  const visible = enabled && !(backend === 'codex' && state.status !== 'ready' && state.status !== 'error' && state.status !== 'stale');
   const snapshot = 'snapshot' in state ? state.snapshot : null;
   const tasks = snapshot?.tasks ?? [];
-  useReportWorkStatusPresence(SECTION_ID, enabled);
-  if (!enabled || !sessionId || !directory) return null;
+  useReportWorkStatusPresence(SECTION_ID, visible);
+  if (!visible || !sessionId || !directory) return null;
   const summary = state.status === 'unsupported' ? t('chat.nativeTasks.summary.unsupported')
     : state.status === 'error' ? t('chat.nativeTasks.summary.unavailable')
       : state.status === 'stale' ? t('chat.nativeTasks.summary.partial')

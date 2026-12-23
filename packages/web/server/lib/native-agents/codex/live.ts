@@ -7,9 +7,10 @@ import { codexPartId, decodeNativeSessionId, encodeCodexSessionId, isNativeClien
 import { buildSessionRecord, stoppedError, unknownError } from '../records.js';
 import { codexPlanItemSchema, codexQuestionItem, codexSkillId, partsForCodexItem } from './items.js';
 import { createCodexPlanTodos, type CodexPlanTodosSnapshot } from './plan-todos.js';
-import { isCodexAssistantRecord, projectCodexTurns, type CodexProjectedRecord } from './projector.js';
+import { isCodexAssistantRecord, projectCodexTurns, type CodexProjectedRecord, type CodexSendRecord } from './projector.js';
 import { JsonRpcError, type JsonRpcResult } from './rpc.js';
 import { createCodexTurnDetails, type CodexTurnDetails } from './history-details.js';
+import { createCodexBackgroundTerminals } from './background.js';
 import { codexUsageNotification, observeCodexUsage } from './usage.js';
 import type { CodexPlan } from './plan-decisions.js';
 import type {
@@ -23,11 +24,11 @@ import type {
   LiveTurn,
   LiveThread,
   ThreadResumeParams,
-  TurnStartParams,
 } from './live-contracts.js';
 import {
   APPROVAL_POLICY,
   FULL_ACCESS_SANDBOX,
+  buildTurnStartParams,
   turnParams,
   itemParams,
   textDeltaParams,
@@ -96,11 +97,23 @@ export const createCodexLiveThreads = ({
   onIdle = () => {},
   onPlanReady = () => {},
   onSessionClosed = () => {},
+  readBackgroundWakeupEnabled,
+  onBackgroundWake,
   commandChanges = null,
   now = Date.now,
 }: CodexLiveThreadsOptions) => {
   const threads = new Map<string, LiveThread>();
   let todoRevision = 0;
+  const background = createCodexBackgroundTerminals({
+    request,
+    publisher,
+    getThread: (threadId) => threads.get(threadId),
+    readWakeupEnabled: readBackgroundWakeupEnabled,
+    onWake: onBackgroundWake
+      ? (live, prompt, config, send, generationCurrent) => onBackgroundWake({ sessionId: live.sessionId, directory: live.directory, prompt, config, send, generationCurrent })
+      : undefined,
+    now,
+  });
 
   const project = (live: LiveThread, turn: LiveTurn | null = live.turn, detail: CodexTurnDetails | undefined = turn?.detail): CodexProjectedRecord[] => {
     if (!turn) return [];
@@ -204,8 +217,11 @@ export const createCodexLiveThreads = ({
         modelProvider: null,
         toolKey: '',
         busy: false,
+        pendingPrompts: 0,
+        wakeupInFlight: null,
         turn: null,
         config: null,
+        lastSend: null,
         pendingPlanningSend: null,
         childSession: null,
         sends: new Map(),
@@ -255,10 +271,12 @@ export const createCodexLiveThreads = ({
       : turn.status === 'interrupted' ? stoppedError() : null;
     live.turn = null;
     setBusy(live, false, error);
+    background.observeTurnSettled(live, completedTurn, live.lastSend, turn.status === 'interrupted');
   };
 
   const startTurn = (live: LiveThread, turn: { id: string; startedAt?: number | null | undefined }) => {
     if (live.turn?.id === turn.id) return;
+    background.onTurnStarted(live);
     live.turn = {
       id: turn.id,
       items: new Map(),
@@ -280,7 +298,11 @@ export const createCodexLiveThreads = ({
     const parsed = itemParams.safeParse(params);
     if (!parsed.success) return;
     const live = threads.get(parsed.data.threadId);
-    if (!live?.turn || live.turn.id !== parsed.data.turnId) return;
+    if (!live) return;
+    if (!live.turn || live.turn.id !== parsed.data.turnId) {
+      if (completed && parsed.data.item.type === 'commandExecution') background.onCommandCompleted(live, parsed.data.turnId, parsed.data.item);
+      return;
+    }
     const previous = live.turn.itemTimes.get(parsed.data.item.id);
     if (previous && (previous.end !== null || !completed)) return;
     const receivedAt = now();
@@ -466,6 +488,7 @@ export const createCodexLiveThreads = ({
       if (status === 'notLoaded') {
         live.loaded = false;
         live.todos.close();
+        background.resetThread(live.threadId);
       }
       if (!live.childSession) return;
       if (status === 'active') setBusy(live, true);
@@ -483,6 +506,7 @@ export const createCodexLiveThreads = ({
       const live = threads.get(parsed.data.threadId);
       if (live) {
         live.loaded = false;
+        background.resetThread(live.threadId);
         onSessionClosed(live.sessionId);
         closeChild(live);
       }
@@ -551,58 +575,71 @@ export const createCodexLiveThreads = ({
         throw invalidRequestError(`Not a Codex user message id: ${messageId}`);
       }
       const live = liveThread(sessionId, directory);
-      const toolKey = toolConfiguration(sessionId)?.key ?? '';
-      if (live.toolKey !== toolKey) {
-        if (live.turn) throw invalidRequestError('Wait for the current turn before applying subagent settings');
-        if (live.loaded) await request('thread/unsubscribe', { threadId: live.threadId });
-        live.loaded = false;
-        live.toolKey = toolKey;
-      }
-      await ensureLoaded(live);
-      await applyProvider(live, config);
-      signal?.throwIfAborted();
-      live.sends.set(messageId, send);
-      live.config = config;
-      live.pendingSkills = input.flatMap((item) => {
-        const parsed = skillInput.safeParse(item);
-        return parsed.success ? [parsed.data] : [];
-      });
-      if (live.busy && live.turn) {
-        await request('turn/steer', { threadId: live.threadId, expectedTurnId: live.turn.id, input: [...input], clientUserMessageId: messageId });
-        return;
-      }
-      const params: TurnStartParams = {
-        threadId: live.threadId,
-        input: [...input],
-        clientUserMessageId: messageId,
-        cwd: live.directory,
-        approvalPolicy: APPROVAL_POLICY,
-        sandboxPolicy: { type: 'dangerFullAccess' },
-        summary: 'auto',
-      };
-      if (config.effort !== null) params.effort = config.effort;
-      if (config.model !== null) {
-        params.model = config.model;
-        params.collaborationMode = {
-          mode: config.mode,
-          settings: { model: config.model, reasoning_effort: config.effort, developer_instructions: null },
-        };
-      }
-      const changesTier = config.serviceTier !== (live.serviceTier ?? CODEX_STANDARD_SERVICE_TIER);
-      if (changesTier) params.serviceTier = config.serviceTier;
-      live.pendingPlanningSend = config.mode === 'plan' ? { ...send } : null;
+      if (live.wakeupInFlight) await live.wakeupInFlight.catch(() => false);
+      live.pendingPrompts += 1;
       try {
-        const started = startedTurn.safeParse(await request('turn/start', params));
-        if (changesTier) live.serviceTier = config.serviceTier;
-        if (started.success) {
-          startTurn(live, { id: started.data.turn.id });
-          if (signal?.aborted && live.turn?.id === started.data.turn.id) {
-            await request('turn/interrupt', { threadId: live.threadId, turnId: started.data.turn.id });
-          }
+        const toolKey = toolConfiguration(sessionId)?.key ?? '';
+        if (live.toolKey !== toolKey) {
+          if (live.turn) throw invalidRequestError('Wait for the current turn before applying subagent settings');
+          if (live.loaded) await request('thread/unsubscribe', { threadId: live.threadId });
+          live.loaded = false;
+          live.toolKey = toolKey;
         }
-      } finally {
-        live.pendingPlanningSend = null;
-      }
+        await ensureLoaded(live);
+        await applyProvider(live, config);
+        signal?.throwIfAborted();
+        live.sends.set(messageId, send);
+        live.config = config;
+        live.lastSend = { ...send };
+        live.pendingSkills = input.flatMap((item) => {
+          const parsed = skillInput.safeParse(item);
+          return parsed.success ? [parsed.data] : [];
+        });
+        if (live.busy && live.turn) {
+          await request('turn/steer', { threadId: live.threadId, expectedTurnId: live.turn.id, input: [...input], clientUserMessageId: messageId });
+          return;
+        }
+        const { params, changesTier } = buildTurnStartParams(live, { cwd: live.directory, input, messageId, config });
+        live.pendingPlanningSend = config.mode === 'plan' ? { ...send } : null;
+        try {
+          const started = startedTurn.safeParse(await request('turn/start', params));
+          if (changesTier) live.serviceTier = config.serviceTier;
+          if (started.success) {
+            startTurn(live, { id: started.data.turn.id });
+            if (signal?.aborted && live.turn?.id === started.data.turn.id) {
+              await request('turn/interrupt', { threadId: live.threadId, turnId: started.data.turn.id });
+            }
+          }
+        } finally { live.pendingPlanningSend = null; }
+      } finally { live.pendingPrompts -= 1; }
+    },
+
+    async promptWakeup({ sessionId, directory, messageId, input, config, send }: Omit<CodexLivePromptInput, 'signal'>): Promise<boolean> {
+      const live = threads.get(threadFor(sessionId));
+      if (!live || live.childSession || live.busy || live.turn || live.pendingPrompts > 0 || !live.loaded) return false;
+      live.pendingPrompts += 1;
+      const run = (async () => {
+        try {
+          await applyProvider(live, config);
+          if (live.busy || live.turn || live.pendingPrompts > 1 || !live.loaded) return false;
+          live.sends.set(messageId, send);
+          live.config = config;
+          live.lastSend = { ...send };
+          const { params, changesTier } = buildTurnStartParams(live, { cwd: directory, input, messageId, config });
+          const started = startedTurn.safeParse(await request('turn/start', params));
+          if (changesTier) live.serviceTier = config.serviceTier;
+          if (started.success) startTurn(live, { id: started.data.turn.id });
+          return started.success;
+        } finally {
+          live.pendingPrompts -= 1;
+        }
+      })();
+      live.wakeupInFlight = run;
+      void run.then(
+        () => { if (live.wakeupInFlight === run) live.wakeupInFlight = null; },
+        () => { if (live.wakeupInFlight === run) live.wakeupInFlight = null; },
+      );
+      return run;
     },
 
     async compact(sessionId: string, directory: string): Promise<void> {
@@ -617,6 +654,9 @@ export const createCodexLiveThreads = ({
       await ensureLoaded(live);
       if (live.busy) throw sessionBusyError();
       live.config = config;
+      const reviewSend: CodexSendRecord = { modelID: config.model ?? '', agent: 'build' };
+      if (config.effort !== null) reviewSend.variant = config.effort;
+      live.lastSend = reviewSend;
       await request('thread/settings/update', {
         threadId: live.threadId,
         model: config.model,
@@ -651,9 +691,11 @@ export const createCodexLiveThreads = ({
     },
 
     forget(sessionId: string) {
-      const live = threads.get(threadFor(sessionId));
+      const threadId = threadFor(sessionId);
+      background.resetThread(threadId);
+      const live = threads.get(threadId);
       live?.todos.close();
-      threads.delete(threadFor(sessionId));
+      threads.delete(threadId);
     },
 
     whenIdle(sessionId: string): Promise<void> {
@@ -670,10 +712,12 @@ export const createCodexLiveThreads = ({
     },
 
     async revertThread(sessionId: string, beforeTurnId: string): Promise<void> {
-      const live = threads.get(threadFor(sessionId));
+      const threadId = threadFor(sessionId);
+      background.resetThread(threadId);
+      const live = threads.get(threadId);
       if (live) live.telemetryRevision += 1;
       try {
-        await request('thread/revert', { threadId: threadFor(sessionId), beforeTurnId });
+        await request('thread/revert', { threadId, beforeTurnId });
       } catch (error) {
         if (error instanceof JsonRpcError && error.code === -32600 && TURN_NOT_FOUND.test(error.message)) return;
         throw error;
@@ -691,6 +735,7 @@ export const createCodexLiveThreads = ({
     },
 
     handleExit(reason: string) {
+      background.resetAll();
       for (const live of threads.values()) {
         live.loaded = false;
         live.todos.close();
@@ -704,6 +749,14 @@ export const createCodexLiveThreads = ({
     todos(sessionId: string): CodexPlanTodosSnapshot {
       const live = threads.get(threadFor(sessionId));
       return live ? live.todos.snapshot() : { state: 'unknown', generation: null, revision: 0, todos: [] };
+    },
+    backgroundTaskSnapshot: () => background.backgroundTaskSnapshot(),
+    sessionTasks: (sessionId: string, directory: string) => background.sessionTasks(sessionId, directory),
+    stopTask: (sessionId: string, directory: string, taskId: string, generation: string) => background.stopTask(sessionId, directory, taskId, generation),
+    resetBackgroundTerminals: (sessionId: string) => background.resetThread(threadFor(sessionId)),
+    async stopBackgroundTasks(sessionId: string): Promise<boolean> {
+      const live = threads.get(threadFor(sessionId));
+      return live ? background.stopAll(live) : false;
     },
 
     childSession(sessionId: string): ReturnType<typeof buildSessionRecord> | null {
