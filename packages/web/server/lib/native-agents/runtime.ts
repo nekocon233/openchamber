@@ -18,16 +18,12 @@ import { loadClaudeSdk } from './claude/sdk.js';
 import { createClaudeSessionStore } from './claude/store.js';
 import { claudeChecklistSource, createClaudeChecklists } from './claude/tasks.js';
 import { createClaudeUtility } from './claude/utility.js';
-import { createCodexAppServer } from './codex/app-server.js';
-import { createCodexAutoTitles } from './codex/auto-title.js';
-import { createCodexCatalog } from './codex/catalog.js';
-import { createCodexCommands } from './codex/commands.js';
-import { createCodexConnections } from './codex/connections.js';
+import { createCodexRuntimeWiring } from './codex/runtime-wiring.js';
 import type { CodexConnectionWrite } from './codex/connections.js';
-import { createCodexLiveThreads, codexThreadToolConfig } from './codex/live.js';
+import { createCodexAutoTitles } from './codex/auto-title.js';
+import { codexThreadToolConfig } from './codex/live.js';
 import { createCodexPlanDecisions } from './codex/plan-decisions.js';
 import { createCodexSessionStore } from './codex/store.js';
-import { createCodexUtility } from './codex/utility.js';
 import { createDeepseekBackend } from './deepseek/backend.js';
 import { createDeepseekInstallation } from './deepseek/installation.js';
 import { createDeepseekSetup } from './deepseek/setup.js';
@@ -111,6 +107,7 @@ export interface NativeAgentsRuntimeOptions {
   clientVersion: string;
   publishNativeEvent: (event: NativePublishedEvent) => void;
   readGlobalInstructions?: (() => Promise<string | null>) | undefined;
+  readSettings?: (() => Promise<{ codexBackgroundWakeupEnabled?: boolean | undefined }>) | undefined;
   getSmallModelService?: (() => Promise<typeof import('../small-model/index.js')>) | undefined;
   snapshots?: SnapshotStore | undefined;
   loadSdk?: typeof loadClaudeSdk | undefined;
@@ -171,6 +168,7 @@ export const createNativeAgentsRuntime = ({
   clientVersion,
   publishNativeEvent,
   readGlobalInstructions = async () => null,
+  readSettings = async () => ({}),
   getSmallModelService = async () => import('../small-model/index.js'),
   snapshots = createSnapshotStore({ dataDir }),
   loadSdk = loadClaudeSdk,
@@ -348,52 +346,19 @@ export const createNativeAgentsRuntime = ({
   const onIdle = (sessionId: string): void => {
     memory?.release(sessionId);
     void reverts.afterTurn(sessionId);
-    if (appServer.isStale() && codexLive?.isIdle()) void appServer.restart();
+    if (appServer.isStale() && codexLiveInstance.isIdle()) void appServer.restart();
   };
 
-  let codexLive: ReturnType<typeof createCodexLiveThreads> | null = null;
-  const codexConnections = createCodexConnections({ dataDir });
-  const codexCatalog = createCodexCatalog({ request: (method, params) => appServer.request(method, params), buildEnv: buildChildEnv });
-  const codexCommands = createCodexCommands({ request: (method, params) => appServer.request(method, params) });
-  const codexUtility = createCodexUtility({ request: (method, params) => appServer.request(method, params), catalog: codexCatalog, connections: codexConnections });
-  const appServer = createCodexAppServer({
-    resolveExecutable: () => resolveExecutable('codex'),
-    buildEnv: buildChildEnv,
-    buildConnectionOverrides: () => codexConnections.launch(),
-    commandHooks: () => commandHooks.launch(),
-    onNotification: (method, params) => {
-      if (!codexUtility.handleNotification(method, params)) codexLive?.handleNotification(method, params);
-    },
-    onServerRequest: (method, params) => {
-      if (codexUtility.ownsRequest(params)) return Promise.reject(new Error('Tools are unavailable for utility generation'));
-      if (!codexLive) return Promise.reject(new Error('Codex live runtime is not ready'));
-      return codexLive.handleServerRequest(method, params);
-    },
-    onExit: (error) => {
-      planDecisions.clear();
-      codexUtility.handleExit(error);
-      codexLive?.handleExit(errorMessage(error));
-    },
-    clientVersion,
-  });
-  const codexLiveInstance = createCodexLiveThreads({
+  const { codexConnections, codexCatalog, codexCommands, codexUtility, appServer, codexLiveInstance } = createCodexRuntimeWiring({
+    dataDir, resolveExecutable, buildChildEnv, clientVersion, readGlobalInstructions, readSettings,
+    commandHooks, planDecisions, registry, reverts, publisher, questions,
     toolConfiguration: (id) => sourceTools.get(id) ?? undefined,
-    request: (method, params) => appServer.request(method, params),
-    readGlobalInstructions,
     readTurnDetails: (sessionId, turnId) => codex.readTurnDetails(sessionId, turnId),
-    publisher,
-    questions,
-    onTurnFinished,
-    onIdle,
-    onPlanReady: (plan) => registry.isDelegatedSession(plan.sessionId) ? undefined : planDecisions.propose(plan),
-    onSessionClosed: (sessionId) => {
-      memory?.release(sessionId);
-      planDecisions.cancel(sessionId);
-    },
-    commandChanges: commandHooks.changes,
-    now,
+    onTurnFinished, onIdle,
+    onSessionClosed: (sessionId) => { memory?.release(sessionId); planDecisions.cancel(sessionId); },
+    runConversationWake: (sessionId, work) => (conversations ? conversations.runBackgroundWake(sessionId, work) : work()),
+    errorMessage, now,
   });
-  codexLive = codexLiveInstance;
   const claude = createClaudeSessionStore({ loadSdk, registry, connections: claudeConnections, isSessionRunning: (sessionId) => claudeLive.isSessionRunning(sessionId), commandChanges: commandHooks.changes });
   const codex = createCodexSessionStore({ appServer, registry, readGlobalInstructions, commandChanges: commandHooks.changes });
   const codexTitles = createCodexAutoTitles({ store: codex, pendingRevert: (sessionId) => reverts.pending(sessionId), publishSession,
@@ -618,6 +583,10 @@ export const createNativeAgentsRuntime = ({
     }
     const live = { claude: claudeLive, codex: codexLiveInstance, antigravity }[backend];
     await live.abort(sessionId);
+    if (backend === NATIVE_BACKEND_CODEX) {
+      await codexLiveInstance.stopBackgroundTasks(sessionId).catch(() => false);
+      codexLiveInstance.resetBackgroundTerminals(sessionId);
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timedOut = new Promise<boolean>((resolve) => {
       timer = setTimeout(() => resolve(true), STOP_TIMEOUT_MS);
@@ -775,7 +744,7 @@ export const createNativeAgentsRuntime = ({
 
   const sourceLifecycle = {
     claude: { retire: (id: string) => { delegation?.retire(id); return claudeLive.closeSession(id); }, stop: stopConversationSource, delete: true, compact: true, rewind: true },
-    codex: { retire: async (id: string) => { delegation?.retire(id); }, stop: stopConversationSource, delete: true, compact: true, rewind: true },
+    codex: { retire: async (id: string) => { delegation?.retire(id); codexLiveInstance.resetBackgroundTerminals(id); }, stop: stopConversationSource, delete: true, compact: true, rewind: true },
     deepseek: { retire: async (id: string) => { delegation?.retire(id); }, stop: (id: string) => deepseek.stop(id), delete: true, compact: true, rewind: true },
     antigravity: { retire: (id: string) => { delegation?.retire(id); return antigravity.closeSession(id); }, stop: stopConversationSource, delete: false, compact: true, rewind: false },
   } satisfies Record<NativeBackend, ConversationSourceLifecycle>;
@@ -872,7 +841,7 @@ export const createNativeAgentsRuntime = ({
         supported: true,
         backends: {
           [NATIVE_BACKEND_CLAUDE]: { cli: claudeCli !== null, tasks: { checklist: true, background: true, output: true, stop: true } },
-          [NATIVE_BACKEND_CODEX]: { cli: codexCli !== null, tasks: { plan: true, todos: true } },
+          [NATIVE_BACKEND_CODEX]: { cli: codexCli !== null, tasks: { plan: true, todos: true, background: true, stop: true } },
           [NATIVE_BACKEND_DEEPSEEK]: {
             cli: deepseekCli !== null,
             blockedByEnterprise: isEnterpriseMode(),
@@ -1005,6 +974,11 @@ export const createNativeAgentsRuntime = ({
         });
         return { kind: 'accepted' };
       }
+      if (input.sessionId && input.name === 'stop') {
+        await codexLiveInstance.loadSession(input.sessionId, directory);
+        await codexLiveInstance.stopBackgroundTasks(input.sessionId);
+        return { kind: 'output', entries: [], notices: [] };
+      }
       if (input.sessionId && input.name !== 'skills') await codexLiveInstance.loadSession(input.sessionId, directory);
       return { kind: 'output', ...await codexCommands.inspect({ ...input, directory, threadId }) };
     },
@@ -1024,7 +998,8 @@ export const createNativeAgentsRuntime = ({
       const cancelledPlan = planDecisions.cancel(sessionId);
       const cancelledAntigravity = await antigravityDecisions.cancel(sessionId);
       const aborted = await liveFor(sessionId).abort(sessionId);
-      const stoppedBackground = !aborted && decode(sessionId).backend === NATIVE_BACKEND_CLAUDE && await claudeLive.stopBackgroundTasks(sessionId);
+      const backend = decode(sessionId).backend;
+      const stoppedBackground = !aborted && (backend === NATIVE_BACKEND_CLAUDE ? await claudeLive.stopBackgroundTasks(sessionId) : backend === NATIVE_BACKEND_CODEX && await codexLiveInstance.stopBackgroundTasks(sessionId));
       if (delegationError) throw delegationError;
       return preparation || aborted || cancelledDelegation || cancelledExecution || cancelledPlan || cancelledAntigravity || stoppedBackground;
     },
@@ -1277,7 +1252,7 @@ export const createNativeAgentsRuntime = ({
       return Object.fromEntries(busy.map((sessionId) => [sessionId, { type: 'busy' }]));
     },
 
-    async backgroundTasks() { return { ...claudeLive.backgroundTaskSnapshot(), ...antigravity.backgroundTaskSnapshot() }; },
+    async backgroundTasks() { return { ...claudeLive.backgroundTaskSnapshot(), ...codexLiveInstance.backgroundTaskSnapshot(), ...antigravity.backgroundTaskSnapshot() }; },
 
     async checklist(sessionId: string, directory: string): Promise<NativeChecklistSnapshot> {
       const decoded = decode(sessionId);
@@ -1333,6 +1308,7 @@ export const createNativeAgentsRuntime = ({
     async sessionTasks(sessionId: string, directory: string): Promise<JsonObject> {
       const decoded = decode(sessionId);
       if (decoded.backend === NATIVE_BACKEND_ANTIGRAVITY) return antigravity.sessionTasks(sessionId, directory);
+      if (decoded.backend === NATIVE_BACKEND_CODEX) return codexLiveInstance.sessionTasks(sessionId, directory);
       if (decoded.backend !== NATIVE_BACKEND_CLAUDE || decoded.toolUseId) return { state: 'unsupported', generation: null, revision: 0, tasks: [], omitted: 0 };
       return claudeLive.sessionTasks(sessionId, directory);
     },
@@ -1346,6 +1322,7 @@ export const createNativeAgentsRuntime = ({
 
     async stopTask(sessionId: string, directory: string, taskId: string, generation: string): Promise<JsonObject> {
       const decoded = decodeOwnSession(sessionId);
+      if (decoded.backend === NATIVE_BACKEND_CODEX) return codexLiveInstance.stopTask(sessionId, directory, taskId, generation);
       if (decoded.backend !== NATIVE_BACKEND_CLAUDE) throw new NativeAgentError('Task stopping is unsupported', { status: 501, code: 'NATIVE_TASK_STOP_UNAVAILABLE' });
       return claudeLive.stopTask(sessionId, directory, taskId, generation);
     },

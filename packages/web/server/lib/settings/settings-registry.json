@@ -907,6 +907,14 @@
         "mobile"
       ]
     },
+    "codexBackgroundWakeupEnabled": {
+      "scope": "profile",
+      "surfaces": [
+        "web",
+        "desktop",
+        "mobile"
+      ]
+    },
     "sessionRecapEnabled": {
       "scope": "profile"
     },

@@ -26,6 +26,8 @@ import {
 import type { NativeBackend, NativeProviderId } from '../ids.js';
 import { JsonRpcError } from '../codex/rpc.js';
 import { codexTelemetryCorrectionSchema } from '../codex/usage.js';
+import type { ConversationCodexCommandInput, ConversationDeepseekCommandInput } from './command-inputs.js';
+export type { ConversationCodexCommandInput, ConversationDeepseekCommandInput };
 import { buildRollback, createConversationStore, conversationSelectionSchema, restoreRollback } from './store.js';
 import type {
   ConversationCreateInput,
@@ -159,29 +161,6 @@ export interface ConversationCompactRequest {
   variant?: string | undefined;
   agent: 'build' | 'plan';
   instructions?: string | undefined;
-}
-
-export type ConversationCodexCommandInput =
-  | { name: 'skills'; directory: string; sessionId?: string | undefined }
-  | { name: 'mcp'; directory: string; sessionId: string; verbose?: boolean | undefined }
-  | { name: 'ps' | 'stop'; directory: string; sessionId: string }
-  | {
-    name: 'review';
-    directory: string;
-    sessionId: string;
-    model: string;
-    variant?: string | undefined;
-    target:
-      | { type: 'uncommittedChanges' }
-      | { type: 'baseBranch'; branch: string }
-      | { type: 'commit'; sha: string }
-      | { type: 'custom'; instructions: string };
-  };
-
-export interface ConversationDeepseekCommandInput {
-  sessionId: string;
-  directory: string;
-  line: string;
 }
 
 export type ConversationSessionAssist = null | {
@@ -334,6 +313,7 @@ export type NativeConversationsApi<Native extends ConversationNativeRuntime> = O
 
 export interface NativeConversationsController<Native extends ConversationNativeRuntime> {
   api: NativeConversationsApi<Native>;
+  runBackgroundWake: (sessionId: string, work: () => Promise<void>) => Promise<void>;
   delegationActivity: (id: string) => void;
   validatePlanExecution: (
     source: string,
@@ -1437,6 +1417,16 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
 
   return {
     api,
+    async runBackgroundWake(sessionId: string, work: () => Promise<void>): Promise<void> {
+      const owner = owners.get(sessionId);
+      if (!owner) { await work(); return; }
+      if (stopping || operations.has(owner.id) || preparations.has(owner.id)) return;
+      await locked(owner.id, async () => {
+        const manifest = store.peek(owner.id);
+        if (stopping || !manifest || activeOf(manifest)?.sessionId !== sessionId || manifest.cut || manifest.archivedAt !== undefined || manifest.deletion || manifest.admission || preparations.has(manifest.id) || blocked(manifest)) return;
+        await work();
+      });
+    },
     delegationActivity(id: string): void {
       const manifest = store.peek(id);
       if (manifest) publish(manifest);

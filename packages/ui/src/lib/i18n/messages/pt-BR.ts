@@ -253,6 +253,10 @@ export const dict: Record<I18nKey, string> = {
   "settings.codexConnections.effortsHint": "Ative apenas os níveis aceitos por este modelo. Com todos desligados, vale o padrão do modelo.",
   "settings.codexConnections.removeModel": "Remover modelo",
   "settings.codexConnections.addModel": "Adicionar modelo",
+  "settings.codexConnections.backgroundCommands": "Comandos em segundo plano",
+  "settings.codexConnections.backgroundWakeup": "Acordar o Codex quando um comando em segundo plano terminar",
+  "settings.codexConnections.backgroundWakeupInfo": "Inicia um novo turno com o código de saída e a saída quando disponíveis, ou pede ao Codex para verificar o resultado se o comando apenas saiu da lista. Cada acionamento consome cota do Codex.",
+  "settings.codexConnections.backgroundWakeupLoadFailed": "Não foi possível carregar esta configuração.",
 
   'chat.codexCommand.unsupported': "Este comando ou habilidade do Codex não está disponível aqui. Consulte o menu de comandos ou execute os comandos de terminal no Codex CLI.",
   'chat.codexCommand.diff': "Revisar alterações do espaço de trabalho",

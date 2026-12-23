@@ -13,6 +13,32 @@ export const APPROVAL_POLICY = 'never';
 
 export const FULL_ACCESS_SANDBOX = 'danger-full-access';
 
+export const buildTurnStartParams = (
+  live: Pick<LiveThread, 'threadId' | 'serviceTier'>,
+  { cwd, input, messageId, config }: { cwd: string; input: readonly CodexUserInputItem[]; messageId: string; config: CodexLiveConfig },
+) => {
+  const params: TurnStartParams = {
+    threadId: live.threadId,
+    input: [...input],
+    clientUserMessageId: messageId,
+    cwd,
+    approvalPolicy: APPROVAL_POLICY,
+    sandboxPolicy: { type: 'dangerFullAccess' },
+    summary: 'auto',
+  };
+  if (config.effort !== null) params.effort = config.effort;
+  if (config.model !== null) {
+    params.model = config.model;
+    params.collaborationMode = {
+      mode: config.mode,
+      settings: { model: config.model, reasoning_effort: config.effort, developer_instructions: null },
+    };
+  }
+  const changesTier = config.serviceTier !== (live.serviceTier ?? 'default');
+  if (changesTier) params.serviceTier = config.serviceTier;
+  return { params, changesTier };
+};
+
 const jsonValueSchema = z.custom<JsonValue>(() => true);
 
 export const turnParams = z.object({
@@ -127,6 +153,8 @@ export interface CodexLivePublisher {
   error(directory: string, sessionId: string, error: { name: string; data: { message: string } }): void;
   session(directory: string, info: ReturnType<typeof buildSessionRecord>, options: { created: boolean }): void;
   todos(directory: string, sessionId: string, snapshot: CodexPlanTodosSnapshot): void;
+  backgroundTasks(directory: string, sessionId: string, tasks: ReadonlyArray<{ id: string; type: string; description: string }>): void;
+  tasks(directory: string, sessionId: string, snapshot: import('./background.js').CodexTaskSnapshot): void;
   emit(directory: string, type: string, properties: JsonObject): void;
   forget(sessionId: string): void;
 }
@@ -163,6 +191,15 @@ export interface CodexLiveThreadsOptions {
   onIdle?: ((sessionId: string, directory: string) => void) | undefined;
   onPlanReady?: ((plan: CodexPlan) => void) | undefined;
   onSessionClosed?: ((sessionId: string) => void) | undefined;
+  readBackgroundWakeupEnabled?: (() => Promise<boolean> | boolean) | undefined;
+  onBackgroundWake?: ((input: {
+    sessionId: string;
+    directory: string;
+    prompt: string;
+    config: CodexLiveConfig;
+    send: CodexSendRecord;
+    generationCurrent: () => boolean;
+  }) => Promise<void>) | undefined;
   commandChanges?: Pick<NativeCommandChanges, 'recordFor' | 'discardSession'> | null | undefined;
   now?: (() => number) | undefined;
 }
@@ -212,8 +249,11 @@ export interface LiveThread {
   modelProvider: string | null;
   toolKey: string;
   busy: boolean;
+  pendingPrompts: number;
+  wakeupInFlight: Promise<boolean> | null;
   turn: LiveTurn | null;
   config: CodexLiveConfig | null;
+  lastSend: CodexSendRecord | null;
   pendingPlanningSend: CodexSendRecord | null;
   childSession: ReturnType<typeof buildSessionRecord> | null;
   sends: Map<string, CodexSendRecord>;

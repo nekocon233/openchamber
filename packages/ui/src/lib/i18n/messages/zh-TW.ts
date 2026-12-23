@@ -247,6 +247,10 @@ export const dict: Record<I18nKey, string> = {
   "settings.codexConnections.effortsHint": "僅啟用模型支援的檔位。全部關閉時使用模型預設值。",
   "settings.codexConnections.removeModel": "移除模型",
   "settings.codexConnections.addModel": "新增模型",
+  "settings.codexConnections.backgroundCommands": "背景命令",
+  "settings.codexConnections.backgroundWakeup": "背景命令結束後喚醒 Codex",
+  "settings.codexConnections.backgroundWakeupInfo": "有結束碼和輸出時直接帶入新回合，僅從背景清單消失時提醒 Codex 檢查結果。每次喚醒都會消耗 Codex 額度。",
+  "settings.codexConnections.backgroundWakeupLoadFailed": "無法載入此設定。",
 
   'chat.codexCommand.unsupported': "此 Codex 命令或技能目前無法使用。請檢視命令選單，或在 Codex CLI 中執行終端機命令。",
   'chat.codexCommand.diff': "檢視工作區變更",

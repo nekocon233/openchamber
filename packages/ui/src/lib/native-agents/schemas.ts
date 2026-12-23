@@ -252,7 +252,12 @@ export const nativeCapabilitiesSchema = z.object({
       // Absent means an older server that has no Codex task views at all.
       // `todos` arrived after `plan`, so a server that has the Codex task
       // views at all may still predate it.
-      tasks: z.object({ plan: z.boolean(), todos: z.boolean().optional() }).optional(),
+      tasks: z.object({
+        plan: z.boolean(),
+        todos: z.boolean().optional(),
+        background: z.boolean().optional(),
+        stop: z.boolean().optional(),
+      }).optional(),
     }),
     deepseek: z.object({
       cli: z.boolean(), blockedByEnterprise: z.boolean(),

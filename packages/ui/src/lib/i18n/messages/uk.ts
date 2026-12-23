@@ -253,6 +253,10 @@ export const dict: Record<I18nKey, string> = {
   "settings.codexConnections.effortsHint": "Увімкніть лише рівні, які підтримує ця модель. Якщо вимкнути всі, застосується типове значення моделі.",
   "settings.codexConnections.removeModel": "Прибрати модель",
   "settings.codexConnections.addModel": "Додати модель",
+  "settings.codexConnections.backgroundCommands": "Фонові команди",
+  "settings.codexConnections.backgroundWakeup": "Будити Codex після завершення фонової команди",
+  "settings.codexConnections.backgroundWakeupInfo": "Запускає новий хід із кодом виходу та виводом, якщо вони доступні, або просить Codex перевірити результат, якщо команда лише зникла зі списку. Кожне пробудження витрачає квоту Codex.",
+  "settings.codexConnections.backgroundWakeupLoadFailed": "Не вдалося завантажити це налаштування.",
 
   'chat.codexCommand.unsupported': "Ця команда або навичка Codex тут недоступна. Перегляньте меню команд або виконайте термінальні команди в Codex CLI.",
   'chat.codexCommand.diff': "Переглянути зміни в робочому просторі",

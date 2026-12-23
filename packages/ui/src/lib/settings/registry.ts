@@ -533,6 +533,7 @@ export const SETTINGS_REGISTRY = {
 
   // ── Sessions and summaries (profile) ──
   nativeAgentCombinations: field({ scope: 'profile', surfaces: ['web', 'desktop', 'mobile'], parse: fromSchema(nativeAgentCombinationsSchema), ui: configField('nativeAgentCombinations') }),
+  codexBackgroundWakeupEnabled: field({ scope: 'profile', surfaces: ['web', 'desktop', 'mobile'], parse: parseBoolean }),
   sessionRecapEnabled: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('sessionRecapEnabled', (v) => useUIStore.getState().setSessionRecapEnabled(v)) }),
   sessionSuggestionEnabled: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('sessionSuggestionEnabled', (v) => useUIStore.getState().setSessionSuggestionEnabled(v)) }),
   sessionWorkEnabled: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('sessionWorkEnabled', (v) => useUIStore.getState().setSessionWorkEnabled(v)) }),

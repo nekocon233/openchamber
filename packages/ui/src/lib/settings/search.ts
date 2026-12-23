@@ -14,6 +14,7 @@ import type { SettingsPageSlug, SettingsRuntimeContext } from './metadata';
 import { getSettingsPageMeta } from './metadata';
 import { OPENCHAMBER_TOOLS_SEARCH_ITEMS } from './search-openchamber-tools';
 import { TRANSCRIPT_SEARCH_ITEMS } from './search-transcript';
+import { CODEX_SETTINGS_SEARCH_ITEMS } from './search-codex';
 import { WORKSPACE_PANEL_SEARCH_ITEMS } from './search-workspace-panels';
 import { GENERAL_ENVIRONMENT_SEARCH_ITEMS } from './search-general-environment';
 import { CHAT_ACTIVITY_SEARCH_ITEMS } from './search-chat-activity';
@@ -104,13 +105,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['claude code', 'anthropic', 'api key'],
     isAvailable: (ctx) => !ctx.isVSCode,
   },
-  {
-    id: 'providers.codex-connections',
-    page: 'providers',
-    titleKey: 'settings.codexConnections.title',
-    keywords: ['codex', 'openai', 'custom endpoint', 'responses', 'api key'],
-    isAvailable: (ctx) => !ctx.isVSCode,
-  },
+  ...CODEX_SETTINGS_SEARCH_ITEMS,
   ...TRANSCRIPT_SEARCH_ITEMS,
   {
     id: 'appearance.language',

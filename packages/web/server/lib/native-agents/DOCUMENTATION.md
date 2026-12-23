@@ -721,8 +721,8 @@ kept open between turns.
   that missed the events. The map is complete: no task outlives its query.
   Status, notifications and suggestions still follow turns only. Antigravity
   publishes live background tasks dispatched on its running process (see
-  `antigravity/DOCUMENTATION.md`); Codex reports no background work, and
-  Claude's scheduled wakeups are not tasks.
+  `antigravity/DOCUMENTATION.md`), Codex tracks running background terminals
+  (below), and Claude's scheduled wakeups are not tasks.
 - The Stop route (`POST .../abort`) interrupts the running turn. When no
   turn runs, it stops the session's background tasks one by one with
   `stopTask`; the CLI marks a task the user stopped as notified, so the model
@@ -1229,6 +1229,46 @@ fields. `/stop` cleans the selected thread's background terminals.
 model, effort and service tier. It accepts an uncommitted-changes target, a base branch, a
 commit, or custom instructions, and refuses a busy session. Its streamed
 events use the same projector as other turns.
+
+### Codex background terminals
+
+`codex/background.ts` tracks background shell terminals for loaded root Codex
+threads. After a root turn settles, it records any still-running
+`commandExecution` items and polls `thread/backgroundTerminals/list` (paginated,
+cursor-cycle guarded). While terminals remain running, a 3 s fallback poll
+checks the list; once empty, polling stops. Active entries publish through
+`session.background.updated` (as `local_bash` so unified handoffs preserve
+shell tasks identically to Claude) and `session.tasks.updated` (`canStop: true`,
+`outputAvailable: false`).
+
+`codex-cli 0.179.0` continues emitting `item/completed` for background
+`commandExecution` items after `turn/completed`, including `exitCode`, `status`,
+`durationMs` and `aggregatedOutput`. `codex/live.ts` forwards post-turn
+`commandExecution` completions to `codex/background.ts`, which settles the
+tracked entry immediately and suppresses a duplicate wakeup when the next
+`list` poll sees it absent. If `item/completed` is missed, disappearance from a
+complete `list` snapshot still detects completion without exit code or output.
+A failed `list` read preserves prior active tasks and never infers exit.
+
+Automatic wakeups are gated behind the profile setting
+`codexBackgroundWakeupEnabled` (default `false`), because each wakeup runs a
+new `turn/start` and spends Codex quota. Completions arriving within 250 ms
+batch into one wakeup prompt. Wakeups run through `promptWakeup` (never
+`turn/steer`), hold `conversations`'s lock for unified `ncv_` sessions, and
+check pending reverts, archives, deletions, active preparations, and segment
+ownership before starting a turn. User stops (`stopTask`, `abort` while idle,
+`/stop`) suppress wakeups only after the RPC succeeds (holding concurrent
+completions while the RPC is in flight), and `stopTurn` (revert, archive,
+delete) stops and resets tracked terminals. Output fences scale past the
+longest backtick run in the captured tail.
+
+### Why Codex uses both `item/completed` and `thread/backgroundTerminals/list`
+
+The app-server JSON schema omits post-turn `item/completed` notifications, yet
+real `codex-cli 0.179.0` emits them with exact `exitCode` and
+`aggregatedOutput`. Pairing those events with `list` polling gives exact
+results when delivered and still detects exit if an event is dropped, while
+keeping the poll idle whenever no background terminal exists.
 
 Terminal-only controls, such as `/raw`, `/statusline` and `/keymap`, are not
 forwarded as prompts. Commands without an OpenChamber handler, including

@@ -247,6 +247,10 @@ export const dict: Record<I18nKey, string> = {
   "settings.codexConnections.effortsHint": "이 모델이 지원하는 단계만 켜세요. 모두 끄면 모델 기본값을 사용합니다.",
   "settings.codexConnections.removeModel": "모델 제거",
   "settings.codexConnections.addModel": "모델 추가",
+  "settings.codexConnections.backgroundCommands": "백그라운드 명령",
+  "settings.codexConnections.backgroundWakeup": "백그라운드 명령 종료 시 Codex 깨우기",
+  "settings.codexConnections.backgroundWakeupInfo": "종료 코드와 출력이 있으면 이를 담아 새 턴을 시작하고, 목록에서만 사라진 경우 Codex에 출력 확인을 요청합니다. 깨울 때마다 Codex 할당량을 사용합니다.",
+  "settings.codexConnections.backgroundWakeupLoadFailed": "이 설정을 불러올 수 없습니다.",
 
   'chat.codexCommand.unsupported': "이 Codex 명령 또는 스킬은 여기서 사용할 수 없습니다. 명령 메뉴를 확인하거나 Codex CLI에서 터미널 명령을 실행하세요.",
   'chat.codexCommand.diff': "작업 공간 변경 사항 검토",

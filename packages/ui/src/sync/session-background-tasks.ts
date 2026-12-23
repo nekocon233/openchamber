@@ -256,7 +256,7 @@ const loadDetails = (entry: DetailEntry, api: NativeAgentsAPI | undefined): Prom
   if (entry.deleted || entry.runtimeKey !== getRuntimeKey()) return Promise.resolve(IDLE);
   if (entry.pending) return entry.pending;
   const backend = nativeSessionBackend(entry.sessionId, entry.directory);
-  if (!api?.supported || (backend !== 'claude' && backend !== 'antigravity')) {
+  if (!api?.supported || (backend !== 'claude' && backend !== 'antigravity' && backend !== 'codex')) {
     publishDetail(entry, UNSUPPORTED);
     releaseDetail(entry);
     return Promise.resolve(entry.state);

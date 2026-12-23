@@ -247,6 +247,10 @@ export const dict: Record<I18nKey, string> = {
   "settings.codexConnections.effortsHint": "このモデルが対応する段階だけを有効にします。すべて無効にするとモデルの既定値を使います。",
   "settings.codexConnections.removeModel": "モデルを削除",
   "settings.codexConnections.addModel": "モデルを追加",
+  "settings.codexConnections.backgroundCommands": "バックグラウンドコマンド",
+  "settings.codexConnections.backgroundWakeup": "バックグラウンドコマンド終了時に Codex を再開する",
+  "settings.codexConnections.backgroundWakeupInfo": "終了コードと出力が取得できた場合はそれらを含めて新しいターンを開始し、一覧から消えただけの場合は Codex に出力の確認を依頼します。再開のたびに Codex の利用枠を消費します。",
+  "settings.codexConnections.backgroundWakeupLoadFailed": "この設定を読み込めませんでした。",
 
   'chat.codexCommand.unsupported': "この Codex コマンドまたはスキルはここでは利用できません。コマンドメニューを確認するか、ターミナルのコマンドを Codex CLI で実行してください。",
   'chat.codexCommand.diff': "ワークスペースの変更を確認する",

@@ -268,6 +268,10 @@ export const dict: Record<I18nKey, string> = {
   "settings.codexConnections.effortsHint": "Włącz tylko poziomy obsługiwane przez ten model. Wyłączenie wszystkich użyje wartości domyślnej.",
   "settings.codexConnections.removeModel": "Usuń model",
   "settings.codexConnections.addModel": "Dodaj model",
+  "settings.codexConnections.backgroundCommands": "Polecenia w tle",
+  "settings.codexConnections.backgroundWakeup": "Wybudź Codex po zakończeniu polecenia w tle",
+  "settings.codexConnections.backgroundWakeupInfo": "Rozpoczyna nową turę z kodem wyjścia i wyjściem, gdy są dostępne, lub prosi Codex o sprawdzenie wyniku, jeśli polecenie tylko zniknęło z listy. Każde wybudzenie zużywa limit Codex.",
+  "settings.codexConnections.backgroundWakeupLoadFailed": "Nie udało się wczytać tego ustawienia.",
 
   'chat.codexCommand.unsupported': "To polecenie lub umiejętność Codex nie jest tutaj dostępne. Sprawdź menu poleceń lub uruchom polecenia terminala w Codex CLI.",
   'chat.codexCommand.diff': "Przejrzyj zmiany w obszarze roboczym",

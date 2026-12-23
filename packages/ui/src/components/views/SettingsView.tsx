@@ -375,7 +375,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
       useUIStore.getState().setSettingsProvidersOpenRequested(NATIVE_PROVIDER_CLAUDE);
     }
 
-    if (result.id === 'providers.codex-connections') {
+    if (result.id === 'providers.codex-connections' || result.id === 'providers.codex-background-wakeup') {
       useUIStore.getState().setSettingsProvidersOpenRequested(NATIVE_PROVIDER_CODEX);
     }
     if (result.id === 'providers.deepseek-harness') {
