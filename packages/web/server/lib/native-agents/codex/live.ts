@@ -711,13 +711,13 @@ export const createCodexLiveThreads = ({
       return true;
     },
 
-    async revertThread(sessionId: string, beforeTurnId: string): Promise<void> {
-      const threadId = threadFor(sessionId);
-      background.resetThread(threadId);
-      const live = threads.get(threadId);
-      if (live) live.telemetryRevision += 1;
+    async revertThread(sessionId: string, directory: string, beforeTurnId: string): Promise<void> {
+      const live = liveThread(sessionId, directory);
+      await ensureLoaded(live);
+      background.resetThread(live.threadId);
+      live.telemetryRevision += 1;
       try {
-        await request('thread/revert', { threadId, beforeTurnId });
+        await request('thread/revert', { threadId: live.threadId, beforeTurnId });
       } catch (error) {
         if (error instanceof JsonRpcError && error.code === -32600 && TURN_NOT_FOUND.test(error.message)) return;
         throw error;

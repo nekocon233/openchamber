@@ -563,7 +563,7 @@ export const createNativeAgentsRuntime = ({
     const pending = await reverts.pending(sessionId);
     await committing(sessionId, directory, pending, async () => {
       if (pending?.beforeTurnId === undefined) return;
-      await codexLiveInstance.revertThread(sessionId, pending.beforeTurnId);
+      await codexLiveInstance.revertThread(sessionId, directory, pending.beforeTurnId);
       await reverts.finishCommit(sessionId);
     });
   };

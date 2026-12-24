@@ -740,7 +740,7 @@ Codex (`codex/live.js`): turns on the shared app-server.
   A missing default cache or missing model metadata keeps the legacy estimate;
   other file or API failures report a catalog error. Codex owns automatic
   compaction and applies context settings when it loads a thread.
-- The app-server unloads a thread once its turn ends, so a prompt resumes the
+- The app-server unloads a thread once its turn ends, so a prompt or revert resumes the
   thread first (`thread/resume` with approval policy `never` and full access),
   except a thread the runtime just started, which has no rollout to resume.
   Tool initialization is described under Agent combinations and cross-CLI
@@ -1024,8 +1024,9 @@ Conversation:
 - Claude Code resumes only inside the chain after the last compaction, so
   reverting or forking from a message the history shows from before it is
   `409 NATIVE_REWIND_BEFORE_COMPACTION`.
-- Codex rewinds with `thread/revert { beforeTurnId }` before the next turn
-  starts, and the revert ends with that call. A turn that is already gone
+- Codex rewinds with `thread/revert { beforeTurnId }` (after `thread/resume`
+  when the thread is unloaded) before the next turn starts, and the revert ends
+  with that call. A turn that is already gone
   counts as rewound. Codex keeps whole turns, so a message steered into a
   running turn cannot be a revert or fork point: `409 NATIVE_REVERT_MID_TURN`.
 - A revert first stops a running turn and waits up to 10 s for the CLI to

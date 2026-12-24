@@ -170,7 +170,7 @@ describe('Codex completed tool-wait telemetry', () => {
     const { live, events } = createHarness({ replay: false, now: () => 1000, readTurnDetails: () => pending });
     await sendPrompt(live);
     finishWithReply(live);
-    if (action === 'revert') await live.revertThread(SESSION_ID, TURN_ID);
+    if (action === 'revert') await live.revertThread(SESSION_ID, DIRECTORY, TURN_ID);
     else live.forget(SESSION_ID);
     const before = events.length;
     resolve(completedDetails());
@@ -893,16 +893,22 @@ describe('Codex live threads', () => {
     expect(idle).toEqual([[SESSION_ID, DIRECTORY]]);
   });
 
-  it('rewinds the thread before a turn, and accepts a turn that is gone already', async () => {
+  it('resumes an unloaded thread before reverting, and accepts a turn that is gone already', async () => {
     const { live, requests } = createHarness({ replay: false });
-    await live.revertThread(SESSION_ID, TURN_ID);
+    await live.revertThread(SESSION_ID, DIRECTORY, TURN_ID);
+    expect(requests.map((entry) => entry.method)).toEqual(['thread/resume', 'thread/revert']);
+    expect(requests[0].params).toMatchObject({ threadId: THREAD_ID, excludeTurns: true });
+    expect(requests[1]).toEqual({ method: 'thread/revert', params: { threadId: THREAD_ID, beforeTurnId: TURN_ID } });
+
+    requests.length = 0;
+    await live.revertThread(SESSION_ID, DIRECTORY, TURN_ID);
     expect(requests).toEqual([{ method: 'thread/revert', params: { threadId: THREAD_ID, beforeTurnId: TURN_ID } }]);
 
     const gone = createHarness({ replay: false, failures: { 'thread/revert': new JsonRpcError(`turn not found: ${TURN_ID}`, -32600) } });
-    await expect(gone.live.revertThread(SESSION_ID, TURN_ID)).resolves.toBeUndefined();
+    await expect(gone.live.revertThread(SESSION_ID, DIRECTORY, TURN_ID)).resolves.toBeUndefined();
 
     const broken = createHarness({ replay: false, failures: { 'thread/revert': new JsonRpcError('thread not loaded', -32600) } });
-    await expect(broken.live.revertThread(SESSION_ID, TURN_ID)).rejects.toThrow('thread not loaded');
+    await expect(broken.live.revertThread(SESSION_ID, DIRECTORY, TURN_ID)).rejects.toThrow('thread not loaded');
   });
 
   it('streams the continuation into a new message after compaction without republishing the earlier reply', async () => {
