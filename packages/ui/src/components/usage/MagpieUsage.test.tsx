@@ -183,3 +183,56 @@ test('without a recorded cycle the reference line and readings use the same week
     clock.mockRestore();
   }
 });
+
+test('hides agy-cli Claude & GPT windows in Work Status while keeping them in Usage Settings', async () => {
+  useQuotaStore.setState({ displayMode: 'usage' });
+  const agyAccounts: QuotaAccount[] = [
+    {
+      id: 'agy', providerId: 'agy-cli', providerName: 'Antigravity (local agy CLI)', accountLabel: 'main', planLabel: 'Google AI Ultra',
+      sampledAt: 1, error: null,
+      windows: {
+        'Gemini · 7 days': { ...window, usedPercent: 9, remainingPercent: 91 },
+        'Gemini · 5 hours': { ...window, usedPercent: 12, remainingPercent: 88 },
+        'Claude & GPT · 7 days': { ...window, usedPercent: 0, remainingPercent: 100 },
+        'Claude & GPT · 5 hours': { ...window, usedPercent: 0, remainingPercent: 100 },
+      },
+    },
+    {
+      id: 'agy-only-hidden', providerId: 'agy-cli', providerName: 'Antigravity (local agy CLI)', accountLabel: 'secondary', planLabel: null,
+      sampledAt: 1, error: null,
+      windows: { 'Claude & GPT · 7 days': { ...window, usedPercent: 0, remainingPercent: 100 } },
+    },
+    {
+      id: 'agy-hidden-with-error', providerId: 'agy-cli', providerName: 'Antigravity (local agy CLI)', accountLabel: 'renew', planLabel: null,
+      sampledAt: 1, error: 'MAGPIE_AGY_SIGN_IN_RENEWAL',
+      windows: { 'Claude & GPT · 7 days': { ...window, usedPercent: 0, remainingPercent: 100 } },
+    },
+    {
+      id: 'claude', providerId: 'claude', providerName: 'Claude Code', accountLabel: 'pro', planLabel: null,
+      sampledAt: 1, error: null,
+      windows: { '7 days': { ...window, usedPercent: 15, remainingPercent: 85 } },
+    },
+  ];
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.push(root);
+
+  await act(async () => root.render(<I18nProvider><MagpieUsage accounts={agyAccounts} compact trends="current" /></I18nProvider>));
+  expect(container.textContent).toContain('Gemini · Weekly');
+  expect(container.textContent).toContain('Gemini · 5-Hour');
+  expect(container.textContent).not.toContain('Claude & GPT');
+  expect(container.textContent).not.toContain('secondary');
+  expect(container.textContent).toContain('renew');
+  expect(container.textContent).toContain('AGY sign-in needs renewing');
+  expect(container.textContent).toContain('Claude Code · pro');
+
+  await act(async () => root.render(<I18nProvider><MagpieUsage accounts={[agyAccounts[1]]} compact trends="current" /></I18nProvider>));
+  expect(container.textContent).toBe('');
+
+  await act(async () => root.render(<I18nProvider><MagpieUsage accounts={agyAccounts} /></I18nProvider>));
+  expect(container.textContent).toContain('Gemini · 7 days');
+  expect(container.textContent).toContain('Claude & GPT · 7 days');
+  expect(container.textContent).toContain('Claude & GPT · 5 hours');
+  expect(container.textContent).toContain('secondary');
+});

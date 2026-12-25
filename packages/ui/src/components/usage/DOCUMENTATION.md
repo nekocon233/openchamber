@@ -9,8 +9,11 @@ external response parsing and source identity.
 
 ## Invariants
 
-- Magpie preserves every reported account and window. Each account retains its
-  own vendor error; whole-request failure retains the previous runtime sample.
+- Magpie preserves every reported account and window in Settings. Work Status
+  hides `agy-cli` windows in the `Claude & GPT` pool and omits an account card
+  left with no visible windows, error or shared balance. Each account retains
+  its own vendor error; whole-request failure retains the previous runtime
+  sample.
 - Percentage and counted-limit windows follow `useQuotaStore.displayMode`
   (`usage` or `remaining`). Money, wallet balances, unlimited and unknown
   values retain their meaning without a guessed percentage.

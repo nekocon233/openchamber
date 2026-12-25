@@ -34,6 +34,12 @@ const isFiveHourRow = (name: string, { windowSeconds, magpieTrend }: Pick<UsageW
   return fiveHourRow || (cycle !== undefined && cycle.reset - cycle.start === FIVE_HOURS_SECONDS * 1000);
 };
 
+export function isHiddenMagpieWorkStatusWindow(providerId: string, name: string): boolean {
+  if (providerId !== 'agy-cli') return false;
+  const pool = name.split(' · ')[0]?.trim().toLowerCase() ?? '';
+  return pool === 'claude & gpt';
+}
+
 export function magpieWorkStatusTrend(
   name: string,
   window: Pick<UsageWindow, 'windowSeconds' | 'magpieTrend'>,

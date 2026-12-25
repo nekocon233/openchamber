@@ -2,7 +2,7 @@ import type { QuotaAccount } from '@/types/quota';
 import { useDeadlineClock } from '@/hooks/useDurationTicker';
 import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
-import { formatMagpieError, magpieQuotaComparison, magpieQuotaPaceDeadlines, magpieWorkStatusPaceCycle, magpieWorkStatusTrend } from '@/lib/quota/magpie';
+import { formatMagpieError, isHiddenMagpieWorkStatusWindow, magpieQuotaComparison, magpieQuotaPaceDeadlines, magpieWorkStatusPaceCycle, magpieWorkStatusTrend } from '@/lib/quota/magpie';
 import { Icon } from '@/components/icon/Icon';
 import { MagpieQuotaTrendPopover } from './MagpieQuotaTrendPopover';
 import { formatQuotaResetLabel, formatQuotaResetShort, formatQuotaWindowValueLabel, formatWindowLabel } from '@/lib/quota';
@@ -11,6 +11,10 @@ import { useUIStore } from '@/stores/useUIStore';
 import { UsageCard } from '@/components/sections/usage/UsageCard';
 import { SettingsSection } from '@/components/sections/shared/SettingsSection';
 import { WorkStatusRow, WorkStatusValue } from '@/components/chat/work-status/WorkStatusPrimitives';
+
+const filterMagpieWindows = (account: QuotaAccount, entries: Array<[string, QuotaAccount['windows'][string]]>, compact: boolean) => (
+  compact ? entries.filter(([label]) => !isHiddenMagpieWorkStatusWindow(account.providerId, label)) : entries
+);
 
 /** The same account/window hierarchy serves Settings, work status, and VS Code. */
 export const MagpieUsage = ({ accounts, compact = false, trends }: {
@@ -23,16 +27,21 @@ export const MagpieUsage = ({ accounts, compact = false, trends }: {
   const displayMode = useQuotaStore(state => state.displayMode);
   const timeFormat = useUIStore(state => state.timeFormatPreference);
   const deadlines = trends === 'current' ? accounts.flatMap(account => (
-    account.error ? [] : Object.entries(account.windows).flatMap(([name, window]) =>
+    account.error ? [] : filterMagpieWindows(account, Object.entries(account.windows), compact).flatMap(([name, window]) =>
       magpieQuotaPaceDeadlines(magpieWorkStatusPaceCycle(name, window), window.remainingPercent))
   )) : [];
   const now = useDeadlineClock(deadlines);
-  const rows = accounts.map(account => {
+  const rows = accounts.flatMap(account => {
+    const accountWindows = Object.entries(account.windows);
+    const windowEntries = filterMagpieWindows(account, accountWindows, compact);
+    if (windowEntries.length === 0 && accountWindows.length > 0 && !account.error && !account.sharedBalance) {
+      return [];
+    }
     const title = [account.providerName, account.accountLabel, account.planLabel].filter(Boolean).join(' · ');
     const content = <>
       {account.error && <p role="status" className="typography-meta text-[var(--status-warning-text)] break-words">{formatMagpieError(account.error, t)}</p>}
       {account.sharedBalance && <p className="typography-meta text-muted-foreground break-words">{t('quota.magpie.sharedBalance', { account: account.sharedBalance })}</p>}
-      {Object.entries(account.windows).map(([label, window]) => {
+      {windowEntries.map(([label, window]) => {
         if (!compact) return <UsageCard key={label} title={label} window={window} />;
         const percent = displayMode === 'remaining' ? window.remainingPercent : window.usedPercent;
         const metric = formatQuotaWindowValueLabel(window, percent, t, displayMode);
@@ -82,16 +91,17 @@ export const MagpieUsage = ({ accounts, compact = false, trends }: {
           </MagpieQuotaTrendPopover>
         );
       })}
-      {!account.error && !account.sharedBalance && Object.keys(account.windows).length === 0 &&
+      {!account.error && !account.sharedBalance && windowEntries.length === 0 &&
         <p className="typography-meta text-muted-foreground">{t('quota.magpie.unknown')}</p>}
     </>;
-    return compact
+    return [compact
       ? <section key={account.id} className="px-2 py-1">
         <p className="typography-meta font-medium text-foreground truncate oc-ui-start-align" dir="auto" title={title}>{title}</p>
         {content}
       </section>
-      : <SettingsSection key={account.id} title={title}>{content}</SettingsSection>;
+      : <SettingsSection key={account.id} title={title}>{content}</SettingsSection>];
   });
 
-  return rows.length > 0 ? rows : <p className="typography-meta text-muted-foreground">{t('quota.magpie.empty')}</p>;
+  if (rows.length > 0) return rows;
+  return accounts.length > 0 ? null : <p className="typography-meta text-muted-foreground">{t('quota.magpie.empty')}</p>;
 };

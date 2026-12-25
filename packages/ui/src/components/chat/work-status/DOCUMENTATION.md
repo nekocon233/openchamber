@@ -1329,9 +1329,10 @@ per repository.
 
 Magpie appears as one selected quota source with nested provider/account
 groups, using `components/usage/MagpieUsage`. Every window follows the active
-used/remaining display mode and shows its reset. Vendor errors remain within
-their account group, and the collapsed headline does not infer Magpie's
-eventual upstream routing.
+used/remaining display mode and shows its reset. Work Status hides `agy-cli`
+rows in the `Claude & GPT` pool while Settings → Usage keeps them. Vendor errors
+remain within their account group, and the collapsed headline does not infer
+Magpie's eventual upstream routing.
 
 Two readouts had no loader of their own and appeared only after the user opened
 the matching header dropdown:

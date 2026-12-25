@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { magpieDisplayPercent, magpiePaceCycle, magpieQuotaComparison, magpieQuotaPaceDeadlines, magpieReferenceLeft, magpieWorkStatusPaceCycle, magpieWorkStatusTrend } from './magpie';
+import { isHiddenMagpieWorkStatusWindow, magpieDisplayPercent, magpiePaceCycle, magpieQuotaComparison, magpieQuotaPaceDeadlines, magpieReferenceLeft, magpieWorkStatusPaceCycle, magpieWorkStatusTrend } from './magpie';
 
 test('preserves small signed pace differences and exact equality', () => {
   const start = Date.parse('2026-11-21T10:00:00Z');
@@ -50,6 +50,18 @@ test('the pace cycle is the window length before its reset, read from the window
   // 29% used with 5.8 of 7 days gone is well behind an even week.
   const cycle = magpiePaceCycle('7 days', { windowSeconds: null, resetAt: reset });
   expect(magpieQuotaComparison(cycle, 71, reset - 1.2 * 24 * 60 * 60_000)?.difference).toBeCloseTo(17.142857 - 71, 5);
+});
+
+test('Work Status hides only agy-cli Claude & GPT pool windows', () => {
+  for (const name of ['Claude & GPT · 7 days', 'Claude & GPT · 5 hours', 'Claude & GPT · 5 hours · 2', 'Claude & GPT']) {
+    expect(isHiddenMagpieWorkStatusWindow('agy-cli', name)).toBe(true);
+  }
+  for (const name of ['Gemini · 7 days', 'Gemini · 5 hours', 'credits_balance']) {
+    expect(isHiddenMagpieWorkStatusWindow('agy-cli', name)).toBe(false);
+  }
+  expect(isHiddenMagpieWorkStatusWindow('claude', 'Claude & GPT · 7 days')).toBe(false);
+  expect(isHiddenMagpieWorkStatusWindow('claude', '7 days')).toBe(false);
+  expect(isHiddenMagpieWorkStatusWindow('codex', '5 hours')).toBe(false);
 });
 
 test('five-hour windows have no Work Status trend', () => {
