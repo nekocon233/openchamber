@@ -1059,4 +1059,125 @@ describe('unified native backend contract', () => {
     expect(h.events.slice(beforeBusyRefusal).filter((event) => event.payload.type === 'session.status' && event.payload.properties.status?.type === 'idle')).toEqual([]);
     expect(await h.api.statuses(h.directory)).toEqual({ [busySession.id]: { type: 'busy' } });
   });
+
+  it('compacts verbose tool outputs during multi-model relay handoffs across AGY and Codex without utility summarization', async () => {
+    const h = await setup({
+      catalogBackend: async (backend) => ({
+        status: 'ok',
+        models: [{
+          id: `${backend}-model`,
+          name: backend,
+          contextWindow: backend === 'antigravity' ? null : 64000,
+          outputLimit: 8192,
+          efforts: ['high'],
+          defaultEffort: 'high',
+          input: { image: false, pdf: false },
+        }],
+      }),
+      smallModels: async () => { throw new Error('Relay handoff must not invoke utility summarization for verbose tool outputs'); },
+    });
+    const session = await h.conversation('antigravity');
+    const scriptedTurns = [
+      { toolOutput: `RAW_AGY_READ_${'a'.repeat(300_000)}`, text: 'AGY initial proposal' },
+      { toolOutput: `RAW_CODEX_GREP_${'b'.repeat(300_000)}`, text: 'Codex review critique\nRELAY_DECISION: continue' },
+      { toolOutput: `RAW_AGY_CHECK_${'c'.repeat(200_000)}`, text: 'AGY updated proposal\nRELAY_DECISION: continue' },
+      { toolOutput: `RAW_CODEX_VERIFY_${'d'.repeat(200_000)}`, text: 'Codex agrees\nRELAY_DECISION: agree' },
+      { toolOutput: '', text: 'Final synthesized relay plan' },
+    ];
+    let turnIndex = 0;
+    const basePrompt = h.native.prompt;
+    h.hold();
+    h.native.prompt = async (sourceId, request) => {
+      const turn = scriptedTurns[turnIndex++];
+      await basePrompt(sourceId, request);
+      if (turn) {
+        const source = h.sources.get(sourceId);
+        const assistant = source.records.at(-1);
+        assistant.parts = [];
+        if (turn.toolOutput) {
+          assistant.parts.push(buildToolPart({
+            id: `${assistant.info.id}_tool`,
+            messageID: assistant.info.id,
+            sessionID: sourceId,
+            callID: `call_${turnIndex}`,
+            tool: 'read',
+            input: { filePath: `/repo/turn-${turnIndex}.ts` },
+            title: `Read turn-${turnIndex}.ts`,
+            metadata: {},
+            result: { status: 'completed', output: turn.toolOutput, end: 2 },
+            start: 1,
+          }));
+        }
+        assistant.parts.push(buildTextPart({
+          id: `${assistant.info.id}_text`,
+          messageID: assistant.info.id,
+          sessionID: sourceId,
+          text: turn.text,
+          start: 3,
+          end: 4,
+        }));
+      }
+      queueMicrotask(() => h.complete(sourceId));
+    };
+
+    const agyParticipant = { model: selection('antigravity').model, variant: 'high', label: 'AGY' };
+    const codexParticipant = { model: selection('codex').model, variant: 'high', label: 'Codex' };
+    await h.api.startRelay(session.id, {
+      directory: h.directory,
+      messageID: `ncv_u_${randomUUID()}`,
+      parts: [{ type: 'text', text: 'Design a resilient sync protocol' }],
+      participants: [agyParticipant, codexParticipant],
+    });
+
+    await vi.waitFor(async () => {
+      const current = await h.api.getSession(session.id, h.directory);
+      expect(current.metadata.openchamber.native.relay?.status).toBe('ready_to_execute');
+    });
+
+    const handoffRequests = h.requests.slice(1);
+    expect(handoffRequests.length).toBe(4);
+    for (const entry of handoffRequests) {
+      expect(entry.request.instructions).toContain('Design a resilient sync protocol');
+      expect(entry.request.instructions).not.toContain('RAW_AGY_READ_');
+      expect(entry.request.instructions).not.toContain('RAW_CODEX_GREP_');
+    }
+    expect(handoffRequests[0].request.instructions).toContain('[assistant · antigravity-native/antigravity-model]');
+    expect(handoffRequests[0].request.instructions).toContain('AGY initial proposal');
+    expect(handoffRequests[0].request.instructions).toContain('Read turn-1.ts');
+    expect(handoffRequests[1].request.instructions).toContain('[assistant · codex-native/codex-model]');
+    expect(handoffRequests[1].request.instructions).toContain('Codex review critique');
+
+    h.native.prompt = basePrompt;
+    await h.send(session.id, 'antigravity', 'Manual build turn before dismissing relay');
+    const agySourceId = h.requests.at(-1).id;
+    const manualAssistant = h.sources.get(agySourceId).records.at(-1);
+    manualAssistant.parts = [
+      buildToolPart({
+        id: `${manualAssistant.info.id}_build_tool`,
+        messageID: manualAssistant.info.id,
+        sessionID: agySourceId,
+        callID: 'call_build_1',
+        tool: 'bash',
+        input: { command: 'bun test' },
+        title: 'Run tests',
+        metadata: {},
+        result: { status: 'completed', output: 'MANUAL_BUILD_TOOL_OUTPUT_PRESERVED', end: 5 },
+        start: 4,
+      }),
+      buildTextPart({
+        id: `${manualAssistant.info.id}_build_text`,
+        messageID: manualAssistant.info.id,
+        sessionID: agySourceId,
+        text: 'Manual build complete.',
+        start: 5,
+        end: 6,
+      }),
+    ];
+    h.complete(agySourceId);
+    await h.send(session.id, 'codex', 'Continue build on Codex');
+    const postRelayHandoff = h.requests.at(-1).request.instructions;
+    expect(postRelayHandoff).toContain('MANUAL_BUILD_TOOL_OUTPUT_PRESERVED');
+    expect(postRelayHandoff).not.toContain('RAW_AGY_READ_');
+    expect(postRelayHandoff).not.toContain('RAW_CODEX_GREP_');
+  });
 });

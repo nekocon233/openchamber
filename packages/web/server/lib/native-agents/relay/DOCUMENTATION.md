@@ -37,6 +37,11 @@ transcript projection, context handoffs, aborts, and native cleanup.
 - Automated review and synthesis prompts carry `relayMeta` on the conversation's
   send record so the UI renders compact relay dividers instead of synthetic user
   chat bubbles, while preserving real assistant turns with per-model attribution.
+- Cross-CLI relay handoffs compact read-only tool payloads into bounded
+  summaries while keeping user prompts, attachments, and visible model
+  proposals/critiques verbatim, and enforce Antigravity's 176,000 UTF-8 byte
+  history cap so returning to Antigravity after large exploration turns does
+  not trigger utility-summary timeouts or single-prompt truncation.
 - Persisted records write atomically (`0600`), validate through Zod, quarantine
   corrupt files instead of overwriting them, and recover in-flight runs as
   `stopped` on server restart so a crash never spends tokens automatically.

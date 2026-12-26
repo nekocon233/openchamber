@@ -214,6 +214,37 @@ four-byte UTF-8 character at both ends. The usual summary path applies
 when retained message text and tool excerpts exceed the budget. The stored
 transcript keeps complete tool data.
 
+### Multi-model relay handoff context
+
+For relay-initiated prompts (`relayHandoff: true`, set by `relay/runtime.ts` on
+relay turns and relay execution) and for earlier relay planning turns retained
+in a conversation after a relay ends or pauses (detected across full `entries`
+before per-segment compaction drops later relay turns), `context.js` replaces
+verbose raw tool inputs and outputs with a bounded per-turn summary of tool
+counts, inspected paths or titles, and error details while folding consecutive
+tool-only assistant records from the same model into one summary block. User
+prompts, attachments, and every visible model proposal or critique stay verbatim
+with `[assistant · providerID/modelID]` attribution, and ordinary post-relay
+Build turns keep full tool inputs and outputs even when an ended or paused relay
+banner has not been dismissed.
+
+When a relay handoff targets Antigravity, `context.js` measures transcript size
+in UTF-8 bytes, reuses the latest matching successful Antigravity reply's
+provider-reported context window when present, and caps the history budget at
+176,000 UTF-8 bytes minus any request-level instructions bytes so multi-byte
+prompts and final execution plans stay under Antigravity's 192 kB single-prompt
+input limit.
+
+### Why relay handoffs compact tool outputs and not raw tool payloads
+
+Read-only planning turns routinely execute dozens of file reads and shell
+searches that exceed a megabyte of raw tool output while the visible proposal
+is only tens of kilobytes. Serializing raw tool dumps on every relay switch
+forces chunked utility summarization that times out or fails when no utility
+model is configured. Each next model inspects the workspace directly when it
+needs file details and relies on the full proposals and critiques from prior
+models.
+
 ### Why handoff reuses completed native summaries
 
 The source CLI already continues from its completed checkpoint. Passing the

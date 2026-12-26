@@ -129,7 +129,7 @@ export interface ConversationSourceLifecycle {
 }
 
 export type ConversationPromptRequest = NativePromptInput & {
-  relayMeta?: RelayTurnMeta | undefined;
+  relayMeta?: RelayTurnMeta | undefined; relayHandoff?: boolean | undefined;
 };
 
 export interface ConversationApprovalHook {
@@ -839,7 +839,7 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
         }
         if (!prepared) {
           instructions = await prepareHandoffInstructions({
-            manifest, entries: history.entries.slice(0, end), backend, target, smallModels, signal: controller.signal,
+            manifest, entries: history.entries.slice(0, end), backend, target, smallModels, signal: controller.signal, relayHandoff: Boolean(request.relayMeta || request.relayHandoff), extraInstructionBytes: request.instructions ? Buffer.byteLength(request.instructions) + 2 : 0,
             readCatalog: (targetBackend) => (catalogBackend ? catalogBackend(targetBackend) : native.catalog().then((result) => result.backends[targetBackend])),
             saveCheckpoint: async (checkpoint) => { await update(id, (current) => ({ ...current, checkpoint })); },
           });

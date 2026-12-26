@@ -364,3 +364,397 @@ describe('handoff summary failure boundaries', () => {
     } finally { vi.unstubAllEnvs(); }
   });
 });
+
+describe('multi-model relay context handoff', () => {
+  const agyModel = { providerID: 'antigravity-native', modelID: 'gemini-4-neon' };
+  const codexModel = { providerID: 'codex-native', modelID: 'gpt-6.3-astra' };
+  const toolPart = (tool, input, output, title = '') => ({
+    type: 'tool',
+    tool,
+    state: { status: 'completed', title, input, output },
+  });
+
+  it('compacts verbose tool dumps across consecutive tool-only records when returning to Antigravity', async () => {
+    const agyToolEntries = Array.from({ length: 18 }, (_, index) => ({
+      segmentId: 'seg-agy',
+      record: {
+        info: { id: `agy-tool-${index}`, role: 'assistant', ...agyModel, variant: 'xhigh', time: { completed: index + 1 } },
+        parts: [
+          toolPart('read', { filePath: `/opt/perohub/file-${index}.ts` }, `RAW_AGY_FILE_BODY_${index}_${'a'.repeat(38_000)}`, ''),
+        ],
+      },
+    }));
+    const entries = [
+      { segmentId: 'seg-agy', record: { info: { id: 'u1', role: 'user' }, parts: [{ type: 'text', text: '设计一套多端同步方案' }] } },
+      ...agyToolEntries,
+      {
+        segmentId: 'seg-agy',
+        record: {
+          info: {
+            id: 'agy-proposal', role: 'assistant', ...agyModel, variant: 'xhigh',
+            time: { completed: 100 }, contextWindow: 1_000_000, metadata: { nativeContextSource: 'provider' },
+          },
+          parts: [{ type: 'text', text: 'AGY 完整方案初稿：采用分片同步。' }],
+        },
+      },
+      {
+        segmentId: 'seg-codex',
+        record: {
+          info: {
+            id: 'u2', role: 'user',
+            metadata: { openchamber: { nativeRelay: { runId: 'r1', round: 1, step: 2, stage: 'relaying' } } },
+          },
+          parts: [{ type: 'text', text: '请审阅 Gemini Neon 的方案。' }],
+        },
+      },
+      {
+        segmentId: 'seg-codex',
+        record: {
+          info: { id: 'codex-review', role: 'assistant', ...codexModel, variant: 'max', time: { completed: 200 } },
+          parts: [
+            toolPart('bash', { command: 'rg sync modules/data' }, `RAW_CODEX_GREP_${'b'.repeat(380_000)}`, 'Search sync logic'),
+            { type: 'tool', tool: 'bash', state: { status: 'error', input: { command: 'bun test' }, error: 'Exit code 1: fixture missing' } },
+            { type: 'text', text: 'Codex 审阅意见：需要补充幂等键。\nRELAY_DECISION: continue' },
+          ],
+        },
+      },
+    ];
+
+    const context = await prepareConversationContext({
+      manifest: {
+        directory: '/opt/perohub',
+        historyRevision: 0,
+        active: 'seg-codex',
+        segments: [
+          { id: 'seg-agy', sends: [{ selection: { model: agyModel, variant: 'xhigh' } }] },
+          { id: 'seg-codex', sends: [{ selection: { model: codexModel, variant: 'max' } }] },
+        ],
+      },
+      entries,
+      target: { model: agyModel, variant: 'xhigh' },
+      catalog: { models: [{ id: agyModel.modelID, contextWindow: null }] },
+      relayHandoff: true,
+      signal: new AbortController().signal,
+      smallModels: async () => ({
+        describeSmallModel: async ({ overrideModel }) => (overrideModel?.startsWith('codex-native/')
+          ? { hasLogin: true, inputCharBudget: 32_000 }
+          : null),
+        generateSmallModelText: async () => { throw new Error('Timed out summarizing bloated tool output'); },
+      }),
+      saveCheckpoint: async () => {},
+    });
+
+    expect(context).toContain('设计一套多端同步方案');
+    expect(context).toContain('[assistant · antigravity-native/gemini-4-neon]');
+    expect(context).toContain('AGY 完整方案初稿：采用分片同步。');
+    expect(context).toContain('[assistant · codex-native/gpt-6.3-astra]');
+    expect(context).toContain('Codex 审阅意见：需要补充幂等键。');
+    expect(context).toContain('/opt/perohub/file-0.ts');
+    expect(context).toContain('Exit code 1: fixture missing');
+    expect(context).not.toContain('RAW_AGY_FILE_BODY_0');
+    expect(context).not.toContain('RAW_CODEX_GREP_');
+    expect(context?.match(/\[assistant · antigravity-native\/gemini-4-neon\]/g)?.length).toBe(1);
+    expect(Buffer.byteLength(context ?? '')).toBeLessThan(176_000);
+  });
+
+  it('compacts step-1 tool output and attributes the proposer on the first relay handoff before nativeRelay metadata exists', async () => {
+    const context = await prepareConversationContext({
+      manifest: {
+        directory: '/fixture',
+        historyRevision: 0,
+        active: 'seg-agy',
+        segments: [{ id: 'seg-agy', sends: [{ selection: { model: agyModel, variant: 'xhigh' } }] }],
+      },
+      entries: [
+        { segmentId: 'seg-agy', record: { info: { id: 'u1', role: 'user' }, parts: [{ type: 'text', text: 'Propose architecture' }] } },
+        {
+          segmentId: 'seg-agy',
+          record: {
+            info: { id: 'a1', role: 'assistant', ...agyModel, variant: 'xhigh', time: { completed: 10 } },
+            parts: [
+              toolPart('read', { filePath: '/fixture/app.ts' }, `RAW_STEP1_${'x'.repeat(250_000)}`, 'Read app.ts'),
+              { type: 'text', text: 'Initial architecture proposal.' },
+            ],
+          },
+        },
+      ],
+      target: { model: codexModel, variant: 'max' },
+      catalog: { models: [{ id: codexModel.modelID, contextWindow: 64_000 }] },
+      relayHandoff: true,
+      signal: new AbortController().signal,
+      smallModels: async () => { throw new Error('Compact relay handoff should not require utility summarization'); },
+      saveCheckpoint: async () => {},
+    });
+
+    expect(context).toContain('[assistant · antigravity-native/gemini-4-neon]');
+    expect(context).toContain('Initial architecture proposal.');
+    expect(context).toContain('Read app.ts');
+    expect(context).not.toContain('RAW_STEP1_');
+  });
+
+  it('keeps post-relay build tool outputs verbatim while still compacting earlier relay plan turns', async () => {
+    const context = await prepareConversationContext({
+      manifest: { directory: '/fixture', historyRevision: 0, active: 'seg-codex', segments: [] },
+      entries: [
+        { segmentId: 'seg-agy', record: { info: { id: 'u1', role: 'user' }, parts: [{ type: 'text', text: 'Plan feature' }] } },
+        {
+          segmentId: 'seg-agy',
+          record: {
+            info: { id: 'a1', role: 'assistant', ...agyModel, time: { completed: 10 } },
+            parts: [
+              toolPart('read', { filePath: '/fixture/plan-source.ts' }, `RAW_PLAN_READ_${'p'.repeat(200_000)}`),
+              { type: 'text', text: 'Plan draft' },
+            ],
+          },
+        },
+        {
+          segmentId: 'seg-codex',
+          record: {
+            info: { id: 'u2', role: 'user', metadata: { openchamber: { nativeRelay: { runId: 'r1', round: 1, step: 2, stage: 'synthesizing' } } } },
+            parts: [{ type: 'text', text: 'Synthesize final plan' }],
+          },
+        },
+        {
+          segmentId: 'seg-codex',
+          record: {
+            info: { id: 'a2', role: 'assistant', ...codexModel, time: { completed: 20 } },
+            parts: [{ type: 'text', text: 'Final agreed plan' }],
+          },
+        },
+        { segmentId: 'seg-codex', record: { info: { id: 'u3', role: 'user' }, parts: [{ type: 'text', text: 'Implement the plan now' }] } },
+        {
+          segmentId: 'seg-codex',
+          record: {
+            info: { id: 'a3', role: 'assistant', ...codexModel, time: { completed: 30 } },
+            parts: [
+              toolPart('bash', { command: 'bun test' }, 'BUILD_TEST_OUTPUT: 42 passed', 'Run build tests'),
+              { type: 'text', text: 'Implemented changes.' },
+            ],
+          },
+        },
+      ],
+      target: { model: { providerID: 'claude-native', modelID: 'claude-opus' } },
+      catalog: { models: [{ id: 'claude-opus', contextWindow: 64_000 }] },
+      relayHandoff: false,
+      signal: new AbortController().signal,
+      smallModels: async () => { throw new Error('Compacting earlier relay plan turns avoids unnecessary summary'); },
+      saveCheckpoint: async () => {},
+    });
+
+    expect(context).not.toContain('RAW_PLAN_READ_');
+    expect(context).toContain('/fixture/plan-source.ts');
+    expect(context).toContain('BUILD_TEST_OUTPUT: 42 passed');
+  });
+
+  it('reuses observed Antigravity context window up to 176 kB UTF-8 and summarizes when Chinese relay prose exceeds 176 kB', async () => {
+    const manifest = {
+      directory: '/fixture',
+      historyRevision: 1,
+      active: 'seg-codex',
+      segments: [
+        { id: 'seg-agy', sends: [{ selection: { model: agyModel, variant: 'xhigh' } }] },
+        { id: 'seg-codex', sends: [{ selection: { model: codexModel, variant: 'max' } }] },
+      ],
+    };
+    const relayUser = (id, text) => ({
+      segmentId: 'seg-codex',
+      record: {
+        info: { id, role: 'user', metadata: { openchamber: { nativeRelay: { runId: 'r1', round: 1, step: 2, stage: 'relaying' } } } },
+        parts: [{ type: 'text', text }],
+      },
+    });
+    const baseEntries = [
+      { segmentId: 'seg-agy', record: { info: { id: 'u1', role: 'user' }, parts: [{ type: 'text', text: '多轮中文方案讨论' }] } },
+      {
+        segmentId: 'seg-agy',
+        record: {
+          info: {
+            id: 'a1', role: 'assistant', ...agyModel, variant: 'xhigh',
+            time: { completed: 10 }, contextWindow: 1_000_000, metadata: { nativeContextSource: 'provider' },
+          },
+          parts: [{ type: 'text', text: '案'.repeat(25_000) }],
+        },
+      },
+      relayUser('u2', '第 2 步审阅'),
+      {
+        segmentId: 'seg-codex',
+        record: {
+          info: { id: 'a2', role: 'assistant', ...codexModel, variant: 'max', time: { completed: 20 } },
+          parts: [{ type: 'text', text: '评'.repeat(25_000) }],
+        },
+      },
+    ];
+
+    const fitsIn176k = await prepareConversationContext({
+      manifest,
+      entries: baseEntries,
+      target: { model: agyModel, variant: 'xhigh' },
+      catalog: { models: [{ id: agyModel.modelID, contextWindow: null }] },
+      relayHandoff: true,
+      signal: new AbortController().signal,
+      smallModels: async () => { throw new Error('150 kB UTF-8 prose fits inside observed 176 kB Antigravity budget'); },
+      saveCheckpoint: async () => {},
+    });
+    expect(Buffer.byteLength(fitsIn176k ?? '')).toBeGreaterThan(145_000);
+    expect(Buffer.byteLength(fitsIn176k ?? '')).toBeLessThan(177_000);
+
+    const summaryCalls = [];
+    const oversizedChinese = [
+      ...baseEntries,
+      relayUser('u3', '第 3 步审阅'),
+      {
+        segmentId: 'seg-codex',
+        record: {
+          info: { id: 'a3', role: 'assistant', ...codexModel, variant: 'max', time: { completed: 30 } },
+          parts: [{ type: 'text', text: '议'.repeat(16_000) }],
+        },
+      },
+    ];
+    const summarized = await prepareConversationContext({
+      manifest,
+      entries: oversizedChinese,
+      target: { model: agyModel, variant: 'xhigh' },
+      catalog: { models: [{ id: agyModel.modelID, contextWindow: null }] },
+      relayHandoff: true,
+      signal: new AbortController().signal,
+      smallModels: async () => ({
+        describeSmallModel: async ({ overrideModel }) => (overrideModel?.startsWith('codex-native/')
+          ? { hasLogin: true, inputCharBudget: 64_000 }
+          : null),
+        generateSmallModelText: async ({ model }) => {
+          summaryCalls.push(model);
+          return { text: 'Earlier Chinese relay discussion summary.' };
+        },
+      }),
+      saveCheckpoint: async () => {},
+    });
+    expect(summaryCalls.length).toBeGreaterThan(0);
+    expect(summarized).toContain('Earlier Chinese relay discussion summary.');
+    expect(Buffer.byteLength(summarized ?? '')).toBeLessThan(177_000);
+  });
+
+  it('keeps earlier relay planning turns compacted after a later segment compacts away nativeRelay markers', async () => {
+    const context = await prepareConversationContext({
+      manifest: { directory: '/fixture', historyRevision: 0, active: 'seg-codex', segments: [] },
+      entries: [
+        { segmentId: 'seg-agy', record: { info: { id: 'u1', role: 'user' }, parts: [{ type: 'text', text: 'Original relay request' }] } },
+        {
+          segmentId: 'seg-agy',
+          record: {
+            info: { id: 'a1', role: 'assistant', ...agyModel, variant: 'xhigh', time: { completed: 10 }, contextWindow: 1_000_000, metadata: { nativeContextSource: 'provider' } },
+            parts: [
+              toolPart('read', { filePath: '/fixture/step1.ts' }, `RAW_STEP1_COMPACTED_${'z'.repeat(250_000)}`),
+              { type: 'text', text: 'Step 1 AGY plan' },
+            ],
+          },
+        },
+        {
+          segmentId: 'seg-codex',
+          record: {
+            info: { id: 'u2', role: 'user', metadata: { openchamber: { nativeRelay: { runId: 'r1', round: 1, step: 2, stage: 'synthesizing' } } } },
+            parts: [{ type: 'text', text: 'Synthesize' }],
+          },
+        },
+        { segmentId: 'seg-codex', record: { info: { id: 'a2', role: 'assistant', ...codexModel, time: { completed: 20 } }, parts: [{ type: 'text', text: 'Final plan' }] } },
+        { segmentId: 'seg-codex', record: { info: { id: 'u3', role: 'user' }, parts: [{ type: 'text', text: 'Execute plan' }] } },
+        { segmentId: 'seg-codex', record: { info: { id: 'c1', role: 'compaction', status: 'completed', summary: 'Codex build checkpoint' }, parts: [] } },
+        { segmentId: 'seg-codex', record: { info: { id: 'u4', role: 'user' }, parts: [{ type: 'text', text: 'Verify build' }] } },
+        {
+          segmentId: 'seg-codex',
+          record: {
+            info: { id: 'a4', role: 'assistant', ...codexModel, time: { completed: 40 } },
+            parts: [
+              toolPart('bash', { command: 'bun test' }, 'POST_COMPACTION_BUILD_OUTPUT'),
+              { type: 'text', text: 'Build verified.' },
+            ],
+          },
+        },
+      ],
+      target: { model: agyModel, variant: 'xhigh' },
+      catalog: { models: [{ id: agyModel.modelID, contextWindow: null }] },
+      relayHandoff: false,
+      signal: new AbortController().signal,
+      smallModels: async () => { throw new Error('Compacted step 1 should fit without summary'); },
+      saveCheckpoint: async () => {},
+    });
+
+    expect(context).not.toContain('RAW_STEP1_COMPACTED_');
+    expect(context).toContain('/fixture/step1.ts');
+    expect(context).toContain('Codex build checkpoint');
+    expect(context).toContain('POST_COMPACTION_BUILD_OUTPUT');
+  });
+
+  it('reserves extraInstructionBytes under Antigravity 176 kB cap and ignores stale older observed windows', async () => {
+    const manifest = {
+      directory: '/fixture',
+      historyRevision: 2,
+      active: 'seg-codex',
+      segments: [{ id: 'seg-codex', sends: [{ selection: { model: codexModel, variant: 'max' } }] }],
+    };
+    const makeEntries = (latestWindow) => {
+      const a2Info = {
+        id: 'a2', role: 'assistant', ...agyModel, variant: 'xhigh',
+        time: { completed: 20 }, metadata: { nativeContextSource: 'provider' },
+      };
+      if (latestWindow !== undefined) a2Info.contextWindow = latestWindow;
+      return [
+        { segmentId: 'seg-agy', record: { info: { id: 'u1', role: 'user' }, parts: [{ type: 'text', text: 'Plan request' }] } },
+        {
+          segmentId: 'seg-agy',
+          record: {
+            info: {
+              id: 'a1', role: 'assistant', ...agyModel, variant: 'xhigh',
+              time: { completed: 10 }, contextWindow: 1_000_000, metadata: { nativeContextSource: 'provider' },
+            },
+            parts: [{ type: 'text', text: '案'.repeat(25_000) }],
+          },
+        },
+        {
+          segmentId: 'seg-agy',
+          record: {
+            info: a2Info,
+            parts: [{ type: 'text', text: '续'.repeat(22_000) }],
+          },
+        },
+      ];
+    };
+    const makeSmallModels = (calls) => async () => ({
+      describeSmallModel: async ({ overrideModel }) => (overrideModel?.startsWith('codex-native/')
+        ? { hasLogin: true, inputCharBudget: 64_000 }
+        : null),
+      generateSmallModelText: async ({ model }) => {
+        calls.push(model);
+        return { text: 'Compact summary fitting under reserved Antigravity cap.' };
+      },
+    });
+
+    const reservedCalls = [];
+    const withReserve = await prepareConversationContext({
+      manifest,
+      entries: makeEntries(1_000_000),
+      target: { model: agyModel, variant: 'xhigh' },
+      catalog: { models: [{ id: agyModel.modelID, contextWindow: null }] },
+      relayHandoff: true,
+      extraInstructionBytes: 40_000,
+      signal: new AbortController().signal,
+      smallModels: makeSmallModels(reservedCalls),
+      saveCheckpoint: async () => {},
+    });
+    expect(reservedCalls.length).toBeGreaterThan(0);
+    expect(Buffer.byteLength(withReserve ?? '') + 40_000).toBeLessThan(177_000);
+
+    const staleCalls = [];
+    const withoutLatestWindow = await prepareConversationContext({
+      manifest,
+      entries: makeEntries(undefined),
+      target: { model: agyModel, variant: 'xhigh' },
+      catalog: { models: [{ id: agyModel.modelID, contextWindow: null }] },
+      relayHandoff: true,
+      signal: new AbortController().signal,
+      smallModels: makeSmallModels(staleCalls),
+      saveCheckpoint: async () => {},
+    });
+    expect(staleCalls.length).toBeGreaterThan(0);
+    expect(Buffer.byteLength(withoutLatestWindow ?? '')).toBeLessThan(129_000);
+  });
+});

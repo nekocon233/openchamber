@@ -218,12 +218,13 @@ export const createNativeRelayRuntime = ({
     promptInFlight.add(saved.conversationId);
     pendingIdleAfterPrompt.delete(saved.conversationId);
     try {
-      const request: ConversationPromptRequest & { relayMeta?: RelayTurnMeta | undefined } = {
+      const request: ConversationPromptRequest = {
         directory: saved.directory,
         messageID: options.messageID,
         parts: options.parts,
         model: options.participant.model,
         agent: 'plan',
+        relayHandoff: true,
       };
       if (options.participant.variant !== undefined) request.variant = options.participant.variant;
       if (options.instructions !== undefined) request.instructions = options.instructions;
@@ -641,6 +642,7 @@ export const createNativeRelayRuntime = ({
           parts: [{ type: 'text', text: buildExecutePrompt() }],
           model: input.model,
           agent: 'build',
+          relayHandoff: true,
         };
         if (input.variant !== undefined) request.variant = input.variant;
         if (instructions !== undefined) request.instructions = instructions;

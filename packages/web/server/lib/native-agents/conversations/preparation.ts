@@ -75,6 +75,8 @@ export const prepareHandoffInstructions = async ({
   smallModels,
   signal,
   saveCheckpoint,
+  relayHandoff = false,
+  extraInstructionBytes = 0,
 }: {
   manifest: ConversationManifest;
   entries: ReadonlyArray<ConversationHistoryEntry>;
@@ -84,6 +86,8 @@ export const prepareHandoffInstructions = async ({
   smallModels: () => Promise<ContextSmallModelService>;
   signal: AbortSignal;
   saveCheckpoint: (checkpoint: ConversationCheckpoint) => Promise<void>;
+  relayHandoff?: boolean | undefined;
+  extraInstructionBytes?: number | undefined;
 }): Promise<string | undefined> => {
   if (entries.length === 0) return undefined;
   const catalog = await readCatalog(backend);
@@ -101,6 +105,8 @@ export const prepareHandoffInstructions = async ({
     smallModels,
     signal,
     saveCheckpoint,
+    relayHandoff,
+    extraInstructionBytes,
   });
   signal.throwIfAborted();
   return instructions;
