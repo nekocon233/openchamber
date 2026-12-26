@@ -1,11 +1,16 @@
 import { areRemoteMachineFilesBlocked, REMOTE_MACHINE_FILES_BLOCKED_ERROR, ENTERPRISE_MODE_ERROR, isEnterpriseMode, isProviderConnectRequest, routeSegments } from '../enterprise-mode.js';
+import { isRecord } from '../shared/object-guards.js';
+import type { JsonValue } from '../event-stream/contracts.js';
+import type { ControlInput } from '../openchamber-control/contracts.js';
 import { isProviderLogoWrite, matchesProviderAction } from '../appearance/provider-logo-id.js';
 import { NODE_AGENT_ROUTE } from './agent-actions.js';
+import { admittedSessionOf } from './push-rule.js';
 
 export const HOST_ONLY_ROUTES = Object.freeze([
   '/api/auth',
   '/api/client-auth',
   '/api/config/settings',
+  '/api/environment',
   '/api/config/themes',
   '/api/themes',
   '/api/push',
@@ -34,9 +39,11 @@ const INTERNAL_NODE_ROUTES = [
   '/api/openchamber/node/workflow-agent',
   '/api/openchamber/node/outbox',
   '/api/openchamber/node/slots',
+  '/api/openchamber/node/icon',
   '/api/openchamber/node/satellite',
   '/api/openchamber/node/projects/files',
   '/api/openchamber/node/session-move',
+  '/api/openchamber/node/secret',
 ];
 
 const READ_METHODS = new Set(['GET', 'HEAD']);
@@ -66,6 +73,13 @@ export const isMachineSignInRoute = (method: string, pathname: string) =>
 
 export const isProviderToggle = (method: string, pathname: string) =>
   method === 'PUT' && /^api\/provider\/[^/]+\/disabled$/i.test(routeSegments(pathname)?.join('/') ?? '');
+
+export const marksHubRoute = (method: string, pathname: string) => admittedSessionOf(method, pathname) !== null || isMachineSignInRoute(method, pathname) || isProviderToggle(method, pathname)
+  || /^\/api\/(?:browser-control\/|openchamber\/secret\/)/i.test(pathname)
+  || /^\/api\/(?:routing|environment)(?:\/|$)/i.test(pathname)
+  || /^\/api\/quota\/(?:credentials(?:\/|$)|[^/]+\/(?:gift-reset|limit-resets?)(?:\/|$))/i.test(pathname)
+  || /^\/api\/config\/plugins(?:\/|$)/i.test(pathname)
+  || /^\/api\/(?:provider\/[^/]+\/source|config(?:\/mcp(?:\/[^/]+)?)?)\/?$/i.test(pathname);
 
 export const isClassifierWrite = (method: string, pathname: string) =>
   !READ_METHODS.has(method) && /^api\/(?:config\/machine-classification|routing)\/(?:token|classifier)(?:\/|$)/i.test(routeSegments(pathname)?.join('/') ?? '');
@@ -123,6 +137,11 @@ export function machineReadPath(method: string, pathname: string) {
   const source = /^\/api\/provider\/([^/]+)\/source$/i.exec(canonical);
   if (source?.[1]) return `/api/provider/${encodeURIComponent(source[1])}/source/machine`;
   return pathname;
+}
+
+export function squadArtifactRefusal(action: JsonValue | undefined, input: JsonValue | ControlInput | undefined): NodeRouteRefusal | null {
+  if (action !== 'lead.poolDetails' || !isRecord(input) || !('artifactId' in input) || !areRemoteMachineFilesBlocked()) return null;
+  return { status: 403, code: 'enterprise_mode', message: 'The administrator turned off sharing squad attachments between machines.' };
 }
 
 export const classifyNodeRoute = (method: string, pathname: string): NodeRouteRefusal | null => {

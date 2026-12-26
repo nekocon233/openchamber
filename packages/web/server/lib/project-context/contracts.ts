@@ -170,7 +170,7 @@ export interface PlanSessionInput {
 }
 
 export interface ProjectContextDependencies {
-  fsPromises: Pick<typeof fs, 'readFile' | 'writeFile' | 'mkdir' | 'rename' | 'rm' | 'readdir' | 'stat' | 'access' | 'copyFile' | 'open' | 'lstat'>;
+  fsPromises: Pick<typeof fs, 'readFile' | 'writeFile' | 'mkdir' | 'rename' | 'rm' | 'readdir' | 'stat' | 'access' | 'copyFile' | 'open' | 'lstat' | 'realpath' | 'readlink' | 'chmod'>;
   path: Pick<typeof path, 'join' | 'dirname' | 'basename'>;
   knowledgeDirPath: string;
   createId?: () => string;

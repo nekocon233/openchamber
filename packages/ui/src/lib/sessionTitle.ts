@@ -138,6 +138,7 @@ export async function generateSessionTitle(input: {
       preferredProviderID: last.assistant.info.providerID,
       preferredModelID: last.assistant.info.modelID,
       restrictToPreferredProvider: true,
+      purpose: 'session-title',
     }),
     directory: input.directory,
   });

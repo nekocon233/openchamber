@@ -17,7 +17,10 @@ export interface GitOptions {
 export interface GitCommandOptions {
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
-  input?: string;
+  input?: string | Uint8Array;
+  indexFile?: string;
+  local?: boolean;
+  signal?: AbortSignal;
 }
 export interface GitCommandResult {
   success: boolean;
@@ -61,9 +64,12 @@ export interface BootstrapStore {
   read(directory: string): Promise<WorktreeBootstrapState | null>;
   remove(directory: string, options?: { ifMissingFailed?: boolean }): Promise<boolean>;
   completeHydration(directory: string): Promise<WorktreeBootstrapState | null>;
+  recoverFailure?(directory: string, expected: WorktreeBootstrapState, ready: WorktreeBootstrapState): Promise<WorktreeBootstrapState | null>;
 }
 export interface BootstrapOptions {
   bootstrapStore?: BootstrapStore | undefined;
+  disposeInstance?: WorktreeRemovalInput['disposeInstance'];
+  recover?: boolean | undefined;
 }
 export const RESOLVED_WORKTREE_START_COMMIT = Symbol('resolvedWorktreeStartCommit');
 
@@ -192,7 +198,6 @@ export interface WorktreeRemovalInput {
   keepUncommittedChanges?: boolean;
   registeredOnly?: boolean;
   deleteLocalBranch?: boolean;
-  createdBranch?: string;
   cancelSetup?: boolean;
   forceLocked?: boolean;
   teardownCommand?: string | undefined;

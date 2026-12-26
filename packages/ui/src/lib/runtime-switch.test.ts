@@ -1,6 +1,5 @@
 import { describe, expect, jest, test } from 'bun:test';
 import {
-  getRuntimeApiBaseUrl,
   getRuntimeKey,
   initializeRuntimeEndpoint,
   isSshForwardedRuntime,
@@ -8,22 +7,16 @@ import {
   subscribeRuntimeEndpointWillChange,
   switchRuntimeEndpoint,
 } from './runtime-switch';
-import { acquireRuntimeUrlAuthToken, clearRuntimeUrlAuthToken, mintGuestFrameUrlAuthToken, refreshRuntimeUrlAuthToken } from './runtime-auth';
+import { acquireRuntimeUrlAuthToken, clearRuntimeUrlAuthToken, getRuntimeBearerTokenSync, mintGuestFrameUrlAuthToken, refreshRuntimeUrlAuthToken } from './runtime-auth';
 import { getRuntimeUrlResolver } from './runtime-url';
 import {
   activateRelayTunnel,
   deactivateRelayTunnel,
   getActiveRelayDescriptor,
+  getActiveRelayTunnel,
 } from './relay/runtime-tunnel';
 
 describe('runtime endpoint switching', () => {
-  test('initializes a main-owned runtime key before a relay API is available', () => {
-    initializeRuntimeEndpoint({ runtimeKey: 'host:relay' });
-
-    expect(getRuntimeKey()).toBe('host:relay');
-    expect(getRuntimeApiBaseUrl()).toBe('');
-  });
-
   test('uses the injected SSH forward at boot and replaces it on host switches', () => {
     const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
     const previousFetch = globalThis.fetch;
@@ -74,6 +67,45 @@ describe('runtime endpoint switching', () => {
       expect(exposed?.hostEncPubJwk).not.toBe(descriptor.hostEncPubJwk);
     } finally {
       deactivateRelayTunnel();
+    }
+  });
+
+  test('a new credential keeps the relay tunnel only for the endpoint it already serves', () => {
+    const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    const previousFetch = globalThis.fetch;
+    const relay = {
+      relayUrl: 'wss://relay.example.com',
+      serverId: 'server-1',
+      hostEncPubJwk: { kty: 'EC', crv: 'P-256', x: 'public-x', y: 'public-y' },
+    };
+    const page = 'openchamber-ui://app';
+    try {
+      globalThis.fetch = Object.assign(async () => new Response(null, { status: 404 }), { preconnect: async () => {} });
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: { dispatchEvent: () => true } });
+
+      switchRuntimeEndpoint({ apiBaseUrl: page, runtimeKey: 'host:relay-1', clientToken: 'revoked', relay });
+      const tunnel = getActiveRelayTunnel();
+      expect(tunnel).not.toBeNull();
+
+      switchRuntimeEndpoint({ apiBaseUrl: page, runtimeKey: 'host:relay-1', clientToken: 'renewed', keepRelay: true });
+      expect(getActiveRelayTunnel()).toBe(tunnel);
+      expect(getRuntimeBearerTokenSync()).toBe('renewed');
+
+      switchRuntimeEndpoint({ apiBaseUrl: page, runtimeKey: 'host:other', clientToken: 'renewed', keepRelay: true });
+      expect(getActiveRelayTunnel()).toBeNull();
+
+      switchRuntimeEndpoint({ apiBaseUrl: page, runtimeKey: 'host:relay-1', clientToken: 'renewed', relay });
+      switchRuntimeEndpoint({ apiBaseUrl: 'http://192.168.1.5:3000', runtimeKey: 'host:relay-1', clientToken: 'renewed', keepRelay: true });
+      expect(getActiveRelayTunnel()).toBeNull();
+
+      switchRuntimeEndpoint({ apiBaseUrl: page, runtimeKey: 'host:relay-1', clientToken: 'renewed', relay });
+      switchRuntimeEndpoint({ apiBaseUrl: page, runtimeKey: 'host:relay-1', clientToken: 'renewed' });
+      expect(getActiveRelayTunnel()).toBeNull();
+    } finally {
+      deactivateRelayTunnel();
+      globalThis.fetch = previousFetch;
+      if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
+      else Reflect.deleteProperty(globalThis, 'window');
     }
   });
 
@@ -156,6 +188,8 @@ describe('runtime endpoint switching', () => {
       const scheduledMint = new Promise<void>((resolve) => { onMint = resolve; });
       jest.advanceTimersByTime(45_000);
       await scheduledMint;
+      // Let the response land before the clock passes the mint's own deadline.
+      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
       jest.advanceTimersByTime(16_000);
       const scheduledToken = await refreshRuntimeUrlAuthToken();
 

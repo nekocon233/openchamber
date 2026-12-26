@@ -32,7 +32,7 @@ import {
   hasActiveSubagent,
 } from './session-turn-activity';
 import { hasSelfOrDescendant } from './open-turn-activity';
-export { collectOpenTurnSessionIds, resolveSessionTurnActivity, useBackgroundWorkSessionIds, useFirstSessionWithOpenTurn, useSessionTurnActivity } from './open-turn-activity';
+export { collectOpenTurnSessionIds, resolveSessionTurnActivity, useBackgroundWorkSessionIds, useFirstSessionWithOpenTurn, useSessionTurnActivityDetails, useSessionTurnActivity } from './open-turn-activity';
 
 // Shared live busy/retry index for every directory. Events update it
 // incrementally and authoritative directory snapshots reconcile it, so each
@@ -89,8 +89,6 @@ const withBackgroundWork = (
   for (const sessionId of shellSessionIds) addWithAncestors(sessionId);
   for (const sessionId of useBackgroundImagesStore.getState().sessionIds) addWithAncestors(sessionId);
   for (const sessionId of tasksBySession.keys()) addWithAncestors(sessionId);
-  for (const sessionId of usePrWatchStore.getState().bySession.keys()) addWithAncestors(sessionId);
-  for (const sessionId of useExtensionWaitsStore.getState().bySession.keys()) addWithAncestors(sessionId);
   return extended ?? activeSessionIds;
 };
 
@@ -100,18 +98,22 @@ export const getOpenTurnSessionIds = (
   tasksBySession: ReadonlyMap<string, unknown> = useSessionBackgroundTasksStore.getState().tasksBySession,
 ): ReadonlySet<string> => withBackgroundWork(activeSessionIds, shellSessionIds, tasksBySession);
 
-export const hasBackgroundWork = (sessionId: string, activeSessionIds: ReadonlySet<string>): boolean => (
+export const hasRunningBackgroundWork = (sessionId: string, activeSessionIds: ReadonlySet<string>): boolean => (
   hasActiveSubagent(sessionId, activeSessionIds)
   || hasSelfOrDescendant(sessionId, useWorkflowActivityStore.getState().runningSessionIds)
   || hasSelfOrDescendant(sessionId, useBackgroundShellsStore.getState().sessionIds)
   || hasSelfOrDescendant(sessionId, useBackgroundImagesStore.getState().sessionIds)
   || hasSelfOrDescendant(sessionId, useSessionBackgroundTasksStore.getState().tasksBySession)
+);
+
+export const hasBackgroundWork = (sessionId: string, activeSessionIds: ReadonlySet<string>): boolean => (
+  hasRunningBackgroundWork(sessionId, activeSessionIds)
   || hasSelfOrDescendant(sessionId, usePrWatchStore.getState().bySession)
   || hasSelfOrDescendant(sessionId, useExtensionWaitsStore.getState().bySession)
 );
 
 const turnStaysOpen = (sessionId: string, activeSessionIds: ReadonlySet<string>): boolean => (
-  activeSessionIds.has(sessionId) || hasBackgroundWork(sessionId, activeSessionIds)
+  activeSessionIds.has(sessionId) || hasRunningBackgroundWork(sessionId, activeSessionIds)
 );
 
 // The last thing an idle session waited on ending closes its turn, the way the
@@ -492,7 +494,7 @@ export const applyGlobalSessionStatusEvents = (directory: string, payloads: read
       notifyTransition(sessionId);
       orderingMutations.push({ type: 'observe', sessionId, phase: 'settled' });
       settledIds.push(sessionId);
-      if (!hasBackgroundWork(sessionId, activeSessionIds)) {
+      if (!hasRunningBackgroundWork(sessionId, activeSessionIds)) {
         timingMutations.push({ type: 'observe', sessionId, phase: 'settled' });
       } else {
         timingMutations.push({ type: 'hold', sessionId });
@@ -567,7 +569,7 @@ export const applyGlobalSessionStatusEvents = (directory: string, payloads: read
 
     for (const settledId of settledIds) {
       forEachAncestorId(settledId, (ancestorId) => {
-        if (activeSessionIds.has(ancestorId) || hasBackgroundWork(ancestorId, activeSessionIds)) return;
+        if (activeSessionIds.has(ancestorId) || hasRunningBackgroundWork(ancestorId, activeSessionIds)) return;
         timingMutations.push({ type: 'observe', sessionId: ancestorId, phase: 'settled' });
       });
     }
@@ -776,10 +778,10 @@ export const applyGlobalSessionStatusSnapshot = (
 
   const orderingScope = mode === 'authoritative' ? orderingKnown : orderingActive;
   reconcileSessionActivitySnapshot(orderingActive, orderingScope);
-  reconcileSessionActivityTiming(
-    withBackgroundWork(useGlobalSessionStatusStore.getState().activeSessionIds),
-    (sessionId) => mode === 'authoritative' && orderingKnown.has(sessionId),
-  );
+  const active = useGlobalSessionStatusStore.getState().activeSessionIds;
+  const running = withBackgroundWork(active);
+  const held = new Set([...running].filter((id) => !active.has(id)));
+  reconcileSessionActivityTiming(running, (id) => mode === 'authoritative' && orderingKnown.has(id), held);
 };
 
 export {

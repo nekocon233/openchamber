@@ -2,9 +2,12 @@ import { describe, expect, test } from 'bun:test';
 import type { JsonValue } from '@openchamber/sdk';
 
 import { browserProviderGuests } from './browser-providers.ts';
+import { compileLeadIconPacks } from './lead-icon-packs.ts';
 import { parseGuestCatalogJson, parseInstalledGuestJson } from './parse.ts';
 import { mayGuestShowOnPhone } from './phone.ts';
 import { enabledGuestSurfaces } from './surfaces.ts';
+import { resolveLeadAvatar } from '@/lib/leadAvatar';
+import { findLeadIcon } from '@/lib/leadIconPack';
 
 /** The readable rows, or null when any row was not readable. */
 const readGuests = (json: string) => {
@@ -13,18 +16,56 @@ const readGuests = (json: string) => {
 };
 
 describe('parseGuestCatalogJson', () => {
+  test('approved icon packs keep their stable references across catalog disappearance and return', () => {
+    const guest = { id: 'hello', name: 'Hello', icon: 'window', revision: 3, capabilities: { requested: ['marks'], granted: ['marks'] } };
+    const manifest = {
+      id: 'Pixel',
+      name: 'Pixel',
+      tint: true,
+      icons: { cat: 'art/cat.png', constructor: 'art/constructor.png' },
+      details: { cat: 'art/cat-white.png' },
+    };
+    const approved = { ...guest, iconPacks: [manifest] };
+    const [readable, duplicate, disabled, unapproved] = readGuests(JSON.stringify({ guests: [
+      approved,
+      { ...approved, iconPacks: [manifest, manifest] },
+      { ...approved, enabled: false },
+      { ...approved, capabilities: { requested: ['marks'], granted: [] } },
+    ] })) ?? [];
+    if (!readable || !duplicate || !disabled || !unapproved) throw new Error('Icon pack fixtures did not parse');
+    expect(readable.iconPacks).toEqual([manifest]);
+    expect(duplicate.iconPacks).toBeUndefined();
+
+    const node = '123456789abc';
+    const avatar = resolveLeadAvatar(1, { icon: 'hello:Pixel:cat', color: '#0e8294' });
+    for (const absent of [disabled, unapproved]) {
+      expect(findLeadIcon(compileLeadIconPacks([absent], node), avatar.icon)).toBeNull();
+    }
+    expect(findLeadIcon(compileLeadIconPacks([readable], node), avatar.icon)).toMatchObject({
+      pack: { id: 'hello:Pixel', name: 'Pixel', tint: true },
+      asset: {
+        kind: 'png',
+        src: { path: '/api/guests/hello/art/cat.png', query: 'v=.3&node=123456789abc' },
+        details: { path: '/api/guests/hello/art/cat-white.png' },
+      },
+    });
+    expect(findLeadIcon(compileLeadIconPacks([readable], node), 'hello:Pixel:constructor')?.asset).toMatchObject({ kind: 'png', details: undefined });
+  });
+
   test('preserves tool input declarations and drops invalid input options without losing the result card', () => {
     const guest = { id: 'recipe', name: 'Recipes', icon: 'code-box', capabilities: { requested: [], granted: [] } };
     const card = { match: 'recipe_run', output: 'card', card: { title: '{output.title}' } };
     const input = { inputCode: { field: ' script ', language: 'javascript' }, hideInputPreview: true };
     const [valid, invalid] = readGuests(JSON.stringify({ guests: [
-      { ...guest, tools: [{ ...card, ...input }] },
-      { ...guest, id: 'recipe-older-client', tools: [
+      { ...guest, tools: [{ ...card, ...input }], toolAccents: [{ match: 'recipe_run', agent: 'input.agent' }] },
+      { ...guest, id: 'recipe-older-client', toolAccents: [{ match: 'recipe_run', color: 'red' }], tools: [
         { ...card, inputCode: { fields: ['script'], language: 'javascript' }, hideInputPreview: 'yes' },
         { ...card, match: 'recipe_legacy', inputCode: { field: '__proto__', language: 'javascript' }, hideInputPreview: true },
       ] },
     ] })) ?? [];
     expect(valid?.tools).toEqual([{ ...card, ...input }]);
+    expect(valid?.toolAccents).toEqual([{ match: 'recipe_run', agent: 'input.agent' }]);
+    expect(invalid?.toolAccents).toBeUndefined();
     expect(invalid?.tools?.[0]?.inputCode).toBeUndefined();
     expect(invalid?.tools?.[0]?.hideInputPreview).toBeUndefined();
     expect(invalid?.tools?.[0]?.card).toEqual(card.card);
@@ -33,10 +74,10 @@ describe('parseGuestCatalogJson', () => {
     expect(invalid?.tools?.[1]?.card).toEqual(card.card);
   });
 
-  test('a block keeps whether its frame answers', () => {
-    const block = { name: 'Card', description: 'Asks', args: ['title'], entry: 'card.html', answers: true };
+  test('the catalog keeps a block\'s answer and JSON argument declarations', () => {
+    const block = { name: 'DeskCard', description: 'Asks', args: ['title', 'spec'], jsonArgs: ['spec'], entry: 'card.html', answers: true };
     const guest = { id: 'hello', name: 'Hello', icon: 'window', capabilities: { requested: [], granted: [] }, source: 'path', blocks: [block] };
-    expect(readGuests(JSON.stringify({ guests: [guest] }))?.[0]?.blocks?.[0]?.answers).toBe(true);
+    expect(readGuests(JSON.stringify({ guests: [guest] }))?.[0]?.blocks).toEqual([block]);
   });
 
   test('a row keeps its phone opt-in, and the phone shows only what opted in', () => {
@@ -588,6 +629,39 @@ describe('links on a catalog row', () => {
       const parsed = parseInstalledGuestJson(JSON.stringify(row(broken)));
       expect(parsed?.id).toBe('tasks');
       expect(parsed?.links).toBeUndefined();
+    }
+  });
+});
+
+describe('inline widgets on a catalog row', () => {
+  const widget = {
+    name: 'PrStatus',
+    args: ['url'],
+    urls: { origin: 'https://github.com', identifierPattern: '^\\d{1,16}$', patterns: [{ path: '^/[^/]{1,256}/[^/]{1,256}/pull/(\\d{1,16})(?:/|$)' }] },
+    widget: { parts: [{ icon: 'github' }, { text: '#{id}' }] },
+    content: true,
+  };
+  const row = (inlineWidgets: unknown) => ({ guest: { id: 'prs', name: 'PRs', icon: 'git-pull-request', capabilities: { requested: ['inlineWidgets'], granted: ['inlineWidgets'] }, inlineWidgets } });
+
+  test('reads the compiled widgets the server serves', () => {
+    expect(parseInstalledGuestJson(JSON.stringify(row([widget])))?.inlineWidgets).toEqual([widget]);
+    const plain = { ...widget, urls: null, content: false };
+    expect(parseInstalledGuestJson(JSON.stringify(row([plain])))?.inlineWidgets).toEqual([plain]);
+  });
+
+  test('widgets this build cannot read drop the widgets, never the row', () => {
+    for (const broken of [
+      [{ ...widget, name: 'pr-status' }],
+      [{ ...widget, urls: { ...widget.urls, origin: 'http://github.com' } }],
+      [{ ...widget, urls: { ...widget.urls, patterns: [] } }],
+      [{ ...widget, widget: { parts: [{ text: 'x', onclick: 'y' }] } }],
+      [{ ...widget, widget: null, content: false }],
+      [],
+      'PrStatus',
+    ]) {
+      const parsed = parseInstalledGuestJson(JSON.stringify(row(broken)));
+      expect(parsed?.id).toBe('prs');
+      expect(parsed?.inlineWidgets).toBeUndefined();
     }
   });
 });

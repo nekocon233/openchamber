@@ -5,6 +5,7 @@ import type { Duplex } from 'node:stream';
 import type { Application, Query, Request } from './shared/http-contracts.js';
 import type { RawData, WebSocket as WsSocket } from './shared/websocket-contracts.js';
 import { trackRequestClientConnection } from './client-auth/client-connections.js';
+import { sendableCloseCode } from './nodes/upstream-socket.js';
 
 export interface DesktopRuntimeConfig {
   apiBaseUrl?: unknown;
@@ -302,7 +303,7 @@ export const attachRealtimeProxy = ({ app, server, getDesktopRuntimeConfig, getU
     });
     upstream.on('close', (code, reason) => {
       if (client.readyState === WebSocket.OPEN || client.readyState === WebSocket.CONNECTING) {
-        client.close(code === 1005 ? 1000 : code === 1006 ? 1011 : code || 1000, reason);
+        client.close(sendableCloseCode(code), reason);
       }
     });
     upstream.on('error', () => {

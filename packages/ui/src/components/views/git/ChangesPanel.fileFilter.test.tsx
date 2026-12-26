@@ -20,8 +20,8 @@ test('hiding file types leaves group and directory bulk actions complete', async
   const { I18nProvider } = await import('@/lib/i18n');
   const { useUIStore } = await import('@/stores/useUIStore');
   const { ChangesPanel } = await import('./ChangesPanel');
-  const previousView = useUIStore.getState().gitChangesViewMode;
-  useUIStore.setState({ gitChangesViewMode: 'tree' });
+  const { gitChangesViewMode, gitChangesViewModeExplicit } = useUIStore.getState();
+  useUIStore.setState({ gitChangesViewMode: 'tree', gitChangesViewModeExplicit: true });
   const calls: string[][] = [];
   const rootNode = document.createElement('div');
   document.body.append(rootNode);
@@ -47,7 +47,7 @@ test('hiding file types leaves group and directory bulk actions complete', async
     expect(calls[1]).toEqual(['src/visible.ts', 'src/hidden.json']);
   } finally {
     await act(async () => root.unmount());
-    useUIStore.setState({ gitChangesViewMode: previousView });
+    useUIStore.setState({ gitChangesViewMode, gitChangesViewModeExplicit });
     dom.happyDOM.cancelAsync();
     for (const [key, descriptor] of originals) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);

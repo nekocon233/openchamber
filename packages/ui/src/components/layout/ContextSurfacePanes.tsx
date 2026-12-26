@@ -15,6 +15,7 @@ import { SideChatSessionLine } from './SideChatSessionLine';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useGuestFullscreen } from '@/hooks/useGuestFullscreen';
+import { useReportBrowserPagesZone } from '@/hooks/useReportBrowserPagesZone';
 import { useGuestTabsInScope } from '@/hooks/useGuestSurfaces';
 import { isSameUpstream } from '@/lib/locations/location';
 import { useDraftRemoteTarget } from '@/lib/locations/useDraftRemoteTarget';
@@ -27,6 +28,7 @@ import { browserPanelKey, useFieldDictationStore, useFieldPanelOpen } from '@/li
 import { knowledgePanelKey } from '@/hooks/useKnowledgeDraft';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import { canDriveBrowserPage } from '@/lib/browser/hostCapability';
 import { registerBrowserCloser, registerBrowserOpener, registerBrowserTabActivity, registerSleepingBrowserTab, setShownBrowserTab } from '@/lib/browser/controlClient';
 import { AGENT_TAB_IDLE_MS, dropIdleAgentTabs, pickLiveBrowserTabs, touchRecentBrowserTab } from '@/lib/browser/liveTabs';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
@@ -51,7 +53,8 @@ import { GuestHeaderControls } from './GuestHeaderControls';
 import { useWorkspaceHosts } from './workspaceHosts';
 import type { GuestStatusControlBinding } from '@/lib/guests/status-controls';
 import { getSessionIDFromDedupeKey } from './contextPanelSessionTitles';
-import { ReceivedPagePanel } from '@/components/chat/sharePages/received/ReceivedPagePanel';
+import { SharedPageBody } from '@/components/chat/sharePages/inbox/SharedPageBody';
+import { parseSharedPageTarget } from '@/components/chat/sharePages/pageRoute';
 import { ZonePane } from './ZonePane';
 import { EditorTreeColumn } from './EditorTreeColumn';
 import { startZoneDragGesture } from './zoneDrag';
@@ -206,6 +209,15 @@ export const ContextSurfacePanes: React.FC = () => {
     right: useOpenWhenSettled(zones.right.isOpen),
     bottom: useOpenWhenSettled(zones.bottom.isOpen),
   };
+  const surfaceMountedRef = React.useRef<{ dir: string; modes: Set<string> }>({ dir: directoryKey, modes: new Set() });
+  if (surfaceMountedRef.current.dir !== directoryKey) {
+    surfaceMountedRef.current = { dir: directoryKey, modes: new Set() };
+  }
+  for (const z of ['left', 'right', 'bottom'] as const) {
+    const mode = zones[z].activeTab?.mode;
+    if (zones[z].isOpen && mode) surfaceMountedRef.current.modes.add(mode);
+  }
+  const paneReady = (mode: string): boolean => surfaceMountedRef.current.modes.has(mode);
   const interactive = {
     left: isZoneExposed(zones.left.isOpen, settledOpen.left, zones.left.activeTab?.mode),
     right: isZoneExposed(zones.right.isOpen, settledOpen.right, zones.right.activeTab?.mode),
@@ -442,6 +454,7 @@ export const ContextSurfacePanes: React.FC = () => {
     loaded.sort((a, b) => (browserTabRenderKey(a.directory, a.id) < browserTabRenderKey(b.directory, b.id) ? -1 : 1));
     return { loadedBrowserTabs: loaded, sleepingBrowserTabs: sleeping };
   }, [contextPanelByDirectory, directoryKey, liveBrowserTabLimit, recentBrowserTabs, recordingPanels, visibleBrowserTabId]);
+  useReportBrowserPagesZone(canDriveBrowserPage() && loadedBrowserTabs.length > 0 ? browserZone.zone : null);
   React.useEffect(() => {
     if (!window.__OPENCHAMBER_ELECTRON__) return;
     const unregister = sleepingBrowserTabs.map((tab) => registerSleepingBrowserTab({
@@ -476,6 +489,11 @@ export const ContextSurfacePanes: React.FC = () => {
     }
     return dockings;
   }, [guests]);
+
+  const terminalTabId = terminalTab?.id ?? null;
+  const handleLastTerminalTabClosed = React.useCallback(() => {
+    if (directoryKey && terminalTabId) closeContextPanelTab(directoryKey, terminalTabId);
+  }, [closeContextPanelTab, directoryKey, terminalTabId]);
 
   const terminalZoneOfPlacement = terminalZone.zone;
   const terminalDragOut = React.useCallback((isOutside: (point: { x: number; y: number }) => boolean) => {
@@ -614,7 +632,7 @@ export const ContextSurfacePanes: React.FC = () => {
           >
             <React.Suspense fallback={null}>
               <ContextPanelHeaderSlotProvider value={editorLayout ? null : headerSlotFor(diffZone.zone, active)}>
-                {folderGonePane && !tab.targetDirectory ? folderGonePane : spacePreparing && !tab.targetDirectory ? <SpacePreparing /> : <DiffView
+                {folderGonePane && !tab.targetDirectory ? folderGonePane : spacePreparing && !tab.targetDirectory ? <SpacePreparing /> : paneReady('diff') ? <DiffView
                   directory={tab.targetDirectory ?? draftSpaceDirectory}
                   visible={detailVisible}
                   fileListHost={editorLayout ? {
@@ -633,7 +651,7 @@ export const ContextSurfacePanes: React.FC = () => {
                   onDiffScopeChange={handleDiffScopeChange}
                   targetFilePath={tab.targetPath}
                   flushContent
-                />}
+                /> : null}
               </ContextPanelHeaderSlotProvider>
             </React.Suspense>
           </ZonePane>
@@ -652,7 +670,7 @@ export const ContextSurfacePanes: React.FC = () => {
               {folderGonePane && !terminalTab.targetDirectory ? folderGonePane : <TerminalView
                 visible={terminalZone.isOpen && terminalZone.activeTab?.mode === 'terminal'}
                 directory={terminalTab.targetDirectory}
-                onLastTabClosed={() => { if (directoryKey) closeContextPanelTab(directoryKey, terminalTab.id); }}
+                onLastTabClosed={handleLastTerminalTabClosed}
               />}
             </ZoneSurfaceDragContext.Provider>
           </ContextPanelHeaderSlotProvider>
@@ -697,7 +715,7 @@ export const ContextSurfacePanes: React.FC = () => {
             hidden={contentHidden(pageZone.zone)}
             className={cn('absolute inset-0', pageZone.activeTab?.id === tab.id ? 'block' : 'hidden')}
           >
-            <ReceivedPagePanel receivedId={tab.targetPath} />
+            <SharedPageBody route={parseSharedPageTarget(tab.targetPath)} />
           </ZonePane>
         );
       })}

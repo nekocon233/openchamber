@@ -3,6 +3,8 @@ import { useWorkspaceViewStateStore } from '@/stores/useWorkspaceViewStateStore'
 import React from 'react';
 import { toast } from '@/components/ui';
 import {
+  diffDraftFileKey,
+  isUnresolvedDiffDraft,
   EMPTY_INLINE_COMMENT_DRAFTS,
   getInlineCommentDraftKey,
   useInlineCommentDraftStore,
@@ -28,6 +30,8 @@ type StoreRange = {
   endLine: number;
   side?: 'original' | 'modified';
 };
+
+export const WalkthroughCommentFileContext = React.createContext<string | null | undefined>(undefined);
 
 interface UseInlineCommentControllerOptions<TRange extends LineRangeBase> {
   source: InlineCommentSource;
@@ -87,6 +91,13 @@ export function useInlineCommentController<TRange extends LineRangeBase>(
   const removeDraft = useInlineCommentDraftStore((state) => state.removeDraft);
 
   const target = useComposerDraftTarget(sessionDirectory ?? effectiveDirectory);
+  const walkthroughFileKey = React.useContext(WalkthroughCommentFileContext);
+  const diffDirectory = origin && 'directory' in origin ? origin.directory ?? target?.directory : target?.directory;
+  const diffFileKey = source === 'diff'
+    ? walkthroughFileKey === undefined && fileLabel && diffDirectory
+      ? diffDraftFileKey(diffDirectory, fileLabel)
+      : walkthroughFileKey ?? undefined
+    : undefined;
   const targetKey = target
     ? getInlineCommentDraftKey(getRuntimeKey(), target.directory, target.sessionKey)
     : null;
@@ -141,12 +152,16 @@ export function useInlineCommentController<TRange extends LineRangeBase>(
   const drafts = React.useMemo(() => {
     if (!target || !fileLabel) return [];
     return sessionDrafts.filter((draft) => (
-      draft.source === source && draft.fileLabel === fileLabel && (
+      draft.source === source && (
+        draft.diffFileKey !== undefined
+          ? draft.diffFileKey === diffFileKey
+          : draft.fileLabel === fileLabel && !isUnresolvedDiffDraft(draft)
+      ) && (
         diffCommentOriginKey(draft.origin) === originKey
         || (draft.origin === undefined && (origin?.kind === 'working-tree' || origin?.kind === 'turn'))
       )
     ));
-  }, [fileLabel, origin?.kind, originKey, sessionDrafts, source, target]);
+  }, [diffFileKey, fileLabel, origin?.kind, originKey, sessionDrafts, source, target]);
 
   React.useEffect(() => {
     if (!target) return;
@@ -229,7 +244,8 @@ export function useInlineCommentController<TRange extends LineRangeBase>(
       return false;
     }
 
-    if (editingDraftId && !useInlineCommentDraftStore.getState().getDrafts(target).some((draft) => draft.id === editingDraftId)) {
+    if (editingDraftId && (!drafts.some((draft) => draft.id === editingDraftId)
+      || !useInlineCommentDraftStore.getState().getDrafts(target).some((draft) => draft.id === editingDraftId))) {
       reset();
       return true;
     }
@@ -249,6 +265,7 @@ export function useInlineCommentController<TRange extends LineRangeBase>(
     const saved = editingDraftId
       ? updateDraft(target, editingDraftId, {
         fileLabel,
+        diffFileKey,
         startLine: normalizedStoreRange.startLine,
         endLine: normalizedStoreRange.endLine,
         side: normalizedStoreRange.side,
@@ -261,6 +278,7 @@ export function useInlineCommentController<TRange extends LineRangeBase>(
       : addDraft(target, {
         source,
         fileLabel,
+        diffFileKey,
         startLine: normalizedStoreRange.startLine,
         endLine: normalizedStoreRange.endLine,
         side: normalizedStoreRange.side,
@@ -280,7 +298,7 @@ export function useInlineCommentController<TRange extends LineRangeBase>(
       requestAnimationFrame(focusChatInput);
     }
     return true;
-  }, [addDraft, drafts, editingDraftId, fileLabel, getCodeForRange, language, origin, reset, selection, source, t, target, toStoreRange, updateDraft]);
+  }, [addDraft, diffFileKey, drafts, editingDraftId, fileLabel, getCodeForRange, language, origin, reset, selection, source, t, target, toStoreRange, updateDraft]);
 
   return {
     drafts,

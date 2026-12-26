@@ -25,6 +25,7 @@ class TestResizeObserver implements ResizeObserver {
   observe(target: Element): void {
     TestResizeObserver.observed.push(target);
     TestResizeObserver.callbacks.set(target, () => this.callback([], this));
+    queueMicrotask(() => this.callback([], this));
   }
   unobserve(): void {}
   disconnect(): void { TestResizeObserver.disconnected += 1; }

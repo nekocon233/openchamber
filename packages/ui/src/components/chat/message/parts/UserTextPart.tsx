@@ -36,7 +36,7 @@ import { extractTerminalContexts } from '@/lib/messages/terminalContext';
 import { readContextPart } from '@/lib/messages/contextParts';
 import UserContextPart from './UserContextPart';
 import { SessionMentionChipsContext, withSessionMentionChips, type SessionMentionChips } from './sessionMentionChips';
-import { ReferenceLinkChipsContext, withReferenceLinkChips, type ReferenceLinkChips } from './referenceLinkChips';
+import { hasLiteralPage, pageMarkdown, ReferenceLinkChipsContext, withReferenceLinkChips, type ReferenceLinkChips } from './referenceLinkChips';
 import { withLineDirectionMarks } from './plainTextLineDirection';
 import { appOwnOrigins } from '@/lib/router/appOrigins';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
@@ -102,7 +102,8 @@ const UserTextPart: React.FC<UserTextPartProps> = ({
     const openContextFile = useUIStore((state) => state.openContextFile);
     const effectiveDirectory = useEffectiveDirectory();
     const { t } = useI18n();
-    const normalizedRenderingMode = normalizeUserMessageRenderingMode(userMessageRenderingMode);
+    const normalizedRenderingMode = normalizeUserMessageRenderingMode(userMessageRenderingMode) === 'markdown'
+        && !hasLiteralPage(textContent, referenceLinkChips) ? 'markdown' : 'plain';
     const isCollapsed = collapsibleUserMessages && !messageExpanded;
     const textRef = React.useRef<HTMLDivElement>(null);
     const skillByName = React.useMemo(() => new Map(skills.map((skill) => [skill.name, skill])), [skills]);
@@ -247,14 +248,14 @@ const UserTextPart: React.FC<UserTextPartProps> = ({
     }, [openCitedAttachment]);
 
     const processedMarkdownContent = React.useMemo(() => {
-        return prepareUserMarkdownContent({
+        return pageMarkdown(prepareUserMarkdownContent({
             textContent,
             agentMention,
             skillNames: new Set(skillByName.keys()),
             attachments: attachmentLinks,
             sessionMentions: { chips: sessionMentionChips, origins: appOwnOrigins() },
-        });
-    }, [agentMention, attachmentLinks, sessionMentionChips, skillByName, textContent]);
+        }), referenceLinkChips);
+    }, [agentMention, attachmentLinks, sessionMentionChips, skillByName, textContent, referenceLinkChips]);
 
     const plainTextNodes = React.useMemo(() => {
         const nodes: InlineTextNode[] = [];
@@ -362,6 +363,7 @@ const UserTextPart: React.FC<UserTextPartProps> = ({
                     isCollapsed && "line-clamp-2",
                     collapsibleUserMessages && isTruncated && !messageExpanded && "cursor-pointer"
                 )}
+                data-user-text-part={part.id}
                 data-user-message-collapsed={isCollapsed && normalizedRenderingMode === 'markdown' ? '' : undefined}
                 ref={textRef}
                 onClick={handleClick}

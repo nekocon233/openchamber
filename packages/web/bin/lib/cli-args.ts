@@ -802,7 +802,7 @@ function parseArgs(argv: string[] = process.argv.slice(2)) {
 
 function showHelp() {
   console.log(`
- OpenChamber - Web interface for the OpenCode AI coding agent
+ OpenChamber - Run coding agents on your own machine
 
 USAGE:
   openchamber [COMMAND] [OPTIONS]

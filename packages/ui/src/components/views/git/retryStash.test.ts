@@ -8,6 +8,8 @@ const gitWithStashes = (initial: Stash[], onPush: (message: string, stashes: Sta
   const stashes = [...initial];
   return {
     stashes,
+    applyGitStash: async () => { throw new Error('unexpected apply'); },
+    dropGitStash: async () => { throw new Error('unexpected drop'); },
     listGitStashes: async () => ({ stashes: stashes.map((entry, index) => ({ ...entry, ref: `stash@{${index}}`, relativeTime: 'now' })) }),
     stashGitChanges: async (_directory: string, options?: { message?: string }) => {
       const created = onPush(options?.message ?? '', stashes);
@@ -24,7 +26,7 @@ describe('stash and retry', () => {
       return true;
     });
 
-    const stash = await createRetryStash(git, '/repo', 'merge', 'feature').push(true);
+    const stash = await createRetryStash(git, '/repo', 'merge', 'feature', async (step) => step).push(true);
 
     expect(stash).toEqual({ pending: true, hash: 'ours' });
   });
@@ -32,7 +34,7 @@ describe('stash and retry', () => {
   test('names no stash to restore when nothing was stashed', async () => {
     const git = gitWithStashes([{ hash: 'old', message: 'On main: earlier work' }], () => false);
 
-    const stash = await createRetryStash(git, '/repo', 'rebase', 'feature').push(true);
+    const stash = await createRetryStash(git, '/repo', 'rebase', 'feature', async (step) => step).push(true);
 
     expect(stash).toEqual({ pending: false, hash: undefined });
   });
@@ -42,7 +44,7 @@ describe('stash and retry', () => {
       stashes.unshift({ hash: 'ours', message: `On main: ${message}` });
       throw new Error('connection reset');
     });
-    const retry = createRetryStash(git, '/repo', 'merge', 'feature');
+    const retry = createRetryStash(git, '/repo', 'merge', 'feature', async (step) => step);
 
     await expect(retry.push(true)).rejects.toThrow('connection reset');
     expect(await retry.mayHaveStashed()).toBe(true);

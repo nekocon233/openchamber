@@ -25,7 +25,9 @@ import { trackerPresentation } from '@/lib/trackers/presentation';
 import { useTrackerDescriptors } from '@/lib/trackers/registry';
 import { getPrStatusLabel } from '@/components/session/sidebar/prStatusLabel';
 import { getIssueStateLook, getTrackerItemStateLook } from '@/components/session/sidebar/sessions/sessionPrSummaries';
-import { fetchSessionKnowledgeSummary, setSessionProjectContextPin, type SessionKnowledgeSummary } from '@/lib/sessionKnowledgeApi';
+import type { SessionKnowledgeSummary } from '@/lib/sessionKnowledgeApi';
+import { useSessionKnowledge } from '@/hooks/useSessionKnowledge';
+import { loadSessionKnowledge, writeSessionKnowledgePin } from '@/stores/useSessionKnowledgeStore';
 import * as sessionActions from '@/sync/session-actions';
 import { useProjectContextStore } from '@/stores/useProjectContextStore';
 import { useAgentMemoryStore } from '@/stores/useAgentMemoryStore';
@@ -145,6 +147,8 @@ const NativeContextSection: React.FC<Props> = ({ sessionId, directory }) => {
   );
 };
 
+const NO_KNOWLEDGE: SessionKnowledgeSummary = { notes: [], plans: [], memory: { global: 0, project: 0 } };
+
 const OpenCodeContextSection: React.FC<Props> = ({ sessionId, directory }) => {
   const { t } = useI18n();
 
@@ -165,28 +169,23 @@ const OpenCodeContextSection: React.FC<Props> = ({ sessionId, directory }) => {
     if (directory) void loadSkills(directory);
   }, [directory, isConnected, loadSkills]);
 
-  const [knowledge, setKnowledge] = React.useState<SessionKnowledgeSummary>(
-    { notes: [], plans: [], memory: { global: 0, project: 0 } },
-  );
-
   const contextEntry = useProjectContextStore((state) => state.entry);
   const loadProjectContext = useProjectContextStore((state) => state.load);
-  const memoryProject = useAgentMemoryStore((state) => state.project);
-  const memoryGlobal = useAgentMemoryStore((state) => state.global);
+  const memoryRevision = useAgentMemoryStore((state) => state.storedRevision);
+  const readMemoryRevisionRef = React.useRef(memoryRevision);
 
   React.useEffect(() => {
     if (!isDraft) return;
     void loadProjectContext();
   }, [isDraft, loadProjectContext]);
 
-  const openchamberMetadataKey = JSON.stringify(session?.metadata?.openchamber ?? null);
+  const knowledgeEntry = useSessionKnowledge(directory, sessionId).entry;
+  const knowledge = knowledgeEntry?.summary ?? NO_KNOWLEDGE;
   React.useEffect(() => {
-    let cancelled = false;
-    void fetchSessionKnowledgeSummary(directory, sessionId).then((summary) => {
-      if (!cancelled) setKnowledge(summary);
-    });
-    return () => { cancelled = true; };
-  }, [directory, sessionId, openchamberMetadataKey, contextEntry, memoryProject, memoryGlobal]);
+    const memoryChanged = readMemoryRevisionRef.current !== memoryRevision;
+    readMemoryRevisionRef.current = memoryRevision;
+    void loadSessionKnowledge(directory, sessionId, { force: memoryChanged });
+  }, [directory, sessionId, memoryRevision]);
 
   const visibleKnowledge = React.useMemo<SessionKnowledgeSummary>(() => {
     if (!isDraft) return knowledge;
@@ -204,9 +203,7 @@ const OpenCodeContextSection: React.FC<Props> = ({ sessionId, directory }) => {
       return;
     }
     if (!directory || !sessionId) return;
-    void setSessionProjectContextPin(directory, sessionId, 'note', noteId, false).then((pins) => {
-      if (pins) setKnowledge((current) => ({ ...current, notes: current.notes.filter((note) => note.id !== noteId) }));
-    });
+    void writeSessionKnowledgePin(directory, sessionId, 'note', noteId, false);
   }, [directory, isDraft, sessionId, setDraftProjectContextPin]);
   const unpinPlan = React.useCallback((planId: string) => {
     if (isDraft) {
@@ -214,9 +211,7 @@ const OpenCodeContextSection: React.FC<Props> = ({ sessionId, directory }) => {
       return;
     }
     if (!directory || !sessionId) return;
-    void setSessionProjectContextPin(directory, sessionId, 'plan', planId, false).then((pins) => {
-      if (pins) setKnowledge((current) => ({ ...current, plans: current.plans.filter((plan) => plan.id !== planId) }));
-    });
+    void writeSessionKnowledgePin(directory, sessionId, 'plan', planId, false);
   }, [directory, isDraft, sessionId, setDraftProjectContextPin]);
 
   const unlinkLinkedThread = React.useCallback((issue: LinkedIssue) => {

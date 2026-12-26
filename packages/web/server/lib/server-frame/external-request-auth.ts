@@ -1,3 +1,4 @@
+import { sendSessionStatus } from '../ui-auth/session-status-response.js';
 import { createTunnelSessionNotificationAuth } from '../notifications/auth-runtime.js';
 import { trackRequestClientConnection } from '../client-auth/client-connections.js';
 import { isString } from '../shared/object-guards.js';
@@ -168,6 +169,10 @@ export const enforceCoreExternalRequestAuth = async ({
 
   if (uiAuthController?.enabled === true && lower === '/auth/session') {
     return next();
+  }
+  if (req.method === 'GET' && lower === '/auth/session' && !req.headers.authorization && uiAuthController && tunnelAuthController) {
+    tunnelAuthController.clearTunnelSessionCookie(req, res);
+    return sendSessionStatus(res, 401, { authenticated: false, locked: true, tunnelLocked: true, accountLogin: uiAuthController.accountLoginStatus() });
   }
   const clientOnly = uiAuthController?.enabled !== true;
   const gate = clientOnly ? uiAuthController?.requireClientAuth : uiAuthController?.requireAuth;

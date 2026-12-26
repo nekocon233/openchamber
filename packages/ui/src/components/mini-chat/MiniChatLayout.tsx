@@ -12,8 +12,9 @@ import { normalizePath } from '@/lib/pathNormalization';
 import { getInlineStartSide, useI18n } from '@/lib/i18n';
 import { invokeDesktop, isElectronShell } from '@/lib/desktop';
 import { useDesktopWindowControlsLayout } from '@/hooks/useDesktopWindowControlsLayout';
+import { useTrafficLightHeaderHeight } from '@/hooks/useTrafficLightHeaderHeight';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { useSessionMessages, useSessions } from '@/sync/sync-context';
+import { useSession, useSessionMessages } from '@/sync/sync-context';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { Icon } from "@/components/icon/Icon";
 import { useContextWindowLimits } from '@/hooks/useContextWindowLimits';
@@ -35,12 +36,13 @@ type MiniChatLayoutProps = {
 
 const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
   const { t, direction } = useI18n();
+  const headerRef = React.useRef<HTMLElement | null>(null);
+  useTrafficLightHeaderHeight(headerRef);
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
   const draftOpen = useSessionUIStore((state) => Boolean(state.newSessionDraft?.open));
   const draftTarget = useSessionUIStore((state) => state.newSessionDraft.target);
   const draftProjectId = useSessionUIStore((state) => state.newSessionDraft?.selectedProjectId ?? null);
   const currentDirectory = useDirectoryStore((state) => state.currentDirectory);
-  const sessions = useSessions();
   const currentSessionMessages = useSessionMessages(currentSessionId ?? '');
   const draftDirectory = useSessionUIStore((state) => {
     if (!state.newSessionDraft?.open) return '';
@@ -57,16 +59,13 @@ const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
   const controlsAtEnd = usesFramelessChrome && !controlsAtStart;
   const macosHeaderSizeClass = hasMacTrafficLights
     ? macosMajor >= 26
-      ? 'h-11'
+      ? 'h-10 min-h-[40px]'
       : macosMajor <= 15
         ? 'h-14'
         : ''
     : '';
 
-  const session = React.useMemo(
-    () => currentSessionId ? sessions.find((entry) => entry.id === currentSessionId) ?? null : null,
-    [currentSessionId, sessions],
-  );
+  const session = useSession(currentSessionId) ?? null;
 
   React.useEffect(() => {
     if (!isElectronShell()) return;
@@ -135,6 +134,7 @@ const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
 
   return (
     <header
+      ref={headerRef}
       data-theme-part="header"
       className={cn(
         'relative flex items-center gap-3',
@@ -219,9 +219,9 @@ export const MiniChatLayout: React.FC<MiniChatLayoutProps> = ({ mode, autoOpenDr
 
   return (
     <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-background text-foreground">
-      <ThemeBackdrop />
       <MiniChatHeader mode={mode} />
-      <main className="relative min-h-0 flex-1">
+      <main className="relative min-h-0 flex-1 overflow-clip">
+        {!unavailable && <ThemeBackdrop />}
         {unavailable ? (
           <div className="flex h-full items-center justify-center px-6 text-center typography-ui-label text-muted-foreground">
             <div className="max-w-sm rounded-lg border border-[var(--interactive-border)] bg-[var(--surface-elevated)] px-4 py-3">

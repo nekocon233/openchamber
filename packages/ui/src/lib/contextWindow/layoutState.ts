@@ -7,7 +7,7 @@ import {
   resolveZoneActiveTab,
   settleZones,
   withZoneView,
-  zoneOfMode,
+  zoneOfMode, type DefaultContextZone,
   type ContextZone,
   type ContextZonePlacement,
 } from '@/lib/workspace/zones';
@@ -106,11 +106,11 @@ export const explicitPanelWindowPlacement = (
   return Object.fromEntries([...modes].map((mode) => [mode, zoneOfMode(placement, mode)])) satisfies ContextWindowPlacement;
 };
 
-export const carryShownSurfaces = (byDirectory: ContextPanels, from: ContextZonePlacement, to: ContextZonePlacement): ContextPanels => (
+export const carryShownSurfaces = (byDirectory: ContextPanels, from: ContextZonePlacement, to: ContextZonePlacement, defaultZone: DefaultContextZone = 'right'): ContextPanels => (
   Object.fromEntries(Object.entries(byDirectory).map(([directory, panel]) => {
     const shown = CONTEXT_ZONES.flatMap((zone) => {
       if (!getZoneView(panel, zone).isOpen) return [];
-      const tab = resolveZoneActiveTab(panel, from, zone);
+      const tab = resolveZoneActiveTab(panel, from, zone, defaultZone);
       return tab ? [tab] : [];
     });
     let next: ContextPanelDirectoryState = {
@@ -122,12 +122,12 @@ export const carryShownSurfaces = (byDirectory: ContextPanels, from: ContextZone
     };
     const filled = new Set<ContextZone>();
     for (const tab of shown) {
-      const zone = zoneOfMode(to, tab.mode);
+      const zone = zoneOfMode(to, tab.mode, defaultZone);
       if (filled.has(zone)) continue;
       filled.add(zone);
       next = withZoneView(next, zone, { isOpen: true, expanded: false, activeTabId: tab.id });
     }
-    return [directory, settleZones(next, to)];
+    return [directory, settleZones(next, to, defaultZone)];
   }))
 );
 

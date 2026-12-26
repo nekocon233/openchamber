@@ -284,7 +284,7 @@ export const createSessionAssistRuntime = ({
       headers,
     });
     const requestOptions = () => ({ signal: AbortSignal.any([signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)]) });
-    const native: false = false;
+    const native = false as const;
     return {
       native,
       parentId: (session: Parameters<typeof sessionParentId>[0]) => sessionParentId(session),
@@ -309,7 +309,7 @@ export const createSessionAssistRuntime = ({
     directory: string,
     signal: AbortSignal,
   ) => {
-    const native: true = true;
+    const native = true as const;
     return {
       native,
       parentId: (session: NativeAssistSession) => session.parentID ?? null,

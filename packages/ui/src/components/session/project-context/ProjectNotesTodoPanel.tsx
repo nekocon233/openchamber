@@ -1,3 +1,4 @@
+import { useKnowledgeNoteRequest } from '@/hooks/useKnowledgeNoteRequest';
 import React from 'react';
 import { PROJECT_KNOWLEDGE_TABS } from '@openchamber/sdk';
 
@@ -38,6 +39,7 @@ interface ProjectNotesTodoPanelProps {
   visible?: boolean;
   canCreateWorktree?: boolean;
   onActionComplete?: () => void;
+  onNavigatedToChat?: () => void;
 }
 
 const TAB_ORDER = [...PROJECT_KNOWLEDGE_TABS, 'memory'] as const;
@@ -48,7 +50,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
   executionDirectory = project?.path,
   visible = true,
   canCreateWorktree = false,
-  onActionComplete,
+  onActionComplete, onNavigatedToChat,
 }) => {
   const { t } = useI18n();
 
@@ -85,6 +87,8 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
     setOpenEntry(id ? { section, id } : null);
   }, [activeTab, setOpenEntry]);
   const openNote = React.useCallback((id: string | null) => openEntryIn('notes', id), [openEntryIn]);
+  const heldNoteIds = React.useMemo(() => new Set(contextEntry.notes.map((note) => note.id)), [contextEntry.notes]);
+  useKnowledgeNoteRequest({ projectRef: project, visible, notesShown: activeTab === 'notes', heldNoteIds, openNote });
   const openMemory = React.useCallback((id: string | null) => openEntryIn('memory', id), [openEntryIn]);
   const openPlan = React.useCallback((plan: { id: string }) => openEntryIn('plans', plan.id), [openEntryIn]);
   const openPlanFromTodo = React.useCallback((planId: string) => {
@@ -189,6 +193,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
               className={entryOpen ? 'overflow-hidden p-3' : 'px-4 py-1.5'}>
               {activeTab === 'notes' ? (
                 <NotesSection
+                  onNavigatedToChat={onNavigatedToChat}
                   key={stateOwner}
                   loaded={contextEntry.loaded}
                   legacyDraftProjectPath={projectPath}

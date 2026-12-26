@@ -47,7 +47,7 @@ const projects = create(() => ({ projects: [], activeProjectId: null }));
 const display = create(() => ({ showArchivedSessions: false, toggleArchivedSessions: noOp }));
 const runtime = { vscode: { executeCommand: async () => {} } };
 mock.module('@/stores/useProjectsStore', () => ({ useProjectsStore: projects }));
-mock.module('@/stores/useSessionDisplayStore', () => ({ useSessionDisplayStore: display }));
+mock.module('@/stores/useSessionDisplayStore', () => ({ useSessionDisplayStore: display, isSplitByComputer: () => false }));
 mock.module('@/stores/useUIStore', () => ({ useUIStore: ui }));
 const { useConfigStore } = await import('@/stores/useConfigStore');
 useConfigStore.setState({ isInitialized: true });
@@ -133,13 +133,27 @@ test('a fresh editor selects the second Chat from the global index while the roo
 
     const workStatusButton = host.querySelector<HTMLButtonElement>('button[data-work-status-toggle]');
     expect(workStatusButton).not.toBeNull();
+    const { ShortcutDispatcher, shortcutRegistry, getEffectiveShortcutCombo } = await import('@/lib/shortcuts');
+    const dispatcher = new ShortcutDispatcher({ registry: shortcutRegistry, getBinding: getEffectiveShortcutCombo });
+    const toggle = () => act(async () => {
+      expect(dispatcher.dispatch(new window.KeyboardEvent('keydown', {
+        key: 'b', code: 'KeyB', ctrlKey: true, altKey: true,
+      }))).toBe(true);
+    });
     expect(workStatusButton?.getAttribute('aria-expanded')).toBe('false');
     await act(async () => workStatusButton?.click());
     expect(workStatusButton?.getAttribute('aria-expanded')).toBe('true');
     expect(ui.getState().workStatusOverlayOpen).toBe(true);
+    await toggle();
+    expect(workStatusButton?.getAttribute('aria-pressed')).toBe('false');
     await act(async () => workStatusButton?.click());
-    expect(workStatusButton?.getAttribute('aria-expanded')).toBe('false');
+    expect(workStatusButton?.getAttribute('aria-expanded')).toBe('true');
+    expect(ui.getState().workStatusOverlayOpen).toBe(true);
+    await toggle();
+    expect(workStatusButton?.getAttribute('aria-pressed')).toBe('false');
     expect(ui.getState().workStatusOverlayOpen).toBe(false);
+    await toggle();
+    expect(ui.getState().workStatusOverlayOpen).toBe(true);
   } finally {
     await act(async () => root.unmount());
   }

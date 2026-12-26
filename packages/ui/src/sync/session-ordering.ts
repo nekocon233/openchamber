@@ -220,6 +220,7 @@ export const compareSessionsByLifecycleOrder = (
   pinnedSessionIds: Set<string>,
   rankById: ReadonlyMap<string, number>,
   openTurnSessionIds: ReadonlySet<string> = EMPTY_OPEN_TURNS,
+  sameParent = parentIdOf(left) === parentIdOf(right),
 ): number => {
   const leftRunning = openTurnSessionIds.has(left.id);
   const rightRunning = openTurnSessionIds.has(right.id);
@@ -230,7 +231,7 @@ export const compareSessionsByLifecycleOrder = (
 
   const leftFallback = baselineRank(left, leftPinned);
   const rightFallback = baselineRank(right, rightPinned);
-  if (parentIdOf(left) === parentIdOf(right)) {
+  if (sameParent) {
     const rankDelta = getSessionLifecycleOrderValue(right, rankById, rightPinned)
       - getSessionLifecycleOrderValue(left, rankById, leftPinned);
     if (rankDelta !== 0) return rankDelta;

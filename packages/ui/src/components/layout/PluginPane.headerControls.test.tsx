@@ -108,7 +108,7 @@ test('panel and page frames publish titlebar controls across project switches wh
       payload: { surface: 'panel', features: { statusControls: true } },
     });
 
-    // When item prop is omitted (rail panel), a pending Remote Desktop URL is delivered once and cleared on iframe reload.
+    // The panel delivers a pending Remote Desktop URL once. A repeated hello cannot replay it.
     await act(async () => {
       useGuestItemStore.getState().setPendingItem('openchamber-builtin-desktop', {
         providerId: 'openchamber-builtin-desktop',
@@ -134,9 +134,7 @@ test('panel and page frames publish titlebar controls across project switches wh
     });
     received.length = 0;
     await send({ channel: 'openchamber.sdk', v: 1, type: 'hello' });
-    expect(received.find((message) => message.type === 'ready')).toMatchObject({
-      payload: { item: null },
-    });
+    expect(received.filter((message) => message.type === 'ready' || message.type === 'item')).toEqual([]);
 
     await send({
       channel: 'openchamber.sdk',

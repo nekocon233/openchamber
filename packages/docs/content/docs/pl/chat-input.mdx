@@ -69,19 +69,33 @@ Możesz też wkleić obraz albo przeciągnąć plik wprost na pole czatu. Niezal
 
 Przy plikach Word, PowerPoint, Excel i OpenDocument (docx, pptx, xlsx, odt, odp, ods), które upuszczasz, wklejasz lub wybierasz, OpenChamber pyta, co z nimi zrobić. **Załącz bez zmian** umieszcza oryginał tam, gdzie działa OpenCode, i podaje do niego ścieżkę, aby agent otworzył go własnymi narzędziami. **Przekształć na tekst** wysyła wyodrębniony tekst. Stały wybór ustawisz w **Settings → Chat**, w sekcji **Dokumenty Office**. Plik przeciągnięty z panelu Files lub wspomniany przez `@` działa jak dotąd.
 
+## Wklejanie sformatowanego tekstu
+
+Skopiuj sformatowany tekst, na przykład z Worda, Outlooka, Dokumentów Google albo ze strony internetowej, i wklej go w pole czatu. OpenChamber zachowuje formatowanie jako Markdown (zwykły tekst z prostymi znacznikami), więc agent widzi, co wyróżniono: pogrubienie, kursywę, linki, nagłówki, listy i bloki kodu. Długie wklejenie, które pole czatu proponuje załączyć jako plik, zachowuje ten sam Markdown.
+
+Niektóre wklejenia pozostają zwykłym tekstem: kod skopiowany z edytora lub terminala, komórki arkusza kalkulacyjnego i wszystko, co skopiowano z czatu OpenChamber. W trybie powłoki (wiadomość zaczynająca się od `!`) wklejenie jest zawsze zwykłym tekstem.
+
+Aby wkleić tylko zwykły tekst:
+
+- W przeglądarce naciśnij **Ctrl+Shift+V** w Windows i Linuksie albo **Cmd+Option+Shift+V** w macOS (**Cmd+Shift+V** w Firefoksie).
+- W aplikacji desktopowej naciśnij **Ctrl+Shift+V** w Windows i Linuksie. W każdym systemie możesz kliknąć pole czatu prawym przyciskiem myszy i wybrać **Wklej i dostosuj styl**.
+
+OpenChamber nie dodaje własnego wklejania zwykłego tekstu w rozszerzeniu VS Code ani w aplikacjach na telefon.
+
 ## Uruchamianie polecenia powłoki
 
 Zacznij wiadomość od `!`, a OpenChamber uruchomi ją jako polecenie powłoki i nic nie wyśle do agenta. Naciśnij **Esc** albo usuwaj tekst do pustego pola, aby opuścić tryb powłoki.
 
 ## Klawiatura
 
-- **Enter** wysyła, a **Shift+Enter** zaczyna nowy wiersz. W **Settings → Chat** możesz je zamienić, tak że Enter łamie wiersz, a **Ctrl/Cmd+Enter** wysyła. Ctrl/Cmd+Enter wysyła zawsze.
+- **Enter** wysyła, a **Shift+Enter** zaczyna nowy wiersz. W **Settings → Chat** możesz je zamienić, tak że Enter łamie wiersz, a **Ctrl/Cmd+Enter** wysyła.
+- Gdy agent odpowiada, główny skrót wysyłania działa zgodnie z **Settings → Chat → Follow-up behavior**, czyli **Steer** lub **Queue**. Użyj alternatywnego skrótu, aby dla jednej wiadomości zrobić odwrotnie: **Ctrl/Cmd+Enter**, gdy wysyła Enter, albo **Ctrl/Cmd+Shift+Enter**, gdy wysyła Ctrl/Cmd+Enter. Wysłanie szkicu w trybie Steer wysyła tylko ten szkic i zostawia istniejące wiadomości w kolejce na swoim miejscu.
 - **ArrowUp** i **ArrowDown** przywołują wcześniejsze wiadomości.
 - Gdy wybór jest otwarty, **Ctrl+N** i **Ctrl+P** poruszają się po nim, **Enter** lub **Tab** wybiera, a **Esc** go zamyka.
 
-W rozwiniętym composerze Enter zawsze zaczyna nowy wiersz, a wysyła **Ctrl/Cmd+Enter**.
+W rozwiniętym composerze na desktopie Enter zawsze zaczyna nowy wiersz, **Ctrl/Cmd+Enter** używa ustawionego zachowania dla kolejnych wiadomości, a **Ctrl/Cmd+Shift+Enter** używa odwrotnego zachowania.
 
-Na telefonie Enter zawsze zaczyna nowy wiersz. Wysyła przycisk wysyłania albo **Ctrl/Cmd+Enter**.
+Na telefonie, w tym w pełnoekranowym composerze, Enter zaczyna nowy wiersz, chyba że włączona jest opcja **Klawisz Return wysyła**. Na klawiaturze fizycznej, gdy Enter zaczyna nowy wiersz, **Ctrl/Cmd+Enter** używa ustawionego zachowania dla kolejnych wiadomości, a **Ctrl/Cmd+Shift+Enter** używa odwrotnego; gdy włączona jest opcja **Klawisz Return wysyła**, **Enter** używa ustawionego zachowania, a **Ctrl/Cmd+Enter** odwrotnego.
 
 ## Powiązane
 

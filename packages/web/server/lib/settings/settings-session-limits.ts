@@ -4,6 +4,17 @@ import type { SanitizedSettings, SettingsDocument } from './settings-helpers.js'
 
 const positiveAmount = z.number().positive();
 
+export type SessionGoalLimitSettings = {
+  sessionGoalChecker?: 'classifier' | 'small-model';
+  sessionGoalAuditTimeout?: 'default' | 'custom';
+  sessionGoalAuditTimeoutSeconds?: number;
+};
+
+const fractionalGoalBudget = z.number().positive().lt(1);
+
+export const isStoredFractionalGoalBudget = (key: string, value: SettingsDocument[string]): boolean =>
+  key === 'sessionGoalDefaultBudget' && fractionalGoalBudget.safeParse(value).success;
+
 export const sanitizeSessionLimitSettings = (candidate: SettingsDocument, result: SanitizedSettings) => {
   if (isBoolean(candidate.sessionGoalEnabled)) {
     result.sessionGoalEnabled = candidate.sessionGoalEnabled;
@@ -13,10 +24,15 @@ export const sanitizeSessionLimitSettings = (candidate: SettingsDocument, result
   }
   const maxAutoTurns = z.number().int().min(1).max(200).safeParse(candidate.sessionGoalMaxAutoTurns);
   if (maxAutoTurns.success) result.sessionGoalMaxAutoTurns = maxAutoTurns.data;
+  if (candidate.sessionGoalAuditTimeout === 'default' || candidate.sessionGoalAuditTimeout === 'custom') {
+    result.sessionGoalAuditTimeout = candidate.sessionGoalAuditTimeout;
+  }
+  const auditTimeoutSeconds = z.number().int().min(1).max(3600).safeParse(candidate.sessionGoalAuditTimeoutSeconds);
+  if (auditTimeoutSeconds.success) result.sessionGoalAuditTimeoutSeconds = auditTimeoutSeconds.data;
   if (isBoolean(candidate.sessionGoalDefaultBudgetEnabled)) {
     result.sessionGoalDefaultBudgetEnabled = candidate.sessionGoalDefaultBudgetEnabled;
   }
-  const defaultBudget = positiveAmount.safeParse(candidate.sessionGoalDefaultBudget);
+  const defaultBudget = z.number().min(1).safeParse(candidate.sessionGoalDefaultBudget);
   if (defaultBudget.success) result.sessionGoalDefaultBudget = Math.floor(defaultBudget.data);
   if (isBoolean(candidate.sessionCostAlertsEnabled)) {
     result.sessionCostAlertsEnabled = candidate.sessionCostAlertsEnabled;

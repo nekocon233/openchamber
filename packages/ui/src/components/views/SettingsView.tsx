@@ -1,6 +1,5 @@
 import { SETTINGS_DETAIL_HISTORY_KEY, getSettingsDetailHistoryEntry, getCurrentHistoryState } from './settings-detail-history';
 import React from 'react';
-import { useShallow } from 'zustand/react/shallow';
 import { cn } from '@/lib/utils';
 import {
   formatShortcutForDisplay,
@@ -21,8 +20,8 @@ import { useMcpConfigStore } from '@/stores/useMcpConfigStore';
 import { openMcpSearchResult } from './settingsMcpSearchResult';
 import { getSettingsSnippetsStore } from '@/stores/useSnippetsStore';
 import { projectSettingsTabForSearchTarget, useProjectSettingsTabStore } from '@/components/sections/projects/projectSettingsTabs';
-import { chatSettingsTabForSearchTarget, useChatSettingsTabStore } from '@/components/sections/openchamber/chatSettingsTabs';
-import { themeVariantForSearchTarget, useThemeVariantTabStore } from '@/components/sections/openchamber/themeVariantTab';
+import { openSettingsTabFor } from './openSettingsTabFor';
+import { useVoiceDetail, useVoiceTab } from '@/components/sections/openchamber/voiceSettingsTabs';
 import { useSkillsStore } from '@/stores/useSkillsStore';
 import { NATIVE_PROVIDER_ANTIGRAVITY, NATIVE_PROVIDER_CLAUDE, NATIVE_PROVIDER_CODEX, NATIVE_PROVIDER_DEEPSEEK } from '@/lib/native-agents/ids';
 import { Tooltip, TooltipTrigger } from '@/components/ui/tooltip';
@@ -34,7 +33,7 @@ import { WebSearchPage } from '@/components/sections/websearch/WebSearchPage';
 import { useSettingsRuntimeContext } from '@/hooks/useSettingsRuntimeContext';
 import type { OpenChamberSection } from '@/components/sections/openchamber/types';
 import { OpenChamberPage } from '@/components/sections/openchamber/OpenChamberPage';
-import { useOutboundProxyAvailability } from '@/hooks/useOutboundProxySetting';
+import { useSettingsSearchAvailability } from '@/lib/settings/search-availability';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
 import { SettingsScrollbarTopClearanceContext } from '@/components/sections/shared/settingsScrollbarClearance';
 import {
@@ -43,7 +42,7 @@ import {
   SettingsBadge,
 } from '@/components/sections/shared/SettingsSection';
 import { useDeviceInfo } from '@/lib/device';
-import { isDesktopLocalOriginActive, isDesktopShell } from '@/lib/desktop';
+import { isDesktopShell } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
 import { Icon } from "@/components/icon/Icon";
 import { McpIcon } from '@/components/icons/McpIcon';
@@ -95,12 +94,6 @@ import { pageOrder } from './settingsNavigation';
 
 const SETTINGS_SPLIT_SIDEBAR_WIDTH = 280;
 const SETTINGS_CLOSE_BUTTON_CLEARANCE = 32;
-const openSettingsTabFor = (itemId: string): void => {
-  const chatTab = chatSettingsTabForSearchTarget(itemId);
-  if (chatTab) useChatSettingsTabStore.getState().setTab(chatTab);
-  const themeVariant = themeVariantForSearchTarget(itemId);
-  if (themeVariant) useThemeVariantTabStore.getState().setVariant(themeVariant);
-};
 
 /** How long (in frames, ~0.5 s) a search result or a link waits for its item to render. */
 const PENDING_ITEM_MAX_FRAMES = 30;
@@ -171,20 +164,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
   const isDesktopApp = React.useMemo(() => {
     return isDesktopShell();
   }, []);
-  const isDesktopLocalOrigin = React.useMemo(() => {
-    return isDesktopShell() && isDesktopLocalOriginActive();
-  }, []);
-  const isMac = React.useMemo(() => {
-    return isDesktopShell() && window.__OPENCHAMBER_PLATFORM__ === 'darwin';
-  }, []);
-  const isWindows = React.useMemo(() => {
-    return isDesktopShell() && window.__OPENCHAMBER_PLATFORM__ === 'win32';
-  }, []);
-  const isLinux = React.useMemo(() => {
-    return isDesktopShell() && window.__OPENCHAMBER_PLATFORM__ === 'linux';
-  }, []);
-
-  const overviewFeatureAvailable = useUIStore((state) => state.overviewFeatureAvailable);
   const runtimeCtx = useSettingsRuntimeContext(isDesktopApp, isMobile);
 
   const visiblePages = React.useMemo(() => {
@@ -204,42 +183,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
       .sort((a, b) => (rank.get(a.slug) ?? 999) - (rank.get(b.slug) ?? 999));
   }, [visiblePages]);
 
-  const voiceSettings = useConfigStore(useShallow((state) => ({
-    showMessageTTSButtons: state.showMessageTTSButtons,
-    autoReadAloudEnabled: state.autoReadAloudEnabled,
-    voiceProvider: state.voiceProvider,
-    dictationEnabled: state.dictationEnabled,
-    sttProvider: state.sttProvider,
-  })));
-  const outboundProxySupported = useOutboundProxyAvailability();
+  const availability = useSettingsSearchAvailability(runtimeCtx, isSettingsDialogOpen || isWindowed === true);
   const workspaceLayout = useUIStore((state) => state.workspaceLayout);
   const chatTranscriptStyle = useUIStore((state) => state.chatTranscriptStyle);
-  const searchAvailabilityCtx = React.useMemo(
-    () => ({
-      ...runtimeCtx,
-      isDesktopLocalOrigin,
-      isMac,
-      isWindows,
-      isLinux,
-      voiceSettings,
-      overviewFeatureAvailable,
-      outboundProxySupported,
-      workspaceLayout,
-      chatTranscriptStyle,
-    }),
-    [
-      runtimeCtx,
-      isDesktopLocalOrigin,
-      isMac,
-      isWindows,
-      isLinux,
-      voiceSettings,
-      overviewFeatureAvailable,
-      outboundProxySupported,
-      workspaceLayout,
-      chatTranscriptStyle,
-    ],
-  );
+  const searchAvailabilityCtx = React.useMemo(() => ({ ...availability, workspaceLayout, chatTranscriptStyle }),
+    [availability, workspaceLayout, chatTranscriptStyle]);
   const newSettingPages = getNewSettingPages(searchAvailabilityCtx);
   const hasNewSettings = newSettingPages.some((page) => visiblePages.some((visible) => visible.slug === page));
   React.useEffect(() => {
@@ -389,7 +337,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
       useUIStore.getState().setSettingsProvidersConnectRequested(true);
     }
 
-    if (result.id === 'providers.classification' || result.id === 'providers.classification.format') {
+    if (result.id === 'providers.classification' || result.id.startsWith('providers.classification.')) {
       useUIStore.getState().setSettingsProvidersClassificationRequested(true);
     }
 
@@ -677,10 +625,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
   }, [isMobile, mobileStage, settingsSlug]);
 
   const showBackButton = isMobile && mobileStage !== 'nav';
-  const backButtonTargetsPageSidebar = isMobile
-    && mobileStage === 'page-content'
-    && activePageMeta?.kind === 'split';
-  const mobileBackButtonLabel = backButtonTargetsPageSidebar
+  const voiceDetail = useVoiceDetail(isMobile && mobileStage === 'page-content' && settingsSlug === 'voice');
+  const backButtonTargetsPageSidebar = isMobile && mobileStage === 'page-content' && activePageMeta?.kind === 'split';
+  const mobileBackButtonLabel = backButtonTargetsPageSidebar || voiceDetail
     ? t('settings.view.actions.back')
     : showBackButton
       ? t('settings.view.actions.backToSettings')
@@ -739,6 +686,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
   }, [isMobile, mobileStage, settingsSlug]);
 
   const handleBack = React.useCallback(() => {
+    if (voiceDetail) return useVoiceTab.getState().setTab('voice');
     if (backButtonTargetsPageSidebar) {
       const currentDetail = getSettingsDetailHistoryEntry(window.history.state);
       if (currentDetail?.page === settingsSlug && !runtimeCtx.isVSCode) {
@@ -750,7 +698,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
     }
 
     setMobileStage('nav');
-  }, [backButtonTargetsPageSidebar, runtimeCtx.isVSCode, settingsSlug]);
+  }, [backButtonTargetsPageSidebar, runtimeCtx.isVSCode, settingsSlug, voiceDetail]);
 
   React.useEffect(() => {
     if (!registerBackHandler) {
@@ -1040,9 +988,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
 
           <div className={cn('flex min-w-0 flex-1 items-center gap-2 truncate px-1', MOBILE_HEADER_TITLE_CLASS)}>
             <span className="truncate">
-              {mobileStage === 'nav'
-                ? t('settings.view.home.title')
-                : (activePageMeta ? getPageTitle(activePageMeta.slug) : t('settings.view.home.title'))}
+              {voiceDetail ? t(voiceDetail) : mobileStage !== 'nav' && activePageMeta
+                ? getPageTitle(activePageMeta.slug) : t('settings.view.home.title')}
             </span>
             {mobileStage !== 'nav' && targeted && target.machine && <SettingsMachineMark machine={target.machine} />}
             {(mobileStage === 'nav' && hasNewSettings) && (

@@ -14,10 +14,13 @@ import { isNativeSessionId, isUnifiedNativeSessionId, nativeBackendOfSessionId, 
 import { NativeAgentsRequestError } from '@/lib/native-agents/errors';
 import type { FollowUpQueueSendConfig } from '@/lib/api/types';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
-import { createInputHistorySubmission } from '@/stores/useInputHistoryStore';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { queuedHistorySubmission } from '@/stores/useInputHistoryStore';
 import { isFollowUpQueueClaimAvailable } from '@/lib/followUpQueue';
 import { queuedContextToParts } from '@/components/chat/composer/submit/buildOutgoingMessage';
 import { buildSkillMentionInstruction } from '@/lib/skillMentionInstruction';
+import * as sessionActions from '@/sync/session-actions';
+import { isCompactionAdmitted } from '@/lib/opencode/queued-compaction';
 
 type SessionStatusType = 'idle' | 'busy' | 'retry';
 
@@ -95,7 +98,7 @@ export const buildQueuedAutoSendPayload = (queue: QueuedMessage[]) => {
   return {
     queuedMessageId: queued.id,
     messageId: queued.messageId,
-    historySubmissions: [createInputHistorySubmission(queued.content, queued.attachments ?? [])],
+    historySubmissions: [queuedHistorySubmission(queued.content, queued.attachments ?? [], queued.context)],
     primaryText: queued.content,
     primaryAttachments: queued.attachments ?? [],
     agentMentionName: queued.agentMentionName ?? queued.agentMention,
@@ -105,6 +108,9 @@ export const buildQueuedAutoSendPayload = (queue: QueuedMessage[]) => {
       : queuedContextToParts(queued.context ?? []),
     sendConfig: queued.sendConfig,
     goal: queued.goal ?? null,
+    action: queued.action,
+    actionId: queued.actionId,
+    actionSelection: queued.actionSelection,
   };
 };
 
@@ -120,6 +126,36 @@ const getSendableQueue = (target: MessageQueueTarget, now: number): QueuedMessag
 );
 
 type QueuedAutoSendPayload = NonNullable<ReturnType<typeof buildQueuedAutoSendPayload>>;
+export const runQueuedAutoSendAction = (
+  target: MessageQueueTarget,
+  payload: QueuedAutoSendPayload,
+  requestLeaving: () => Promise<void>,
+  compact: typeof sessionActions.compactSession = sessionActions.compactSession,
+) => {
+  if (payload.action !== 'compact') return null;
+  if (target.runtimeKey !== getRuntimeKey()) throw new Error('Queued compaction belongs to another runtime');
+  if (payload.actionSelection === 'captured' && !(payload.sendConfig?.providerID && payload.sendConfig.modelID)) {
+    throw new Error('Queued compaction lost its captured model selection');
+  }
+  const selection = payload.sendConfig?.providerID && payload.sendConfig.modelID ? {
+    providerID: payload.sendConfig.providerID,
+    modelID: payload.sendConfig.modelID,
+    variant: payload.sendConfig.variant,
+  } : null;
+  if (!payload.actionId) throw new Error('Queued compaction has no stable inbox id');
+  return compact(target.sessionId, selection, target.directory, {
+    id: payload.actionId, mode: 'queue', selection: payload.actionSelection, requestLeaving,
+  });
+};
+
+const heldCompactionWasAdmitted = async (target: MessageQueueTarget, { action, actionId }: QueuedAutoSendPayload): Promise<boolean> => {
+  if (action !== 'compact' || !actionId || target.runtimeKey !== getRuntimeKey()) return false;
+  return isCompactionAdmitted(target.sessionId, actionId, target.directory).catch((error) => {
+    console.warn('[queue] could not check a queued compaction:', error);
+    return false;
+  });
+};
+
 export const sendQueuedAutoSendPayload = (
   target: MessageQueueTarget,
   payload: QueuedAutoSendPayload,
@@ -200,6 +236,7 @@ const resolveSessionSendConfig = (sessionId: string) => {
 /** A claim owns the final payload, its message ID and authorization to finish that item. */
 export const sendClaimedFollowUp = async (
   target: MessageQueueTarget, itemId: string, mode: 'manual' | 'auto', stillEligible?: () => boolean,
+  onAlreadyAdmitted?: () => void,
 ): Promise<boolean> => {
   const expectedRuntime = { runtimeKey: getRuntimeKey(), generation: getRuntimeEndpointGeneration() };
   if (expectedRuntime.runtimeKey !== target.runtimeKey) throw new RuntimeContextChangedError();
@@ -238,13 +275,24 @@ export const sendClaimedFollowUp = async (
     }
     const config = item.sendConfig ?? resolveSessionSendConfig(target.sessionId);
     const payload = buildQueuedAutoSendPayload([item]);
-    if (!payload || !config.providerID || !config.modelID) throw new Error('Queued message has no send configuration');
+    if (!payload) throw new Error('Queued item is missing');
     if (stillEligible && !stillEligible()) {
       await useMessageQueueStore.getState().release(target, itemId, claimId, item.status ?? 'queued', context);
       return false;
     }
-    sending = true;
-    await sendQueuedAutoSendPayload(target, payload, { ...config, providerID: config.providerID, modelID: config.modelID }, expectedRuntime, mode, source);
+    if (payload.action === 'compact') {
+      if (isNativeSessionId(target.sessionId)) throw new Error('Native sessions use their own compact command');
+      if (await heldCompactionWasAdmitted(target, payload)) {
+        onAlreadyAdmitted?.();
+      } else {
+        assertCurrent();
+        await runQueuedAutoSendAction(target, payload, async () => { assertCurrent(); sending = true; });
+      }
+    } else {
+      if (!config.providerID || !config.modelID) throw new Error('Queued message has no send configuration');
+      sending = true;
+      await sendQueuedAutoSendPayload(target, payload, { ...config, providerID: config.providerID, modelID: config.modelID }, expectedRuntime, mode, source);
+    }
   } catch (error) {
     const refusedBusy = error instanceof NativeAgentsRequestError && error.code === 'NATIVE_SESSION_BUSY';
     const status = mode === 'manual' || (sending && !refusedBusy) ? 'staged' : 'queued';
@@ -316,14 +364,16 @@ export function useQueuedMessageAutoSend(enabledOrOptions?: boolean | { enabled?
   const queuedMessages = useMessageQueueStore((state) => state.queuedMessages);
   const sessionStatusRecord = useDirectorySync((state) => state.session_status);
   const currentDirectory = useDirectoryStore((state) => state.currentDirectory);
+  const archivedSessions = useGlobalSessionsStore((state) => state.archivedSessions);
+  const archivedSessionIds = React.useMemo(() => new Set(archivedSessions.map((session) => session.id)), [archivedSessions]);
   const queuedSessionIds = React.useMemo(() => {
     const ids = new Set<string>();
     for (const key of Object.keys(queuedMessages)) {
       const target = parseMessageQueueKey(key);
-      if (target && target.runtimeKey === getRuntimeKey() && target.directory === currentDirectory) ids.add(target.sessionId);
+      if (target && target.runtimeKey === getRuntimeKey() && target.directory === currentDirectory && !archivedSessionIds.has(target.sessionId)) ids.add(target.sessionId);
     }
     return [...ids].sort();
-  }, [currentDirectory, queuedMessages]);
+  }, [archivedSessionIds, currentDirectory, queuedMessages]);
   // Message completion clears the in-flight fallback in
   // resolveQueuedSessionStatusType; subscribe so the queue drains the moment
   // the trailing assistant message completes even if status events were missed.
@@ -376,6 +426,17 @@ export function useQueuedMessageAutoSend(enabledOrOptions?: boolean | { enabled?
 
       // Read the queue back at dispatch time and skip anything already being
       // delivered, rather than trusting the render-time snapshot.
+      for (const row of queueSnapshot) {
+        if (row.action !== 'compact' || row.status !== 'staged' || row.claim) continue;
+        const candidate = buildQueuedAutoSendPayload([row]);
+        if (!candidate || !await heldCompactionWasAdmitted(target, candidate)) continue;
+        if (target.runtimeKey !== getRuntimeKey()) return;
+        const state = useMessageQueueStore.getState();
+        const current = state.getQueueForTarget(target).find((item) => item.id === row.id);
+        if (current && current.actionId === row.actionId && !current.claim && current.status === 'staged') {
+          state.removeFromQueue(target, row.id);
+        }
+      }
       const payload = buildQueuedAutoSendPayload(getSendableQueue(target, Date.now()));
       if (!payload) {
         return;
@@ -391,7 +452,12 @@ export function useQueuedMessageAutoSend(enabledOrOptions?: boolean | { enabled?
 
       inFlightSessionsRef.current.add(inFlightKey);
       try {
-        await sendClaimedFollowUp(target, payload.queuedMessageId, 'auto');
+        let alreadyAdmitted = false;
+        const done = await sendClaimedFollowUp(target, payload.queuedMessageId, 'auto', undefined, () => { alreadyAdmitted = true; });
+        if (done && alreadyAdmitted && target.runtimeKey === getRuntimeKey()) {
+          inFlightSessionsRef.current.delete(inFlightKey);
+          await dispatchSessionQueue(target, useMessageQueueStore.getState().getQueueForTarget(target));
+        }
         sendFailuresRef.current.delete(targetKey);
       } catch {
         const priorFailures = failure?.messageId === payload.queuedMessageId ? failure.failures : 0;

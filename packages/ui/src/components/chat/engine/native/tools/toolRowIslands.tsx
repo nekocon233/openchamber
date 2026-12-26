@@ -46,10 +46,14 @@ export function ToolControllerIsland({ controller, Content, ...props }: ToolRowC
     }
 }
 
-export function ExpandedToolIsland({ part, directory, onToggle, onShowPopup, presentation, headerActionsSlot }: {
+export function ExpandedToolIsland({ part, scriptSource, shellName, shellInsight, directory, onToggle, onInspect, onShowPopup, presentation, headerActionsSlot }: {
+    scriptSource?: ToolRowContentProps['part'];
+    shellName?: string;
+    shellInsight?: React.ComponentProps<typeof ToolRowBody>['shellInsight'];
     part: ToolRowContentProps['part'];
     directory: string;
     onToggle: () => void;
+    onInspect: () => void;
     onShowPopup?: ToolRowContentProps['onShowPopup'];
     presentation: GuestToolRule | null;
     headerActionsSlot: HTMLElement | null;
@@ -57,6 +61,9 @@ export function ExpandedToolIsland({ part, directory, onToggle, onShowPopup, pre
     const storeDirectory = useChatTranscriptDirectory();
     const completion = useToolContentCompletion(part, true, storeDirectory ?? undefined);
     return <ToolRowBody
+        scriptSource={scriptSource}
+        shellName={shellName}
+        shellInsight={shellInsight}
         part={part}
         state={part.state}
         currentDirectory={directory}
@@ -66,6 +73,7 @@ export function ExpandedToolIsland({ part, directory, onToggle, onShowPopup, pre
         headerActionsSlot={headerActionsSlot}
         delegateHeaderTooltips
         onToggle={onToggle}
+        onInspect={onInspect}
         completion={completion}
     />;
 }

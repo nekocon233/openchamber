@@ -2,11 +2,35 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'events';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 
 import { SherpaOfflineRecognizerEngine, SherpaSegmentTranscriptionSession } from './sherpa-recognizer.js';
 
 describe('SherpaOfflineRecognizerEngine', () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it('biases only the current Parakeet stream with tokens from its own vocabulary', () => {
+    const require = createRequire(import.meta.url);
+    const addon = createRequire(require.resolve('sherpa-onnx-node'))('./addon.js');
+    const create = vi.spyOn(addon, 'createOfflineRecognizer').mockReturnValue({});
+    const stream = vi.spyOn(addon, 'createOfflineStream').mockReturnValue({});
+    const dir = mkdtempSync(path.join(tmpdir(), 'parakeet-test-'));
+    try {
+      writeFileSync(path.join(dir, 'tokens'), '▁полу 1\nни 2\nця 3\n▁по 4\nлу 5\n▁По 6\n');
+      const engine = new SherpaOfflineRecognizerEngine({
+        type: 'nemo_transducer', contextual: true, modelDir: dir,
+        files: { encoder: 'tokens', decoder: 'tokens', joiner: 'tokens', tokens: 'tokens' },
+      });
+      engine.createStream('полуниця невідоме');
+      engine.createStream();
+      expect(create.mock.calls[0][0].decodingMethod).toBe('modified_beam_search');
+      expect(stream.mock.calls[0][1]).toBe('▁полу ни ця/▁По лу ни ця');
+      expect(stream.mock.calls[1]).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  });
 
   function decodeNativeResult(json) {
     const require = createRequire(import.meta.url);
@@ -123,14 +147,17 @@ describe('SherpaSegmentTranscriptionSession', () => {
     const session = new SherpaSegmentTranscriptionSession({ engine });
     await session.connect();
 
-    session.appendPcm16(pcm(2));
+    const packet = pcm(2);
+    session.appendPcm16(packet);
     const first = session.takePendingSegment();
 
-    session.appendPcm16(pcm(3));
+    const tail = pcm(10).subarray(-32000);
+    session.appendPcm16(tail);
     const second = session.takePendingSegment();
 
-    expect(first.pcm16.length).toBe(pcm(2).length);
-    expect(second.pcm16.length).toBe(pcm(3).length);
+    expect(first.pcm16).toBe(packet);
+    expect(second.pcm16.equals(tail)).toBe(true);
+    expect(second.pcm16.buffer).not.toBe(tail.buffer);
     expect(first.segmentId).not.toBe(second.segmentId);
   });
 });

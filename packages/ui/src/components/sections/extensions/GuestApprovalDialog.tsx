@@ -24,7 +24,9 @@ const CAPABILITY_ROWS = {
   model: { icon: 'sparkling', titleKey: 'settings.extensions.capability.model', detailKey: 'settings.extensions.capability.model.detail' },
   shells: { icon: 'terminal-box', titleKey: 'settings.extensions.capability.shells', detailKey: 'settings.extensions.capability.shells.detail' },
   knowledge: { icon: 'file-list-2', titleKey: 'settings.extensions.capability.knowledge', detailKey: 'settings.extensions.capability.knowledge.detail' },
+  workflows: { icon: 'flow-chart', titleKey: 'settings.extensions.capability.workflows', detailKey: 'settings.extensions.capability.workflows.detail' },
   microphone: { icon: 'mic', titleKey: 'settings.extensions.capability.microphone', detailKey: 'settings.extensions.capability.microphone.detail' },
+  notify: { icon: 'notification-3', titleKey: 'settings.extensions.capability.notify', detailKey: 'settings.extensions.capability.notify.detail' },
   conversation: { icon: 'chat-history', titleKey: 'settings.extensions.capability.conversation', detailKey: 'settings.extensions.capability.conversation.detail' },
   filesystem: { icon: 'hard-drive-2', titleKey: 'settings.extensions.capability.filesystem', detailKey: 'settings.extensions.capability.filesystem.detail' },
   opencode: { icon: 'plug', titleKey: 'settings.extensions.capability.opencode', detailKey: 'settings.extensions.capability.opencode.detail' },
@@ -40,6 +42,7 @@ const CAPABILITY_ROWS = {
   skills: { icon: 'sparkling', titleKey: 'settings.extensions.capability.skills', detailKey: 'settings.extensions.capability.skills.detail' },
   opencodePlugin: { icon: 'puzzle', titleKey: 'settings.extensions.capability.opencodePlugin', detailKey: 'settings.extensions.capability.opencodePlugin.detail' },
   links: { icon: 'link', titleKey: 'settings.extensions.capability.links', detailKey: 'settings.extensions.capability.links.detail' },
+  inlineWidgets: { icon: 'apps', titleKey: 'settings.extensions.capability.inlineWidgets', detailKey: 'settings.extensions.capability.inlineWidgets.detail' },
   wake: { icon: 'timer', titleKey: 'settings.extensions.capability.wake', detailKey: 'settings.extensions.capability.wake.detail' },
   marks: { icon: 'flag', titleKey: 'settings.extensions.capability.marks', detailKey: 'settings.extensions.capability.marks.detail' },
 } satisfies Record<GuestCapability, { icon: IconName; titleKey: I18nKey; detailKey: I18nKey }>;
@@ -206,6 +209,18 @@ export const GuestApprovalDialog: React.FC<GuestApprovalDialogProps> = ({ guest,
                         {t(guest.links.action === 'attach' ? 'settings.extensions.capability.links.attach'
                           : guestPanelOpensHere(guest) ? 'settings.extensions.capability.links.open' : 'settings.extensions.capability.links.open.phone')}
                       </p>
+                    </div>
+                  ) : null}
+                  {capability === 'inlineWidgets' && guest?.inlineWidgets ? (
+                    <div className="typography-meta mt-0.5 text-foreground">
+                      <ul className="list-disc space-y-0.5 ps-4">
+                        {guest.inlineWidgets.map((widget) => (
+                          <li key={widget.name} className="break-all font-mono">{widget.urls ? `${widget.name}: ${widget.urls.origin}/…` : widget.name}</li>
+                        ))}
+                      </ul>
+                      {guest.inlineWidgets.some((widget) => widget.content) ? (
+                        <p className="mt-0.5 text-muted-foreground">{t('settings.extensions.capability.inlineWidgets.content')}</p>
+                      ) : null}
                     </div>
                   ) : null}
                   {capability === 'marks' ? (

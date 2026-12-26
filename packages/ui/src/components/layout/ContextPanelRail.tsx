@@ -1,5 +1,6 @@
 import React from 'react';
 import { useStableCallback } from '@/hooks/useStableCallback';
+import { WindowMouseSensor } from '@/lib/windowMouseSensor';
 import { ScrollShadow, ScrollShadowBands } from '@/components/ui/ScrollShadow';
 import { useSharedPagesSurfaceShown } from '@/components/chat/sharePages/sharedPagesShown';
 import { countWaitingReceivedPages, useReceivedPagesStore } from '@/components/chat/sharePages/received/receivedPagesStore';
@@ -9,7 +10,6 @@ import { useDefaultContextZone, useIsEditorWorkspaceLayout } from './workspaceLa
 import { DESKTOP_PANEL_MODE, getEditorDesktopTabState } from '@/lib/workspace/editorTabs';
 import {
   DndContext,
-  MouseSensor,
   TouchSensor,
   closestCenter,
   useSensor,
@@ -48,6 +48,8 @@ const restrictToHorizontalRail: Modifier = ({ transform, draggingNodeRect, conta
   }
   return { ...transform, x, y: 0 };
 };
+const VERTICAL_RAIL_MODIFIERS: Modifier[] = [restrictToVerticalRail];
+const HORIZONTAL_RAIL_MODIFIERS: Modifier[] = [restrictToHorizontalRail];
 import type { IconName } from '@/components/icon/icons';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -91,6 +93,7 @@ import { useRepositoryHost, useRepositoryHostProvider } from '@/components/refer
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
 import { pullRequestNavigationKey, usePullRequestSelectionStore } from '@/stores/usePullRequestSelectionStore';
 import { useGuestSurfaces } from '@/hooks/useGuestSurfaces';
+import { useSharedContextPanels } from '@/hooks/useSharedContextPanels';
 import { useGuestBadgeStore } from '@/lib/guests/badge-store';
 import { useGuestListeningStore } from '@/lib/guests/microphone';
 import { isPluginContextPanelMode, pluginIdFromMode } from '@/lib/surfaces/modes';
@@ -100,11 +103,16 @@ import { useContextPanelDetach } from './useContextPanelDetach';
 import { isContextWindow } from '@/lib/contextWindow/role';
 import { returnPanelToOwner } from '@/lib/contextWindow/panel';
 import { ContextRailTooltipDetails } from './ContextRailUsage';
+import { preloadContextSurface } from './contextSurfaceLoaders';
 import { ZoneMoveMenuItems } from './ZoneMoveMenuItems';
 import { startZoneDragGesture, type ZoneDragGesture } from './zoneDrag';
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { useSubagentsSurfaceShown } from '@/components/chat/subagents/panel';
+import { useLeadView } from '@/hooks/useLeadView';
+import { useSessionUIStore } from '@/sync/session-ui-store';
+import { useLeadSessionSelector } from '@/sync/live-session-hooks';
+import { getLeadDigest } from '@/lib/sessionLead';
 import { useWorkflowsSurfaceShown } from '@/lib/workflows/panel';
 import { AppActions } from './AppActions';
 import { SessionsRailToggle } from './SessionsRailToggle';
@@ -114,6 +122,7 @@ const RAIL_SCROLL_FADE_PX = 24;
 const RAIL_DRAG_OUT_PX = 16;
 const RAIL_NUMBER_HOLD_DELAY_MS = 500;
 const EMPTY_TABS: never[] = [];
+const countLeadQuestions = (session: Parameters<typeof getLeadDigest>[0]) => getLeadDigest(session)?.questions.length ?? 0;
 
 type RailItemProps = {
   surface: ContextSurfaceDescriptor;
@@ -173,6 +182,7 @@ const ContextPanelRailItem = React.memo<RailItemProps>(({
             type="button"
             {...attributes}
             {...listeners}
+            onPointerEnter={() => preloadContextSurface(surface.mode)}
             onClick={() => onSelect(surface)}
             aria-label={badgeAriaLabel ?? label}
             aria-pressed={isActive}
@@ -201,7 +211,7 @@ const ContextPanelRailItem = React.memo<RailItemProps>(({
                 aria-hidden="true"
                 className="absolute inset-e-1 top-1 h-1.5 w-1.5 rounded-full bg-[var(--status-error)]"
               />
-            ) : hasBadge && surface.id === 'pages' ? (
+            ) : hasBadge && (surface.id === 'pages' || surface.id === 'subagents') ? (
               <WaitingReceivedPagesBadge count={badgeCount} className="inset-e-0 top-0" />
             ) : hasBadge ? (
               <span
@@ -350,7 +360,7 @@ export const ContextPanelRail: React.FC<{ atStart?: boolean }> = ({ atStart = fa
   }, [surfaceSwitchPrefix]);
 
   const sensors = useSensors(
-    useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
+    useSensor(WindowMouseSensor, { activationConstraint: { distance: 8 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } }),
   );
 
@@ -363,6 +373,9 @@ export const ContextPanelRail: React.FC<{ atStart?: boolean }> = ({ atStart = fa
   const receivedPagesShown = useSharedPagesSurfaceShown();
   const waitingPagesCount = useReceivedPagesStore(countWaitingReceivedPages);
   const subagentsShown = useSubagentsSurfaceShown();
+  const currentId = useSessionUIStore((state) => state.currentSessionId);
+  const { key: lead } = useLeadView(currentId, effectiveDirectory || undefined);
+  const waiting = useLeadSessionSelector(currentId, effectiveDirectory || undefined, countLeadQuestions);
   // One surface per open zone is on screen; each lights its rail icon.
   const shownModes = React.useMemo(() => {
     const modes = shownContextModes(panelState, contextSurfaceZones, defaultZone);
@@ -388,8 +401,12 @@ export const ContextPanelRail: React.FC<{ atStart?: boolean }> = ({ atStart = fa
       receivedPagesShown,
       subagentsShown,
       extras: guestSurfaces,
-    }).map((surface) => (surface.id === 'pr' ? { ...surface, ...trackerRailIcon(repositoryProvider === 'none' ? null : trackerDescriptor) } : surface));
-  }, [contextRailHiddenSurfaces, contextRailOrder, directoryKey, githubConnected, guestSurfaces, pullRequestsAvailable, receivedPagesShown, repositoryProvider, screenWidth, showAllWorkspaceProjects, subagentsShown, tabs, trackerDescriptor, workflowsShown]);
+    }).map((surface) => {
+      if (lead && surface.id === 'subagents') return { ...surface, labelKey: 'overview.title' as const, icon: 'lead' as const };
+      return surface.id === 'pr' ? { ...surface, ...trackerRailIcon(repositoryProvider === 'none' ? null : trackerDescriptor) } : surface;
+    });
+  }, [contextRailHiddenSurfaces, contextRailOrder, directoryKey, lead, githubConnected, guestSurfaces, pullRequestsAvailable, receivedPagesShown, repositoryProvider, screenWidth, showAllWorkspaceProjects, subagentsShown, tabs, trackerDescriptor, workflowsShown]);
+  useSharedContextPanels(directoryKey, surfaces);
   const showsGitBadge = surfaces.some((surface) => surface.id === 'git');
   const repositories = useProjectRepositories(gitRoot, { visible: showsGitBadge, background: true });
   const changedFilesCount = showsGitBadge ? countChangedFiles(repositories) : 0;
@@ -495,11 +512,10 @@ export const ContextPanelRail: React.FC<{ atStart?: boolean }> = ({ atStart = fa
     <nav
       ref={railRef}
       aria-label={t('contextRail.aria.rail')}
-      data-theme-part="icon-rail"
       data-rail-dock={atStart ? 'left' : horizontal ? 'bottom' : 'right'}
       className={cn(
         'flex min-h-0 flex-shrink-0 items-center gap-2',
-        horizontal ? 'h-11 w-full flex-row pe-2' : 'h-full w-11 flex-col pb-2',
+        horizontal ? 'h-11 w-full flex-row pe-2' : 'h-full w-10 flex-col pe-1 pb-2',
         editorLayout && 'bg-background',
       )}
     >
@@ -516,7 +532,7 @@ export const ContextPanelRail: React.FC<{ atStart?: boolean }> = ({ atStart = fa
             : 'min-h-0 w-full flex-col overflow-y-auto overflow-x-hidden pt-2',
         )}
       >
-      <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={[horizontal ? restrictToHorizontalRail : restrictToVerticalRail]} onDragStart={handleDragStart} onDragCancel={handleDragCancel} onDragEnd={handleDragEnd}>
+      <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={horizontal ? HORIZONTAL_RAIL_MODIFIERS : VERTICAL_RAIL_MODIFIERS} onDragStart={handleDragStart} onDragCancel={handleDragCancel} onDragEnd={handleDragEnd}>
         <SortableContext items={surfaceIds} strategy={sortingStrategy}>
           {surfaces.map((surface, index) => {
             const label = surface.label ?? t(changeRequestCopy(surface.labelKey, changeRequestTerm));
@@ -525,8 +541,11 @@ export const ContextPanelRail: React.FC<{ atStart?: boolean }> = ({ atStart = fa
               ? guestBadges[pluginIdFromMode(surface.mode)] ?? 0
               : 0;
             const pagesBadgeCount = surface.id === 'pages' ? waitingPagesCount : 0;
-            const badgeCount = (gitChangedCount || guestBadgeCount || pagesBadgeCount) || null;
-            const pagesBadgeDescription = pagesBadgeCount > 0
+            const needsLeadAnswer = surface.id === 'subagents' && waiting > 0;
+            const badgeCount = (gitChangedCount || guestBadgeCount || pagesBadgeCount || (needsLeadAnswer && waiting)) || null;
+            const pagesBadgeDescription = needsLeadAnswer
+              ? (waiting === 1 ? t('chat.leadDigest.needsYouOne') : t('chat.leadDigest.needsYouMany', { count: waiting }))
+              : pagesBadgeCount > 0
               ? t('chat.sharedPage.list.waitingCount', { count: pagesBadgeCount })
               : null;
             const listening = isPluginContextPanelMode(surface.mode) && (guestListening[pluginIdFromMode(surface.mode)] ?? 0) > 0;

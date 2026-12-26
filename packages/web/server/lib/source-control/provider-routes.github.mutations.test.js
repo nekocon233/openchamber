@@ -240,6 +240,28 @@ describe('canonical GitHub mutations', () => {
     });
   });
 
+  it('creates a pull request in a repository renamed on GitHub while its remote keeps the old name', async () => {
+    const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
+    const renamed = { owner: { login: 'acme' }, name: 'app-renamed', html_url: 'https://github.com/acme/app-renamed' };
+    const fetch = vi.fn(async () => jsonResponse(pullRequest({
+      base: { ref: 'main', repo: renamed },
+      head: { ref: 'feature', sha: 'abc123', repo: renamed },
+    })));
+    vi.stubGlobal('fetch', fetch);
+    const { app } = makeApp({
+      resolveNetwork: async () => [{
+        owner: 'acme', repo: 'app-renamed', url: 'https://github.com/acme/app-renamed', source: 'origin', renamedFrom: { owner: 'acme', repo: 'app' },
+      }],
+    });
+    const payload = context(account.accountId, { target: { project: { owner: 'acme', name: 'app-renamed' }, head: 'feature', base: 'main' } });
+
+    const response = await request(app).post('/api/source-control/github/pr/create')
+      .send({ ...payload, title: 'Title', remote: 'origin' }).expect(200);
+    expect(response.body.target).toMatchObject({ project: { owner: 'acme', name: 'app-renamed' }, number: 7 });
+    const [, create] = fetch.mock.calls.find(([url, options]) => options.method === 'POST' && String(url).endsWith('/repos/acme/app-renamed/pulls'));
+    expect(JSON.parse(create.body)).toMatchObject({ head: 'feature', base: 'main' });
+  });
+
   it('refuses a created pull request whose base repository lives on another host', async () => {
     const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
     const foreign = pullRequest();
@@ -658,7 +680,10 @@ describe('canonical GitHub mutations', () => {
       .toEqual({ merged: false, outcome: 'queued' });
   });
 
-  it('enables auto-merge after a rule-blocked async result and cancels it through durable receipts', async () => {
+  it.each([
+    ['without a merge queue', null, 'Required checks have not passed'],
+    ['with a merge queue', { id: 'MQ' }, 'Repository rule violations found\n\nRequired status check "Lint & format check" is in progress.\n\nChanges must be made through the merge queue'],
+  ])('enables auto-merge after a rule-blocked async result %s and cancels it through durable receipts', async (_name, mergeQueue, refusal) => {
     const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
     let autoMergeRequest = null;
     const queries = [];
@@ -674,11 +699,11 @@ describe('canonical GitHub mutations', () => {
           autoMergeRequest = null;
           return jsonResponse({ data: { disablePullRequestAutoMerge: { pullRequest: { autoMergeRequest } } } });
         }
-        return jsonResponse({ data: { repository: { mergeQueue: null, pullRequest: {
+        return jsonResponse({ data: { repository: { mergeQueue, pullRequest: {
           id: 'PR_7', state: 'OPEN', headRefOid: 'abc123', mergeable: 'MERGEABLE', mergeStateStatus: 'BLOCKED', isInMergeQueue: false, autoMergeRequest,
         } } } });
       }
-      if (options.method === 'PUT') return jsonResponse({ status: 'failed', details: { message: 'Required checks have not passed' } });
+      if (options.method === 'PUT') return jsonResponse({ status: 'failed', details: { message: refusal } });
       return jsonResponse(pullRequest());
     }));
     const { app } = makeApp();
@@ -803,6 +828,7 @@ describe('canonical GitHub mutations', () => {
           ? jsonResponse({ status: 'failed', details: { message: 'Required status check "ci" is failing.' } })
           : jsonResponse({ message: 'Not Found' }, 404);
       }
+      if (pathname === '/graphql') return jsonResponse({ data: { repository: { pullRequest: { mergeStateStatus: 'CLEAN', viewerCanMergeAsAdmin: true, mergeQueue: null } } } });
       return jsonResponse({ merged: true, message: 'Pull Request successfully merged' });
     }));
     const { app } = makeApp();
@@ -812,9 +838,156 @@ describe('canonical GitHub mutations', () => {
 
     asyncAvailable = false;
     paths.length = 0;
-    const classic = await request(app).post('/api/source-control/github/pr/merge').send({ ...mergeBody(account.accountId), idempotencyKey: 'request-two' }).expect(200);
+    const classic = await request(app).post('/api/source-control/github/pr/merge').send({ ...mergeBody(account.accountId), bypassRules: false, idempotencyKey: 'request-two' }).expect(200);
     expect(classic.body.result).toEqual({ merged: true });
-    expect(paths).toEqual(['GET /repos/acme/app/pulls/7', 'PUT /repos/acme/app/pulls/7/merge-async', 'PUT /repos/acme/app/pulls/7/merge']);
+    expect(paths).toEqual(['GET /repos/acme/app/pulls/7', 'PUT /repos/acme/app/pulls/7/merge-async', 'POST /graphql', 'PUT /repos/acme/app/pulls/7/merge']);
+  });
+
+  describe('merging past the branch rules', () => {
+    const eligibility = (fields = {}) => ({
+      id: 'PR_7', state: 'OPEN', isDraft: false, headRefOid: 'abc123', mergeable: 'MERGEABLE', mergeStateStatus: 'BLOCKED',
+      viewerCanMergeAsAdmin: true, isInMergeQueue: false, mergeQueue: null, autoMergeRequest: null, ...fields,
+    });
+    const stubGitHub = ({ merge, classic, pull = {}, viewer = {} }) => {
+      const calls = [];
+      vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+        const { pathname } = new URL(url);
+        const body = options.body ? JSON.parse(options.body) : null;
+        if (pathname === '/graphql') {
+          calls.push(body.query.includes('enablePullRequestAutoMerge') ? 'enable auto-merge' : 'read');
+          return body.query.includes('enablePullRequestAutoMerge')
+            ? jsonResponse({ data: { enablePullRequestAutoMerge: { pullRequest: { autoMergeRequest: { enabledAt: '2026-12-24T10:00:00Z', mergeMethod: 'MERGE' } } } } })
+            : jsonResponse({ data: { repository: { mergeQueue: null, pullRequest: eligibility(viewer) } } });
+        }
+        if (options.method === 'GET') return jsonResponse(pullRequest(pull));
+        calls.push({ path: pathname.split('/').at(-1), body });
+        return pathname.endsWith('/merge-async') ? merge() : classic();
+      }));
+      return calls;
+    };
+    const send = async (fields = {}) => {
+      const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
+      const { app } = makeApp();
+      return request(app).post('/api/source-control/github/pr/merge').send({ ...mergeBody(account.accountId), bypassRules: false, ...fields });
+    };
+    const bypassed = { path: 'merge-async', body: { merge_method: 'merge', sha: 'abc123', merge_action: 'direct_merge', bypass_rules: true } };
+
+    it('asks GitHub to bypass, directly and for the commit shown, only when the request says so', async () => {
+      const calls = stubGitHub({ merge: () => jsonResponse({ status: 'merged', details: { message: 'Merged' } }) });
+      expect((await send({ bypassRules: true }).then((response) => response.body)).result).toEqual({ merged: true });
+      expect(calls).toEqual([bypassed]);
+      calls.length = 0;
+      expect((await send({ bypassRules: false, idempotencyKey: 'request-two' })).status).toBe(200);
+      expect(calls).toEqual([{ path: 'merge-async', body: { merge_method: 'merge', sha: 'abc123' } }]);
+    });
+
+    it.each([
+      ['a failed result', () => jsonResponse({ status: 'failed', details: { message: 'Commits must have verified signatures.' } }), 422],
+      ['a failed result sent as HTTP 400', () => jsonResponse({ status: 'failed', details: { message: 'Commits must have verified signatures.' } }, 400), 422],
+      ['an HTTP refusal', () => jsonResponse({ message: 'Commits must have verified signatures.' }, 403), 403],
+    ])('answers %s with GitHub\'s reason and leaves auto-merge off', async (_name, merge, status) => {
+      const calls = stubGitHub({ merge });
+      const response = await send({ bypassRules: true });
+      expect(response.status).toBe(status);
+      expect(response.body.error).toBe('Commits must have verified signatures.');
+      expect(calls).toEqual([bypassed]);
+    });
+
+    it('does not report a pull request GitHub left in the merge queue as merged or queued by the bypass', async () => {
+      stubGitHub({ merge: () => jsonResponse({ status: 'enqueued', details: { message: 'Already queued' } }) });
+      const response = await send({ bypassRules: true });
+      expect(response.status).toBe(409);
+      expect(response.body.error).toContain('merge queue');
+    });
+
+    it('never retries a refused normal merge as a bypass', async () => {
+      const calls = stubGitHub({ merge: () => jsonResponse({ status: 'failed', details: { message: 'Review required' } }) });
+      expect((await send()).body.result).toEqual({ merged: false, outcome: 'auto-merge' });
+      expect(JSON.stringify(calls)).not.toContain('bypass_rules');
+    });
+
+    it('keeps a normal merge off the classic endpoint while rules hold it for someone it would let through', async () => {
+      const classic = vi.fn(() => jsonResponse({ merged: true, message: 'Merged' }));
+      const missing = () => jsonResponse({ message: 'Not Found' }, 404);
+      stubGitHub({ merge: missing, classic });
+      expect((await send()).body.result).toEqual({ merged: false, outcome: 'auto-merge' });
+      stubGitHub({ merge: missing, classic, viewer: { mergeStateStatus: 'BEHIND' } });
+      const refused = await send({ idempotencyKey: 'request-two' });
+      expect(refused.status).toBe(405);
+      expect(classic).not.toHaveBeenCalled();
+      expect((await send({ bypassRules: true, idempotencyKey: 'request-three' })).body.result).toEqual({ merged: true });
+      expect(classic).toHaveBeenCalledTimes(1);
+    });
+
+    describe('on a host without the asynchronous merge', () => {
+      const unsupported = (...fields) => ({ errors: fields.map((field) => ({ message: `Field '${field}' doesn't exist on type 'PullRequest'` })) });
+      const mergeOn = async (answer) => {
+        const classic = vi.fn(() => jsonResponse({ merged: true, message: 'Merged' }));
+        const queries = [];
+        vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+          const { pathname } = new URL(url);
+          if (pathname === '/graphql') {
+            const { query } = JSON.parse(options.body);
+            queries.push(query);
+            return answer(query);
+          }
+          if (options.method === 'GET') return jsonResponse(pullRequest());
+          return pathname.endsWith('/merge-async') ? jsonResponse({ message: 'Not Found' }, 404) : classic();
+        }));
+        return { response: await send(), classic, queries };
+      };
+      const olderHost = (mergeStateStatus) => (query) => {
+        const newer = ['viewerCanMergeAsAdmin', 'mergeQueue'].filter((field) => query.includes(field));
+        return jsonResponse(newer.length ? unsupported(...newer) : { data: { repository: { pullRequest: { mergeStateStatus } } } });
+      };
+      const state = (fields) => () => jsonResponse({ data: { repository: { pullRequest: { mergeStateStatus: 'CLEAN', viewerCanMergeAsAdmin: true, mergeQueue: null, ...fields } } } });
+
+      it.each([
+        ['the check fails', () => jsonResponse({ message: 'Server Error' }, 500)],
+        ['the check is refused', () => jsonResponse({ errors: [{ message: 'Resource not accessible' }] })],
+        ['even the state field is unsupported', () => jsonResponse(unsupported('mergeStateStatus', 'mergeQueue'))],
+        ['GitHub has not worked the state out', state({ mergeStateStatus: 'UNKNOWN' })],
+      ])('refuses without merging when %s', async (_name, answer) => {
+        const { response, classic } = await mergeOn(answer);
+        expect(response.status).toBe(409);
+        expect(response.body.error).toBe('The branch rules could not be checked, so nothing was merged. Try again.');
+        expect(classic).not.toHaveBeenCalled();
+      });
+
+      it('merges a clean pull request when the newer fields are unsupported', async () => {
+        const { response, classic, queries } = await mergeOn(olderHost('CLEAN'));
+        expect(response.body.result).toEqual({ merged: true });
+        expect(classic).toHaveBeenCalledTimes(1);
+        expect(queries).toHaveLength(2);
+      });
+
+      it.each(['BLOCKED', 'BEHIND'])('refuses a %s pull request when the newer fields are unsupported', async (status) => {
+        const { response, classic } = await mergeOn(olderHost(status));
+        expect(response.status).toBe(405);
+        expect(response.body.error).toBe('Branch rules block this merge');
+        expect(classic).not.toHaveBeenCalled();
+      });
+
+      it('keeps a clean pull request out of the way past a merge queue, also when only the permission is unsupported', async () => {
+        const queued = state({ mergeQueue: { id: 'Q' } });
+        for (const answer of [queued, (query) => query.includes('viewerCanMergeAsAdmin') ? jsonResponse(unsupported('viewerCanMergeAsAdmin')) : queued()]) {
+          const { response, classic } = await mergeOn(answer);
+          expect(response.status).toBe(405);
+          expect(classic).not.toHaveBeenCalled();
+        }
+      });
+    });
+
+    it('refuses a moved head, a missing head and a malformed or contradictory request before any merge', async () => {
+      const merge = vi.fn();
+      stubGitHub({ merge, pull: { head: { ...pullRequest().head, sha: 'moved' } } });
+      expect((await send({ bypassRules: true })).status).toBe(409);
+      expect((await send({ bypassRules: 'yes' })).status).toBe(400);
+      expect((await send({ bypassRules: true, cancel: true })).status).toBe(400);
+      const { headSha: _headSha, ...target } = mergeBody('x').target;
+      expect((await send({ bypassRules: true, target })).status).toBe(400);
+      expect(merge).not.toHaveBeenCalled();
+    });
   });
 
   it.each([
@@ -1060,6 +1233,43 @@ describe('canonical GitHub mutations', () => {
       .send({ ...context(account.accountId), title: 'Title' }).expect(status);
     expect(status === 200 ? response.body.status : response.body.code).toBe(expected);
     if (status === 200) expect(response.body.target.number).toBe(7);
+  });
+
+  it('reconciles a running create in a repository renamed on GitHub while its remote keeps the old name', async () => {
+    const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
+    const renamed = { owner: { login: 'acme' }, name: 'app-renamed', html_url: 'https://github.com/acme/app-renamed' };
+    const target = {
+      repositoryId: 'repo-one', bindingRevision: 3, primaryRemote: 'origin',
+      project: { id: 'acme/app-renamed', owner: 'acme', name: 'app-renamed' }, head: 'feature', base: 'main',
+    };
+    const actor = { provider: 'github', instance: 'github.com', accountId: account.accountId };
+    const input = { kind: 'create', actor, credential: credentialFor(account), target, title: 'Title', headRemote: 'origin' };
+    const store = makeStore([{
+      key: 'request-one', inputDigest: digestMutationInput(input), kind: 'change-request-create', actor, target, state: 'running',
+    }]);
+    const fetch = vi.fn(async () => jsonResponse([pullRequest({
+      base: { ref: 'main', repo: renamed },
+      head: {
+        ref: 'feature', sha: 'abc123',
+        repo: { ...renamed, clone_url: 'https://github.com/acme/app-renamed.git', ssh_url: 'git@github.com:acme/app-renamed.git' },
+      },
+    })]));
+    vi.stubGlobal('fetch', fetch);
+    const { app } = makeApp({
+      store,
+      resolveNetwork: async () => [{
+        owner: 'acme', repo: 'app-renamed', url: 'https://github.com/acme/app-renamed',
+        source: 'origin', renamedFrom: { owner: 'acme', repo: 'app' },
+      }],
+    });
+
+    const response = await request(app).post('/api/source-control/github/pr/create')
+      .send({ ...context(account.accountId, { target: { project: { owner: 'acme', name: 'app-renamed' }, head: 'feature', base: 'main' } }), title: 'Title' })
+      .expect(200);
+    expect(response.body.target).toMatchObject({ project: { owner: 'acme', name: 'app-renamed' }, number: 7 });
+    const listed = fetch.mock.calls.find(([url]) => new URL(String(url)).pathname === '/repos/acme/app-renamed/pulls');
+    expect(listed).toBeDefined();
+    expect(new URL(String(listed[0])).searchParams.get('head')).toBe('acme:feature');
   });
 
   it('finishes the stacking an interrupted create left undone, and never stacks a PR twice', async () => {

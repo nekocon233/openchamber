@@ -2,6 +2,7 @@ import { attachmentBasename, attachmentWireName } from "@/lib/attachmentIdentity
 import { opencodeClient } from "@/lib/opencode/client"
 import type { AttachedFile } from "@/stores/types/sessionTypes"
 import { useConfigStore } from "@/stores/useConfigStore"
+import { useUIStore } from "@/stores/useUIStore"
 import { getAttachmentInputModality, isPathNoteDataUrl, PATH_NOTE_MEDIA_TYPE, savedCopyNoteId, savedFileNoteText, type AttachmentInputModality } from "./attachment-files"
 
 type FilePart = { mime: string; url: string; filename: string }
@@ -9,10 +10,13 @@ type FilePart = { mime: string; url: string; filename: string }
 export class AttachmentPathSaveError extends Error {
   readonly filenames: string[]
 
-  constructor(filenames: string[]) {
-    super(`Could not save ${filenames.join(", ")} for a model that cannot read these attachments`)
+  readonly toastKey: "chat.chatInput.toast.imageCopySaveFailed" | "chat.chatInput.toast.textModelImageSaveFailed"
+
+  constructor(filenames: string[], saveAll: boolean) {
+    super(`Could not save ${filenames.join(", ")} for the agent to open`)
     this.name = "AttachmentPathSaveError"
     this.filenames = filenames
+    this.toastKey = saveAll ? "chat.chatInput.toast.imageCopySaveFailed" : "chat.chatInput.toast.textModelImageSaveFailed"
   }
 }
 
@@ -49,14 +53,15 @@ type Delivery = "file" | "path" | "file-and-path"
 
 type SavedCopy = { path: string; text: string }
 
-const deliveryOf = (file: FilePart, supported: Set<string> | null): Delivery => {
+const deliveryOf = (file: FilePart, supported: Set<string> | null, saveAll: boolean): Delivery => {
   if (isPathNoteDataUrl(file.url)) return "file"
   const modality = inputModality(file)
   if (!modality) return isUnreadableBinary(file) ? "path" : "file"
   const listed = supported !== null && supported.has(modality)
   if ((modality === "audio" || modality === "video") && listed) return "file-and-path"
   if (modality !== "text" && !isDeliverableMedia(file)) return "path"
-  return supported !== null && !listed ? "path" : "file"
+  if (supported !== null && !listed) return "path"
+  return saveAll && file.url.startsWith("data:") ? "file-and-path" : "file"
 }
 
 const decodeDataUrl = (url: string): Uint8Array | null => {
@@ -109,17 +114,21 @@ const savedPath = async (
   return result && "path" in result ? result.path : null
 }
 
+const supportedInputs = (model: { providerID: string; modelID: string }) => {
+  const input = useConfigStore.getState().getModelMetadata(model.providerID, model.modelID)?.modalities?.input
+  return input ? new Set(input.map((modality) => modality.toLowerCase())) : null
+}
+
 const partsForModel = async <T extends FilePart>(
-  model: { providerID: string; modelID: string },
+  supported: Set<string> | null,
   files: T[],
   directory: string | null | undefined,
   isCurrentRuntime: () => boolean,
 ): Promise<Array<{ parts: T[]; copy?: SavedCopy }>> => {
-  const input = useConfigStore.getState().getModelMetadata(model.providerID, model.modelID)?.modalities?.input
-  const supported = input ? new Set(input.map((modality) => modality.toLowerCase())) : null
+  const saveAllAttachmentsAsFiles = useUIStore.getState().attachmentSaveMode === "all"
   const noted = new Set(files.filter((file) => isPathNoteDataUrl(file.url)).map((file) => attachmentBasename(file.filename)))
   const deliveries = files.map((file) => {
-    const delivery = deliveryOf(file, supported)
+    const delivery = deliveryOf(file, supported, saveAllAttachmentsAsFiles)
     return delivery === "file-and-path" && noted.has(attachmentBasename(file.filename)) ? "file" : delivery
   })
   const paths = await Promise.all(files.map((file, index) => (
@@ -128,7 +137,7 @@ const partsForModel = async <T extends FilePart>(
   const failed = files.flatMap((file, index) => (
     deliveries[index] !== "file" && paths[index] === null ? [attachmentBasename(file.filename)] : []
   ))
-  if (failed.length > 0) throw new AttachmentPathSaveError(failed)
+  if (failed.length > 0) throw new AttachmentPathSaveError(failed, saveAllAttachmentsAsFiles)
   return files.map((file, index) => {
     const path = paths[index]
     if (!path) return { parts: [file] }
@@ -147,7 +156,23 @@ export const filesForModel = async <T extends FilePart>(
   directory: string | null | undefined,
   isCurrentRuntime: () => boolean,
 ): Promise<T[]> => {
-  const converted = await partsForModel(model, files, directory, isCurrentRuntime)
+  const supported = supportedInputs(model)
+  const selected: T[] = []
+  for (let index = 0; index < files.length; index++) {
+    const file = files[index]
+    const copy = files[index + 1]
+    const modality = getAttachmentInputModality(file.mime)
+    if ((modality === "video" || modality === "audio") && !supported?.has(modality) && copy && isPathNoteDataUrl(copy.url)) {
+      const name = attachmentBasename(file.filename)
+      if (copy.url === noteDataUrl(savedFileNoteText(name, copy.filename, SAVED_COPY_DETAIL))) {
+        selected.push({ ...copy, url: noteDataUrl(savedFileNoteText(name, copy.filename, UNREADABLE_DETAIL)) })
+        index++
+        continue
+      }
+    }
+    selected.push(file)
+  }
+  const converted = await partsForModel(supported, selected, directory, isCurrentRuntime)
   return converted.flatMap(({ parts }) => parts)
 }
 
@@ -158,7 +183,7 @@ export const attachedFilesForModel = async (
   isCurrentRuntime: () => boolean,
 ): Promise<AttachedFile[]> => {
   const parts = files.map((file) => ({ mime: file.mimeType, url: file.dataUrl, filename: attachmentWireName(file) }))
-  const converted = await partsForModel(model, parts, directory, isCurrentRuntime)
+  const converted = await partsForModel(supportedInputs(model), parts, directory, isCurrentRuntime)
   return files.flatMap((file, index): AttachedFile[] => {
     const { parts: [sent], copy } = converted[index]
     if (sent !== parts[index]) {

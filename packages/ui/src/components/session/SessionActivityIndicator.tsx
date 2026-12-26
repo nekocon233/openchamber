@@ -14,7 +14,7 @@ import { cn } from '@/lib/utils';
  * an agent waiting on a pull request or extension, a failed turn, or a
  * finished turn the user has not seen.
  */
-type SessionActivityIndicatorState = 'running' | 'workflow' | 'subagent' | 'shell' | 'tasks' | 'image' | 'pullRequest' | 'extensionWait' | 'failed' | 'unread';
+type SessionActivityIndicatorState = 'running' | 'workflow' | 'subagent' | 'shell' | 'tasks' | 'image' | 'video' | 'pullRequest' | 'extensionWait' | 'failed' | 'unread';
 
 const PRESENTATION = {
   running: { icon: 'circle', colorClass: 'text-status-info', labelKey: 'sessions.sidebar.session.status.active' },
@@ -23,6 +23,7 @@ const PRESENTATION = {
   shell: { icon: 'terminal', colorClass: 'text-status-info', labelKey: 'sessions.sidebar.session.status.backgroundCommand' },
   tasks: { icon: 'task', colorClass: 'text-status-info', labelKey: 'chat.nativeTasks.background' },
   image: { icon: 'image', colorClass: 'text-status-info', labelKey: 'sessions.sidebar.session.status.backgroundImage' },
+  video: { icon: 'file-video', colorClass: 'text-status-info', labelKey: 'chat.video.generating' },
   pullRequest: { icon: 'circle', colorClass: 'text-status-info', labelKey: 'sessions.sidebar.session.status.waitingOnPullRequest' },
   extensionWait: { icon: 'timer', colorClass: 'text-status-info', labelKey: 'sessions.sidebar.session.status.waitingOnExtension' },
   failed: { icon: 'error-warning', colorClass: 'text-status-error', labelKey: 'sessions.sidebar.session.status.failed' },

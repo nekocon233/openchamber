@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { pickUsageHeadline, resolveQuotaProviderId } from './usageHeadline';
+import { pickProviderGlanceRow, pickUsageHeadline, resolveQuotaProviderId } from './usageHeadline';
 import type { UsageProviderGroup } from '@/components/usage/usageGroups';
 
 const HOUR = 3600;
@@ -24,6 +24,8 @@ const group = (
   providerName: providerId,
   providers,
   status: null,
+  staleSince: null,
+  loginExpired: null,
   rows: rows.map((row) => ({
     key: row.key,
     label: row.label,
@@ -239,4 +241,34 @@ test('selects the exact Kimi connection instead of either other account', () => 
   const native = group('kimi-claude:account', [{ key: 'native', label: 'Native', seconds: 18000 }]);
   expect(pickUsageHeadline([claude, opencode, native], 'claude-native', 'connection:account:model')?.group).toBe(native);
   expect(pickUsageHeadline([claude, opencode], 'claude-native', 'connection:account:model')).toBeNull();
+});
+
+describe('pickProviderGlanceRow', () => {
+  test('reads the limit closest to running out, not the shortest window', () => {
+    const opencodeGo = group('opencode-go', [
+      { key: 'window-5h', label: '5-Hour', seconds: 5 * HOUR, used: 20 },
+      { key: 'window-7d', label: 'Weekly', seconds: 168 * HOUR, used: 84 },
+    ]);
+    expect(pickProviderGlanceRow(opencodeGo)?.label).toBe('Weekly');
+  });
+
+  test('lets a model limit win when it is the tight one', () => {
+    const claude = group('claude', [
+      { key: 'window-7d', label: 'Weekly', seconds: 168 * HOUR, used: 12 },
+      { key: 'model-fable-7d', label: 'Weekly', subtitle: 'Fable', seconds: 168 * HOUR, used: 93 },
+    ]);
+    expect(pickProviderGlanceRow(claude)?.subtitle).toBe('Fable');
+  });
+
+  test('never picks a spend total without a share over a cap, and falls back to the summary row', () => {
+    const capped = group('openrouter', [
+      { key: 'window-monthly_total', label: 'Monthly', seconds: null, used: null, valueLabel: '$12 spent' },
+      { key: 'window-limit', label: 'Limit', seconds: null, used: 40 },
+    ]);
+    expect(pickProviderGlanceRow(capped)?.label).toBe('Limit');
+    const spendOnly = group('openrouter', [
+      { key: 'window-monthly_total', label: 'Monthly', seconds: null, used: null, valueLabel: '$12 spent' },
+    ]);
+    expect(pickProviderGlanceRow(spendOnly)?.label).toBe('Monthly');
+  });
 });

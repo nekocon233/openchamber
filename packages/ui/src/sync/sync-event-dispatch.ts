@@ -30,6 +30,7 @@ import { applySessionNativeTodosEvent, clearSessionNativeTodos, resetSessionNati
 import { isNativeSessionId, nativeBackendOfSessionId, isUnifiedNativeSessionId, unifiedNativeSessionState } from "@/lib/native-agents/ids"
 import { opencodeClient } from "@/lib/opencode/client"
 import { useMessageQueueStore } from "@/stores/messageQueueStore"
+import { serverCapabilities } from "@/lib/opencode/server-capabilities"
 import { processVSCodePermissionAutoAccept } from "./vscode-permission-auto-accept"
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
 import { detachedChildReadDirectory } from "./session-admission"
@@ -45,7 +46,7 @@ import { getPermissionToastKey } from "./permission-toast"
 import { getRuntimeKey } from "@/lib/runtime-switch"
 import { sessionEvents } from "@/lib/sessionEvents"
 import { fileTreeChanges } from "@/lib/fileTreeChanges"
-import { applyRecoverableQuestionEvents } from "./recoverable-questions"
+import { isRepostedQuestion, applyRecoverableQuestionEvents } from "./recoverable-questions"
 import { getImperativeSessionMessageLoader } from "./session-message-loader"
 import { refreshNativeHistoryOnIdle } from "./native-idle-refresh"
 import { refreshBackgroundImages, applyBackgroundImageEvents } from "./background-images"
@@ -139,6 +140,17 @@ export function handleEvent(
   }
 
   if (isControlStreamOnlyEvent(payload)) return
+
+  if (payload.type === "server.connected" && expectedRuntimeKey === getRuntimeKey()) {
+    const connectedDirectory = normalizeEventDirectory(rawDirectory)
+    if (connectedDirectory === "global") serverCapabilities.invalidate()
+    else serverCapabilities.invalidateLocation(connectedDirectory)
+  }
+
+  if (payload.type === "session.images.changed") {
+    if (expectedRuntimeKey === getRuntimeKey()) sessionEvents.imagesChanged(payload.properties.sessionID)
+    return
+  }
 
   if (payload.type === "filesystem.changed") {
     if (expectedRuntimeKey !== getRuntimeKey()) return
@@ -236,6 +248,8 @@ export function handleEvent(
     ? resolveCachedSessionDirectory(payload.properties.sessionID)
     : null
 
+  const reposted = payload.type === "form.created" && isRepostedQuestion(payload.properties.form)
+
   if (!globalEffectsAlreadyApplied && expectedRuntimeKey === getRuntimeKey()) noteSessionChildEvent(payload)
 
   if (!globalEffectsAlreadyApplied) {
@@ -284,7 +298,7 @@ export function handleEvent(
     }
     if (payload.type === "server.connected") {
       if (expectedRuntimeKey === getRuntimeKey()) notifyServerConnect()
-      void runBackgroundNetworkTask(() => refreshBackgroundImages(() => opencodeClient.listRunningImageJobs()))
+      void runBackgroundNetworkTask(() => refreshBackgroundImages(() => opencodeClient.listRunningMediaJobs()))
         .catch(() => undefined)
       if (expectedRuntimeKey === getRuntimeKey() && claimFirstServerConnect(childStores, expectedRuntimeKey)) {
         childStores.retryFailedBootstraps()
@@ -385,7 +399,7 @@ export function handleEvent(
   if (payload.type === "form.created") {
     const { form } = payload.properties
     const pending = getDirectoryEventState(store, batch).form[form.sessionID]?.some((item) => item.id === form.id)
-    if (!pending) dropFormDraftsForRequest(expectedRuntimeKey, form.sessionID, form.id)
+    if (!pending && !reposted) dropFormDraftsForRequest(expectedRuntimeKey, form.sessionID, form.id)
     notifyFormCreated(form, resolvedDirectory)
   }
 
@@ -403,6 +417,7 @@ export function handleEvent(
     if (idleSessionId && resolvedDirectory && resolvedDirectory !== "global") {
       const sessionState = getDirectoryEventState(store, batch)
       const parentID = sessionState.session.find((s) => s.id === idleSessionId)?.parentID
+        ?? useGlobalSessionsStore.getState().entityById.get(idleSessionId)?.parentID
       if (parentID) {
         enqueueSessionMaterialization(resolvedDirectory, parentID, childStores, { reason: "child-session-idle" })
       }
@@ -419,7 +434,8 @@ export function handleEvent(
     ? current.part[toolPartRef.messageID]?.find((part) => part.id === toolPartRef.partID)
     : undefined
   const directoryBeforePatch = payload.type === "session.patched" && payload.properties.patch.directory !== undefined
-    ? current.session.find((session) => session.id === payload.properties.sessionID)?.directory
+    ? (current.session.find((session) => session.id === payload.properties.sessionID)?.directory
+      ?? useGlobalSessionsStore.getState().entityById.get(payload.properties.sessionID)?.directory)
     : undefined
   const nativeBranchChanged = payload.type === 'session.patched' && (payload.properties.sessionID.startsWith('ndh_') || isUnifiedNativeSessionId(payload.properties.sessionID))
     && (nativeHistoryRevision(payload.properties.patch.metadata) ?? 0) > (nativeHistoryRevision(current.session.find((session) => session.id === payload.properties.sessionID)?.metadata) ?? 0)

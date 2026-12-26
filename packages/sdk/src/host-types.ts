@@ -13,7 +13,12 @@ import type { GuestNavigationClient } from './navigation.ts';
 import type { GuestSessionLinkClient } from './session-links.ts';
 import type { GuestServiceRequestCall } from './service-bytes.ts';
 import type { GuestWorkspaceClient } from './workspace-client.ts';
-import type { GuestKnowledgeClient } from './knowledge-client.ts';
+import type { GuestReadClient } from './host-read-client.ts';
+import type { GuestStatusSummaryClient } from './status-summary.ts';
+import type { GuestNotifyClient } from './notify.ts';
+import type { GuestOpenCodePluginOptionsClient } from './opencode-plugin-client.ts';
+import type { GuestPageDirtyClient } from './page-dirty.ts';
+import type { GuestLocaleClient } from './host-ready.ts';
 import type { GuestTrackerClient } from './tracker-reads.ts';
 import {
   type FileEditorChange,
@@ -140,4 +145,4 @@ export type HostClient = {
   requestFileSave: () => void;
   reportFileUnsupported: () => void;
   dispose: () => void;
-} & GuestNavigationClient & GuestSessionLinkClient & GuestWorkspaceClient & GuestModelPickerClient & GuestKnowledgeClient;
+} & GuestNavigationClient & GuestSessionLinkClient & GuestWorkspaceClient & GuestModelPickerClient & Partial<GuestOpenCodePluginOptionsClient> & GuestReadClient & GuestLocaleClient & GuestNotifyClient & GuestPageDirtyClient & GuestStatusSummaryClient;

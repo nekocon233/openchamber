@@ -8,7 +8,7 @@ export function parsePcmRateFromFormat(format: string, fallback: number | null =
   return Number.isFinite(rate) && rate > 0 ? rate : fallback;
 }
 
-function toInt16Samples(pcm16le: Buffer) {
+export function toInt16Samples(pcm16le: Buffer) {
   if (pcm16le.byteOffset % 2 !== 0) {
     const copy = Buffer.from(pcm16le);
     return new Int16Array(copy.buffer, copy.byteOffset, copy.byteLength / 2);
@@ -70,16 +70,23 @@ export function pcm16leToFloat32(pcm16le: Buffer, gain = 1) {
   return out;
 }
 
-export function pcm16ToWav(pcmBuffer: Buffer, sampleRate: number) {
+export function appendPcmChunk(chunks: Buffer[], chunk: Buffer) {
+  if (!chunk.length) return;
+  chunks.push(chunk.buffer.byteLength > chunk.length * 2 ? Buffer.from(chunk) : chunk);
+}
+
+export function pcm16ToWav(pcm: Buffer | readonly Buffer[], sampleRate: number) {
+  const chunks = Buffer.isBuffer(pcm) ? [pcm] : pcm;
+  const byteLength = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
   const channels = 1;
   const bitsPerSample = 16;
   const headerSize = 44;
-  const wavBuffer = Buffer.alloc(headerSize + pcmBuffer.length);
+  const wavBuffer = Buffer.alloc(headerSize + byteLength);
   const byteRate = (sampleRate * channels * bitsPerSample) / 8;
   const blockAlign = (channels * bitsPerSample) / 8;
 
   wavBuffer.write('RIFF', 0);
-  wavBuffer.writeUInt32LE(36 + pcmBuffer.length, 4);
+  wavBuffer.writeUInt32LE(36 + byteLength, 4);
   wavBuffer.write('WAVE', 8);
   wavBuffer.write('fmt ', 12);
   wavBuffer.writeUInt32LE(16, 16);
@@ -90,8 +97,9 @@ export function pcm16ToWav(pcmBuffer: Buffer, sampleRate: number) {
   wavBuffer.writeUInt16LE(blockAlign, 32);
   wavBuffer.writeUInt16LE(bitsPerSample, 34);
   wavBuffer.write('data', 36);
-  wavBuffer.writeUInt32LE(pcmBuffer.length, 40);
-  pcmBuffer.copy(wavBuffer, 44);
+  wavBuffer.writeUInt32LE(byteLength, 40);
+  let offset = headerSize;
+  for (const chunk of chunks) offset += chunk.copy(wavBuffer, offset);
 
   return wavBuffer;
 }

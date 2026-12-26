@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { SimpleGit } from 'simple-git';
+import type { FileStatusResult, SimpleGit } from 'simple-git';
 import { normalizeGitOutputPath } from './output-path.js';
 import type { GitCommandResult } from './service-contracts.js';
 
@@ -8,7 +8,7 @@ const STATUS_GIT_PATHS = ['MERGE_HEAD', 'MERGE_MSG', 'rebase-merge', 'rebase-app
 const STATUS_GIT_PATH_ARGS = STATUS_GIT_PATHS.flatMap((name) => ['--git-path', name]);
 const STATUS_LAYOUT_ARGS = ['--path-format=absolute', ...STATUS_GIT_PATH_ARGS, '--verify', '--quiet', 'HEAD'];
 
-export type StatusLayout = { gitPaths: string[]; unborn: boolean };
+export type StatusLayout = { gitPaths: string[]; unborn: boolean; headCommit: string | null };
 
 const readStatusLayout = (result: GitCommandResult): StatusLayout | null => {
   if (result.exitCode !== 0 && result.exitCode !== 1) return null;
@@ -17,7 +17,7 @@ const readStatusLayout = (result: GitCommandResult): StatusLayout | null => {
   if (lines.length !== 2 + STATUS_GIT_PATHS.length + (result.exitCode === 0 ? 1 : 0)) return null;
   const gitPaths = lines.slice(2, 2 + STATUS_GIT_PATHS.length).map((line) => normalizeGitOutputPath(line.trim()));
   if (!gitPaths.every((gitPath) => path.isAbsolute(gitPath))) return null;
-  return { gitPaths: gitPaths.map((gitPath) => path.resolve(gitPath)), unborn: result.exitCode === 1 };
+  return { gitPaths: gitPaths.map((gitPath) => path.resolve(gitPath)), unborn: result.exitCode === 1, headCommit: result.exitCode === 0 ? lines.at(-1)?.trim() || null : null };
 };
 
 export const runRepositoryProbe = async (run: (args: string[]) => Promise<GitCommandResult>, withStatusLayout: boolean) => {
@@ -39,5 +39,25 @@ export const readStatusLayoutSeparately = async (repoRoot: string, git: SimpleGi
       )))
       .catch(() => []),
   ]);
-  return { gitPaths, unborn: headProbe.exitCode === 1 };
+  return { gitPaths, unborn: headProbe.exitCode === 1, headCommit: headProbe.stdout.trim() || null };
+};
+
+const CONFLICT_CODES = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']);
+const BRANCH_LINE = /^## (?:No commits yet on |Initial commit on )?([^ ]+?)(?:\.\.\.([^ ]+))?(?: |$)/;
+
+export const readPorcelainStatus = async (git: SimpleGit, args: string[] = []) => {
+  const [branchLine = '', ...records] = (await git.raw(['status', '--porcelain', '-b', '-u', '--null', ...args])).split('\0');
+  const [, current = null, tracking = null] = BRANCH_LINE.exec(branchLine) ?? [];
+  const files: FileStatusResult[] = [];
+  for (let index = 0; index < records.length; index += 1) {
+    const record = records[index];
+    if (!record) continue;
+    const file: FileStatusResult = { path: record.slice(3), index: record.charAt(0), working_dir: record.charAt(1) };
+    if (/[RC]/.test(record.slice(0, 2))) index += 1;
+    if (record.slice(0, 2).includes('R')) file.from = records[index] ?? '';
+    files.push(file);
+  }
+  const count = (pattern: RegExp) => Number(pattern.exec(branchLine)?.[1] ?? 0);
+  const conflicted = files.filter((file) => CONFLICT_CODES.has(file.index + file.working_dir)).map((file) => file.path);
+  return { current, tracking, ahead: count(/ahead (\d+)/), behind: count(/behind (\d+)/), files, conflicted };
 };

@@ -97,10 +97,12 @@ export interface ProviderModelEntity {
   disabled?: boolean;
 }
 export interface ProviderEntity {
+  discovery?: { format: 'openai' | 'openrouter' | 'litellm'; path?: string | undefined };
   canonical?: string;
   name?: string;
   package?: string;
   env?: string[];
+  compatibility?: Record<string, ConfigField>;
   settings?: Record<string, ConfigField>;
   headers?: Record<string, string>;
   body?: Record<string, ConfigField>;

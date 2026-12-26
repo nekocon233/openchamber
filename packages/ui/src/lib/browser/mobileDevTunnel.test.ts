@@ -50,6 +50,8 @@ const native = {
 
 mock.module('@capacitor/core', () => ({ registerPlugin: () => native }));
 mock.module('@/lib/runtime-auth', () => ({
+  isRuntimeRelayPending: () => false,
+  readInjectedRuntimeApiBaseUrl: () => '',
   refreshRuntimeUrlAuthToken: async () => {
     if (authFinished) await new Promise<void>((resolve) => { authFinished = resolve; });
     if (failAuth) throw new Error('authentication failed');
@@ -113,7 +115,7 @@ describe('mobile dev-server tunnel bridge', () => {
     closeMobileDevTunnels();
     attach.open();
     gates.attach = null;
-    expect(opening).rejects.toThrow('Runtime changed');
+    await expect(opening).rejects.toThrow('Runtime changed');
     await tick();
     expect(started).toHaveLength(0);
   });
@@ -167,7 +169,7 @@ describe('mobile dev-server tunnel bridge', () => {
 
   test('refuses a bad listener and does not keep a port or orphan socket', async () => {
     localPort = 0;
-    expect(openMobileDevTunnel('/api/dev-tunnel?port=3000', () => {})).rejects.toThrow('Invalid native dev tunnel listener');
+    await expect(openMobileDevTunnel('/api/dev-tunnel?port=3000', () => {})).rejects.toThrow('Invalid native dev tunnel listener');
     await tick();
     expect(stopped).toEqual(started);
     expect(sockets).toHaveLength(0);

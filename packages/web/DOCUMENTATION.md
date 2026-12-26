@@ -17,6 +17,11 @@ This package owns the browser build, Vite plugins, development launchers and web
 - `build:server` emits JavaScript, declarations and inline-source maps into
   `build/{server,bin}`. The UI build owns `dist` and cannot erase server output.
   `build` and `prepack` run the server build; development and tests read sources.
+- The shared release artifact contains only `build/{server,bin}` and `dist`.
+  The producer uses the SDK built by `bun install` and skips the separate web
+  OpenCode bundle. Consumers keep their own installed dependencies and SDK.
+  Restoration checks the source commit, web version and archive checksum;
+  consumers that request the artifact fail if verification or extraction fails.
 - The server compiler program is checked before type-checking or deleting the
   previous build. Only implementation sources physically inside this package
   may participate; dependency declarations can remain external.
@@ -25,14 +30,18 @@ This package owns the browser build, Vite plugins, development launchers and web
   isolated install makes those copies symlinks; bun 1.4.4 and later pack them,
   bun 1.4.2 leaves them out without an error. Release and canary pack with the
   bun `packageManager` pins.
-  `check:packed-install` installs the packed tarball outside the repository
-  with bun and npm, runs its checks with the installed package as the working
-  directory so bare imports resolve as they do for its server, fails when that
-  resolves an unpatched zod or a bun-pty that drops output written before its first listener, or when a patched dependency is missing
-  from the list, and runs in release and canary before publishing. It packs the
-  SDK too and points the install at that tarball, because the web package
-  depends on an SDK version that may not be on npm yet. Patches of UI
-  dependencies need no entry: Vite bundles them into `dist`.
+  Patches of UI dependencies need no entry: Vite bundles them into `dist`.
+- Release and canary publish the archive produced by `bun run check:packed-install --keep-tarball`.
+  Plain `bun pm pack` produces the intermediate local build. The release step
+  derives a temporary npm shrinkwrap from `bun.lock`, installs the shared runtime
+  tree with `npm ci` and scripts disabled, and bundles it with the local SDK and
+  patched dependencies. Publishing the shrinkwrap itself causes npm 11 to
+  download binaries for other platforms. The archive declares platform binaries
+  as exact optional dependencies only at its root so global npm installs fetch
+  the matching binaries. Keep these packages free of further dependencies.
+  The check installs the archive outside the repository with Bun and global npm,
+  checks bundled versions and native binary selection, and exercises both patches
+  from the installed server's working directory.
 - Local `oc-dev` deployment resolves the installed executable from the
   package's `bin.openchamber`. Remote deployment uses the package manager's
   existing global `openchamber` command and restarts the host's service.
@@ -44,6 +53,8 @@ This package owns the browser build, Vite plugins, development launchers and web
 - Theme hot updates publish through the runtime listener and return no Vite modules, which prevents a full-page reload. Invalid or incomplete JSON preserves the last valid theme until a valid save.
 - Each development server uses its own dependency cache. Module matching uses the checkout's real path because Vite module ids resolve symlinks.
 - The React transform cache key covers module identity, source, Babel setup, relevant resolved Vite settings and compiler dependency versions. Unreadable dependency versions disable caching because an upgrade must invalidate its output.
+- Cached source maps name the module by its full path. Babel's own map holds only the file name, and a linked worktree needs the path to check a stored entry against its source.
+- The web, share-document and VS Code builds set the same explicit browser targets. Vite raises its default with each major version, which would drop Safari 16.0 from the bundle the mobile app ships.
 - Shared cache entries replace only generated checkout-root paths. Modules whose own source names the checkout root bypass caching, and root replacement includes a trailing separator to preserve sibling paths.
 - Chunk-module comparisons normalize path separators because Rollup ids use forward slashes on Windows too.
 - ASCII rewriting preserves regular-expression semantics, including surrogate pairs and already escaped characters. Tagged-template raw text stays unchanged because a tag can observe the escape itself. Source-map builds bypass rewriting because their maps would also need replacement.
@@ -70,6 +81,17 @@ The handwritten `.d.ts` files still type source consumers such as VS Code.
 They stay in place and never overwrite inferred declarations in `build`.
 `preserveSymlinks` keeps inferred dependency names portable with Bun's isolated
 install layout. JavaScript checking stays disabled during the build-only step.
+
+### Why the server type check maps `chai` and `@clack/core`
+
+Vitest builds `expect(...).not` from Chai's global types. With
+`preserveSymlinks`, TypeScript looks for them beside the `packages/web` link and
+misses the copy Bun installs next to Vitest, so `.not` disappears from the type.
+`tsconfig.server-check.json` points `chai` at Bun's unversioned link to
+`@types/chai`. Turning `preserveSymlinks` off there also restores `.not`, but it
+changes how other dependencies' types resolve and fails in the GitHub modules.
+The same lookup affects the `Validate` type and cancellation symbol imported by
+`@clack/prompts`. The `@clack/core` mapping keeps prompt callbacks typed.
 
 ### Why patched server dependencies are bundled and not left to the installer
 
@@ -100,6 +122,8 @@ The packaged entry waits for the local server's runtime configuration before its
 ### Why React transforms persist on disk and not only in Vite memory
 
 The React Compiler dominates cold development startup, and its output depends on source and compiler configuration. Repository-relative keys and a root placeholder let worktrees reuse that output across restarts without retaining another checkout's paths.
+
+The local verification stand can schedule a cache miss through the plugin's `api.transformMiss`. The original hook handles all other callers and bypasses. The cache still owns the key, lookup, serialization and write. The stand must preserve the plugin's emitted code, source map and diagnostics.
 
 ### Why shared pages use a separate bundle and not the app's chunks
 

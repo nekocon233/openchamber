@@ -34,7 +34,7 @@ export const createContextFileTabActions: UIStoreSlice<'openContextFile' | 'open
     if (options?.expanded && !usesResidentEditor(state)) {
       const zone = zoneOfMode(state.contextSurfaceZones, 'file', getDefaultContextZone(state.workspaceLayout));
       const panel = state.contextPanelByDirectory[normalizedDirectory];
-      if (panel && !getZoneView(panel, zone).expanded) {
+      if (panel && (state.workspaceLayout === 'classic' ? state.expandedContextZone !== zone : !getZoneView(panel, zone).expanded)) {
         state.toggleContextPanelExpanded(normalizedDirectory, zone);
       }
     }

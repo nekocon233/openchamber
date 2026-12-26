@@ -43,6 +43,21 @@ const syncFetchedSessionToGlobalStore = (baseline: Session | undefined, fetched:
   if (reconciled !== current) store.upsertSessions([reconciled])
 }
 
+const publishFetchedArchivedSession = (
+  baseline: Session | undefined,
+  fetched: Session,
+): void => {
+  const store = useGlobalSessionsStore.getState()
+  const current = store.entityById.get(fetched.id)
+  if (!current) {
+    if (!baseline) store.upsertSession(fetched)
+    return
+  }
+  if (shouldSkipStaleSessionEvent(current, fetched)) return
+  if (nodeIdOfLocation(resolveGlobalSessionDirectory(current)) !== nodeIdOfLocation(resolveGlobalSessionDirectory(fetched))) return
+  store.upsertSession(baseline ? reconcileFetchedRecord(baseline, current, fetched) : fetched)
+}
+
 export function machineDetailSuperseded(baseline: Session | undefined, live: Session | undefined, fetched: Session): boolean {
   if (!live) return Boolean(baseline)
   const directory = resolveGlobalSessionDirectory(live)
@@ -227,7 +242,14 @@ export function useSync() {
         historyCovered: messageLoader.coversHistory({ directory: targetDirectory, sessionID }),
       })
       const cachedReady = materialization.hasMessages && materialization.renderable
-      const hasSession = Binary.search(current.session, sessionID, (s) => s.id).found
+      const findHeld = (sessions: Session[]) => {
+        const result = Binary.search(sessions, sessionID, (s) => s.id)
+        return result.found ? sessions[result.index] : undefined
+      }
+      const heldBeforeRead = findHeld(current.session)
+      const liveHasSession = heldBeforeRead !== undefined
+      const knownArchived = useGlobalSessionsStore.getState().entityById.get(sessionID)?.time?.archived !== undefined
+      const hasSession = liveHasSession || knownArchived
       if (cachedReady && hasSession && !force) {
         if (!isStale()) markRecordedInterruptedTurn(targetStore, sessionID)
         // Renders from cache; a transcript a stream gap left unconfirmed
@@ -239,6 +261,7 @@ export function useSync() {
       const shouldLoadMessages = Boolean(!cachedReady || force)
       const shouldFetchSession = shouldFetchSessionForRenderableSync({ hasSession, shouldLoadMessages, force: Boolean(force) })
       const globalBaseline = shouldFetchSession ? useGlobalSessionsStore.getState().entityById.get(sessionID) : undefined
+      const globalBaselineRevision = useGlobalSessionsStore.getState().mutationRevisionBySessionId.get(sessionID)
       const statusUnknown = targetStore.getState().session_status[sessionID] === undefined && detachedChildDirectory(sessionID, targetDirectory) !== null
       const promise = (async () => {
         await Promise.all([
@@ -258,11 +281,14 @@ export function useSync() {
                     const live = useGlobalSessionsStore.getState().entityById.get(sessionID)
                     if (nodeId && machineDetailSuperseded(globalBaseline, live, nextSession)) return
                     const s = targetStore.getState()
-                    if (
-                      nextSession.time?.archived
-                      || !canCommitSessionDetailLoad(s, sessionID, baselineSessionRevision)
-                    ) {
-                      return
+                    if (!canCommitSessionDetailLoad(s, sessionID, baselineSessionRevision)) return
+                    if (nextSession.time?.archived) {
+                      if (findHeld(s.session) !== heldBeforeRead
+                        || useGlobalSessionsStore.getState().mutationRevisionBySessionId.get(sessionID) !== globalBaselineRevision) return
+                      if (!heldBeforeRead) {
+                        publishFetchedArchivedSession(globalBaseline, nextSession)
+                        return
+                      }
                     }
                     const sessions = upsertSessionRecord(s.session, nextSession)
                     if (
@@ -529,10 +555,10 @@ export function useSessionRecordDemand(sessionID: string | null, shown: boolean)
 }
 
 export function useSessionRecordRefresh(
-  { sessionID, directory, ownsContextSources, hasRenderableSnapshot }: {
+  { sessionID, directory, ownsRecordRefresh, hasRenderableSnapshot }: {
     sessionID: string | null
     directory: string | null
-    ownsContextSources: boolean
+    ownsRecordRefresh: boolean
     hasRenderableSnapshot: boolean
   },
   refresh: (sessionID: string, directory?: string) => Promise<void>,
@@ -542,7 +568,7 @@ export function useSessionRecordRefresh(
     () => (sessionID ? sessionRecordDemand.has(sessionID) : false),
   )
   const visitKeyRef = useRef<string | null>(null)
-  const visitKey = ownsContextSources && demanded && sessionID && directory
+  const visitKey = ownsRecordRefresh && demanded && sessionID && directory
     ? `${getRuntimeKey()}\n${directory}\n${sessionID}`
     : null
   useEffect(() => {

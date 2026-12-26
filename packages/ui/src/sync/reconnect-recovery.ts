@@ -1,6 +1,7 @@
 import type { Message, Part, Session, SessionStatus } from "@/lib/opencode/model"
 import { getLastConversationMessage, isIncompleteAssistantTurn } from "@/lib/opencode/model"
 import { getSessionMaterializationStatus } from "./materialization"
+import { getKnownSession } from "./known-session"
 
 type ReconnectMaterializationState = {
   session: Session[]
@@ -172,6 +173,7 @@ export function getReconnectCandidateSessionIds(state: ReconnectMaterializationS
     const sessionExists = state.session.some((session) => session.id === sessionId)
       || Object.hasOwn(state.session_status ?? {}, sessionId)
       || Object.hasOwn(state.message ?? {}, sessionId)
+      || Boolean(getKnownSession(sessionId))
 
     if (sessionExists) {
       ids.add(sessionId)

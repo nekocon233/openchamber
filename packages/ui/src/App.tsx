@@ -42,7 +42,7 @@ import { useConfigStore } from '@/stores/useConfigStore';
 import { useDeepLinkSource } from '@/apps/deepLinkNavigation';
 import { useServerAvailabilityStore } from '@/lib/serverAvailability';
 import { isDesktopLocalOriginActive, isDesktopShell, restartDesktopApp, invokeDesktop, getMiniChatRuntimeArgs, openSessionInOwningHostWindow, takePendingDesktopSessionLinks } from '@/lib/desktop';
-import { isDesktopSafeStart } from '@/lib/desktopSafeStart';
+import { useDesktopStartNotices } from '@/hooks/useDesktopStartNotices';
 import { runPendingDesktopHostActions } from '@/lib/desktopHostActions';
 import {
   getInjectedBootOutcome,
@@ -132,7 +132,7 @@ function App({ apis }: AppProps) {
   const isInitialized = useConfigStore((s) => s.isInitialized);
   const serverUnavailable = useServerAvailabilityStore((s) => s.unavailable !== null);
   const isConnected = useConfigStore((s) => s.isConnected);
-  useDeepLinkSource({ ready: isConnected && isInitialized });
+  useDeepLinkSource(!isConnected ? 'offline' : isInitialized ? 'initialized' : 'connected');
   // Loaded flags, not list lengths: a catalog shown from the persisted cache is
   // not a live load, and recovery must keep trying until one succeeds.
   const providersLoaded = useConfigStore((state) => state.providersLoaded);
@@ -178,17 +178,7 @@ function App({ apis }: AppProps) {
     });
   }, [bootInjectionStatus, isInitialized, t]);
 
-  // The desktop shell reloaded the window without its saved layout after
-  // repeated crashes; say so, or the closed panels look like a lost setting.
-  const safeStartNoticeShownRef = React.useRef(false);
-  React.useEffect(() => {
-    if (!isInitialized || !isDesktopSafeStart() || safeStartNoticeShownRef.current) return;
-    safeStartNoticeShownRef.current = true;
-    toast.info(t('desktopSafeStart.title'), {
-      description: t('desktopSafeStart.description'),
-      duration: Infinity,
-    });
-  }, [isInitialized, t]);
+  useDesktopStartNotices(isInitialized);
 
   React.useEffect(() => {
     setStreamPerfMemoryDebugEnabled(showMemoryDebug);

@@ -4,11 +4,13 @@ import { OPENCHAMBER_PROJECT_ACTIONS_ACTIONS, OPENCHAMBER_TERMINAL_ACTIONS } fro
 import { asControlError } from './error.js';
 import { NODE_AGENT_ROUTE, TARGETED_AGENT_ACTIONS, HOLDER_AGENT_ACTIONS, SCHEDULER_ACTIONS } from '../nodes/agent-actions.js';
 import { parseWorkTarget } from '../nodes/delegation.js';
+import { squadArtifactRefusal } from '../nodes/policy.js';
 import { areRemoteMachinesBlocked, REMOTE_MACHINES_BLOCKED_ERROR } from '../enterprise-mode.js';
 import { isUnderNodesRoot, isSpaceKey } from '../nodes/paths.js';
 import { asNonEmptyString } from '../shared/guards.js';
 import type { Application, Request } from '../shared/http-contracts.js';
 import type { HubCaller } from '../node-self/routes.js';
+import type { HubStanding } from '../client-auth/hub-clients.js';
 import type { ControlInput } from './contracts.js';
 import type { createLaterPages } from './later-pages.js';
 import type { createOpenChamberControlService } from './service.js';
@@ -18,6 +20,7 @@ export interface ControlRoutesOptions {
   controlService: Pick<ReturnType<typeof createOpenChamberControlService>, 'execute' | 'answerPage' | 'secretFields' | 'answerSecret' | 'forgetSavedSecret'>;
   laterPages?: Pick<ReturnType<typeof createLaterPages>, 'load' | 'snapshot'> | null;
   hubCallerOf?: (req: Request) => Promise<HubCaller | null>;
+  hubStandingOf?: (req: Request) => Promise<HubStanding>;
 }
 
 interface ControlRequestFields {
@@ -32,9 +35,10 @@ const isControlInput = (value: unknown): value is ControlInput => Boolean(value)
 const AGENT_TOOL_ONLY_ACTIONS = new Map<string, string>([
   ...OPENCHAMBER_TERMINAL_ACTIONS.map((action): [string, string] => [action, 'openchamber_terminal']),
   ...OPENCHAMBER_PROJECT_ACTIONS_ACTIONS.map((action): [string, string] => [action, 'openchamber_actions']),
+  ['secret.list', 'openchamber_secret'],
 ]);
 
-export const registerOpenChamberControlRoutes = (app: Application, { controlService, laterPages = null, hubCallerOf = async () => null }: ControlRoutesOptions) => {
+export const registerOpenChamberControlRoutes = (app: Application, { controlService, laterPages = null, hubCallerOf = async () => null, hubStandingOf = async () => 'revoked' }: ControlRoutesOptions) => {
   app.post(['/api/openchamber/control', NODE_AGENT_ROUTE], express.json({ limit: '1mb' }), async (req, res) => {
     const controller = new AbortController();
     const abortOnDisconnect = () => {
@@ -54,6 +58,8 @@ export const registerOpenChamberControlRoutes = (app: Application, { controlServ
         ? requestInput
         : {};
       const hubCaller = await hubCallerOf(req);
+      const blocked = hubCaller && squadArtifactRefusal(action, input);
+      if (blocked) return res.status(blocked.status).json({ code: blocked.code, error: blocked.message });
       if (!hubCaller && SCHEDULER_ACTIONS.has(action) && parseWorkTarget(input.target)?.kind === 'node') {
         return res.status(403).json({ error: 'Only the agent scheduler tool can schedule on another machine.' });
       }
@@ -70,7 +76,7 @@ export const registerOpenChamberControlRoutes = (app: Application, { controlServ
           return res.status(400).json({ code: 'no_transit', error: 'A paired hub can act only on this machine.' });
         }
       }
-      const data = await controlService.execute(action, input, body?.contextDirectory, hubCaller ? { signal: controller.signal, hubCaller } : { signal: controller.signal });
+      const data = await controlService.execute(action, input, body?.contextDirectory, hubCaller ? { signal: controller.signal, hubCaller, hubStanding: () => hubStandingOf(req) } : { signal: controller.signal });
       return res.json(data);
     } catch (error) {
       const controlError = asControlError(error, 'OpenChamber control action failed');

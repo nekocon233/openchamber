@@ -35,7 +35,7 @@ Use this page if you run OpenChamber behind Nginx, Nginx Proxy Manager, Caddy, C
 - Disable gzip on the proxy if OpenChamber is already compressing responses.
 - Keep compression enabled in only one layer.
 - Forward normal proxy headers such as `Host`, `X-Forwarded-For`, and `X-Forwarded-Proto`.
-- If the proxy runs on another machine or in another container, list its address in [`OPENCHAMBER_TRUSTED_PROXIES`](/environment/#openchamber_trusted_proxies). Otherwise everyone behind it shares one limit of failed sign-in attempts.
+- If the proxy runs on another machine or in another container, list its address in [`OPENCHAMBER_TRUSTED_PROXIES`](/environment/#openchamber_trusted_proxies). Otherwise everyone behind it shares one limit of failed sign-in attempts. OpenChamber also treats every window behind it as plain HTTP, so Settings can't save a secret there.
 - Increase body size limits if users upload files.
 
 ## Quick checklist
@@ -340,6 +340,8 @@ location ^~ /api/guest-files/ {
 ```
 
 In other proxies, add a rule that skips sign-in for the same path prefix. Don't exempt `/api/guests/`: that path also installs extensions and serves their requests, and without an OpenChamber UI password anyone could use it.
+
+If your proxy covers the whole host and has no per-path rules (a Coder workspace, for example), start OpenChamber with `OPENCHAMBER_GUEST_FRAME_INLINE=1` instead. The app then reads each extension page and its files itself and shows them as one document, so the frame makes no requests of its own. Extensions that fetch their own data files at runtime do not work in this mode, so bundle that data into the page or its script.
 
 ## CDN and double-compression warning
 

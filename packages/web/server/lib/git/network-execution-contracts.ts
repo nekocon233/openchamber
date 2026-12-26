@@ -177,7 +177,23 @@ export type PullSnapshotPlan = {
     remote: { name: string; endpoint: EndpointDisplay };
   };
 };
-export type ExecutionPlan = PlannerInternal | HydrationPlan | ContributorPlan | CheckoutActionsPlan | PullSnapshotPlan;
+export type CheckoutObjectsPlan = {
+  operationId: string;
+  directory: string;
+  remoteName: string;
+  rawEndpoint: string;
+  endpointFingerprint: string;
+  protocol: string;
+  objectIds: readonly string[];
+  repositoryAuthority: RepositoryAuthority;
+  transportMode: TransportMode;
+  transportRevision: string;
+  credentialId?: string | undefined;
+  confirm: () => Promise<void>;
+  target: { operation: string };
+};
+
+export type ExecutionPlan = PlannerInternal | HydrationPlan | ContributorPlan | CheckoutActionsPlan | CheckoutObjectsPlan | PullSnapshotPlan;
 export type TransportPlan = {
   operationId: string;
   directory?: string | undefined;

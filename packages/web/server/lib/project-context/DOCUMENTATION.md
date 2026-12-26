@@ -85,6 +85,15 @@ a project store to `context.migrated.json` and `plans.migrated/` so a stale
 plan path fails loudly. A crash between those writes repeats a merge that
 changes nothing, because identical entries are skipped.
 
+### Why app-data saves follow symlinks
+
+The user controls app data and can place `context.json` elsewhere. Saves
+replace its resolved target and retain its mode. If the target holds agent
+memory, a context save is refused to protect that document.
+Repository-backed `notes-todos.json` saves replace a symlink at the file
+path. A checkout could supply that link and redirect a save outside the
+project if the writer followed it.
+
 - Each source moves on its own. An unreadable source, or one whose plan file
   fails to read (an I/O or permission error), is left in place with a warning
   and retried on the next start; the other sources still move.

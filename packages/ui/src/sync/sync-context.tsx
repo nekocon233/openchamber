@@ -21,7 +21,7 @@ import {
 import { isVSCodeRuntime } from "@/lib/desktop"
 import type { SessionMaterializationReason } from "./event-reducer"
 import { useGlobalSyncStore } from "./global-sync-store"
-import { ChildStoreManager, type DirectoryBootstrapContext, type DirectoryStore } from "./child-store"
+import { type DirectoryBootstrapContext, type DirectoryStore } from "./child-store"
 import { bootstrapGlobal, bootstrapDirectory } from "./bootstrap"
 import { updateChangedStreamingSessions, updateStreamingState } from "./streaming"
 import { runBackgroundNetworkTask } from "@/lib/background-network"
@@ -37,6 +37,7 @@ import { markSessionNativeChecklistsStale, refreshSessionNativeChecklists } from
 import { markSessionNativePlansStale, refreshSessionNativePlans } from "./session-native-plan"
 import { markSessionNativeTodosStale, refreshSessionNativeTodos } from "./session-native-todos"
 import { isNativeSessionId } from "@/lib/native-agents/ids"
+import { createSyncStores, type SyncStores } from "./sync-stores"
 import { opencodeClient } from "@/lib/opencode/client"
 import { usePermissionStore } from "@/stores/permissionStore"
 import {
@@ -48,12 +49,10 @@ import {
 import { subscribeMessageQueueSync } from "./message-queue-sync"
 import { useConfigStore } from "@/stores/useConfigStore"
 import { areChildSessionsWindowed, learnChildSessionsWindow, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
-import { spaceIdOfLocation, upstreamKeyOf, type UpstreamKey } from "@/lib/locations/location"
+import { spaceIdOfLocation } from "@/lib/locations/location"
 import { isDirectoryOffline } from "@/lib/locations/liveness"
-import { followUpstreamStream } from "./upstream-stream-follow"
 import { traitsOf } from "@/lib/locations/traits"
 import {
-  isDirectoryOfKnownSpace,
   knownSpaceIds,
   refreshSpacesJourney,
   spaceIdsGone,
@@ -82,7 +81,6 @@ import { isFilesystemError } from "@/lib/api/files-errors"
 import { listGlobalSessionPages, splitGlobalSessionsByArchived, type GlobalSessionRecord } from "@/stores/globalSessions"
 import { noteDeferredAnswersLoaded } from "./recoverable-questions"
 import {
-  SessionMessageLoader,
   getImperativeSessionMessageLoader,
   setImperativeSessionMessageLoader,
   type SessionMessageTarget,
@@ -106,8 +104,7 @@ import { subscribeSessionAssistSettled } from "./pending-session-assists"
 import { useWorkflowRunsStore } from "@/lib/workflows/store"
 import { setWorkflowRunningSessions } from "./workflow-activity"
 import { renewWatchedFiles } from "@/lib/watchedFiles"
-import { openCodeStartupSignal } from "./opencode-startup-gate"
-import { notifyStreamGap } from "./stream-gap"
+import { notifyStreamDisconnect, notifyStreamGap } from "./stream-gap"
 import {
   type EventRoutingIndex,
   createEventRoutingIndex,
@@ -141,7 +138,7 @@ import {
   retireStatusPolls,
 } from "./session-status-recovery"
 import { getActiveSession, isDirectoryExternallyViewed, isSessionCacheViewed } from "./viewed-sessions"
-import { recoverDirectoriesAfterGap, resyncDirectoryAfterReconnect, reconcileActivityAfterGap } from "./session-reconnect-recovery"
+import { recoverDirectoriesAfterGap, resyncDirectoryAfterReconnect, createUpstreamStreamHandler } from "./session-reconnect-recovery"
 import { resyncBlockingRequestsForActiveDirectory, resyncDetachedChildRequests } from "./blocking-request-recovery"
 import { dormantLocations, wakeDormantLocations } from "./dormant-locations"
 import { isUiFocused } from "./surface-notifications"
@@ -202,16 +199,6 @@ const followCurrentChatToArchive = (goneIds: ReadonlySet<string>): boolean => {
   if (!archived || archived === current) return false
   ui.setSessionDirectory(ui.currentSessionId, archived)
   return true
-}
-
-type SyncStores = { childStores: ChildStoreManager; messageLoader: SessionMessageLoader }
-
-const createSyncStores = (): SyncStores => {
-  const childStores = new ChildStoreManager({ seedsSessions: isDirectoryOfKnownSpace })
-  return {
-    childStores,
-    messageLoader: new SessionMessageLoader(childStores, { sdk: opencodeClient, runtimeKey: getRuntimeKey() }, openCodeStartupSignal),
-  }
 }
 
 let syncStoresMadeBeforeMount: SyncStores | null = null
@@ -692,17 +679,7 @@ export function SyncProvider(props: {
           publishDirectoryEventBatch(batch)
         }
       },
-      onUpstreamStream: (stream) => {
-        followUpstreamStream(stream, runtimeKey)
-        if (stream.status !== "gap" && !(stream.status === "connected" && stream.wasReady)) return
-        const owner: UpstreamKey = stream.kind === "node" ? `node:${stream.nodeId}` : `space:${stream.spaceId}`
-        retireStatusPolls(owner)
-        void reconcileActivityAfterGap(childStores, owner)
-        messageLoader.markHistoryStale(dir => upstreamKeyOf(dir) === owner)
-        for (const dir of childStores.children.keys()) {
-          if (upstreamKeyOf(dir) === owner) triggerDirectoryResync(dir, "stream-reconnect")
-        }
-      },
+      onUpstreamStream: createUpstreamStreamHandler(runtimeKey, childStores, messageLoader, triggerDirectoryResync),
       onSpaceProgress: (progress) => {
         const known = useSpacesStore.getState().noteProgress(progress)
         if (known && progress.step !== "ready" && progress.step !== "failed") return
@@ -727,7 +704,7 @@ export function SyncProvider(props: {
         notifyFollowUpQueueTransportReady(followUpQueueRuntimeContext)
         void useMessageQueueStore.getState().resync().catch(() => undefined)
         renewWatchedFiles()
-        void runBackgroundNetworkTask(() => refreshBackgroundImages(() => opencodeClient.listRunningImageJobs()))
+        void runBackgroundNetworkTask(() => refreshBackgroundImages(() => opencodeClient.listRunningMediaJobs()))
           .catch(() => undefined)
         useConfigStore.setState({
           isConnected: true,
@@ -752,9 +729,8 @@ export function SyncProvider(props: {
         markSessionNativeTaskDetailsStale()
         markSessionNativePlansStale()
         markSessionNativeTodosStale()
-        if (!pipelineHasConnectedRef.current) {
-          pipelineDisconnectedBeforeFirstConnectRef.current = true
-        }
+        if (!pipelineHasConnectedRef.current) pipelineDisconnectedBeforeFirstConnectRef.current = true
+        notifyStreamDisconnect(runtimeKey)
         const { hasEverConnected } = useConfigStore.getState()
         useConfigStore.setState({
           isConnected: false,
@@ -1103,7 +1079,7 @@ export function SyncProvider(props: {
 }
 
 export { useSyncRuntime } from "./sync-runtime-context"
-export { useAllSessionStatuses, useAllLiveSessions, useLiveSessionsExcluding, useSessions, useSessionStartTimes, useParentSession, useSession, useSessionSelector, useSessionDirectory } from "./live-session-hooks"
+export { useAllSessionStatuses, useAllLiveSessions, useLiveSessionsExcluding, useSessions, useSessionStartTimes, useParentSession, useSession, useSessionSelector, useLeadSessionSelector, useSessionDirectory } from "./live-session-hooks"
 export { MESSAGE_COMPLETION_STATUS_POLL_DELAY_MS, applySessionStatusSnapshot, maybePollStatusAfterMessageCompletion, needsSnapshotAfterStatusPoll } from "./session-status-recovery"
 export { setActiveSession, setExternallyViewedSession } from "./viewed-sessions"
 export { shouldTriggerStaleResync } from "./sync-watchdog-policy"
@@ -1115,7 +1091,7 @@ export { handleEvent } from "./sync-event-dispatch"
 export { interruptedTurnToolParts, markRecordedInterruptedTurn } from "./interrupted-turn-recovery"
 export { useDirectoryStore, useSessionMessageLoader, useSessionMessageLoadState, useDirectorySync, useSyncDirectory, useChildStoreManager } from "./directory-sync-hooks"
 export { useSessionMessages, useSessionMessagesSelector, useSessionMessagesResolved, useSessionPartsForMessages, useSessionRenderable, useTranscriptHistory } from "./session-message-hooks"
-export { useSessionStatus, useSessionStatusSnapshotReady, useSessionPermissions, useSessionBlockingRequests, findBlockingRequestTarget, openBlockingRequestTarget, collectComposerForms, useScopedBlockingPermissions, useScopedBlockingForms, useRecoveredQuestions } from "./session-request-hooks"
+export { useSessionStatus, useSessionStatusSnapshotReady, useSessionPermissions, useSessionBlockingRequests, findBlockingRequestTarget, openBlockingRequestTarget, useScopedBlockingPermissions, useScopedBlockingForms, useRecoveredQuestions } from "./session-request-hooks"
 export { buildSessionMessageRecordsSnapshot, readSessionMessageRecordsSnapshot, useSessionMessageRecords } from "./session-message-records"
 
 export { useResolvedSessionStatusType } from "./live-session-hooks"

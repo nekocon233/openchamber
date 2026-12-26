@@ -3,7 +3,8 @@ import type { ExtraProps } from 'streamdown';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { ensureFileTypeSymbol } from '@/lib/fileTypeIcons';
-import { getExternalFaviconUrl, isLoopbackHttpUrl } from '@/lib/url';
+import { isLoopbackHttpUrl } from '@/lib/url';
+import { LinkFavicon } from './LinkFavicon';
 import { requestGuestInstall } from '@/lib/guests/install-request';
 import { isDesktopShell } from '@/lib/desktop';
 import { sessionLinkKey } from '@/lib/sessionLinks';
@@ -11,6 +12,7 @@ import { parseGitHubActionsRunLink } from '@/lib/source-control/githubActionsRun
 import { SessionMentionChipsContext } from '../message/parts/sessionMentionChips';
 import { SessionMentionChipButton } from '../message/parts/SessionMentionChipButton';
 import { ReferenceLinkChipsContext } from '../message/parts/referenceLinkChips';
+import { ReceivedPagePill } from '../sharePages/received/ReceivedPagePill';
 import { ReferenceLinkChipButton } from '../message/parts/ReferenceLinkChipButton';
 import { useUIStore } from '@/stores/useUIStore';
 import { HoverTooltip } from '@/components/ui/row-tooltip';
@@ -20,26 +22,28 @@ import { useConfirmedInlineFile, useOpenTappedMarkdownFile } from '@/hooks/useMa
 import { isHostedMobileLoopbackLink, useOpenChatLink } from '../useOpenChatLink';
 import { boardTargetOfUrl } from '@/components/sourceBoard/boardLinkTarget';
 import { useMarkdownPresentation } from './MarkdownPresentationContext';
-import { activateMarkdownFile, resolveMarkdownFile, useOpenMarkdownFile, useRevealMarkdownPath } from './markdownFileReferences';
+import { activateMarkdownFile, resolveMarkdownFile, useRevealMarkdownPath } from './markdownFileReferences';
 import { wholeBareLinkUrl } from './remarkBareLinks';
 import { MarkdownMediaLinkContext, useMarkdownMedia } from './markdown-media-context';
 import { openMarkdownDocumentLink } from '@/components/views/files/previews/useMarkdownLocalAssets';
 import { claimGuestIdentifier } from '@/lib/guests/links';
+import { useComposerTarget } from '@/components/chat/chatColumnSession';
 import { useGuestScopeStore } from '@/lib/guests/folders';
-import { useGuestsStore } from '@/lib/guests/store';
+import { useGuestInWindow } from '@/lib/guests/machine-store';
 import {
   activateMarkdownAuxHref, activateMarkdownGuestIdentifier, activateMarkdownHref, activateTappedInlineCode,
   classifyMarkdownHref, markdownGuestIdentifier, markdownLinkText, SHORT_INLINE_CODE_CHARS, type MarkdownActivationEvent,
 } from './markdownLinkActions';
+import { InlineWidget } from './InlineWidget';
+import { markdownInlineWidgetLink, openInlineWidgetUrl } from './markdownInlineWidget';
 
 export function MarkdownInlineCode({ children, node: _node, ...props }: React.ComponentProps<'code'> & ExtraProps) {
   const raw = _node?.children.map((child) => child.type === 'text' ? child.value : '').join('') ?? '';
   const path = useConfirmedInlineFile(raw);
-  const open = useOpenMarkdownFile();
   const openTapped = useOpenTappedMarkdownFile();
   const { directory, fileNavigation, fileReferences } = useMarkdownPresentation();
   const activate = (event: React.MouseEvent | React.KeyboardEvent) => {
-    if (path) activateMarkdownFile(event, (external) => { void open(raw, path, external); });
+    if (path) activateMarkdownFile(event, (external) => { void openTapped(raw, undefined, 'path', external, path); });
   };
   const checksOnTap = fileNavigation && !fileReferences && resolveMarkdownFile(raw, directory) !== null;
   const tap = (event: React.MouseEvent) => activateTappedInlineCode(event, () => { void openTapped(raw); });
@@ -63,7 +67,10 @@ export function MarkdownInlineCode({ children, node: _node, ...props }: React.Co
 }
 
 export function MarkdownLink(props: React.ComponentProps<'a'> & ExtraProps) {
-  const { purpose } = useMarkdownPresentation();
+  const presentation = useMarkdownPresentation();
+  const { purpose } = presentation;
+  const exported = purpose === 'image' && props.href ? markdownInlineWidgetLink(presentation.inlineWidgets, props.href, classifyMarkdownHref(props.href, presentation, null)) : null;
+  if (exported) return <InlineWidget claim={exported} inert openUrl={noop} />;
   if (purpose) {
     const { node: _node, children, ...rest } = props;
     return (
@@ -75,29 +82,19 @@ export function MarkdownLink(props: React.ComponentProps<'a'> & ExtraProps) {
   return <ScreenMarkdownLink {...props} />;
 }
 
-function LinkFavicon({ src }: { src: string }) {
-  const [failed, setFailed] = React.useState(false);
-  if (failed) return null;
-  return (
-    <span
-      data-message-image-export-exclude="true"
-      className="me-1 inline-flex size-[18px] items-center justify-center rounded border border-[var(--border)] bg-[var(--interactive-hover)] align-middle"
-    >
-      <img src={src} alt="" aria-hidden="true" loading="lazy" decoding="async" className="size-3.5 rounded-sm" onError={() => setFailed(true)} />
-    </span>
-  );
-}
+const noop = () => {};
 
 function GuestIdentifierLink({ identifier, className, children }: { identifier: string; className?: string; children: React.ReactNode }) {
   const { guestLinks, directory } = useMarkdownPresentation();
   const { t } = useI18n();
   const claim = guestLinks ? claimGuestIdentifier(guestLinks, identifier) : null;
-  const guest = useGuestsStore((state) => (claim ? state.guests.find((entry) => entry.id === claim.guestId) : undefined));
+  const guest = useGuestInWindow(claim?.guestId ?? '');
   const scopePaths = useGuestScopeStore((state) => state.paths);
   const openChatLink = useOpenChatLink(directory);
+  const guestAttachTarget = useComposerTarget();
   const action = markdownGuestIdentifier(claim, guest, scopePaths, t);
   if (!action) return <>{children}</>;
-  const activate = (event: MarkdownActivationEvent) => activateMarkdownGuestIdentifier(event, action, directory, openChatLink, t);
+  const activate = (event: MarkdownActivationEvent) => activateMarkdownGuestIdentifier(event, action, openChatLink, t, guestAttachTarget);
   return (
     <a
       role="button"
@@ -131,19 +128,20 @@ function ScreenMarkdownHref({ href, children: originalChildren, node, ...props }
   const { directory } = presentation;
   const { t } = useI18n();
   const openChatLink = useOpenChatLink(directory);
-  const openFile = useOpenMarkdownFile();
+  const guestAttachTarget = useComposerTarget();
+  const openTapped = useOpenTappedMarkdownFile();
   const media = useMarkdownMedia();
   const openLinksInBrowserPanel = useUIStore((state) => state.openLinksInBrowserPanel);
   const text = markdownLinkText(node);
   const revealPath = useRevealMarkdownPath();
-  const { skill, agent, attachment, session, extensionInstall, app, probeHref, external, desktopMailto } = classifyMarkdownHref(href, presentation, revealPath);
+  const route = classifyMarkdownHref(href, presentation, revealPath);
+  const { skill, agent, attachment, session, extensionInstall, app, probeHref, external, desktopMailto } = route;
   const mentionChips = React.useContext(SessionMentionChipsContext);
   const mentionChip = session ? mentionChips.get(sessionLinkKey(session)) : undefined;
   const referenceLink = React.useContext(ReferenceLinkChipsContext).get(href);
   const probe = probeHref ? href : text;
   const path = useConfirmedInlineFile(probe, probeHref ? 'href' : 'path');
   const reference = node?.properties.dataOcReference !== undefined || node?.properties.dataOcBareLink !== undefined;
-  const favicon = external && !path && !reference ? getExternalFaviconUrl(href) : null;
   const showPreview = presentation.loopbackPreview && isLoopbackHttpUrl(href) && directory
     && !(isDesktopShell() && openLinksInBrowserPanel);
   const handleClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
@@ -155,7 +153,7 @@ function ScreenMarkdownHref({ href, children: originalChildren, node, ...props }
       && parseGitHubActionsRunLink(href) === null
       ? { ...presentation, disableLinkSafety: true }
       : presentation;
-    activateMarkdownHref(event, href, text, path, effectivePresentation, { openFile, openChatLink, revealPath, t }, Boolean(assets));
+    activateMarkdownHref(event, href, text, path, effectivePresentation, { openTapped, openChatLink, revealPath, t, guestAttachTarget }, Boolean(assets));
   };
   if (attachment) {
     ensureFileTypeSymbol(attachment.iconId);
@@ -192,7 +190,20 @@ function ScreenMarkdownHref({ href, children: originalChildren, node, ...props }
     return <SessionMentionChipButton chip={mentionChip} target={session} />;
   }
   if (referenceLink) {
+    if ('page' in referenceLink) return <ReceivedPagePill payload={referenceLink.page} />;
     return <ReferenceLinkChipButton chip={referenceLink.chip} url={referenceLink.url} />;
+  }
+  const widget = presentation.settled ? markdownInlineWidgetLink(presentation.inlineWidgets, href, route) : null;
+  if (widget) {
+    return (
+      <InlineWidget
+        claim={widget}
+        sessionId={presentation.settledReply?.sessionId}
+        openUrl={(url) => openInlineWidgetUrl(url, { guestLinks: presentation.guestLinks, openChatLink, t, guestAttachTarget })}
+        onOpenLink={handleClick}
+        onAuxLink={(event) => activateMarkdownAuxHref(event, href, app, desktopMailto)}
+      />
+    );
   }
   if (agent) {
     return (
@@ -203,7 +214,7 @@ function ScreenMarkdownHref({ href, children: originalChildren, node, ...props }
   }
   return (
     <>
-      {favicon && <LinkFavicon src={favicon} />}
+      {external && !path && !reference && <LinkFavicon href={href} />}
       <a
         {...props}
         href={href}

@@ -11,6 +11,7 @@ import { generateCommitMessage } from '@/lib/gitApi';
 import { useI18n } from '@/lib/i18n';
 import { PendingGitOperationError } from '@/lib/source-control/git-operation-recovery';
 import { useGitStore } from '@/stores/useGitStore';
+import { captureGitActionRuntime } from './gitActionRuntime';
 import { gitRequestErrorMessage } from './gitRequestErrorMessage';
 import type { useCommitCelebration } from './useCommitCelebration';
 import type { useGitOperationRecovery } from './useGitOperationRecovery';
@@ -48,6 +49,10 @@ export function usePerRepository<Value>(): [(directory: string | null | undefine
   return [valueOf, setIn];
 }
 
+export function useCommitDraft(directory: string | null | undefined): Draft {
+  return React.useSyncExternalStore(subscribeGitViewSnapshots, () => draftOf(directory));
+}
+
 export function useCommitBox(options: {
   directory: string | null | undefined;
   stagedPaths: readonly string[];
@@ -70,7 +75,6 @@ export function useCommitBox(options: {
     fetchLog: state.fetchLog,
     bumpIndexRevision: state.bumpIndexRevision,
   })));
-  const draft = React.useSyncExternalStore(subscribeGitViewSnapshots, () => draftOf(directory));
   const [committingIn, setCommittingIn] = usePerRepository<CommitKind>();
   const [generatingIn, setGeneratingIn] = usePerRepository<true>();
   const shownRef = React.useRef(directory);
@@ -107,9 +111,10 @@ export function useCommitBox(options: {
     setCommittingIn(directory, pushAfter ? 'commitAndPush' : 'commit');
     const pushRecovery = pushAfter ? recovery.start() : null;
     let outcome: 'pending' | 'local' | 'published' = 'pending';
+    const { isCurrentVisit, inVisit } = captureGitActionRuntime(directory, git);
     try {
       if (!git.createGitCommit) throw new Error('Git commit is unavailable on this runtime');
-      const created = await git.createGitCommit(directory, message, { files, stageFiles: [] });
+      const created = await inVisit(git.createGitCommit(directory, message, { files, stageFiles: [] }));
       outcome = 'local';
       bumpIndexRevision(directory);
       bumpIndexRevision(directory);
@@ -122,9 +127,9 @@ export function useCommitBox(options: {
           await refreshAfter(directory);
           return;
         }
-        const executePush = await publish.prepare('push', { onOperation: pushRecovery.onOperation });
+        const executePush = await inVisit(publish.prepare('push', { onOperation: pushRecovery.onOperation, isCurrentVisit }));
         setPublishing(directory, true);
-        await executePush();
+        await inVisit(executePush());
         outcome = 'published';
         celebration.pushed({ deletion, origin, named });
       }
@@ -144,7 +149,7 @@ export function useCommitBox(options: {
         await refreshAfter(directory);
         return;
       }
-      if (pushAfter) await refreshAfter(directory);
+      if (pushAfter) await inVisit(refreshAfter(directory));
       const failure = err instanceof BoundGitNetworkOperationError
         ? err.code === 'contributor-publish-cancelled-after-update'
           ? t('gitView.toast.contributorPublishCancelledAfterUpdate')
@@ -188,8 +193,6 @@ export function useCommitBox(options: {
   };
 
   return {
-    commitMessage: draft.commitMessage,
-    generatedHighlights: draft.generatedHighlights,
     setCommitMessage,
     clearGeneratedHighlights,
     commitAction: committingIn(directory),

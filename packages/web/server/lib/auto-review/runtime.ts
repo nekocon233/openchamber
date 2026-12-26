@@ -4,7 +4,10 @@ import { z } from 'zod';
 import { assertOpenCodeApiResponse } from '../opencode/prompt-response.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
-import { createMessageId, readDispatchOutcome } from '../dispatch-results/runtime.js';
+import { formatSyntheticConflictWarning, sendSyntheticWithConflictRecovery } from '../opencode/synthetic-conflict.js';
+import { createMessageId } from '../dispatch-results/runtime.js';
+import { readDispatchOutcome, withOlderRecords } from '../dispatch-results/turns.js';
+import { createHubSubscription } from '../event-stream/hub-subscription.js';
 
 const FILE_NAME = 'auto-review.json';
 const FILE_VERSION = 1;
@@ -86,7 +89,7 @@ const runSchema = z.object({
 const storedFileSchema = z.object({ revision: z.number().int().nonnegative().optional(), runs: z.array(z.unknown()) });
 const runIdentitySchema = z.object({ originalSessionID: sessionIdSchema, reviewSessionID: sessionIdSchema, directory: z.string().min(1) });
 const recordTypeSchema = z.object({ type: z.string(), id: z.string().optional() });
-const messagePageSchema = z.object({ data: z.array(z.unknown()) });
+const messagePageSchema = z.object({ data: z.array(z.unknown()), cursor: z.object({ next: z.string().nullish() }).optional().catch(undefined) });
 const sessionRecordSchema = z.object({ revert: z.object({}).nullish() });
 const statusEventSchema = z.object({
   type: z.literal('session.status'),
@@ -113,6 +116,7 @@ export interface AutoReviewOptions {
   globalEventHub: {
     subscribeEvent: (handler: (event: HubEvent | null | undefined) => void) => () => void;
     subscribeStatus: (handler: (status: { type: string } | null | undefined) => void) => () => void;
+    isConnected?: () => boolean;
   };
   buildOpenCodeUrl: (route: string, query: string) => string | URL;
   getOpenCodeAuthHeaders: () => Record<string, string>;
@@ -242,6 +246,8 @@ export function createAutoReviewRuntime({
   let loadPromise: Promise<void> | null = null;
   let writePromise = Promise.resolve();
   let stopped = false;
+  const hub = createHubSubscription();
+  const isOpenCodeConnected = () => globalEventHub.isConnected?.() ?? true;
   let startupLoadSettled = false;
   let markStartupLoadSettled = () => {};
   const startupLoad = new Promise<void>((resolve) => { markStartupLoadSettled = resolve; });
@@ -301,7 +307,7 @@ export function createAutoReviewRuntime({
       loadPromise = readFile()
         .then((stored) => {
           for (const run of stored.runs) if (!runs.has(run.originalSessionID)) runs.set(run.originalSessionID, run);
-          revision = Math.max(revision, stored.revision);
+          revision = Math.max(revision, stored.revision, now());
         })
         .catch((error) => {
           loadPromise = null;
@@ -368,7 +374,7 @@ export function createAutoReviewRuntime({
 
   const activityProbe = createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs: FETCH_TIMEOUT_MS, fetchImpl, signal: undefined });
 
-  const readSession = async (sessionID: string): Promise<SessionRead | null> => {
+  const readSession = async (sessionID: string, baselines: (string | null)[]): Promise<SessionRead | null> => {
     const statuses = await activityProbe.fetchActiveSessionStatuses();
     if (!statuses) return null;
     if (statuses[sessionID]) return { kind: 'running' };
@@ -376,11 +382,12 @@ export function createAutoReviewRuntime({
     if (subagentsWorking === null) return null;
     if (subagentsWorking) return { kind: 'subagents' };
     try {
-      const page = parsedValue(messagePageSchema.safeParse(await openCodeRequest(`/api/session/${encodeURIComponent(sessionID)}/message`, {
-        query: { limit: String(MESSAGE_PAGE_LIMIT), order: 'desc' },
+      const readPage = async (from: Record<string, string>) => parsedValue(messagePageSchema.safeParse(await openCodeRequest(`/api/session/${encodeURIComponent(sessionID)}/message`, {
+        query: { limit: String(MESSAGE_PAGE_LIMIT), ...from },
       })));
-      if (!page) return null;
-      return { kind: 'idle', records: page.data };
+      const page = await readPage({ order: 'desc' });
+      const records = page && await withOlderRecords(page, MESSAGE_PAGE_LIMIT, baselines, (cursor) => readPage({ cursor }));
+      return records && { kind: 'idle', records };
     } catch (error) {
       if (errorProperty(error, 'status') === 404) return { kind: 'deleted' };
       return null;
@@ -392,13 +399,26 @@ export function createAutoReviewRuntime({
     return idle?.id ?? null;
   };
 
-  const admit = async (sessionID: string, route: 'synthetic' | 'prompt', body: NonNullable<RequestOptions['body']>) => {
-    try {
-      await openCodeRequest(`/api/session/${encodeURIComponent(sessionID)}/${route}`, { method: 'POST', body });
-    } catch (error) {
-      if (errorProperty(error, 'status') === 409) return;
-      throw error;
-    }
+  const rotatedSlots = new WeakMap<Send, Set<string>>();
+
+  const admit = async (run: Run, send: Send, route: 'synthetic' | 'prompt', slotKey: string, currentId: string, updateId: (next: string) => void, readId: () => string | undefined, body: { text: string; resume?: false }) => {
+    const slots = rotatedSlots.get(send) ?? new Set<string>();
+    rotatedSlots.set(send, slots);
+    return sendSyntheticWithConflictRecovery(currentId, {
+      now,
+      isCurrent: () => stillCurrent(run) && run.send === send,
+      send: (id) => openCodeRequest(`/api/session/${encodeURIComponent(send.sessionID)}/${route}`, { method: 'POST', body: { id, ...body } }).then(() => undefined),
+      rotateId: slots.has(slotKey) ? undefined : async (conflictingId) => {
+        if (!stillCurrent(run) || run.send !== send || readId() !== conflictingId) return null;
+        const next = createMessageId(now());
+        updateId(next);
+        try { await persist(); } catch (error) { if (readId() === next) updateId(conflictingId); throw error; }
+        if (!stillCurrent(run) || run.send !== send) return null;
+        slots.add(slotKey);
+        return next;
+      },
+      onConflict: (event) => console.warn(formatSyntheticConflictWarning('auto-review', { sessionID: send.sessionID, entityId: run.originalSessionID }, event)),
+    });
   };
 
   const commitStagedRevert = async (sessionID: string) => {
@@ -417,7 +437,7 @@ export function createAutoReviewRuntime({
   };
 
   const arm = (originalSessionID: string, delayMs = quietMs) => {
-    if (stopped || !isRunning(originalSessionID)) return;
+    if (stopped || !isRunning(originalSessionID) || !isOpenCodeConnected()) return;
     clearTimer(originalSessionID);
     const timer = setTimeout(() => {
       timers.delete(originalSessionID);
@@ -471,13 +491,19 @@ export function createAutoReviewRuntime({
     if (sessionKnowledgeRuntime) await sessionKnowledgeRuntime.sync(send.sessionID, run.directory);
     const context = send.context.flatMap((text, index) => {
       if (!text.trim()) return [];
-      if (!send.contextIDs) throw new TypeError(`Cannot read properties of undefined (reading '${index}')`);
-      return [{ id: send.contextIDs[index], text }];
+      const id = send.contextIDs?.[index];
+      if (!id) throw new TypeError(`Cannot read properties of undefined (reading '${index}')`);
+      return [{ index, id, text }];
     });
     if (context.length > 0) await commitStagedRevert(send.sessionID);
-    for (const { id, text } of context) await admit(send.sessionID, 'synthetic', { id, text, resume: false });
-    await admit(send.sessionID, 'prompt', { id: send.messageID, text: send.text });
-    if (!stillCurrent(run)) return;
+    for (const { index, id, text } of context) {
+      const outcome = await admit(run, send, 'synthetic', `ctx:${index}`, id, (next) => { if (send.contextIDs) send.contextIDs[index] = next; }, () => send.contextIDs?.[index], { text, resume: false });
+      if (outcome === 'aborted') return;
+    }
+    const promptId = send.messageID;
+    if (!promptId) return;
+    const promptOutcome = await admit(run, send, 'prompt', 'prompt', promptId, (next) => { send.messageID = next; }, () => send.messageID, { text: send.text });
+    if (promptOutcome === 'aborted' || !stillCurrent(run)) return;
     sendFailures.delete(run.originalSessionID);
     if (send.settle) {
       await settle(run, send.settle);
@@ -530,7 +556,7 @@ export function createAutoReviewRuntime({
   const WHO = { handoff: 'implementer', review: 'reviewer', implement: 'implementer' };
 
   async function tick(originalSessionID: string): Promise<void> {
-    if (stopped || !isRunning(originalSessionID)) return;
+    if (stopped || !isOpenCodeConnected() || !isRunning(originalSessionID)) return;
     if (ticking.has(originalSessionID)) return arm(originalSessionID);
     const run = runs.get(originalSessionID);
     if (!run) return;
@@ -538,7 +564,7 @@ export function createAutoReviewRuntime({
     try {
       const sessionID = watchedSessionOf(run);
       if (!sessionID) return;
-      const watched = await readSession(sessionID);
+      const watched = await readSession(sessionID, run.send || !run.awaiting ? [] : [run.awaiting.afterIdleID]);
       if (!stillCurrent(run)) return;
       if (watched === null) {
         const count = (readFailures.get(originalSessionID) ?? 0) + 1;
@@ -589,9 +615,13 @@ export function createAutoReviewRuntime({
     }
   }
 
-  const reconcileAll = () => {
+  const reconcileAll = ({ resetRetries = false } = {}) => {
+    if (stopped || !isOpenCodeConnected()) return;
     for (const [originalSessionID, run] of runs) {
-      if (run.status === 'running' && !timers.has(originalSessionID)) arm(originalSessionID);
+      if (run.status !== 'running') continue;
+      const hadReadFailure = resetRetries && readFailures.delete(originalSessionID);
+      const hadSendFailure = resetRetries && sendFailures.delete(originalSessionID);
+      if (hadReadFailure || hadSendFailure || !timers.has(originalSessionID)) arm(originalSessionID);
     }
   };
 
@@ -681,14 +711,10 @@ export function createAutoReviewRuntime({
     }
   };
 
-  const processEvent = (event: HubEvent | null | undefined) => {
-    for (const payload of event?.translated?.() ?? []) processPayload(payload);
-  };
-
   const startRuntime = () => {
-    const unsubscribeEvent = globalEventHub.subscribeEvent(processEvent);
-    const unsubscribeStatus = globalEventHub.subscribeStatus((hubStatus) => {
-      if (hubStatus?.type === 'connect') reconcileAll();
+    const unsubscribe = hub.attach(globalEventHub, {
+      onPayload: processPayload,
+      onConnect: () => reconcileAll({ resetRetries: true }),
     });
     void load()
       .then(() => {
@@ -703,14 +729,12 @@ export function createAutoReviewRuntime({
         startupLoadSettled = true;
         markStartupLoadSettled();
       });
-    return () => {
-      unsubscribeEvent();
-      unsubscribeStatus();
-    };
+    return unsubscribe;
   };
 
   const stop = () => {
     stopped = true;
+    hub.stop();
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
   };

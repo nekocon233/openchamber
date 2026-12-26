@@ -156,7 +156,7 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     const [open, setOpen] = React.useState(false);
     const close = () => setOpen(false);
     const actions: MobileAppActions = {
-      openChanges: () => {}, openFiles: () => {}, openPlan: () => {}, openReceivedPage: () => {}, openWorkspaceTab: () => {},
+      openChanges: () => {}, openFiles: () => {}, openPlan: () => {}, openSharedPage: () => {}, openWorkspaceTab: () => {},
       openChangeRequest: () => {}, closeWorkStatusSheet: () => {},
       openSourceBoard: () => setOpen(true),
     };

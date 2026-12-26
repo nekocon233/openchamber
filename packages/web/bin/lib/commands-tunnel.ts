@@ -41,7 +41,7 @@ import {
 } from '../../server/lib/tunnels/frpc-binary-manager.js';
 import { FRPC_DEFAULT_STARTUP_TIMEOUT_MS } from '../../server/lib/tunnels/frpc-client.js';
 import { TUNNEL_PENDING_START_SETTLE_TIMEOUT_MS } from '../../server/lib/tunnels/index.js';
-import { assertSafeBrowserPort, buildLocalUrl, generateUiPassword, hasUiPasswordConfigured, isUnsafeBrowserPort } from './cli-network.js';
+import { assertSafeBrowserPort, buildLocalUrl, hasUiPasswordConfigured, isUnsafeBrowserPort, resolveTunnelAutoStartPassword } from './cli-network.js';
 import {
   readLastManagedLocalConfigPath,
   writeLastManagedLocalConfigPath,
@@ -63,6 +63,7 @@ import {
   createSpinner,
   createProgress,
   printJson,
+  printDryRun,
   logStatus,
   formatProviderWithIcon as clackFormatProviderWithIcon,
 } from '../cli-output.js';
@@ -71,7 +72,7 @@ import type { CliOptions } from './cli-args.js';
 import type { LifecycleInstance } from './cli-lifecycle.js';
 import type { JsonRequestOptions } from './cli-http.js';
 import type { TunnelProfile, TunnelProfilesStore } from './cli-tunnel-profiles.js';
-import type { ServeOptions, createServeCommand } from './commands-serve.js';
+import type { ServeMessage, ServeOptions, createServeCommand } from './commands-serve.js';
 import type { createLifecycleCommands } from './commands-lifecycle.js';
 import { isRecord, isString } from '../../server/lib/shared/object-guards.js';
 import type { JsonValue } from '../../server/lib/shared/json-values.js';
@@ -319,6 +320,7 @@ interface TargetInstanceRequest {
 }
 
 function resolveTargetInstance(request: TargetInstanceRequest & { requireAll: true }): Promise<TargetInstance | LifecycleInstance[]>;
+function resolveTargetInstance(request: TargetInstanceRequest & { requireAll?: false; allowAutoStart: true }): Promise<TargetInstance | null>;
 function resolveTargetInstance(request: TargetInstanceRequest & { requireAll?: false }): Promise<TargetInstance>;
 async function resolveTargetInstance({
   options,
@@ -326,8 +328,8 @@ async function resolveTargetInstance({
   allowAutoStart,
   requireAll = false,
   rejectDesktopRuntime = false,
-}: TargetInstanceRequest): Promise<TargetInstance | LifecycleInstance[]> {
-  let running = await discoverRunningInstances();
+}: TargetInstanceRequest): Promise<TargetInstance | LifecycleInstance[] | null> {
+  let running = await discoverRunningInstances({ readOnly: options.dryRun });
 
   if (options.all && requireAll) {
     if (running.length === 0) {
@@ -372,6 +374,7 @@ async function resolveTargetInstance({
         uiPassword: options.uiPassword,
         apiOnly: options.apiOnly,
       }));
+      if (options.dryRun) return null;
       running = await discoverRunningInstances();
       const started = running.find((entry) => entry.port === options.port);
       if (started) return { ...started, autoStarted: true };
@@ -405,6 +408,7 @@ async function resolveTargetInstance({
       const startedPort = await serveCommand(createTunnelAutoStartOptions(options, {
         explicitPort: false,
       }));
+      if (options.dryRun) return null;
       running = await discoverRunningInstances();
       const started = running.find((entry) => entry.port === startedPort) || getLatestInstance(running);
       if (started) return { ...started, autoStarted: true };
@@ -438,7 +442,7 @@ async function resolveTargetInstance({
 }
 
 async function resolveTunnelReadEntries(options: TunnelCommandOptions) {
-  const running = await discoverRunningInstances();
+  const running = await discoverRunningInstances({ readOnly: options.dryRun });
 
   if (options.explicitPort) {
     const found = running.find((entry) => entry.port === options.port);
@@ -511,7 +515,7 @@ async function tunnelCommand(options: TunnelCommandOptions, subcommand: string |
         return;
       case 'providers': {
         const result = await resolveTunnelProviders(options, {
-          readPorts: async () => (await discoverRunningInstances()).map((entry) => entry.port),
+          readPorts: async () => (await discoverRunningInstances({ readOnly: options.dryRun })).map((entry) => entry.port),
         });
         if (isJsonMode(options)) {
           printJson({ providers: annotateTunnelProvidersForOutput(result.providers), source: result.source });
@@ -560,8 +564,10 @@ async function tunnelCommand(options: TunnelCommandOptions, subcommand: string |
           }
         }
 
+        const failed = results.some((result) => result.error);
+        if (failed) process.exitCode = EXIT_CODE.GENERAL_ERROR;
         if (isJsonMode(options)) {
-          printJson({ instances: results });
+          printJson({ status: failed ? 'error' : 'ok', instances: results });
           return;
         }
 
@@ -616,8 +622,10 @@ async function tunnelCommand(options: TunnelCommandOptions, subcommand: string |
           }
         }
 
+        const failed = results.some((result) => result.error);
+        if (failed) process.exitCode = EXIT_CODE.GENERAL_ERROR;
         if (isJsonMode(options)) {
-          printJson({ instances: results });
+          printJson({ status: failed ? 'error' : 'ok', instances: results });
           return;
         }
 
@@ -654,7 +662,7 @@ async function tunnelCommand(options: TunnelCommandOptions, subcommand: string |
         const doctorSpin = createSpinner(options);
         doctorSpin?.start('Running tunnel diagnostics...');
 
-        const { statuses: portStatuses, availableEntries } = await resolveDoctorPortStatuses(options);
+        const { statuses: portStatuses, availableEntries } = await resolveDoctorPortStatuses(options, { readOnly: options.dryRun });
 
         doctorSpin?.message('Checking provider...');
         let providerOption = requestedDoctorProvider;
@@ -1340,7 +1348,7 @@ async function tunnelCommand(options: TunnelCommandOptions, subcommand: string |
               }
 
               const persisted = { version: TUNNEL_PROFILES_VERSION, profiles: nextProfiles };
-              persistTunnelProfilesToDisk(persisted);
+              if (!options.dryRun) persistTunnelProfilesToDisk(persisted);
 
               selectedProfile = persisted.profiles.find(
                 (entry) => entry.provider === provider && entry.name.toLowerCase() === desiredName.toLowerCase()
@@ -1425,7 +1433,7 @@ async function tunnelCommand(options: TunnelCommandOptions, subcommand: string |
               options.configPath = enteredPath.trim();
             }
 
-            if (isString(options.configPath) && options.configPath.trim().length > 0) {
+            if (!options.dryRun && isString(options.configPath) && options.configPath.trim().length > 0) {
               writeLastManagedLocalConfigPath(options.configPath);
             }
           }
@@ -1460,39 +1468,8 @@ async function tunnelCommand(options: TunnelCommandOptions, subcommand: string |
           tokenFileProvided: isString(options.tokenFile) && options.tokenFile.trim().length > 0,
         });
 
-        if (options.dryRun) {
-          const dryRunResult = {
-            ok: true,
-            dryRun: true,
-            provider,
-            mode,
-            hostname: hostname || null,
-            customDomain: customDomain || null,
-            serverAddress: serverAddress || null,
-            serverPort: serverPort || null,
-            remotePort: remotePort || null,
-            publicUrl: publicUrl || null,
-            hasToken: isString(token) && token.trim().length > 0,
-            profile: selectedProfile ? selectedProfile.name : null,
-            configPath: options.configPath || null,
-            connectTtlMs: connectTtlMs ?? null,
-            sessionTtlMs: sessionTtlMs ?? null,
-            httpsPort: options.httpsPort ?? null,
-          };
-          if (isJsonMode(options)) {
-            printJson(dryRunResult);
-          } else if (!isQuietMode(options)) {
-            clackIntro('Tunnel Start (dry-run)');
-            logStatus('info', `Would start ${clackFormatProviderWithIcon(provider)}/${mode}`, provider === FRPC_PROVIDER
-              ? formatProfileEndpoint(Object.assign({ provider, serverAddress, serverPort }, frpcEndpoint && getFrpcEndpointFields(frpcEndpoint)))
-              : (hostname || '(ephemeral URL)'));
-            clackOutro('dry-run complete (no changes applied)');
-          }
-          return;
-        }
-
         if (!options.explicitPort && canPrompt(options)) {
-          const runningInstances = await discoverRunningInstances();
+          const runningInstances = await discoverRunningInstances({ readOnly: options.dryRun });
           if (runningInstances.length > 1) {
             const safeInstances = runningInstances.filter((entry) => !isUnsafeBrowserPort(entry.port));
             if (safeInstances.length === 0) {
@@ -1519,7 +1496,7 @@ async function tunnelCommand(options: TunnelCommandOptions, subcommand: string |
               );
             }
 
-            const selectedPort = await clackSelect({
+            const selectedPort = options.dryRun ? attachableSafeInstances[0]?.port : await clackSelect({
               message: 'Select OpenChamber instance port',
               options: attachableSafeInstances.map((entry) => ({
                 value: entry.port,
@@ -1536,13 +1513,37 @@ async function tunnelCommand(options: TunnelCommandOptions, subcommand: string |
         }
 
         let generatedUiPassword: string | null = null;
+        const jsonMessages: ServeMessage[] = [];
         const serveProtected = (serveOptions: ServeOptions) => {
-          if (hasUiPasswordConfigured(serveOptions.uiPassword)) return serveCommand(serveOptions);
-          generatedUiPassword = generateUiPassword();
-          options.uiPassword = generatedUiPassword;
-          return serveCommand({ ...serveOptions, uiPassword: generatedUiPassword });
+          generatedUiPassword = resolveTunnelAutoStartPassword(hasUiPasswordConfigured(serveOptions.uiPassword));
+          options.uiPassword = generatedUiPassword ?? options.uiPassword;
+          const suppressed = { suppressUnsafePortWarning: true, suppressUiPasswordWarning: true, suppressStartupSummary: true };
+          return serveCommand({ ...serveOptions, ...suppressed, json: isJsonMode(options), uiPassword: options.uiPassword, jsonMessages });
         };
         const instance = await resolveTargetInstance({ options, serveCommand: serveProtected, allowAutoStart: true, rejectDesktopRuntime: true });
+        if (options.dryRun || !instance) {
+          const endpoint = provider === FRPC_PROVIDER
+            ? formatProfileEndpoint(Object.assign({ provider, serverAddress, serverPort }, frpcEndpoint && getFrpcEndpointFields(frpcEndpoint)))
+            : hostname || '(ephemeral URL)';
+          printDryRun(options, 'Tunnel Start', {
+            provider,
+            mode,
+            hostname: hostname || null,
+            customDomain: customDomain || null,
+            serverAddress: serverAddress || null,
+            serverPort: serverPort || null,
+            remotePort: remotePort || null,
+            publicUrl: publicUrl || null,
+            hasToken: isString(token) && token.trim().length > 0,
+            profile: selectedProfile ? selectedProfile.name : null,
+            configPath: options.configPath || null,
+            connectTtlMs: connectTtlMs ?? null,
+            sessionTtlMs: sessionTtlMs ?? null,
+            httpsPort: options.httpsPort ?? null,
+            ...(jsonMessages.length > 0 && { messages: jsonMessages }),
+          }, `Would start ${clackFormatProviderWithIcon(provider)}/${mode}\n${endpoint}`);
+          return;
+        }
         if (instance?.autoStarted && shouldRenderHumanOutput(options)) {
           logStatus(
             'info',
@@ -1758,6 +1759,7 @@ async function tunnelCommand(options: TunnelCommandOptions, subcommand: string |
       case 'stop': {
         if (
           options.all
+          && !options.dryRun
           && !options.force
           && (isJsonMode(options) || isQuietMode(options) || !canPrompt(options))
         ) {
@@ -1771,7 +1773,7 @@ async function tunnelCommand(options: TunnelCommandOptions, subcommand: string |
         if (options.all) {
           const resolvedEntries = await resolveTargetInstance({ options, serveCommand, allowAutoStart: false, requireAll: true });
           entries = Array.isArray(resolvedEntries) ? resolvedEntries : [resolvedEntries];
-          if (entries.length > 1 && !options.force && canPrompt(options)) {
+          if (entries.length > 1 && !options.force && !options.dryRun && canPrompt(options)) {
             const shouldStop = await clackConfirm({
               message: `Stop tunnels on all ${entries.length} instances?`,
             });
@@ -1782,6 +1784,11 @@ async function tunnelCommand(options: TunnelCommandOptions, subcommand: string |
           }
         } else {
           entries = [await resolveTargetInstance({ options, serveCommand, allowAutoStart: false })];
+        }
+
+        if (options.dryRun) {
+          printDryRun(options, 'Tunnel Stop', { instances: entries.map((entry) => ({ port: entry.port })) }, entries.map((entry) => `Would stop tunnel on port ${entry.port}`).join('\n'));
+          return;
         }
 
         const results = [];

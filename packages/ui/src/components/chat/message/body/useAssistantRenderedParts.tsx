@@ -5,7 +5,6 @@ import type { TurnGroupingContext } from '../../lib/turns/types';
 import ToolPart from '../parts/ToolPart';
 import AssistantTextPart from '../parts/AssistantTextPart';
 import ReasoningPart from '../parts/ReasoningPart';
-import { isInvisibleText } from '@/lib/invisibleText';
 import { FadeInOnReveal } from '../FadeInOnReveal';
 import { SessionNoticeBlock, SessionReportBlock } from '../SessionNoticeBlock';
 import { readSessionNoticePart, readSessionReportPart } from '@/lib/opencode/session-notices';
@@ -17,6 +16,7 @@ import { ShownToolCard } from '../parts/ShownToolCard';
 import { McpAppViews } from '../parts/McpAppViews';
 import { hasMcpAppViews } from '@/lib/opencode/mcp-apps';
 import { isShownInPlace } from '@/lib/opencode/tools';
+import { replacesScriptRow, scriptCards } from '@/lib/opencode/script-cards';
 import { ActivityRowSkipContext, isActivityRowPart, isToolRowShown } from '../../lib/turns/activityRows';
 import { MessageSliceContext } from '../messageSliceContext';
 import { MessageSelectionMark } from '../../messageSelection/MessageSelectionMark';
@@ -125,9 +125,7 @@ export const useAssistantRenderedParts = ({
             }
 
             if (part.type === 'reasoning') {
-                const reasoningEnded = part.time?.end !== undefined
-                    || (effectiveStreamPhase !== 'streaming' && effectiveStreamPhase !== 'cooldown');
-                if (showReasoningTraces && !(reasoningEnded && isInvisibleText(part.text))) {
+                if (showReasoningTraces) {
                     if (!collapsibleThinkingBlocks) {
                         rendered.push(
                             <AssistantTextPart
@@ -191,6 +189,13 @@ export const useAssistantRenderedParts = ({
                     continue;
                 }
 
+                const cards = scriptCards(toolPart);
+                const shown = cards.map((card) => <ShownToolCard key={`page-${card.id}`} part={card} onShowPopup={onShowPopup} />);
+                if (replacesScriptRow(toolPart, cards)) {
+                    rendered.push(...shown);
+                    i++;
+                    continue;
+                }
                 const metadata = toolPart.state.status === 'pending' ? undefined : toolPart.state.metadata;
                 if (isExpandableTool(toolName, metadata)) {
                     const plan = readPlanPart(toolPart);
@@ -220,6 +225,7 @@ export const useAssistantRenderedParts = ({
                         </FadeInOnReveal>
                     );
                     if (hasMcpAppViews(toolPart)) rendered.push(<McpAppViews key={`mcp-app-${toolPart.id}`} part={toolPart} />);
+                    rendered.push(...shown);
                     i++;
                     continue;
                 }
@@ -243,6 +249,7 @@ export const useAssistantRenderedParts = ({
                     </FadeInOnReveal>
                 );
                 if (hasMcpAppViews(toolPart)) rendered.push(<McpAppViews key={`mcp-app-${toolPart.id}`} part={toolPart} />);
+                rendered.push(...shown);
                 i++;
                 continue;
             }

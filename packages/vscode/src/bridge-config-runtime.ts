@@ -1,3 +1,4 @@
+import { deleteBridgeSkill } from './bridge-skill-deletion';
 import { z } from 'zod';
 import { OPENCODE_CONFIG_DIR } from './opencodeConfigPaths';
 import { readMachineSetting } from './machine-settings';
@@ -28,7 +29,6 @@ import {
   getSkillSources,
   createSkill,
   updateSkill,
-  deleteSkill,
   renameSkill,
   type SkillScope,
   SKILL_SCOPE,
@@ -53,14 +53,13 @@ import {
   expandSnippets,
   previewSnippet,
   setWebSearchSelection,
-  setWarmingEnabled,
-  setCompactionSettings,
   setSkillEnabled,
   getWebSearchSource,
   type SnippetScope,
 } from './opencodeConfig';
 import { deleteSkillSupportingFile, readSkillSupportingFile, writeSkillSupportingFile } from './skill-supporting-files';
-import { compactionUpdateSchema, parseWebSearchSelection, skillSwitchRequestSchema } from './opencode-config-v2';
+import { parseWebSearchSelection, skillSwitchRequestSchema } from './opencode-config-v2';
+import { saveBehaviorSetting } from './bridge-behavior-settings';
 import {
   getSkillTargetDir,
   getUserSkillBaseDir,
@@ -73,13 +72,13 @@ import { buildAppliedResponse } from './config-mutation-response';
 import { magicPromptRequestSchema, type MagicPromptHttpResponse } from './magic-prompts';
 import type { BridgeContext, BridgeResponse } from './bridge';
 import { normalizeWindowsDriveLetter } from './pathUtils';
-import { appendInstalledSources, readInstalledSources, removeInstalledSources } from '../../web/server/lib/skills-catalog/installed-sources.js';
+import { appendInstalledSources, readInstalledSources } from '../../web/server/lib/skills-catalog/installed-sources.js';
 import { planInstalledSkillUpdates, updateInstalledSkills } from '../../web/server/lib/skills-catalog/update-installed.js';
 import { syncUserSkills } from '../../web/server/lib/skills-catalog/user-sync.js';
 import { parseSkillsCatalogSources, resolveDiscoveredSkills, type ConfigRuntimeDeps } from './bridge-skill-sources';
 import { buildSkillsListResponse } from './skills-list-response';
 
-type BridgeMessageInput = {
+export type BridgeMessageInput = {
   id: string;
   type: string;
   payload?: unknown;
@@ -88,7 +87,7 @@ type BridgeMessageInput = {
 const AGENTS_MD_PATH = path.join(OPENCODE_CONFIG_DIR, 'AGENTS.md');
 const MAX_BEHAVIOR_PROMPT_SIZE = 1024 * 1024;
 
-const resolveWorkingDirectory = (ctx: BridgeContext | undefined, directory?: string): string | undefined => (
+export const resolveWorkingDirectory = (ctx: BridgeContext | undefined, directory?: string): string | undefined => (
   (typeof directory === 'string' && directory.trim())
     ? directory.trim()
     : (ctx?.manager?.getWorkingDirectory() || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath)
@@ -353,23 +352,10 @@ export async function handleConfigBridgeMessage(
       return { id, type, success: true, data: { success: true, changed: result.changed } };
     }
 
-    case 'api:config/warming': {
-      const enabled = (payload as { enabled?: unknown } | undefined)?.enabled;
-      if (typeof enabled !== 'boolean') {
-        return { id, type, success: false, error: 'enabled must be a boolean' };
-      }
-      const result = setWarmingEnabled(enabled);
-      return { id, type, success: true, data: { success: true, changed: result.changed } };
-    }
-
-    case 'api:config/compaction': {
-      const parsed = compactionUpdateSchema.safeParse(payload ?? {});
-      if (!parsed.success) {
-        return { id, type, success: false, error: 'buffer must be a token count, a share such as "20%" or null, keepTokens a token count or null, auto and background booleans' };
-      }
-      const result = setCompactionSettings(parsed.data);
-      return { id, type, success: true, data: { success: true, changed: result.changed } };
-    }
+    case 'api:config/warming':
+    case 'api:config/video-model':
+    case 'api:config/compaction':
+      return saveBehaviorSetting(type, message);
 
     case 'api:config/skill-switch': {
       const parsed = skillSwitchRequestSchema.extend({ directory: z.string().optional() }).safeParse(payload);
@@ -701,18 +687,7 @@ export async function handleConfigBridgeMessage(
       }
 
       if (normalizedMethod === 'DELETE') {
-        deleteSkill(skillName, workingDirectory);
-        try {
-          removeInstalledSources(skillName);
-        } catch (error) {
-          console.error('Failed to forget skill install provenance:', error);
-        }
-        return {
-          id,
-          type,
-          success: true,
-          data: buildAppliedResponse(`Skill ${skillName} deleted successfully.`),
-        };
+        return { id, type, ...deleteBridgeSkill(payload, workingDirectory) };
       }
 
       return { id, type, success: false, error: `Unsupported method: ${normalizedMethod}` };

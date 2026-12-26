@@ -1,5 +1,9 @@
+import { MobileWorkspacePanel } from './MobileWorkspacePanel';
+import { LeadContextPanel } from '@/components/chat/column/LeadDigestRow';
+import { WorkflowsPanel } from '@/components/chat/workflows/WorkflowsPanel';
 import React from 'react';
-import { SharedPagesList } from '@/components/chat/sharePages/SharedPagesList';
+import { PagesInbox } from '@/components/chat/sharePages/inbox/PagesInbox';
+import type { SharedPageRoute } from '@/components/chat/sharePages/pageRoute';
 import { useSharedPagesSurfaceShown } from '@/components/chat/sharePages/sharedPagesShown';
 import { countWaitingReceivedPages, useReceivedPagesStore } from '@/components/chat/sharePages/received/receivedPagesStore';
 import { WaitingReceivedPagesBadge } from '@/components/chat/sharePages/received/WaitingReceivedPagesBadge';
@@ -11,7 +15,6 @@ import { Icon } from '@/components/icon/Icon';
 import { ProjectContextPanel } from '@/components/layout/RightSidebarTabs';
 import { knowledgePanelKey } from '@/hooks/useKnowledgeDraft';
 import { useFieldPanelOpen } from '@/lib/dictation/fieldDictation';
-import { openSession } from '@/lib/router/openSessionFromRoute';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { PauseClock } from '@/components/ui/pause-clock';
 import { SortableTabsStrip, type SortableTabsStripItem } from '@/components/ui/sortable-tabs-strip';
@@ -21,16 +24,16 @@ import {
   orderMobileWorkspaceTabs,
   shownMobileWorkspaceTabs,
   stripMobileWorkspaceTabs,
+  withLeadTab,
   withReceivedPagesTab,
   withWorkflowsTab,
   type MobileWorkspaceTab as BaseMobileWorkspaceTab,
 } from '@/lib/mobileWorkspaceTabs';
-import { MobileWorkflowsPanel } from '@/components/chat/workflows/MobileWorkflowsPanel';
 import { selectWorkflowsShown } from '@/lib/workflows/availability';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { usePhoneGuestPanelModes } from '@/hooks/useGuestSurfaces';
 import { useGuestBadgeStore } from '@/lib/guests/badge-store';
-import { guestPanelLabel, machineGuestOfMode } from '@/lib/guests/machine-store';
+import { guestPanelLabel, machineGuestOfMode, machineIconSrc } from '@/lib/guests/machine-store';
 import { guestPackageIconSrc, resolveGuestIconName } from '@/lib/guests/icon';
 import { useGuestsStore } from '@/lib/guests/store';
 import { guestHasSharedSurface, guestSurfaceDocking } from '@/lib/guests/surfaces';
@@ -113,11 +116,12 @@ export const MobileWorkspaceDrawer: React.FC<{
   closing?: boolean;
   onClose: () => void;
   tab: MobileWorkspaceTab;
+  lead?: boolean;
   onTabChange: (tab: MobileWorkspaceTab) => void;
   registerPreviewBackHandler?: (handler: (() => boolean) | null) => void;
   pendingChangesDiff: MobileChangesInitialDiff | null;
   pendingChangesCommit?: MobileChangesCommitRequest | null;
-  onOpenReceivedPage?: (page: { receivedId: string; title: string }) => void;
+  onOpenReceivedPage?: (page: { route: SharedPageRoute; title: string }) => void;
   variant?: 'drawer' | 'panel';
   covered?: boolean;
 }> = ({
@@ -129,7 +133,7 @@ export const MobileWorkspaceDrawer: React.FC<{
   registerPreviewBackHandler = NOOP_REGISTER_PREVIEW_BACK,
   pendingChangesDiff,
   pendingChangesCommit = null,
-  onOpenReceivedPage,
+  onOpenReceivedPage, lead,
   variant = 'drawer',
   covered = false,
 }) => {
@@ -263,6 +267,7 @@ export const MobileWorkspaceDrawer: React.FC<{
       ),
     },
     workflows: { id: 'workflows', label: t('contextPanel.mode.workflows'), icon: <Icon name="flow-chart" className="h-3.5 w-3.5" /> },
+    lead: { id: 'lead', label: t('overview.title'), icon: <Icon name="lead" className="h-3.5 w-3.5" /> },
   } satisfies Record<Exclude<MobileWorkspaceTab, PluginContextPanelMode>, SortableTabsStripItem>;
 
   const extensionTabItem = (mode: PluginContextPanelMode): SortableTabsStripItem => {
@@ -281,7 +286,7 @@ export const MobileWorkspaceDrawer: React.FC<{
         <span className="relative flex">
           <GuestIcon
             icon={resolveGuestIconName(guest?.icon ?? '')}
-            iconSrc={machineGuest ? machineGuest.iconSrc : guest ? guestPackageIconSrc(guest.id, guest.icon, getRuntimeUrlResolver().authenticatedAsset) : undefined}
+            iconSrc={machineGuest ? machineIconSrc(machineGuest, machineGuest.icon) : guest ? guestPackageIconSrc(guest.id, guest.icon, getRuntimeUrlResolver().authenticatedAsset) : undefined}
             className="h-3.5 w-3.5"
           />
           {count > 0 ? (
@@ -301,7 +306,7 @@ export const MobileWorkspaceDrawer: React.FC<{
     : stripMobileWorkspaceTabs(tabOrder, hiddenTabs, tab, extensionTabs);
   const withPages = receivedPagesShown || tab === 'pages' ? withReceivedPagesTab(baseTabs) : baseTabs;
   const withWorkflows = workflowsShown || tab === 'workflows' ? withWorkflowsTab(withPages) : withPages;
-  const stripTabs: MobileWorkspaceTab[] = [...withWorkflows];
+  const stripTabs: MobileWorkspaceTab[] = lead ? withLeadTab(withWorkflows) : [...withWorkflows];
   const repositoryInsertAt = (() => {
     const changesIndex = stripTabs.indexOf('changes');
     if (changesIndex >= 0) return changesIndex + 1;
@@ -377,7 +382,7 @@ export const MobileWorkspaceDrawer: React.FC<{
           </p>
         ) : null}
       </div>
-      <div className="min-h-0 flex-1 overflow-hidden">
+      <div className="oc-below-window-top min-h-0 flex-1 overflow-hidden">
         {visitedTabs.has('status') ? (
           <div className={cn('h-full', tab !== 'status' && 'hidden')}>
             <ErrorBoundary>
@@ -441,24 +446,24 @@ export const MobileWorkspaceDrawer: React.FC<{
         {visitedTabs.has('notes') ? (
           <div className={cn('h-full', tab !== 'notes' && 'hidden')}>
             <ErrorBoundary>
-              <ProjectContextPanel visible={open && tab === 'notes'} onActionComplete={onClose} />
+              <ProjectContextPanel visible={open && tab === 'notes'} onActionComplete={onClose}
+                onNavigatedToChat={variant === 'drawer' ? onClose : undefined} />
             </ErrorBoundary>
           </div>
         ) : null}
         {visitedTabs.has('pages') ? (
           <div className={cn('h-full overflow-y-auto', tab !== 'pages' && 'hidden')}>
             <ErrorBoundary>
-              <SharedPagesList
-                onOpenReceived={(page, title) => onOpenReceivedPage?.({ receivedId: page.receivedId, title })}
-                onOpenSession={(sessionId) => { onClose(); void openSession(sessionId); }}
-              />
+              <PagesInbox onOpen={(route, title) => onOpenReceivedPage?.({ route, title })} />
             </ErrorBoundary>
           </div>
         ) : null}
-        {(variant === 'panel' ? open : visible) && !covered && tab === 'workflows' ? (
+        {(variant === 'panel' ? open : visible) && !covered && (tab === 'workflows' || (tab === 'lead' && lead)) ? (
           <div className="h-full">
             <ErrorBoundary>
-              <MobileWorkflowsPanel directory={directory} onLeave={onClose} />
+              <MobileWorkspacePanel onLeave={onClose}>
+                {tab === 'workflows' ? <WorkflowsPanel directory={directory} /> : <LeadContextPanel directory={directory} />}
+              </MobileWorkspacePanel>
             </ErrorBoundary>
           </div>
         ) : null}
@@ -513,7 +518,7 @@ export const MobileWorkspaceDrawer: React.FC<{
       aria-modal="true"
       aria-label={t('mobile.header.openWorkspaceAria')}
       aria-hidden={!open}
-      className="oc-keyboard-inset-surface oc-bottom-safe-surface oc-side-safe-area fixed inset-0 z-50 flex flex-col bg-background text-foreground"
+      className="oc-keyboard-inset-surface oc-bottom-safe-surface oc-side-safe-area oc-window-top fixed inset-0 z-50 flex flex-col bg-background text-foreground"
       style={{
         paddingTop: 'var(--oc-safe-area-top, 0px)',
         transform: entered ? 'none' : direction === 'rtl' ? 'translateX(-100%)' : 'translateX(100%)',

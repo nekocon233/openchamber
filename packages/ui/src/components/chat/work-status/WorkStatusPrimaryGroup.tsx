@@ -226,7 +226,7 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
 
   return children({
       session: hasSession ? (
-        <WorkStatusSection title={t('chat.workStatus.section.session')} icon="chat-4">
+        <WorkStatusSection title={t('chat.workStatus.section.session')}>
           {hasContext ? (
             <>
               <WorkStatusRow
@@ -296,7 +296,6 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
       repository: hasRepository ? (
         <WorkStatusSection
           title={t('chat.workStatus.section.project')}
-          icon="folder"
           subject={projectLabel}
           summary={showProjectActions && projectActionsContext?.directory
             ? <OpenInAppButton directory={projectActionsContext.directory} />
@@ -330,8 +329,7 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
 
           {nestedRepoLabel ? (
             <WorkStatusRow
-              icon="folder"
-              onClick={directory && !isVSCode ? nav.openGit : undefined}
+                  onClick={directory && !isVSCode ? nav.openGit : undefined}
               ariaLabel={t('chat.workStatus.action.openGit')}
               label={nestedRepoLabel}
               labelDir="ltr"

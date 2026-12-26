@@ -31,7 +31,7 @@ const selectMetadata = (session: Session | undefined) => session?.metadata;
 
 export const NativeRelayStrip = memo(() => {
   const { t } = useI18n();
-  const { nativeAgents } = useRuntimeAPIs();
+  const runtime = useRuntimeAPIs();
   const { sessionId, directory } = useChatSessionSelection();
   const metadata = useSessionSelector(
     sessionId && isUnifiedNativeSessionId(sessionId) ? sessionId : undefined,
@@ -54,9 +54,10 @@ export const NativeRelayStrip = memo(() => {
     : defaultExecutionModel;
   const expandedReason = Boolean(snapshot && expandedState?.runId === snapshot.runId && expandedState.open);
 
-  if (!sessionId || !directory || !isUnifiedNativeSessionId(sessionId) || !snapshot || !nativeAgents.supported) {
+  if (!sessionId || !directory || !isUnifiedNativeSessionId(sessionId) || !snapshot || !runtime.nativeAgents.supported) {
     return null;
   }
+  const { nativeAgents } = runtime;
 
   const activeParticipant = snapshot.participants[snapshot.activeIndex] ?? snapshot.participants[0];
   const activeModelLabel = activeParticipant ? formatRelayParticipantLabel(activeParticipant) : '';

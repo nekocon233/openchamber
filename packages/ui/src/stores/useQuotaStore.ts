@@ -14,7 +14,7 @@ import { fetchConfiguredQuotaProviders, fetchQuota, readCachedClaudeQuota, type 
 import { getRuntimeKey, isTransientRuntimeKey } from '@/lib/runtime-switch';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { runBackgroundNetworkTask } from '@/lib/background-network';
-import { defaultQuotaSettings, EMPTY_SCOPE, parseSettings, providerIdsFor, quotaDropdownProviderIds, quotaScopeKey, quotaScopeOf, resolveDropdownProviderIds, type NativeQuotaProvider, type ProviderRequest, type QuotaMachine, type QuotaRequest, type QuotaScope, type QuotaStore } from './quotaStoreState';
+import { withLoginVerdict, savedOrDefaultDropdownProviderIds, defaultQuotaSettings, EMPTY_SCOPE, parseSettings, providerIdsFor, quotaDropdownProviderIds, quotaScopeKey, quotaScopeOf, resolveDropdownProviderIds, type NativeQuotaProvider, type ProviderRequest, type QuotaMachine, type QuotaRequest, type QuotaScope, type QuotaStore } from './quotaStoreState';
 export { quotaDropdownProviderIds, quotaScopeKey, quotaScopeOf, type QuotaMachine, type QuotaScope } from './quotaStoreState';
 
 const QUOTA_REFRESH_INTERVAL_MS = 3 * 60 * 1000;
@@ -124,7 +124,7 @@ const requestProviderQuota = (request: QuotaRequest): Promise<boolean> => {
           const results = providerId === 'magpie' && previous?.usage && !invalidate
             ? [...scope.results.filter((entry) => entry.providerId !== providerId), { ...result, usage: previous.usage }]
             : keepPrevious
-              ? scope.results
+              ? withLoginVerdict(scope.results, providerId, result.loginExpired)
               : [...scope.results.filter((entry) => entry.providerId !== providerId), result];
           return { results, refreshErrors: { ...scope.refreshErrors, [providerId]: message }, error: message };
         });
@@ -640,17 +640,25 @@ export const useQuotaStore = create<QuotaStore>()(
       setProviderInDropdown: (providerId, shown) => {
         providerSelectionRevision += 1;
         const state = get();
-        const base: readonly string[] = state.savedDropdownProviderIds
-          ?? [...new Set([
-            ...providerIdsFor([], state.nativeProviders),
-            ...Object.values(state.scopes).flatMap((scope) => quotaProviderIds(scope.extensionProviders)),
-          ])];
+        const base = savedOrDefaultDropdownProviderIds(state);
         const next = shown ? [...new Set([...base, providerId])] : base.filter((id) => id !== providerId);
         set({
           dropdownProvidersExplicit: true,
           savedDropdownProviderIds: next,
           dropdownProviderIds: resolveDropdownProviderIds(next, providerIdsFor(scopeAt(quotaScopeKey(null)).extensionProviders, state.nativeProviders)),
         });
+        return next;
+      },
+
+      orderDropdownProviders: (orderedIds) => {
+        providerSelectionRevision += 1;
+        const state = get();
+        const base = savedOrDefaultDropdownProviderIds(state);
+        const moved = new Set(orderedIds);
+        const queue = orderedIds.filter((id) => base.includes(id));
+        const next = base.map((id) => (moved.has(id) ? queue.shift() ?? id : id));
+        set({ savedDropdownProviderIds: next, dropdownProvidersExplicit: true,
+          dropdownProviderIds: resolveDropdownProviderIds(next, providerIdsFor(scopeAt(quotaScopeKey(null)).extensionProviders, state.nativeProviders)) });
         return next;
       },
 

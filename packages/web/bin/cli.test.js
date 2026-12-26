@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -6,6 +6,7 @@ import { createServer } from 'http';
 import net from 'net';
 import { spawn, spawnSync } from 'child_process';
 import { fileURLToPath, pathToFileURL } from 'url';
+import { spawn as spawnPty } from 'node-pty';
 
 import { isModuleCliExecution, normalizeCliEntryPath } from './cli-entry.js';
 import { INJECTED_ENV_KEY, assignInjectedEnv } from '../server/lib/injected-env.js';
@@ -151,14 +152,21 @@ async function runCliProcess(args, env = {}) {
   return { ...result, stdout, stderr };
 }
 
+function runTunnelCommand(args) {
+  const { options, subcommand, tunnelAction } = parseArgs(['tunnel', ...args]);
+  return captureStdout(() => commands.tunnel(options, subcommand, tunnelAction));
+}
+
 async function startMockOpenChamberServer(options = {}) {
   const runtime = options.runtime || 'web';
   const pid = Number.isFinite(options.pid) ? options.pid : null;
+  const requests = [];
   let shutdownRequested = false;
   let tunnelStartBody = null;
   let tunnelTokenSyncBody = null;
   let closed = false;
   const server = createServer((req, res) => {
+    requests.push(`${req.method} ${req.url}`);
     if (req.method === 'GET' && req.url === '/api/system/info') {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ runtime, pid }));
@@ -206,7 +214,12 @@ async function startMockOpenChamberServer(options = {}) {
       return;
     }
 
-    if (req.method === 'POST' && req.url === '/api/system/shutdown') {
+    if (req.method === 'GET' && req.url === '/health') {
+      res.end('OK');
+      return;
+    }
+
+    if (!options.refuseShutdown && req.method === 'POST' && req.url === '/api/system/shutdown') {
       shutdownRequested = true;
       res.writeHead(200, { 'content-type': 'application/json', connection: 'close' });
       res.end(JSON.stringify({ ok: true }));
@@ -229,6 +242,7 @@ async function startMockOpenChamberServer(options = {}) {
   const port = typeof address === 'object' && address ? address.port : 0;
   return {
     port,
+    requests,
     get shutdownRequested() {
       return shutdownRequested;
     },
@@ -290,6 +304,13 @@ async function waitForTcpPort(port, timeoutMs = 3000) {
 
 function spawnOpenChamberLikeIdleProcess() {
   return spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'openchamber-idle'], { stdio: 'ignore' });
+}
+
+async function startRegisteredMockServer({ owner = spawnOpenChamberLikeIdleProcess(), launchMode = 'daemon', ...options } = {}) {
+  const server = await startMockOpenChamberServer({ ...options, pid: owner.pid });
+  fs.writeFileSync(await getPidFilePath(server.port), String(owner.pid));
+  fs.writeFileSync(await getInstanceFilePath(server.port), JSON.stringify({ port: server.port, launchMode }));
+  return { port: server.port, requests: server.requests, close: () => { owner.kill('SIGKILL'); return server.close(); } };
 }
 
 function spawnOpenChamberLikeHungServer(port) {
@@ -1136,7 +1157,11 @@ describe('serve host resolution', () => {
   });
 });
 
-describe('compatibility exports', () => {
+describe('tunnel commands', () => {
+  // A start dry run that would start a server runs its checks, the OpenCode CLI lookup among them.
+  beforeEach(() => vi.stubEnv('OPENCODE_BINARY', process.execPath));
+  afterEach(() => vi.unstubAllEnvs());
+
   it('allows tunnel profile migration before command options are initialized', async () => {
     await withTempOpenChamberDataDir(async () => {
       const store = ensureTunnelProfilesMigrated();
@@ -1172,7 +1197,7 @@ describe('compatibility exports', () => {
           json: true,
           dryRun: true,
           explicitPort: true,
-          port: 3003,
+          port: await allocateLoopbackPort(),
           provider: 'ngrok',
           mode: 'quick',
         }, 'start');
@@ -1470,6 +1495,7 @@ describe('tunnel stop safety and exit semantics', () => {
 });
 
 describe('FRPC endpoint CLI', () => {
+  afterEach(() => vi.unstubAllEnvs());
   it('rejects mixed and incomplete endpoints in normal, quiet, JSON, and dry-run modes', async () => {
     await withTempOpenChamberDataDir(async (dir) => {
       const tokenFile = path.join(dir, 'frpc-token');
@@ -1530,6 +1556,7 @@ describe('FRPC endpoint CLI', () => {
 
   it('requires and canonicalizes an externally terminated HTTPS origin for TCP', async () => {
     await withTempOpenChamberDataDir(async (dir) => {
+      const port = await allocateLoopbackPort();
       const tokenFile = path.join(dir, 'frpc-token');
       fs.writeFileSync(tokenFile, 'not-a-secret', { mode: 0o600 });
       const base = {
@@ -1540,7 +1567,7 @@ describe('FRPC endpoint CLI', () => {
         remotePort: 18080,
         tokenFile,
         explicitPort: true,
-        port: 3000,
+        port,
         dryRun: true,
         json: true,
       };
@@ -1600,6 +1627,7 @@ describe('FRPC endpoint CLI', () => {
 
   it('emits canonical HTTP-vhost dry-run JSON without exposing the token', async () => {
     await withTempOpenChamberDataDir(async (dir) => {
+      const port = await allocateLoopbackPort();
       const tokenFile = path.join(dir, 'frpc-token');
       fs.writeFileSync(tokenFile, 'not-a-secret', { mode: 0o600 });
 
@@ -1612,7 +1640,7 @@ describe('FRPC endpoint CLI', () => {
         hostname: 'app.example.com',
         tokenFile,
         explicitPort: true,
-        port: 3000,
+        port,
         dryRun: true,
         json: true,
       }, 'start'));
@@ -1687,6 +1715,7 @@ describe('FRPC endpoint CLI', () => {
 
   it('starts an FRPC dry run without any CA option', async () => {
     await withTempOpenChamberDataDir(async (dir) => {
+      const port = await allocateLoopbackPort();
       const tokenFile = path.join(dir, 'frpc-token');
       fs.writeFileSync(tokenFile, 'not-a-secret', { mode: 0o600 });
       const output = await captureStdout(() => commands.tunnel({
@@ -1698,7 +1727,7 @@ describe('FRPC endpoint CLI', () => {
         publicUrl: 'https://app.example.com:18080',
         tokenFile,
         explicitPort: true,
-        port: 3000,
+        port,
         dryRun: true,
         json: true,
       }, 'start'));
@@ -1717,6 +1746,7 @@ describe('FRPC endpoint CLI', () => {
 
   it('round-trips HTTP-vhost profile add, list, show, and selected-profile start', async () => {
     await withTempOpenChamberDataDir(async (dir) => {
+      const port = await allocateLoopbackPort();
       const tokenFile = path.join(dir, 'frpc-token');
       fs.writeFileSync(tokenFile, 'not-a-secret', { mode: 0o600 });
       const addOptions = {
@@ -1783,7 +1813,7 @@ describe('FRPC endpoint CLI', () => {
       const startOutput = await captureStdout(() => commands.tunnel({
         profile: 'http-main',
         explicitPort: true,
-        port: 3000,
+        port,
         dryRun: true,
         json: true,
       }, 'start'));
@@ -1799,7 +1829,7 @@ describe('FRPC endpoint CLI', () => {
         remotePort: 19090,
         publicUrl: 'https://tcp.example.com:19090',
         explicitPort: true,
-        port: 3000,
+        port,
         dryRun: true,
         json: true,
       }, 'start'));
@@ -1870,6 +1900,113 @@ describe('FRPC endpoint CLI', () => {
         expect(output).not.toContain('not-a-secret');
       } finally {
         await server.close();
+      }
+    });
+  });
+
+  it.each([
+    { args: ['stop', '--dry-run'], json: (port) => ({ ok: true, dryRun: true, instances: [{ port }] }), exitCode: undefined, writes: [] },
+    { args: ['start', '--dry-run'], json: () => ({ ok: true, dryRun: true, provider: 'cloudflare', mode: 'quick' }), exitCode: undefined, writes: [] },
+    { args: ['stop'], json: (port) => ({ status: 'error', instances: [{ port, error: 'stop 404' }] }), exitCode: EXIT_CODE.NETWORK_RUNTIME_ERROR, writes: ['POST /api/openchamber/tunnel/stop'] },
+    { args: ['status'], json: (port) => ({ status: 'error', instances: [{ port, error: 'status 404' }] }), exitCode: EXIT_CODE.GENERAL_ERROR, writes: [] },
+    { args: ['ready'], json: (port) => ({ status: 'error', instances: [{ port, error: 'check 404' }] }), exitCode: EXIT_CODE.GENERAL_ERROR, writes: [] },
+  ])('tunnel $args --json on an instance that refuses tunnel requests', async ({ args, json, exitCode, writes }) => {
+    const originalExitCode = process.exitCode;
+    await withTempOpenChamberDataDir(async () => {
+      const server = await startRegisteredMockServer();
+      try {
+        process.exitCode = undefined;
+        const parsed = parseArgs(['tunnel', ...args, '--port', String(server.port), '--json']);
+        const { stdout, error } = await captureCommandOutput(() => commands.tunnel(parsed.options, parsed.subcommand, parsed.tunnelAction));
+
+        expect(JSON.parse(stdout)).toMatchObject(json(server.port));
+        if (exitCode === EXIT_CODE.NETWORK_RUNTIME_ERROR) expect(error).toMatchObject({ reported: true, exitCode });
+        else {
+          expect(error).toBeUndefined();
+          expect(process.exitCode).toBe(exitCode);
+        }
+        expect(server.requests.filter((request) => !request.startsWith('GET '))).toEqual(writes);
+      } finally {
+        process.exitCode = originalExitCode;
+        await server.close();
+      }
+    });
+  });
+
+  it.each([
+    ['a port the desktop app uses', () => startMockOpenChamberServer({ runtime: 'desktop' }), (port) => `Port ${port} is used by OpenChamber Desktop app. Tunnel attach requires a CLI instance from \`openchamber serve\`.`],
+    ['a port another program holds', async () => {
+      const listener = net.createServer((socket) => socket.destroy());
+      await new Promise((resolve) => listener.listen(0, '127.0.0.1', resolve));
+      return { port: listener.address().port, close: () => new Promise((resolve) => listener.close(resolve)) };
+    }, (port) => `Port ${port} is already in use by another process.`],
+    ['an auto-start while OPENCHAMBER_UI_PASSWORD_FILE is set', async () => {
+      vi.stubEnv('OPENCHAMBER_UI_PASSWORD_FILE', '/run/secrets/openchamber_ui_password');
+      return { port: await allocateLoopbackPort(), close: async () => {} };
+    }, () => 'Tunnel start cannot auto-start a server with OPENCHAMBER_UI_PASSWORD_FILE.'],
+  ])('tunnel start --dry-run refuses %s as the real start does', async (_target, setup, message) => {
+    await withTempOpenChamberDataDir(async () => {
+      const target = await setup();
+      try {
+        await expect(runTunnelCommand(['start', '--port', String(target.port), '--dry-run'])).rejects.toThrow(message(target.port));
+      } finally {
+        await target.close();
+      }
+    });
+  });
+});
+
+describe('tunnel dry runs and the data folder', () => {
+  beforeEach(() => vi.stubEnv('OPENCODE_BINARY', process.execPath));
+  afterEach(() => vi.unstubAllEnvs());
+
+  const readFolder = (dir) => Object.fromEntries(fs.readdirSync(dir, { recursive: true, withFileTypes: true }).map((entry) => {
+    const file = path.join(entry.parentPath, entry.name);
+    return [path.relative(dir, file), entry.isFile() ? fs.readFileSync(file, 'utf8') : null];
+  }));
+
+  // A refusal is a valid preview here: a stop has nothing to stop. Only the folder matters.
+  const previewAll = async (port) => {
+    const portFlags = ['--port', String(port), '--json', '--dry-run'];
+    const start = await runTunnelCommand(['start', ...portFlags]);
+    await runTunnelCommand(['start', '--json', '--dry-run']).catch(() => undefined);
+    await expect(runTunnelCommand(['stop', ...portFlags])).rejects.toThrow(`No running OpenChamber instance found on port ${port}.`);
+    await expect(runTunnelCommand(['stop', '--all', '--json', '--dry-run'])).rejects.toThrow('No running OpenChamber instance found.');
+    await expect(runTunnelCommand(['status', ...portFlags])).rejects.toThrow('No running OpenChamber instance found');
+    await runTunnelCommand(['providers', ...portFlags]);
+    await runTunnelCommand(['doctor', ...portFlags]);
+    expect(JSON.parse(start)).toMatchObject({ status: 'ok', ok: true, dryRun: true });
+  };
+
+  it('leave a fresh data folder empty', async () => {
+    await withTempOpenChamberDataDir(async (dir) => {
+      await previewAll(await allocateLoopbackPort());
+
+      expect(readFolder(dir)).toEqual({});
+    });
+  });
+
+  it('leave stale registry records that an ordinary lookup removes', async () => {
+    await withTempOpenChamberDataDir(async (dir) => {
+      const exited = spawn(process.execPath, ['-e', '']);
+      await new Promise((resolve) => exited.once('exit', resolve));
+      const deadPort = await allocateLoopbackPort();
+      fs.writeFileSync(await getPidFilePath(deadPort), String(exited.pid));
+      fs.writeFileSync(await getInstanceFilePath(deadPort), JSON.stringify({ port: deadPort }));
+      const unreadablePort = await allocateLoopbackPort();
+      fs.writeFileSync(await getPidFilePath(unreadablePort), '');
+      fs.writeFileSync(await getInstanceFilePath(unreadablePort), JSON.stringify({ port: unreadablePort }));
+      const desktop = await startRegisteredMockServer({ runtime: 'desktop' });
+      try {
+        const before = readFolder(dir);
+        expect(Object.keys(before)).toHaveLength(7);
+        await previewAll(deadPort);
+        expect(readFolder(dir)).toEqual(before);
+
+        await discoverRunningInstances();
+        expect(readFolder(dir)).toEqual({ run: null });
+      } finally {
+        await desktop.close();
       }
     });
   });
@@ -2844,13 +2981,13 @@ describe('startup command lingering output', () => {
   });
 });
 
-describe('schedule errors at the CLI entrypoint', () => {
+describe('the CLI entrypoint', () => {
   const cliPath = fileURLToPath(new URL('./cli.js', import.meta.url));
 
   // Runs the real entrypoint as a script would: piped output, own data dir, explicit port.
-  const runCli = (argv, dataDir) => new Promise((resolve) => {
+  const runCli = (argv, dataDir, env = {}) => new Promise((resolve) => {
     const child = spawn(process.execPath, [cliPath, ...argv], {
-      env: { ...process.env, OPENCHAMBER_DATA_DIR: dataDir, HOME: dataDir, NO_COLOR: '1' },
+      env: { ...process.env, OPENCHAMBER_DATA_DIR: dataDir, HOME: dataDir, NO_COLOR: '1', ...env },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stdout = '';
@@ -2858,6 +2995,22 @@ describe('schedule errors at the CLI entrypoint', () => {
     child.stdout.on('data', (chunk) => { stdout += chunk; });
     child.stderr.on('data', (chunk) => { stderr += chunk; });
     child.on('close', (code) => resolve({ code, stdout, stderr }));
+  });
+
+  const runInTerminal = (argv, home, answers) => new Promise((resolve) => {
+    const pending = [...answers];
+    let output = '';
+    const child = spawnPty(process.execPath, [cliPath, ...argv], {
+      env: { ...process.env, HOME: home, USERPROFILE: home, OPENCHAMBER_DATA_DIR: home, NO_COLOR: '1', OPENCODE_BINARY: process.execPath },
+    });
+    child.onData((chunk) => {
+      output += chunk;
+      if (pending.length > 0 && output.includes(pending[0][0])) {
+        output = '';
+        child.write(pending.shift()[1]);
+      }
+    });
+    child.onExit(() => resolve({ output, unanswered: pending.map(([question]) => question) }));
   });
 
   const withControlServer = async (fn) => {
@@ -2919,6 +3072,123 @@ describe('schedule errors at the CLI entrypoint', () => {
       expect(result.code).toBe(EXIT_CODE.USAGE_ERROR);
       expect(requests).toEqual(['/api/openchamber/control']);
       check(result);
+    });
+  });
+
+  it.each([
+    ['--json', ({ stdout }) => expect(JSON.parse(stdout)).toMatchObject({
+      status: 'warning',
+      ok: true,
+      dryRun: true,
+      messages: [{ level: 'warning', code: 'OPENCODE_BINARY_INVALID', message: expect.stringContaining('is not an executable file') }],
+    })],
+    ['--quiet', ({ stdout }) => expect(stdout).toBe('')],
+  ])('tunnel start --port --dry-run %s keeps an invalid OPENCODE_BINARY notice out of plain output', async (modeFlag, check) => {
+    await withTempOpenChamberDataDir(async (dir) => {
+      const binDir = path.join(dir, 'bin');
+      fs.mkdirSync(binDir);
+      fs.writeFileSync(path.join(binDir, process.platform === 'win32' ? 'opencode.exe' : 'opencode'), '', { mode: 0o755 });
+
+      const result = await runCli(['tunnel', 'start', '--port', String(await allocateLoopbackPort()), '--dry-run', modeFlag], dir, {
+        OPENCODE_BINARY: path.join(dir, 'missing-opencode'),
+        PATH: `${binDir}${path.delimiter}${process.env.PATH}`,
+      });
+
+      expect(result.code).toBe(0);
+      expect(result.stderr).toBe('');
+      check(result);
+    });
+  });
+
+  it('tunnel profile dry runs leave a profile saved by an older version on disk and refuse its name', async () => {
+    await withTempOpenChamberDataDir(async (dir) => {
+      const legacyFile = path.join(dir, 'cloudflare-managed-remote-tunnels.json');
+      const legacy = JSON.stringify({ version: 1, tunnels: [{ id: 'cli-profile:t1', name: 'prod-main', hostname: 'app.example.com', token: 'example-token', updatedAt: 1 }] });
+      fs.writeFileSync(legacyFile, legacy);
+
+      const remove = await runCli(['tunnel', 'profile', 'remove', '--name', 'prod-main', '--dry-run', '--json'], dir);
+      const add = await runCli(['tunnel', 'profile', 'add', '--provider', 'cloudflare', '--mode', 'managed-remote', '--name', 'prod-main', '--hostname', 'app.example.com', '--token', 'example-token', '--dry-run'], dir);
+
+      expect(JSON.parse(remove.stdout)).toMatchObject({ ok: true, dryRun: true, action: 'remove', profile: { name: 'prod-main' } });
+      expect(add.stderr).toContain("Error: Profile 'prod-main' already exists for provider 'cloudflare'. Use --force to overwrite.");
+      expect(add.code).toBe(EXIT_CODE.GENERAL_ERROR);
+      expect(fs.readdirSync(dir)).toEqual(['cloudflare-managed-remote-tunnels.json']);
+      expect(fs.readFileSync(legacyFile, 'utf8')).toBe(legacy);
+    });
+  });
+
+  it.skipIf(process.platform === 'win32')('stop and a foreground restart exit 1 when the server outlives its stop', async () => {
+    await withTempOpenChamberDataDir(async (dir) => {
+      // A child that exited and that its parent never reaps stays in the process table, so no signal ends it.
+      const parent = spawn('sh', ['-c', 'sleep 0 & echo $!; exec sleep 600'], { stdio: ['ignore', 'pipe', 'ignore'] });
+      const pid = await new Promise((resolve) => parent.stdout.once('data', (chunk) => resolve(Number.parseInt(String(chunk), 10))));
+      const registered = await startRegisteredMockServer({ owner: { pid, kill: (signal) => parent.kill(signal) }, launchMode: 'foreground', refuseShutdown: true });
+      const unmanaged = await startMockOpenChamberServer({ refuseShutdown: true });
+      try {
+        const [stop, restart, unmanagedStop] = await Promise.all([
+          runCli(['stop', '--port', String(registered.port), '--json'], dir),
+          runCli(['restart', '--port', String(registered.port), '--json'], dir),
+          runCli(['stop', '--port', String(unmanaged.port), '--host', '127.0.0.1', '--json'], dir),
+        ]);
+
+        expect([stop, unmanagedStop].map((result) => JSON.parse(result.stdout))).toMatchObject([{ status: 'error', stoppedCount: 0 }, { status: 'error', stoppedCount: 0 }]);
+        expect(JSON.parse(restart.stdout)).toEqual({ status: 'error', error: { message: `Could not stop OpenChamber on port ${registered.port}.` } });
+        expect([stop.code, unmanagedStop.code, restart.code]).toEqual([EXIT_CODE.GENERAL_ERROR, EXIT_CODE.GENERAL_ERROR, EXIT_CODE.GENERAL_ERROR]);
+      } finally {
+        await registered.close();
+        await unmanaged.close();
+      }
+    });
+  });
+
+  // Windows runs node-pty through its own ConPTY build, which these runs do not load.
+  it.skipIf(process.platform === 'win32').each([
+    { when: '"Save profile and run" is chosen', file: 'tunnel-profiles.json', flags: ['--mode', 'managed-remote', '--hostname', 'app.example.com', '--token', 'example-token'], answers: [['Run once, or save profile and run?', '\x1b[B\r'], ['Profile name', '\r']] },
+    { when: 'the found managed-local config is picked', file: 'tunnel-cli-state.json', flags: ['--mode', 'managed-local'], answers: [['Managed-local config', '\r']] },
+  ])('an interactive tunnel start --dry-run saves nothing when $when', async ({ file, flags, answers }) => {
+    await withTempOpenChamberDataDir(async (home) => {
+      fs.mkdirSync(path.join(home, '.cloudflared'));
+      fs.writeFileSync(path.join(home, '.cloudflared', 'config.yml'), 'tunnel: example\n');
+
+      const result = await runInTerminal(['tunnel', 'start', '--provider', 'cloudflare', ...flags, '--connect-ttl', '30m', '--dry-run'], home, answers);
+
+      expect(result.unanswered).toEqual([]);
+      expect(result.output).toContain('dry-run complete (no changes applied)');
+      expect(fs.existsSync(path.join(home, file))).toBe(false);
+    });
+  });
+});
+
+describe('openchamber update', () => {
+  it('leaves proxy and CA settings untouched for externally managed updates', async () => {
+    await withTempOpenChamberDataDir(() => {
+      const hostNetworkVariable = /^(?:(?:https?|all|no)_proxy|node_(?:options|use_env_proxy|use_system_ca|extra_ca_certs)|ssl_cert_(?:file|dir))$/i;
+      const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !hostNetworkVariable.test(name)));
+      const result = spawnSync(process.execPath, ['--input-type=module', '--eval', `
+        import assert from 'node:assert/strict';
+        import { writeFileSync } from 'node:fs';
+        import { createServer } from 'node:http';
+        import tls from 'node:tls';
+        const proxy = createServer(() => assert.fail('Unexpected version check')).on('connect', (req, socket) => {
+          socket.write('HTTP/1.1 200 Connection Established\\r\\n\\r\\n');
+          proxy.emit('connection', socket);
+        });
+        await new Promise((done) => proxy.listen(0, '127.0.0.1', done));
+        const dir = process.env.OPENCHAMBER_DATA_DIR;
+        writeFileSync(dir + '/system-ca.pem', tls.getCACertificates('bundled')[0]);
+        Object.assign(process.env, {
+          HTTP_PROXY: 'http://127.0.0.1:' + proxy.address().port, SSL_CERT_FILE: dir + '/system-ca.pem', DO_NOT_TRACK: '1',
+          OPENCHAMBER_UPDATE_API_URL: 'http://openchamber.invalid/', npm_config_registry: 'http://openchamber.invalid/',
+          npm_config_userconfig: dir + '/npmrc',
+        });
+        tls.setDefaultCACertificates([]);
+        const { commands } = await import(${JSON.stringify(new URL('./cli.js', import.meta.url).href)});
+        await commands.update({ quiet: true });
+        await assert.rejects(fetch('http://openchamber.invalid/'));
+        assert.equal(tls.getCACertificates('default').length, 0);
+        process.exit(0);
+      `], { env, encoding: 'utf8', timeout: 25_000 });
+      expect(result.status, result.stderr).toBe(0);
     });
   });
 });

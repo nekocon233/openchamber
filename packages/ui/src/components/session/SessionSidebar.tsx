@@ -13,6 +13,7 @@ import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { getDeferredSafeStorage } from '@/stores/utils/safeStorage';
 import { useGitStore, useGitAllBranches, useGitRepoStatusMap } from '@/stores/useGitStore';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -193,11 +194,13 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
       });
       return;
     }
-    useUIStore.getState().closeMainSurfaces();
-    openNewSessionDraft(options);
-    if (isVSCode) {
-      window.dispatchEvent(new CustomEvent('openchamber:navigate', { detail: { view: 'chat' } }));
-    }
+    guardGuestPageLeave(() => {
+      useUIStore.getState().closeMainSurfaces();
+      openNewSessionDraft(options);
+      if (isVSCode) {
+        window.dispatchEvent(new CustomEvent('openchamber:navigate', { detail: { view: 'chat' } }));
+      }
+    });
   }, [isVSCode, openNewSessionDraft, vscodeApi]);
 
   const runtimeKey = getRuntimeKey();
@@ -723,11 +726,13 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
         onOpenChange={setNewWorktreeDialogOpen}
         project={newWorktreeProject ?? undefined}
         onWorktreeCreated={(worktreePath) => {
-          useUIStore.getState().closeMainSurfaces();
-          if (mobileVariant) {
-            setSessionSwitcherOpen(false);
-          }
-          openNewSessionDraft({ selectedProjectId: newWorktreeProject?.id, directoryOverride: worktreePath, preserveDirectoryOverride: true });
+          guardGuestPageLeave(() => {
+            useUIStore.getState().closeMainSurfaces();
+            if (mobileVariant) {
+              setSessionSwitcherOpen(false);
+            }
+            openNewSessionDraft({ selectedProjectId: newWorktreeProject?.id, directoryOverride: worktreePath, preserveDirectoryOverride: true });
+          });
         }}
       /> : null}
 

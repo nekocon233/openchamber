@@ -10,6 +10,7 @@ import type { AccountLogin } from '../openchamber-account/server.js';
 import { checkAccountClaims, lockedAccountLogin, endedSessionCookies, markBrowserRemoved, sessionClaimsOf, type AccountSessionVerdict, type SessionAccount } from './account-session.js';
 import { answerPendingAccountAccess, rememberRequestAccount, rememberRequestClient, requestAccountOf } from '../client-auth/client-connections.js';
 import { hasRelayProvenance } from '../relay/provenance.js';
+import { sendSessionStatus } from './session-status-response.js';
 import { getUrlAuthTokenFromRequest, isString, isUrlAuthPathAllowed, isUrlAuthScope, parseUrlAuthScope, type AuthInput, type AuthRequest } from './request-auth.js';
 import { buildCookie, isSecureRequest, parseCookies } from './cookie-header.js';
 
@@ -484,11 +485,12 @@ export const createUiAuth = ({
         if (clientAuthRequired(req)) {
           const clientAuth = await authenticateClientRequest(req);
           if (clientAuth) {
-            return res.json({ authenticated: true, disabled: true, scope: 'client' });
+            return sendSessionStatus(res, 200, { authenticated: true, disabled: true, scope: 'client' });
           }
-          return void (answerPendingAccountAccess(req, res) || res.status(401).json({ authenticated: false, locked: true, clientAuthRequired: true }));
+          if (answerPendingAccountAccess(req, res)) return;
+          return sendSessionStatus(res, 401, { authenticated: false, locked: true, clientAuthRequired: true });
         }
-        res.json({ authenticated: true, disabled: true });
+        sendSessionStatus(res, 200, { authenticated: true, disabled: true });
       },
       handleSessionCreate: (_req: Request, res: Response) => {
         res.status(400).json({ error: 'UI password not configured' });
@@ -749,24 +751,22 @@ export const createUiAuth = ({
     if (hasBearer) {
       const clientAuth = await authenticateClientRequest(req, { allowUrlToken: false });
       if (clientAuth) {
-        res.json({ authenticated: true, scope: 'client' });
-        return;
+        return sendSessionStatus(res, 200, { authenticated: true, scope: 'client' });
       }
-      if (!answerPendingAccountAccess(req, res)) res.status(401).json({ authenticated: false, locked: true });
-      return;
+      if (answerPendingAccountAccess(req, res)) return;
+      return sendSessionStatus(res, 401, { authenticated: false, locked: true });
     }
     const token = getTokenFromRequest(req);
     if (await isSessionValid(token, req)) {
-      res.json({ authenticated: true });
-      return;
+      return sendSessionStatus(res, 200, { authenticated: true });
     }
     const clientAuth = await authenticateClientRequest(req);
     if (clientAuth) {
-      res.json({ authenticated: true, scope: 'client' });
-      return;
+      return sendSessionStatus(res, 200, { authenticated: true, scope: 'client' });
     }
     clearSessionCookie(req, res, true);
-    if (!answerPendingAccountAccess(req, res)) res.status(401).json({ authenticated: false, locked: true, accountLogin: lockedAccountLogin(accountLoginStatus(), req) });
+    if (answerPendingAccountAccess(req, res)) return;
+    sendSessionStatus(res, 401, { authenticated: false, locked: true, accountLogin: lockedAccountLogin(accountLoginStatus(), req) });
   };
 
   const resolveAuthenticatedSessionToken = async (req: AuthRequest, { allowUrlToken = true } = {}) => {

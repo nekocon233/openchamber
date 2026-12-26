@@ -2,11 +2,23 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended"],
   "timezone": "Europe/Kyiv",
-  "minimumReleaseAge": "1 day",
-  "dependencyDashboard": true,
+  "minimumReleaseAge": "7 days",
+  "vulnerabilityAlerts": {
+    "minimumReleaseAge": "0 days"
+  },
+  "dependencyDashboard": {
+    "enabled": true
+  },
   "prConcurrentLimit": 5,
   "prHourlyLimit": 2,
   "packageRules": [
+    {
+      "description": "Keep application dependencies exact. SDK consumers can share compatible runtime dependencies.",
+      "matchManagers": ["npm"],
+      "matchFileNames": ["!packages/sdk/package.json"],
+      "matchDepTypes": ["dependencies", "devDependencies", "optionalDependencies"],
+      "rangeStrategy": "pin"
+    },
     {
       "description": "Group non-major development dependency updates",
       "matchDepTypes": ["devDependencies"],
@@ -37,6 +49,21 @@
     {
       "description": "@lydell/node-pty must equal the version @opencode/core pins (prepare-opencode-server.mjs refuses any other); lift it with the OpenCode bump",
       "matchPackageNames": ["@lydell/node-pty"],
+      "enabled": false
+    },
+    {
+      "description": "@ff-labs/fff-node must equal the version @opencode/core resolves (prepare-opencode-server.mjs refuses any other), and released builds never load it, so a bump alone brings nothing; lift it with the OpenCode bump",
+      "matchPackageNames": ["@ff-labs/fff-node"],
+      "enabled": false
+    },
+    {
+      "description": "electron-builder 26.18 packs elevate.exe without counting it in the unpacked size, so the size check in packages/electron/resources/installer-swap-templates.nsh refuses every install. Lift it once a version counts it, with windows-installer.test.mjs green",
+      "matchPackageNames": ["electron-builder"],
+      "allowedVersions": "<=26.8.1"
+    },
+    {
+      "description": "streamdown carries our patch (bun-patches/streamdown@*.patch) with exports the chat imports; a version bump drops the patch and breaks the build. Lift it by porting the patch",
+      "matchPackageNames": ["streamdown"],
       "enabled": false
     }
   ]

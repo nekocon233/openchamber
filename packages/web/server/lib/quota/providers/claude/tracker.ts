@@ -282,6 +282,7 @@ export const createClaudeQuotaTracker = ({
       planLabel: snapshot.planLabel,
       error,
     }),
+    ...(snapshot.sampledAt !== null && { fetchedAt: snapshot.sampledAt }),
     refresh: {
       state,
       sampledAt: snapshot.sampledAt,

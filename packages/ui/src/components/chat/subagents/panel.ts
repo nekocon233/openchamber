@@ -1,9 +1,11 @@
 import React from 'react';
 
 import type { Session } from '@/lib/opencode/model';
+import { isLeadSession } from '@/lib/sessionLead';
 import { isWorkflowAgentSession } from '@/lib/sessionWorkflowMetadata';
 import type { WorkflowRun } from '@/lib/workflows/model';
 import { useWorkflowRunsStore } from '@/lib/workflows/store';
+import { viewedChildIdsOf } from '@/stores/globalSessionStructure';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useUIStore } from '@/stores/useUIStore';
 import type { ChildStoreManager } from '@/sync/child-store';
@@ -30,7 +32,7 @@ const hasLiveSubagent = (
 ): boolean => {
   if (!sessionId) return false;
   for (const store of childStores.children.values()) {
-    if (store.getState().session.some((candidate) => isSubagentOf(candidate, sessionId, workflowAgentIds))) {
+    if (store.getState().session.some((candidate) => (candidate.id === sessionId && isLeadSession(candidate)) || isSubagentOf(candidate, sessionId, workflowAgentIds))) {
       return true;
     }
   }
@@ -43,7 +45,8 @@ const hasListedSubagent = (
   workflowAgentIds: ReadonlySet<string>,
 ): boolean => {
   if (!sessionId) return false;
-  const childIds = state.structure.activeChildrenByParentId.get(sessionId);
+  if (isLeadSession(state.entityById.get(sessionId))) return true;
+  const childIds = viewedChildIdsOf(state, sessionId);
   if (!childIds) return false;
   for (const id of childIds) {
     const child = state.entityById.get(id);

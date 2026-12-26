@@ -36,6 +36,7 @@ import {
   isQuietMode,
   canPrompt,
   printJson,
+  printDryRun,
   logStatus,
   formatProviderWithIcon as clackFormatProviderWithIcon,
 } from '../cli-output.js';
@@ -653,7 +654,7 @@ export async function handleTunnelProfileSubcommand(
       (entry) => entry.provider === provider && entry.name.toLowerCase() === name.toLowerCase()
     );
 
-    if (existingIndex >= 0 && !options.force && !options.dryRun) {
+    if (existingIndex >= 0 && !options.force && !(options.dryRun && canPrompt(options))) {
       if (canPrompt(options)) {
         const shouldOverwrite = await clackConfirm({
           message: `Profile '${name}' already exists for provider '${provider}'. Overwrite?`,
@@ -752,6 +753,12 @@ export async function handleTunnelProfileSubcommand(
     const { profile, error } = resolveProfileByName(store.profiles, name, requestedProvider);
     if (!profile) {
       throw new Error(error);
+    }
+
+    if (options.dryRun) {
+      printDryRun(options, 'Tunnel Profile Remove', { action: 'remove', profile: redactProfileForOutput(profile) },
+        `Would remove: ${profile.name} (${profile.provider}/${profile.mode})\n${formatProfileEndpoint(profile)}`);
+      return;
     }
 
     const next = store.profiles.filter((entry) => entry.id !== profile.id);

@@ -1,3 +1,4 @@
+import { getAllSyncSessionMap } from '@/sync/sync-refs';
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { z } from "zod";
@@ -13,7 +14,7 @@ import {
     type PermissionModeMap,
     type PermissionPolicySnapshot,
 } from "./utils/permissionAutoAccept";
-import { getAllSyncSessionMap } from "@/sync/sync-refs";
+import { getKnownSession } from "@/sync/known-session";
 import { runtimeFetch, type RuntimeFetchOptions } from "@/lib/runtime-fetch";
 import { isVSCodeRuntime } from "@/lib/desktop";
 import { createDeferredSafeJSONStorage } from "./utils/safeStorage";
@@ -23,7 +24,6 @@ import {
     supersedePendingDraftPermissionPolicy,
     useSessionUIStore,
 } from "@/sync/session-ui-store";
-import { useGlobalSessionsStore } from "./useGlobalSessionsStore";
 import { opencodeClient } from "@/lib/opencode/client";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 
@@ -67,9 +67,7 @@ const putSessionMode = (sessionId: string, mode: PermissionMode, directory?: str
     },
 );
 
-const knownSession = (sessionId: string): Session | undefined => (
-    getAllSyncSessionMap().get(sessionId) ?? useGlobalSessionsStore.getState().entityById.get(sessionId)
-);
+const knownSession = (sessionId: string): Session | undefined => getKnownSession(sessionId);
 
 const sessionDirectoryOf = (sessionId: string): string | null => (
     knownSession(sessionId)?.directory ?? useSessionUIStore.getState().getDirectoryForSession(sessionId)

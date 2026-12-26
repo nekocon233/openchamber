@@ -2,6 +2,11 @@ import { afterEach, describe, it, expect, vi } from 'vitest';
 import { EventEmitter } from 'events';
 
 import { DictationStreamManager } from './stream-manager.js';
+import { PendingTranscriptionSession } from './pending-session.js';
+import { BufferedTranscriptionSession } from './buffered-session.js';
+import { SherpaSegmentTranscriptionSession } from './local/sherpa-recognizer.js';
+import { pcm16ToWav } from './audio.js';
+import { OpenCodeVoiceError } from '../tts/opencode-voice.js';
 
 const FORMAT = 'audio/pcm;rate=16000;bits=16';
 
@@ -100,6 +105,59 @@ function waitFor(predicate, timeoutMs = 1000) {
 }
 
 describe('DictationStreamManager', () => {
+  it.each(['local', 'openai-compatible'])('keeps %s audio in order across resume and a mid-chunk pause', async (provider) => {
+    const segments = [];
+    class RemoteSession extends BufferedTranscriptionSession {
+      async connect() { this.connected = true; }
+      async transcribe(wav) {
+        segments.push(wav);
+        return `part${segments.length}`;
+      }
+    }
+    const local = provider === 'local';
+    const session = local ? new SherpaSegmentTranscriptionSession({
+      engine: {
+        sampleRate: 16000,
+        decodePcm16(pcm) {
+          segments.push(pcm);
+          return `part${segments.length}`;
+        },
+      },
+    }) : new RemoteSession();
+    const { manager, messages } = createManager(session);
+    const start = () => manager.handleStart('voice', FORMAT, { provider });
+    const send = (seq, audioBase64) => manager.handleChunk({ dictationId: 'voice', seq, audioBase64 });
+    const seconds = local ? 15 : 60;
+    const chunks = Array.from({ length: seconds }, (_, i) => loudChunkBase64(16000, 8000 + i));
+    chunks.push(speechWithGapBase64({ before: 4000, gap: 4000, after: 8000 }));
+    const all = Buffer.concat(chunks.map(chunk => Buffer.from(chunk, 'base64')));
+    const cut = seconds * 32000 + 11200;
+    await session.connect();
+    await manager.handleStart('cancelled', FORMAT, { provider });
+    manager.handleChunk({ dictationId: 'cancelled', seq: 0, audioBase64: chunks[0] });
+    manager.handleCancel('cancelled');
+    await session.connect();
+    await start();
+    const concat = vi.spyOn(Buffer, 'concat');
+    try {
+      for (let i = 0; i < seconds; i++) send(i, chunks[i]);
+      expect(concat.mock.calls.length).toBe(0);
+    } finally {
+      concat.mockRestore();
+    }
+    await start();
+    expect(messages.at(-1).payload.ackSeq).toBe(seconds - 1);
+    send(seconds - 1, chunks[seconds - 1]);
+    send(seconds, chunks[seconds]);
+    manager.handleFinish('voice', seconds);
+    await waitFor(() => messages.some(m => m.type === 'final'));
+    expect(messages.at(-1).payload.text).toBe('part1 part2');
+    const expected = [all.subarray(0, cut), all.subarray(cut)];
+    expect(segments).toHaveLength(2);
+    expected.forEach((pcm, i) => expect(segments[i].equals(local ? pcm : pcm16ToWav(pcm, 16000))).toBe(true));
+    manager.cleanupAll();
+  });
+
   it('uses longer segments for OpenAI-compatible dictation while keeping local bounds', async () => {
     const local = new FakeSttSession();
     const cloud = new FakeSttSession();
@@ -280,6 +338,17 @@ describe('DictationStreamManager', () => {
     const error = messages.find((m) => m.type === 'error');
     expect(error.payload.reasonCode).toBe('model_download_in_progress');
     expect(error.payload.retryable).toBe(true);
+  });
+
+  it('carries the reason of a failed transcription to the client', async () => {
+    const session = new FakeSttSession();
+    const { manager, messages } = createManager(session);
+    await manager.handleStart('d1', FORMAT, {});
+    session.emit('error', new OpenCodeVoiceError('unreadable', 502, 'provider_response_unreadable'));
+    expect(messages.at(-1)).toEqual({
+      type: 'error',
+      payload: { dictationId: 'd1', error: 'unreadable', retryable: true, reasonCode: 'provider_response_unreadable' },
+    });
   });
 
   it('emits partials as segment transcripts arrive', async () => {
@@ -559,12 +628,12 @@ describe('DictationStreamManager', () => {
       manager.handleCancel('d1');
     });
 
-    it('starts a new stream when the decoding options changed', async () => {
+    it.each([{ localModel: 'other-model' }, { localVocabulary: 'полуниця' }])('starts a new stream when decoding options change: %j', async change => {
       const { manager, messages, sessions } = createResumingManager();
 
       await manager.handleStart('d1', FORMAT, OPTIONS);
       manager.handleChunk({ dictationId: 'd1', seq: 0, audioBase64: loudChunkBase64() });
-      await manager.handleStart('d1', FORMAT, { ...OPTIONS, localModel: 'other-model' });
+      await manager.handleStart('d1', FORMAT, { ...OPTIONS, ...change });
 
       expect(sessions.length).toBe(2);
       expect(sessions[0].closed).toBe(true);
@@ -692,6 +761,135 @@ describe('DictationStreamManager', () => {
       expect(manager.streams.get('d1')?.stt).toBe(sessions[1]);
 
       manager.handleCancel('d1');
+    });
+  });
+
+  describe('audio before the speech model is ready', () => {
+    function createPendingManager() {
+      const sessions = [];
+      const releases = [];
+      const messages = [];
+      const manager = new DictationStreamManager({
+        emit: (msg) => messages.push(msg),
+        createSttSession: async () => {
+          const session = new FakeSttSession();
+          sessions.push(session);
+          const pending = new Promise((resolve) => {
+            releases.push((result) => resolve(result));
+          });
+          return {
+            session: new PendingTranscriptionSession({
+              connect: () => pending,
+            }),
+          };
+        },
+      });
+      return { manager, messages, sessions, releases };
+    }
+
+    it('acknowledges the start and buffers chunks until the session is ready, then transcribes them', async () => {
+      const { manager, messages, sessions, releases } = createPendingManager();
+
+      await manager.handleStart('d1', FORMAT, { provider: 'local' });
+      expect(messages.filter((m) => m.type === 'ack').map((m) => m.payload.ackSeq)).toEqual([-1]);
+
+      manager.handleChunk({ dictationId: 'd1', seq: 0, audioBase64: loudChunkBase64() });
+      manager.handleChunk({ dictationId: 'd1', seq: 1, audioBase64: loudChunkBase64() });
+      expect(messages.filter((m) => m.type === 'ack').map((m) => m.payload.ackSeq)).toEqual([-1, 0, 1]);
+      expect(sessions[0].appended.length).toBe(0);
+
+      releases[0]({ session: sessions[0] });
+      await waitFor(() => sessions[0].appended.length === 2);
+      expect(sessions[0].appended.map((chunk) => chunk.length)).toEqual([3200, 3200]);
+
+      manager.handleFinish('d1', 1);
+      await waitFor(() => messages.some((m) => m.type === 'final'));
+      expect(messages.find((m) => m.type === 'final').payload.text).toBe('hello world');
+      expect(sessions[0].closed).toBe(true);
+    });
+
+    it('accepts finish while the session loads and emits the final once it is ready', async () => {
+      const { manager, messages, sessions, releases } = createPendingManager();
+
+      await manager.handleStart('d1', FORMAT, { provider: 'local' });
+      manager.handleChunk({ dictationId: 'd1', seq: 0, audioBase64: loudChunkBase64() });
+      manager.handleFinish('d1', 0);
+      const accepted = messages.find((m) => m.type === 'finish_accepted');
+      expect(accepted?.payload.timeoutMs).toBeGreaterThanOrEqual(60000);
+      expect(messages.some((m) => m.type === 'final')).toBe(false);
+
+      releases[0]({ session: sessions[0] });
+      await waitFor(() => messages.some((m) => m.type === 'final'));
+      expect(messages.find((m) => m.type === 'final').payload.text).toBe('hello world');
+      expect(sessions[0].commits).toBe(1);
+    });
+
+    it('answers a repeated start with the audio already accepted while the session loads', async () => {
+      const { manager, messages, sessions, releases } = createPendingManager();
+
+      await manager.handleStart('d1', FORMAT, { provider: 'local' });
+      manager.handleChunk({ dictationId: 'd1', seq: 0, audioBase64: loudChunkBase64() });
+      await manager.handleStart('d1', FORMAT, { provider: 'local' });
+
+      expect(messages.filter((m) => m.type === 'ack').map((m) => m.payload.ackSeq)).toEqual([-1, 0, 0]);
+      expect(sessions.length).toBe(1);
+
+      manager.handleCancel('d1');
+      releases[0]({ session: sessions[0] });
+      await waitFor(() => sessions[0].closed);
+    });
+
+    it('closes a session that arrives after the pending dictation was cancelled', async () => {
+      const { manager, messages, sessions, releases } = createPendingManager();
+
+      await manager.handleStart('d1', FORMAT, { provider: 'local' });
+      manager.handleChunk({ dictationId: 'd1', seq: 0, audioBase64: loudChunkBase64() });
+      manager.handleCancel('d1');
+      releases[0]({ session: sessions[0] });
+
+      await waitFor(() => sessions[0].closed);
+      expect(sessions[0].appended.length).toBe(0);
+      expect(sessions[0].commits).toBe(0);
+      expect(messages.some((m) => m.type === 'final')).toBe(false);
+    });
+
+    it('reports a loading failure after the start acknowledgement and removes the pending stream', async () => {
+      const { manager, messages, releases } = createPendingManager();
+
+      await manager.handleStart('d1', FORMAT, { provider: 'local' });
+      releases[0]({ error: 'Local STT unavailable', retryable: false, reasonCode: 'stt_unavailable' });
+      await waitFor(() => messages.some((m) => m.type === 'error'));
+
+      expect(messages.filter((m) => m.type === 'ack').map((m) => m.payload.ackSeq)).toEqual([-1]);
+      expect(messages.find((m) => m.type === 'error').payload).toMatchObject({
+        dictationId: 'd1',
+        error: 'Local STT unavailable',
+        retryable: false,
+        reasonCode: 'stt_unavailable',
+      });
+      manager.handleChunk({ dictationId: 'd1', seq: 0, audioBase64: loudChunkBase64() });
+      expect(messages.filter((m) => m.type === 'error').at(-1).payload.reasonCode).toBe('stream_released');
+    });
+
+    it('fails the stream without replaying audio when the model needs another sample rate', async () => {
+      const { manager, messages, sessions, releases } = createPendingManager();
+
+      await manager.handleStart('d1', FORMAT, { provider: 'local' });
+      manager.handleChunk({ dictationId: 'd1', seq: 0, audioBase64: loudChunkBase64() });
+      manager.handleFinish('d1', 0);
+      sessions[0].requiredSampleRate = 8000;
+      releases[0]({ session: sessions[0] });
+      await waitFor(() => messages.some((m) => m.type === 'error'));
+
+      expect(messages.find((m) => m.type === 'error').payload).toMatchObject({
+        dictationId: 'd1',
+        retryable: false,
+        reasonCode: 'stt_unavailable',
+      });
+      expect(sessions[0].closed).toBe(true);
+      expect(sessions[0].appended).toEqual([]);
+      expect(sessions[0].commits).toBe(0);
+      expect(messages.some((m) => m.type === 'final')).toBe(false);
     });
   });
 

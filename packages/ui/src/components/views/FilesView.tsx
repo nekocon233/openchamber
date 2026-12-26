@@ -91,17 +91,18 @@ export const FilesView: React.FC<FilesViewProps> = ({ visible = true, onCloseFil
     : Boolean(scope.root && fileDirectory.childrenByDir[scope.root]) && !fileDirectory.loadErrorsByDir[scope.root]
       && !search.searching && search.searchResults.length === 0;
   const fileSaving = useFileSaving({ canvasState, diagram, draft, fileDocument, scope, tabs, files, t });
+  const rootRef = React.useRef<HTMLDivElement | null>(null);
   useFileKeybinds({
     canvasState, editor, fileSaving, markdownPreview,
     isMarkdownPreview: () => fileKinds.isMarkdown && filePreviewModes.getMdViewMode() === 'preview', isMobile,
+    hasFile: Boolean(tabs.selectedFile), rootRef, visible,
   });
   const fileOpening = useFileOpening({
     canvasState, closeState, diagram, draft, fileDirectory, fileDocument, fileSaving, layout, scope, search, tabs,
     viewModes, isMobile, runtime, t, visible,
   });
-  const fileFreshness = useFileFreshness({ diagram, draft, fileDocument, fileSaving, scope, tabs, t, visible });
   const fileClosing = useFileClosing({
-    canvasState, closeState, draft, fileDocument, fileOpening, fileSaving, layout, scope, tabs, isMobile, onCloseFile, editorRef,
+    canvasState, closeState, draft, fileDocument, fileOpening, fileSaving, layout, rootRef, scope, tabs, isMobile, onCloseFile, editorRef,
     visible,
   });
   const fileTreeRendering = useFileTreeRendering({
@@ -125,8 +126,9 @@ export const FilesView: React.FC<FilesViewProps> = ({ visible = true, onCloseFil
   const mobileKeyboard = useFileMobileKeyboard({ editor, isMobile });
   useFileEditorKeybinds({ editor, fileKinds, viewModes, isMobile });
   const codeNavigation = useFileCodeNavigation({ editor, scope, tabs, canEdit: fileKinds.canEdit, files, draftContent: draft.draftContent, isMobile, visible, t });
-  const fileEditorExtensions = useFileEditorExtensions({ codeNavigation: codeNavigation.codeNavigationController, editor, fileComments, fileLanguage, mobileKeyboard, scope, tabs, themes, files, git, isMobile, t });
+  const fileEditorExtensions = useFileEditorExtensions({ codeNavigation: codeNavigation.codeNavigationController, editor, fileComments, fileDocument, fileKinds, fileLanguage, mobileKeyboard, scope, tabs, themes, files, git, isMobile, isTablet, t, visible });
   const fileAssets = useFileAssets({ draft, fileDocument, fileKinds, fileSaving, scope, tabs, viewModes, files, isMobile, runtime, t });
+  const fileFreshness = useFileFreshness({ diagram, draft, fileDocument, fileSaving, scope, tabs, t, visible, keepsPdfPreview: fileAssets.keepsPdfPreview });
   const artifacts = useArtifactPreview({
     draft, fileAssets, fileSaving, fileDocument, fileFreshness, fileKinds, imageFullscreen, imageNavigation, layout, tabs, viewModes,
     files, t,
@@ -172,7 +174,6 @@ export const FilesView: React.FC<FilesViewProps> = ({ visible = true, onCloseFil
   const { showMobilePageContent } = layout;
   const { dialogInputRef, activeDialog, dialogData, dialogInputValue, setDialogInputValue, isDialogSubmitting, handleDialogSubmit, handleCloseDialog } = operations;
   const { uploadElements } = uploads;
-  const { rootRef } = fileClosing;
 
   return (
     <div ref={rootRef} data-find-surface="" className="flex h-full min-h-0 overflow-hidden bg-background relative">

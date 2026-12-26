@@ -42,6 +42,8 @@ export interface NotificationTemplateSource {
   getOpenCodeAuthHeaders: () => HeadersInit;
   fetchImpl: SessionReadFetch;
   isSpace?: boolean;
+  projectNameOf?: (directory: string) => Promise<string>;
+  machineNameOf?: () => Promise<string>;
 }
 
 export interface NotificationTemplateProject {
@@ -62,6 +64,7 @@ export interface NotificationTemplateVariableValues {
 
 export interface NotificationTemplateVariables extends NotificationTemplateVariableValues {
   project_name: string;
+  machine_name: string;
   worktree: string;
   branch: string;
   session_name: JsonValue;
@@ -360,7 +363,7 @@ export const createNotificationTemplateRuntime = (deps: NotificationTemplateDepe
     return label || (project ? folderName(project.path) : folderName(directory));
   };
 
-  const buildTemplateVariables = async (payload: NotificationTemplateEvent | null | undefined, sessionId?: string, input: NotificationTemplateSource | string = hostSource): Promise<NotificationTemplateVariables> => {
+  const buildTemplateVariables = async (payload: NotificationTemplateEvent | null | undefined, sessionId?: string, input: NotificationTemplateSource | string = hostSource, template: { title: string; message: string } | null = null): Promise<NotificationTemplateVariables> => {
     const source = resolveSource(input);
     const info = payload?.properties?.info || {};
 
@@ -375,9 +378,10 @@ export const createNotificationTemplateRuntime = (deps: NotificationTemplateDepe
       }
     }
 
-    let sessionInfo = null;
+    let sessionRead: ReturnType<typeof fetchSessionInfo> | null = null;
+    const readSessionInfo = (id: string) => (sessionRead ??= fetchSessionInfo(id, source));
     if (!sessionTitle && sessionId) {
-      sessionInfo = await fetchSessionInfo(sessionId, source);
+      const sessionInfo = await readSessionInfo(sessionId);
       if (sessionInfo && isString(sessionInfo.title)) {
         sessionTitle = sessionInfo.title;
         if (isHost) cacheSessionTitle(sessionId, sessionTitle);
@@ -404,14 +408,20 @@ export const createNotificationTemplateRuntime = (deps: NotificationTemplateDepe
     let projectName = '';
     let branch = '';
     let worktreeDir = '';
-    if (isHost) {
-      worktreeDir = source.directory || (isString(payload?.properties?.directory) ? payload.properties.directory.trim() : '');
-      if (!worktreeDir && sessionId) {
-        sessionInfo ??= await fetchSessionInfo(sessionId, source);
+    const machineProjectNameOf = template && !`${template.title}${template.message}`.includes('{project_name}') ? null : source.projectNameOf;
+    const machineNameOf = template && !`${template.title}${template.message}`.includes('{machine_name}') ? null : source.machineNameOf;
+    let directory = '';
+    if (isHost || machineProjectNameOf) {
+      directory = source.directory || (isString(payload?.properties?.directory) ? payload.properties.directory.trim() : '');
+      if (!directory && sessionId) {
+        const sessionInfo = await readSessionInfo(sessionId);
         const sessionDirectory = isJsonObject(sessionInfo?.location) ? sessionInfo.location.directory : undefined;
-        if (isString(sessionDirectory)) worktreeDir = sessionDirectory.trim();
+        if (isString(sessionDirectory)) directory = sessionDirectory.trim();
       }
     }
+    if (isHost) worktreeDir = directory;
+    if (isHost) worktreeDir = directory;
+    else if (machineProjectNameOf && directory) projectName = await machineProjectNameOf(directory);
 
     try {
       const settings = await readSettingsFromDisk();
@@ -419,7 +429,7 @@ export const createNotificationTemplateRuntime = (deps: NotificationTemplateDepe
 
       if (worktreeDir) {
         projectName = await resolveProjectNameForDirectory(projects, worktreeDir);
-      } else {
+      } else if (!source.projectNameOf) {
         const activeId = isString(settings.activeProjectId) ? settings.activeProjectId : '';
         const activeProject = activeId ? projects.find((project) => project && project.id === activeId) : projects[0];
         if (activeProject) {
@@ -454,6 +464,7 @@ export const createNotificationTemplateRuntime = (deps: NotificationTemplateDepe
 
     return {
       project_name: formatProjectLabel(projectName),
+      machine_name: await machineNameOf?.().catch(() => '') ?? '',
       worktree: worktreeDir,
       branch: branch.trim(),
       session_name: sessionTitle,

@@ -53,12 +53,14 @@ test('with other machines off, saved hosts open nowhere and the saved default is
   assert.deepEqual(remoteHosts.effectiveHostsConfig({ hosts: [{ id: 'ssh-box' }], defaultHostId: 'ssh-box' }), { hosts: [{ id: 'ssh-box' }], defaultHostId: 'local' });
   assert.equal(remoteHosts.refusesHost('ssh-box'), true);
   assert.equal(remoteHosts.refusesHost('local'), false);
-  for (const command of ['desktop_new_window_for_host', 'desktop_remote_password_login', 'desktop_host_update_server', 'desktop_ssh_connect']) {
+  for (const command of ['desktop_new_window_for_host', 'desktop_remote_password_login', 'desktop_host_update_server', 'desktop_ssh_connect', 'desktop_attach_machine_window']) {
     assert.equal(remoteHosts.intercepts(null, command, {}), true, command);
     await assert.rejects(remoteHosts.answer(command, {}), /organization's policy/);
   }
   assert.equal(remoteHosts.intercepts(null, 'desktop_open_host_session', { runtimeKey: 'host:ssh-box' }), true);
   assert.equal(remoteHosts.intercepts(null, 'desktop_open_host_session', { runtimeKey: 'local' }), false);
+  assert.equal(remoteHosts.intercepts(null, 'desktop_open_host_extension', { runtimeKey: 'host:ssh-box', guestId: 'codex-forecast' }), true);
+  assert.equal(remoteHosts.intercepts(null, 'desktop_open_host_extension', { runtimeKey: 'local', guestId: 'codex-forecast' }), false);
   assert.equal(remoteHosts.intercepts(null, 'desktop_new_window_at_url', { url: REMOTE }), true);
   assert.equal(remoteHosts.intercepts(null, 'desktop_new_window_at_url', { url: LOCAL }), false);
   assert.deepEqual(await remoteHosts.answer('desktop_host_probe', {}), { status: 'unreachable', latencyMs: 0 });

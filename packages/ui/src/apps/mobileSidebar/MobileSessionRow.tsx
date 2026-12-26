@@ -1,3 +1,5 @@
+import { nodeIdOfLocation } from '@/lib/locations/location';
+import { MachineIcon } from '@/components/icon/MachineIcon';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { SessionActivityDuration } from '@/components/session/SessionActivityDuration';
@@ -36,6 +38,7 @@ import type { Session } from '@/lib/opencode/model';
 import { handSessionToLead, setSessionLead } from '@/sync/session-lead';
 import { useProjectLeads } from '@/components/session/sidebar/sessions/useProjectLeads';
 import { takeOverSession } from '@/sync/session-take-over';
+import { getBtwSessionID } from '@/lib/sessionBtwMetadata';
 import { getSessionGoal } from '@/lib/sessionGoalMetadata';
 import { collectSessionWorkInWork } from '@/components/session/sidebar/works/sidebarWorks';
 import { cn } from '@/lib/utils';
@@ -44,7 +47,7 @@ import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
 import { isChatCoveredByPage, useUIStore } from '@/stores/useUIStore';
-import { useSessionTurnActivity } from '@/sync/global-session-status';
+import { useSessionTurnActivityDetails } from '@/sync/global-session-status';
 import { findBlockingRequestTarget, openBlockingRequestTarget } from '@/sync/sync-context';
 import type { BlockingRequestKind } from '@/sync/session-request-hooks';
 import { useHasSessionTurnDuration } from '@/sync/session-turn-duration';
@@ -53,19 +56,19 @@ import { useSessionMarkedUnread, useSessionUnread } from '@/sync/session-unread'
 import { getSessionDirectory } from '../mobileSessionFields';
 import { MobileProjectIcon } from '../MobileProjectIcon';
 import { MobileSessionRenameForm } from '../MobileSessionRenameForm';
+import { UnderMachineContext } from '@/components/session/sidebar/works/underMachine';
 import { useMachineActionUnavailable } from '@/components/session/sidebar/works/useMachineActionUnavailable';
 import { MenuAvailability } from '@/components/ui/menu-availability';
 import { MobileSessionGoalGlyph, MobileSessionPendingBadgeButtons, MobileSessionPendingBadges } from '../MobileSessionStateBadges';
 import { MobileSessionRowActions, MobileSwipeActionsRow, ROW_ACTION_SLOT_WIDTH, ROW_ACTIONS_WIDTH } from '../MobileSessionSwipe';
 import { mobileSessionTitleClass } from '../mobileSessionTitle';
 import { usePendingRequests } from '../usePendingRequests';
-import { openMobileSession, renameMobileSession, runMobileSubtreeAction, selectMobileSession, toggleMobileSessionPin, toggleMobileSessionWork } from './mobileSessionActions';
+import { changeMobileWorktreePin, openMobileSession, renameMobileSession, runMobileSubtreeAction, selectMobileSession, toggleMobileSessionPin, toggleMobileSessionWork } from './mobileSessionActions';
 import type { MobileTreeGeometry } from './mobileSidebarGeometry';
 import { useMobileRowSwipe, useMobileSidebarActions, useMobileSidebarRowsStore } from './mobileSidebarState';
 import { MobileRowMenu } from './MobileRowMenu';
 import { copySessionLink } from '@/lib/sessionClipboard';
-import { MOBILE_ACTIVE_ROW_CLASS, MobileRowChevron, MobileSlotChevron, MobileTwoLineLayout } from './mobileRowParts';
-import { rowPlaceIcon } from '@/components/session/sidebar/sessions/rowPlace';
+import { MOBILE_ACTIVE_ROW_CLASS, MobileRowChevron, MobileSlotChevron, MobileSlotMark, MobileTwoLineLayout } from './mobileRowParts';
 
 type SessionRowModel = Extract<SessionSidebarRow, { kind: 'session' }>;
 
@@ -103,10 +106,11 @@ export const MobileSessionRow: React.FC<{
   const active = isCurrent && !chatCovered;
   const isUnread = useSessionUnread(session.id);
   const markedUnread = useSessionMarkedUnread(session.id);
-  const turnActivity = useSessionTurnActivity(session.id);
+  const { activity: turnActivity, sourceSessionId } = useSessionTurnActivityDetails(session.id, getBtwSessionID(session));
   const isStreaming = turnActivity !== null;
+  const activitySessionId = sourceSessionId ?? session.id;
   const showUnread = !isStreaming && isUnread && (!active || markedUnread);
-  const hasActivityDuration = useHasSessionTurnDuration(session.id, isStreaming);
+  const hasActivityDuration = useHasSessionTurnDuration(activitySessionId, isStreaming);
   const showActivityDuration = (isStreaming || showUnread) && hasActivityDuration;
   const hasChildren = row.expanded !== undefined;
   const expanded = row.expanded === true;
@@ -121,7 +125,7 @@ export const MobileSessionRow: React.FC<{
   const pinned = useSessionPinnedStore((state) => isSessionPinned(state.ids, directory || null, session.id));
   const pinnedInWork = useSessionDisplayStore((state) => state.pinnedInWork);
   const ownsTrackableWork = sessionWorkEnabled && row.ownsWork && topLevel;
-  const pinBlocksWork = ownsTrackableWork && pinned && !pinnedInWork;
+  const pinBlocksWork = ownsTrackableWork && (pinned || row.worktreePin !== undefined) && !pinnedInWork;
   const ownsWork = ownsTrackableWork && !pinBlocksWork;
   const sessionsInWork = React.useMemo(() => (ownsWork ? collectSessionWorkInWork(node) : []), [node, ownsWork]);
   const work = ownsWork
@@ -156,8 +160,9 @@ export const MobileSessionRow: React.FC<{
       {withLabel && moreRefCount > 0 ? <span className="leading-none tabular-nums text-muted-foreground">+{moreRefCount}</span> : null}
     </span>
   ) : null);
-  const machineMark = place === 'machine'
-    ? <Icon name="server" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={machineName ? t('sessions.sidebar.group.machineNamed', { machine: machineName }) : t('sessions.sidebar.group.machine')} />
+  const underMachine = React.useContext(UnderMachineContext);
+  const machineMark = place === 'machine' && !underMachine
+    ? <MachineIcon nodeId={nodeIdOfLocation(session.directory)} className="size-3.5 shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={machineName ? t('sessions.sidebar.group.machineNamed', { machine: machineName }) : t('sessions.sidebar.group.machine')} />
     : null;
   const projectRoot = useProjectsStore(React.useCallback(
     (state) => (row.projectId ? state.projects.find((entry) => entry.id === row.projectId)?.path ?? null : null),
@@ -187,7 +192,7 @@ export const MobileSessionRow: React.FC<{
     selectMobileSession(session, row.projectId, actions.close);
   };
   const stopRename = () => useMobileSidebarRowsStore.getState().stopRename();
-  const guestActions = guestSessionActions(useGuestActions([directory, projectRoot]));
+  const guestActions = guestSessionActions(useGuestActions([directory, projectRoot]), isCurrent);
   const loadRecords = useSessionMessageRecordsForExport();
   const runGuestAction = (entry: GuestActionEntry) => {
     void runGuestSessionAction({
@@ -221,7 +226,7 @@ export const MobileSessionRow: React.FC<{
     ? <Icon name="loader-4" className="size-3 shrink-0 animate-spin text-status-info" aria-label={t('sessions.aiRename.generating')} />
     : (isStreaming || isFailed || showUnread) && !waitingOnUser ? <SessionActivityIndicator state={turnActivity ?? (isFailed ? 'failed' : 'unread')} /> : null;
   const timeSlot = showActivityDuration && !waitingOnUser
-    ? <SessionActivityDuration sessionId={session.id} running={isStreaming} className="shrink-0 typography-micro" />
+    ? <SessionActivityDuration sessionId={activitySessionId} running={isStreaming} className="shrink-0 typography-micro" />
     : null;
   const folderGoneLabel = useFolderGoneLabel(row.archived ? null : session.directory);
   const pinMarker = <>
@@ -282,7 +287,7 @@ export const MobileSessionRow: React.FC<{
           {lead}
           {branch ? <>
             {place === 'space'
-              ? <Icon name={rowPlaceIcon(place)} className="size-3.5 shrink-0" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.space')} />
+              ? <Icon name="instance" className="size-3.5 shrink-0" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.space')} />
               : <Icon name="git-branch" className="size-3.5 shrink-0" />}
             <span className="block min-w-0 truncate typography-micro">{branch}</span>
           </> : null}
@@ -299,12 +304,20 @@ export const MobileSessionRow: React.FC<{
       />
     );
   } else {
+    const placeMark = machineMark ?? (place === 'space'
+      ? <Icon name="instance" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.space')} />
+      : null);
+    const leadingMarks = [
+      leadAvatar ? <LeadAvatarIcon key="lead" sessionId={session.id} avatar={leadAvatar} className="size-3.5 shrink-0" role="img" aria-hidden={false} aria-label={t('sessions.sidebar.session.leadMark')} /> : null,
+      placeMark ? <React.Fragment key="place">{placeMark}</React.Fragment> : null,
+    ].filter((mark) => mark !== null);
+    const [slotMark = null, ...marksAfterSlot] = leadingMarks;
     content = <>
       {toggle ? (
         <MobileSlotChevron slotLeft={geometry.slotLeft(depth)}>
           <MobileRowChevron expanded={expanded} label={title} kind="session" onToggle={toggle} />
         </MobileSlotChevron>
-      ) : null}
+      ) : slotMark ? <MobileSlotMark slotLeft={geometry.slotLeft(depth)}>{slotMark}</MobileSlotMark> : null}
       {renaming ? renameForm(geometry.textLeft(depth)) : (
         <button
           type="button"
@@ -312,12 +325,11 @@ export const MobileSessionRow: React.FC<{
           style={{ paddingInlineStart: geometry.textLeft(depth), touchAction: 'manipulation' }}
           onClick={select}
         >
-          {leadMarker}
+          {toggle ? leadingMarks : marksAfterSlot}
           {titleText}
           {doneHint}
           <MobileSessionGoalGlyph session={session} />
           {refMark(false)}
-          {machineMark}
           {marks}
           {pendingBadgeButtons ? null : <MobileSessionPendingBadges {...pendingRequests} />}
           {pinMarker}
@@ -340,6 +352,12 @@ export const MobileSessionRow: React.FC<{
         <ContextMenuItem onClick={pin.onToggle}>
           <Icon name={pin.pinned ? 'unpin' : 'pushpin'} className="me-1 size-4" />
           {pin.pinned ? t('sessions.sidebar.session.menu.unpin') : t('sessions.sidebar.session.menu.pin')}
+        </ContextMenuItem>
+      ) : null}
+      {row.worktreePin ? (
+        <ContextMenuItem onClick={() => { if (row.worktreePin) changeMobileWorktreePin(row.worktreePin, t); }}>
+          <Icon name="unpin" className="me-1 size-4" />
+          {t('sessions.sidebar.work.menu.unpinWorktree')}
         </ContextMenuItem>
       ) : null}
       {work ? (

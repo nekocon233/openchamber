@@ -1,11 +1,20 @@
 import * as fs from 'fs';
+import * as path from 'path';
+import { parseFileNameQuery } from '../../web/server/lib/fs/relative-path-query.js';
+import { createWorkspaceFileNameIndex } from '../../web/server/lib/fs/workspace-file-names.js';
 import { getFsMimeType, normalizeFsPath, resolveFileReadPath, type FsReadPathResolution } from './bridge-fs-helpers-runtime';
+import { spawnGit } from './bridge-git-process-runtime';
+import { getGitApi } from './gitService';
 
 type ApiProxyResponsePayload = {
   status: number;
   headers: Record<string, string>;
   bodyBase64: string;
 };
+
+const MAX_LOCAL_FS_READ_BYTES = 50 * 1024 * 1024;
+
+const workspaceFileNames = createWorkspaceFileNameIndex({ spawn: spawnGit, resolveGitBinary: async () => (await getGitApi())?.git.path || 'git' });
 
 export const base64EncodeUtf8 = (text: string) => Buffer.from(text, 'utf8').toString('base64');
 
@@ -47,12 +56,47 @@ const normalizeFsProxyPath = (pathname: string): '/api/fs/stat' | '/api/fs/read'
   return null;
 };
 
-export const tryHandleLocalFsProxy = async (method: string, requestPath: string): Promise<ApiProxyResponsePayload | null> => {
+const readLocalFileWithinLimit = async (filePath: string): Promise<Buffer | null> => {
+  const chunks: Buffer[] = [];
+  let bytesRead = 0;
+  const stream = fs.createReadStream(filePath, { start: 0, end: MAX_LOCAL_FS_READ_BYTES });
+
+  for await (const chunk of stream) {
+    bytesRead += chunk.length;
+    if (bytesRead > MAX_LOCAL_FS_READ_BYTES) {
+      return null;
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks, bytesRead);
+};
+
+export const tryHandleLocalFsProxy = async (method: string, requestPath: string, requestDirectory: string | null): Promise<ApiProxyResponsePayload | null> => {
   let parsed: URL;
   try {
     parsed = new URL(requestPath, 'https://openchamber.local');
   } catch {
     return buildProxyJsonError(400, 'Invalid request path');
+  }
+
+  const readMethod = method === 'GET' || method === 'HEAD';
+
+  if (parsed.pathname === '/api/fs/find-by-name') {
+    if (!readMethod) return buildProxyJsonError(405, 'Method not allowed');
+    const name = parseFileNameQuery(parsed.searchParams.get('name') ?? '');
+    if (!name) return buildProxyJsonError(400, 'A plain file name or a relative path suffix is required');
+    const directory = requestDirectory?.trim() ?? '';
+    if (!path.isAbsolute(directory)) return buildProxyJsonError(400, 'Active workspace is required');
+    const access = await resolveFileReadPath(directory, directory);
+    if (!access.ok) return buildProxyJsonError(access.status, access.error);
+    const find = parsed.searchParams.get('live') === 'true' ? workspaceFileNames.findLive : workspaceFileNames.find;
+    const paths = await find(path.resolve(directory), name);
+    if (!paths) return buildProxyJsonError(500, 'Could not list the workspace files');
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+      bodyBase64: base64EncodeUtf8(JSON.stringify({ paths })),
+    };
   }
 
   const fsProxyPath = normalizeFsProxyPath(parsed.pathname);
@@ -66,7 +110,7 @@ export const tryHandleLocalFsProxy = async (method: string, requestPath: string)
     return null;
   }
 
-  if (method !== 'GET' && method !== 'HEAD') {
+  if (!readMethod) {
     return buildProxyJsonError(405, 'Method not allowed');
   }
 
@@ -112,26 +156,33 @@ export const tryHandleLocalFsProxy = async (method: string, requestPath: string)
       };
     }
 
+    if (stats.size > MAX_LOCAL_FS_READ_BYTES) {
+      return buildProxyJsonError(413, 'File is too large to read');
+    }
+
+    const content = await readLocalFileWithinLimit(resolution.resolvedPath);
+    if (content === null) {
+      return buildProxyJsonError(413, 'File is too large to read');
+    }
+
     if (fsProxyPath === '/api/fs/read') {
-      const content = await fs.promises.readFile(resolution.resolvedPath, 'utf8');
       return {
         status: 200,
         headers: {
           'content-type': 'text/plain; charset=utf-8',
           'cache-control': 'no-store',
         },
-        bodyBase64: base64EncodeUtf8(content),
+        bodyBase64: base64EncodeUtf8(content.toString('utf8')),
       };
     }
 
-    const raw = await fs.promises.readFile(resolution.resolvedPath);
     return {
       status: 200,
       headers: {
         'content-type': getFsMimeType(resolution.resolvedPath),
         'cache-control': 'no-store',
       },
-      bodyBase64: Buffer.from(raw).toString('base64'),
+      bodyBase64: content.toString('base64'),
     };
   } catch (error) {
     const err = error as NodeJS.ErrnoException;

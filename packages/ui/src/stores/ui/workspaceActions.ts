@@ -2,7 +2,7 @@ import { selectMobileWorkStatusHiddenSections } from './preferences';
 import { isContextPanelMode } from '@/lib/surfaces/modes';
 import { validEditorSplitRatio } from '@/lib/workspace/editorSplit';
 import { shownMobileWorkspaceTabs, storedMobileWorkspaceTabOrder } from '@/lib/mobileWorkspaceTabs';
-import { carrySurfaceToZone, getZoneView, railDockOf, resolveZoneActiveTabId, withRailDock, withZoneView, zoneOfMode, CONTEXT_ZONES, getDefaultContextZone } from '@/lib/workspace/zones';
+import { carrySurfaceToZone, CONTEXT_ZONES, getZoneView, railDockOf, resolveZoneActiveTab, resolveZoneActiveTabId, withRailDock, withZoneView, zoneOfMode, getDefaultContextZone } from '@/lib/workspace/zones';
 import { carryShownSurfaces } from '@/lib/contextWindow/layoutState';
 import type { ContextZonePlacement } from '@/lib/workspace/zones';
 import { sanitizeWorkStatusSectionOrder } from '@/components/chat/work-status/sections';
@@ -18,6 +18,16 @@ import {
   setContextZoneReturnStack,
   resolveContextZoneReturnTarget,
 } from './contextPanelState';
+import {
+  canShareContextPanel,
+  restoreRememberedPanels,
+  sharedPanelClosed,
+  sharedPanelInZone,
+  sharedPanelMoved,
+  sharedPanelsAfterRailMove,
+  sharedPanelShown,
+  startSharingPanels,
+} from './sharedPanels';
 
 export const createWorkspaceActions: UIStoreSlice<
   | 'setContextPanelWidth'
@@ -44,6 +54,8 @@ export const createWorkspaceActions: UIStoreSlice<
   | 'setContextZoneExpandedChatSize'
   | 'moveContextSurfaceToZone'
   | 'setContextRailDock'
+  | 'setPanelsRememberedPerFolder'
+  | 'showSharedContextPanels'
   | 'setWorkStatusSectionExpanded'
   | 'setMessageQueueExpanded'
   | 'setWorkStatusScrollTop'
@@ -218,6 +230,8 @@ export const createWorkspaceActions: UIStoreSlice<
 
       const defaultZone = getDefaultContextZone(state.workspaceLayout);
       const current = touchContextPanelState(prev, state.contextSurfaceZones, defaultZone);
+      const closedMode = options?.onlyHere ? undefined : resolveZoneActiveTab(current, state.contextSurfaceZones, zone, defaultZone)?.mode;
+      const closed = closedMode ? sharedPanelClosed(state, closedMode) : {};
       if (options?.returnToPrevious) {
         const target = resolveContextZoneReturnTarget(
           current,
@@ -251,6 +265,8 @@ export const createWorkspaceActions: UIStoreSlice<
               ),
               clamped,
             ),
+            ...closed,
+            ...sharedPanelShown({ ...state, ...closed }, target.tab.mode),
             contextEditorVisible: showsFile || state.contextEditorVisible,
           };
         }
@@ -263,6 +279,7 @@ export const createWorkspaceActions: UIStoreSlice<
 
       const clamped = clampContextPanelRoots(byDirectory, 20);
       return {
+        ...closed,
         contextPanelByDirectory: clamped,
         contextZoneReturnStack: pruneContextZoneReturnStacks(
           clearContextZoneReturnStack(state.contextZoneReturnStack, normalizedDirectory, zone),
@@ -281,6 +298,7 @@ export const createWorkspaceActions: UIStoreSlice<
     set((state) => {
       const prev = state.contextPanelByDirectory[normalizedDirectory];
       const current = touchContextPanelState(prev, state.contextSurfaceZones, getDefaultContextZone(state.workspaceLayout));
+      if (state.workspaceLayout === 'classic') return { expandedContextZone: state.expandedContextZone === zone ? null : zone };
       const expanded = !getZoneView(current, zone).expanded;
       let next = current;
       for (const other of CONTEXT_ZONES) {
@@ -291,7 +309,7 @@ export const createWorkspaceActions: UIStoreSlice<
         [normalizedDirectory]: next,
       };
 
-      return { contextPanelByDirectory: clampContextPanelRoots(byDirectory, 20) };
+      return { contextPanelByDirectory: clampContextPanelRoots(byDirectory, 20), expandedContextZone: expanded ? zone : null };
     });
   },
 
@@ -317,7 +335,7 @@ export const createWorkspaceActions: UIStoreSlice<
       }
 
       const placement: ContextZonePlacement = { ...state.contextSurfaceZones };
-      if (state.workspaceLayout === 'classic' && railDockOf(placement) === 'bottom' && zone === 'bottom') {
+      if (state.workspaceLayout === 'classic' && railDockOf(placement) === zone && (zone === 'bottom' || state.sharedContextPanels)) {
         delete placement[mode];
       } else {
         placement[mode] = zone;
@@ -349,7 +367,13 @@ export const createWorkspaceActions: UIStoreSlice<
         }
       }
 
-      return { contextSurfaceZones: placement, contextPanelByDirectory: byDirectory, contextZoneReturnStack };
+      return {
+        contextSurfaceZones: placement,
+        contextPanelByDirectory: byDirectory,
+        ...sharedPanelMoved(state, mode, placement),
+        contextZoneReturnStack,
+        expandedContextZone: state.expandedContextZone === from ? null : state.expandedContextZone,
+      };
     });
   },
 
@@ -369,9 +393,60 @@ export const createWorkspaceActions: UIStoreSlice<
       return {
         contextSurfaceZones: placement,
         contextPanelByDirectory: carryShownSurfaces(state.contextPanelByDirectory, state.contextSurfaceZones, placement),
+        ...sharedPanelsAfterRailMove(state, placement),
+        expandedContextZone: null,
         contextZoneReturnStack: {},
       };
     });
+  },
+
+  setPanelsRememberedPerFolder: (directory, remembered) => {
+    set((state) => {
+      const shared = state.sharedContextPanels;
+      if (remembered === (shared === null)) return state;
+      if (shared) {
+        return {
+          sharedContextPanels: null,
+          sharedPanelsFollowedChat: false,
+          contextPanelByDirectory: restoreRememberedPanels(state, shared),
+          contextZoneReturnStack: {},
+        };
+      }
+      return {
+        sharedContextPanels: startSharingPanels(
+          state.contextPanelByDirectory,
+          state.contextSurfaceZones,
+          normalizeDirectoryPath((directory || '').trim()),
+          getDefaultContextZone(state.workspaceLayout),
+        ),
+      };
+    });
+  },
+
+  showSharedContextPanels: (directory, available, arrived) => {
+    const normalizedDirectory = normalizeDirectoryPath((directory || '').trim());
+    if (!normalizedDirectory) return;
+    for (const zone of CONTEXT_ZONES) {
+      const state = get();
+      if (!state.sharedContextPanels) return;
+      const placement = state.contextSurfaceZones;
+      const wanted = sharedPanelInZone(state.sharedContextPanels, placement, zone, getDefaultContextZone(state.workspaceLayout));
+      if (arrived && !(wanted && arrived.includes(wanted))) continue;
+      const panel = state.contextPanelByDirectory[normalizedDirectory];
+      const tab = panel && getZoneView(panel, zone).isOpen ? resolveZoneActiveTab(panel, placement, zone, getDefaultContextZone(state.workspaceLayout)) : null;
+      const shown = tab?.mode;
+      if (shown && shown === wanted) {
+        const showsOtherChat = shown !== 'pr' && Boolean(tab.targetDirectory || tab.targetSessionId);
+        if (!showsOtherChat || arrived) continue;
+        state.closeContextZone(normalizedDirectory, zone, { onlyHere: true });
+        state.openContextSurface(normalizedDirectory, shown);
+        continue;
+      }
+      if (shown === wanted || (shown && !canShareContextPanel(shown))) continue;
+      if (wanted && available.includes(wanted)) state.openContextSurface(normalizedDirectory, wanted);
+      else if (shown) state.closeContextZone(normalizedDirectory, zone, { onlyHere: true });
+    }
+    if (!get().sharedPanelsFollowedChat) set({ sharedPanelsFollowedChat: true });
   },
 
   setWorkStatusSectionExpanded: (sectionId, expanded) => {

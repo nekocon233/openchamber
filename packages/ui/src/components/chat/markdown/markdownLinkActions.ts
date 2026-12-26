@@ -17,10 +17,11 @@ import { boardTargetOfUrl } from '@/components/sourceBoard/boardLinkTarget';
 import { parseGitHubActionsRunLink } from '@/lib/source-control/githubActionsRunLink';
 import { localPathFromFileUrl } from '../fileReferenceParser';
 import type { MarkdownPresentation } from './MarkdownPresentationContext';
-import { activateMarkdownFile, resolveMarkdownFile, type useOpenMarkdownFile, type useRevealMarkdownPath } from './markdownFileReferences';
+import { activateMarkdownFile, resolveMarkdownFile, type useRevealMarkdownPath } from './markdownFileReferences';
 import { guestPanelHiddenHere, isBuiltInLink, runGuestLink } from './guestLinkClick';
 import { parseFileDownloadLink } from './fileDownloadLink';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
+import type { useOpenTappedMarkdownFile } from '@/hooks/useMarkdownFileLink';
 import { startFileDownload } from '@/lib/fileDownloadManager';
 import { traitsOf } from '@/lib/locations/traits';
 
@@ -65,15 +66,15 @@ export function markdownGuestIdentifier(
 export function activateMarkdownGuestIdentifier(
   event: MarkdownActivationEvent,
   action: NonNullable<ReturnType<typeof markdownGuestIdentifier>>,
-  directory: string,
   openChatLink: ReturnType<typeof useOpenChatLink>,
   t: ReturnType<typeof useI18n>['t'],
+  attachTarget: string | null = null,
 ): void {
   if ('key' in event && event.key !== 'Enter' && event.key !== ' ') return;
   event.preventDefault();
   event.stopPropagation();
   if (action.pageUrl) openChatLink(action.pageUrl);
-  else runGuestLink(action.claim, 'identifier', directory, t);
+  else runGuestLink(action.claim, 'identifier', t, attachTarget);
 }
 
 export function activateMarkdownHref(
@@ -82,11 +83,12 @@ export function activateMarkdownHref(
   text: string,
   path: string | null,
   presentation: Pick<MarkdownPresentation, 'directory' | 'fileNavigation' | 'disableLinkSafety' | 'trackerLinksOnly' | 'guestLinks'>,
-  { openFile, openChatLink, revealPath, t }: {
-    openFile: ReturnType<typeof useOpenMarkdownFile>;
+  { openTapped, openChatLink, revealPath, t, guestAttachTarget = null }: {
+    openTapped: ReturnType<typeof useOpenTappedMarkdownFile>;
     openChatLink: ReturnType<typeof useOpenChatLink>;
     revealPath: ReturnType<typeof useRevealMarkdownPath>;
     t: ReturnType<typeof useI18n>['t'];
+    guestAttachTarget?: string | null;
   },
   documentLink = false,
 ): void {
@@ -94,8 +96,10 @@ export function activateMarkdownHref(
   const { app, attachment, desktopMailto, extensionInstall, external, file, folder, probeHref, session, skill, agent } =
     classifyMarkdownHref(href, presentation, revealPath);
   const textFile = Boolean(path && !probeHref);
+  const link = event.currentTarget;
+  const isActive = () => link instanceof Node && link.isConnected;
   if (textFile && path) {
-    activateMarkdownFile(event, (openExternally) => { void openFile(text, path, openExternally); });
+    activateMarkdownFile(event, (openExternally) => { void openTapped(text, isActive, 'path', openExternally, path); });
     return;
   }
   const desktopFileDownload = isDesktopShell() ? parseFileDownloadLink(href, window.location.href) : null;
@@ -120,7 +124,7 @@ export function activateMarkdownHref(
   }
   if (skill) return;
   if (file) {
-    activateMarkdownFile(event, (openExternally) => { void openFile(href, path ?? undefined, openExternally, 'href'); });
+    activateMarkdownFile(event, (openExternally) => { void openTapped(href, isActive, 'href', openExternally, path); });
     return;
   }
   if (folder && revealPath) {
@@ -144,7 +148,7 @@ export function activateMarkdownHref(
   const guestClaim = presentation.guestLinks && external && !session && !app && !file && !folder && !textFile && !skill && !agent && !attachment && !extensionInstall
     ? claimGuestUrl(presentation.guestLinks, href)
     : null;
-  if (guestClaim && !modified(event) && !isBuiltInLink(href) && runGuestLink(guestClaim, 'link', directory, t)) {
+  if (guestClaim && !modified(event) && !isBuiltInLink(href) && runGuestLink(guestClaim, 'link', t, guestAttachTarget)) {
     event.preventDefault();
     event.stopPropagation();
     return;

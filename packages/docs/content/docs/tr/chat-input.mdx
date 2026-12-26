@@ -69,19 +69,33 @@ Bir görseli yapıştırabilir ya da bir dosyayı doğrudan sohbet kutusuna bır
 
 Bıraktığın, yapıştırdığın veya seçtiğin Word, PowerPoint, Excel ve OpenDocument dosyalarında (docx, pptx, xlsx, odt, odp, ods) OpenChamber ne yapılacağını sorar. **Olduğu gibi ekle** orijinali OpenCode’un çalıştığı yere koyar ve yoluyla bağlar; ajan onu kendi araçlarıyla açar. **Metne dönüştür** çıkarılan metni gönderir. Her seferinde aynısını seçmek için **Settings → Chat** altında **Office belgeleri** bölümünü kullan. Files panelinden sürüklenen veya `@` ile anılan bir dosya eskisi gibi çalışır.
 
+## Biçimlendirilmiş metni yapıştırma
+
+Biçimlendirilmiş metni, örneğin Word, Outlook, Google Docs veya bir web sayfasından, kopyalayıp sohbet kutusuna yapıştırın. OpenChamber biçimlendirmeyi Markdown olarak (basit işaretlerle düz metin) korur; böylece agent neyi vurguladığınızı görür: kalın, italik, bağlantılar, başlıklar, listeler ve kod blokları. Sohbet kutusunun dosya olarak eklemeyi önerdiği uzun bir yapıştırma da aynı Markdown'ı korur.
+
+Bazı yapıştırmalar düz metin olarak kalır: bir düzenleyiciden veya terminalden kopyalanan kod, hesap tablosu hücreleri ve OpenChamber'ın sohbetinden kopyalanan her şey. Shell modunda (`!` ile başlayan bir mesaj) yapıştırma her zaman düz metindir.
+
+Yalnızca düz metin yapıştırmak için:
+
+- Tarayıcıda Windows ve Linux'ta **Ctrl+Shift+V**, macOS'ta **Cmd+Option+Shift+V** tuşlarına basın (Firefox'ta **Cmd+Shift+V**).
+- Masaüstü uygulamasında Windows ve Linux'ta **Ctrl+Shift+V** tuşlarına basın. Her sistemde sohbet kutusuna sağ tıklayıp **Yapıştır ve Stili Eşleştir** seçeneğini seçebilirsiniz.
+
+OpenChamber, VS Code uzantısında ve telefon uygulamalarında kendi düz metin yapıştırmasını eklemez.
+
 ## Bir shell komutu çalıştırma
 
 Mesajı `!` ile başlatın; OpenChamber onu bir shell komutu olarak çalıştırır ve agent'a hiçbir şey göndermez. Shell modundan çıkmak için **Esc**'e basın ya da kutu boşalana kadar silin.
 
 ## Klavye
 
-- **Enter** gönderir, **Shift+Enter** yeni satır başlatır. **Settings → Chat** bölümünde bunları değiştirebilirsiniz; o zaman Enter satırı böler ve **Ctrl/Cmd+Enter** gönderir. Ctrl/Cmd+Enter her zaman gönderir.
+- **Enter** gönderir, **Shift+Enter** yeni satır başlatır. **Settings → Chat** bölümünde bunları değiştirebilirsiniz; o zaman Enter satırı böler ve **Ctrl/Cmd+Enter** gönderir.
+- Agent yanıt verirken birincil gönderme kısayolunuz **Settings → Chat → Takip mesajı davranışı** ayarını, yani **Yönlendir** ya da **Kuyruğa al** seçeneğini izler. Tek bir mesaj için tersini yapmak üzere alternatif kısayolu kullanın: Enter gönderiyorsa **Ctrl/Cmd+Enter**, Ctrl/Cmd+Enter gönderiyorsa **Ctrl/Cmd+Shift+Enter**. Bir taslağı yönlendirerek göndermek yalnızca o taslağı gönderir ve kuyruktaki mevcut mesajları yerinde bırakır.
 - **ArrowUp** ve **ArrowDown** önceki mesajlarınızı geri getirir.
 - Bir seçici açıkken **Ctrl+N** ve **Ctrl+P** içinde gezinir, **Enter** ya da **Tab** seçer, **Esc** kapatır.
 
-Genişletilmiş composer'da Enter her zaman yeni satır başlatır ve **Ctrl/Cmd+Enter** gönderir.
+Genişletilmiş masaüstü composer'da Enter her zaman yeni satır başlatır, **Ctrl/Cmd+Enter** takip mesajı davranışınızı kullanır ve **Ctrl/Cmd+Shift+Enter** tersini kullanır.
 
-Telefonda Enter her zaman yeni satır başlatır. Gönder düğmesi veya **Ctrl/Cmd+Enter** gönderir.
+Telefonda, tam ekran composer dahil, **Return tuşu gönderir** açık değilse Enter yeni satır başlatır. Donanım klavyesiyle, Enter yeni satır başlatıyorsa **Ctrl/Cmd+Enter** takip mesajı davranışınızı ve **Ctrl/Cmd+Shift+Enter** tersini kullanır; **Return tuşu gönderir** açıkken **Enter** takip mesajı davranışınızı ve **Ctrl/Cmd+Enter** tersini kullanır.
 
 ## İlgili
 

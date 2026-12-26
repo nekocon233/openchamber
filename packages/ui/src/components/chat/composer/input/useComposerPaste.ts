@@ -24,8 +24,9 @@ import { beginLargeTextPasteOffer, resolveLargeTextPasteOffer } from '../../comp
 import type { LargeTextPasteBehavior } from '@/stores/useUIStore';
 import { shouldWrapSelectionAsLink, withInlineInsertionBoundaries } from '../../composer/text';
 import { type LargeTextPasteChoiceAction } from '../../composer/ui/LargeTextPasteChoice';
-import { findShareLink } from '@/lib/received-pages/link';
+import { findShareLink, findShareLinks, withoutShareLinkKeys } from '@/lib/received-pages/link';
 import { getFileMentionInputSourceForInsertedText } from './composerMentionTokens';
+import { richTextFromClipboard } from '../richTextPaste';
 
 type Dependencies = {
     sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'inputMode' | 'isBtwActive' | 'currentSessionId' | 'newSessionDraftOpen' | 'addAttachedFile'>;
@@ -36,7 +37,7 @@ type Dependencies = {
     attachmentWork: Pick<ReturnType<typeof useComposerAttachmentWork>, 'pendingPastedAttachmentFilenamesRef'>;
     i18n: Pick<ReturnType<typeof useI18n>, 't'>;
     referenceDrafts: Pick<ReturnType<typeof useComposerReferenceDrafts>, 'receivedPageBases'>;
-    editorActions: Pick<ReturnType<typeof useComposerEditorActions>, 'updateAutocompleteState' | 'markFileMentionPasteSuppression' | 'insertTextAtSelection'>;
+    editorActions: Pick<ReturnType<typeof useComposerEditorActions>, 'updateAutocompleteState' | 'markFileMentionPasteSuppression' | 'insertTextAtSelection' | 'attachShareLink'>;
     preferences: Pick<ReturnType<typeof useComposerPreferences>, 'largeTextPasteBehavior'>;
     largePasteScope: Pick<ReturnType<typeof useComposerLargePasteScope>, 'readLargeTextPasteSnapshot'>;
     fileIntake: Pick<ReturnType<typeof useComposerFileIntake>, 'attachFilesWithCitation'>;
@@ -55,7 +56,7 @@ export function useComposerPaste({
     const { pendingPastedAttachmentFilenamesRef } = attachmentWork;
     const { t } = i18n;
     const { receivedPageBases } = referenceDrafts;
-    const { updateAutocompleteState, markFileMentionPasteSuppression, insertTextAtSelection } = editorActions;
+    const { updateAutocompleteState, markFileMentionPasteSuppression, insertTextAtSelection, attachShareLink } = editorActions;
     const { largeTextPasteBehavior } = preferences;
     const { readLargeTextPasteSnapshot } = largePasteScope;
     const { attachFilesWithCitation } = fileIntake;
@@ -66,8 +67,28 @@ export function useComposerPaste({
         if (!clipboardData) return;
         const e = { ...event, clipboardData, preventDefault: () => event.preventDefault() };
 
-        if (!isVSCodeRuntime() && inputMode === 'normal') {
-            const links = findSessionLinks(e.clipboardData.getData('text'), sessionLinkOrigins);
+        const clipboardPlainText = e.clipboardData.getData('text');
+        const sessionLinksEnabled = !isVSCodeRuntime() && inputMode === 'normal';
+        const richText = inputMode === 'normal'
+            ? richTextFromClipboard(e.clipboardData, {
+                isReferenceLink: (url) => (sessionLinksEnabled && findSessionLinks(url, sessionLinkOrigins).length > 0)
+                    || findShareLink(url, receivedPageBases) !== null,
+            })
+            : null;
+        const raw = richText ?? clipboardPlainText;
+        const pastedText = withoutShareLinkKeys(raw);
+        const hasSecrets = pastedText !== raw;
+        const attachPages = () => {
+            if (!hasSecrets || isBtwActive || inputMode !== 'normal') return;
+            const seen = new Set<string>();
+            for (const link of findShareLinks(raw, receivedPageBases)) {
+                if (!seen.has(link.url)) attachShareLink(link);
+                seen.add(link.url);
+            }
+        };
+
+        if (sessionLinksEnabled) {
+            const links = findSessionLinks(pastedText, sessionLinkOrigins);
             if (links.length > 0) void resolveSessionLinks(links.map((range) => range.target), true);
         }
         const readLinksOfPaste = (text: string) => {
@@ -79,11 +100,10 @@ export function useComposerPaste({
             const selStart = ta?.getSelection().start ?? -1;
             const selEnd = ta?.getSelection().end ?? -1;
             if (ta && selEnd > selStart) {
-                const clipboardText = e.clipboardData.getData('text');
-                const url = clipboardText.trim();
+                const url = clipboardPlainText.trim();
                 const message = composerText.get();
                 const selected = message.slice(selStart, selEnd);
-                if (shouldWrapSelectionAsLink(url, selected) && !findShareLink(url, receivedPageBases)) {
+                if (!hasSecrets && shouldWrapSelectionAsLink(url, selected) && !findShareLink(url, receivedPageBases)) {
                     e.preventDefault();
                     const next = `${message.slice(0, selStart)}[${selected}](${url})${message.slice(selEnd)}`;
                     const caret = selStart + 1 + selected.length + 2 + url.length + 1;
@@ -113,7 +133,6 @@ export function useComposerPaste({
 
         const imageFiles = Array.from(imageMap.values());
         const otherFiles = Array.from(otherFileMap.values());
-        const pastedText = e.clipboardData.getData('text');
         const sessionReady = Boolean(currentSessionId || newSessionDraftOpen);
 
         let conversion: LargeTextPasteCandidate | null = null;
@@ -148,12 +167,25 @@ export function useComposerPaste({
                 const sessionId = !isVSCodeRuntime() && inputMode === 'normal' ? bareSessionId(pastedText) : null;
                 if (sessionId) pastedSessionIds.expect(sessionId);
                 readLinksOfPaste(pastedText);
+                const editor = composerRef.current;
+                if (hasSecrets) {
+                    e.preventDefault();
+                    if (!editor) return;
+                    const { start, end } = editor.getSelection();
+                    const value = editor.getValue();
+                    attachPages();
+                    editor.insertText(withInlineInsertionBoundaries(pastedText, value.slice(0, start), value.slice(end)), { paste: true });
+                } else if (richText !== null && editor && richText !== clipboardPlainText.replace(/\r\n?/g, '\n')) {
+                    e.preventDefault();
+                    editor.insertText(richText, { paste: true });
+                }
                 return;
             }
 
             e.preventDefault();
 
             const pasteInline = () => {
+                attachPages();
                 if (pastedText.includes('@')) {
                     markFileMentionPasteSuppression();
                 }
@@ -181,7 +213,7 @@ export function useComposerPaste({
                     currentMessage.slice(candidate?.to ?? selectionEnd),
                 );
 
-                const file = createPastedContextFile(pastedText, filename);
+                const file = createPastedContextFile(withoutShareLinkKeys(pastedText), filename);
                 pendingPastedAttachmentFilenamesRef.current.add(filename);
                 try {
                     if (!candidate) {
@@ -274,8 +306,9 @@ export function useComposerPaste({
         }
 
         e.preventDefault();
+        attachPages();
         await attachFilesWithCitation([...imageFiles, ...otherFiles], pastedText);
-    }, [addAttachedFile, attachFilesWithCitation, currentSessionId, inputMode, largeTextPasteBehavior, largeTextPasteGesture, readLargeTextPasteSnapshot, markFileMentionPasteSuppression, composerText, mobileShell, newSessionDraftOpen, insertTextAtSelection, setMessage, t, updateAutocompleteState, resolveSessionLinks, sessionLinkOrigins, pastedSessionIds, isBtwActive, readPastedReferenceLinks, receivedPageBases, pendingPastedAttachmentFilenamesRef, largeTextPasteOfferIdRef, setLargeTextPasteOffer, composerRef]);
+    }, [addAttachedFile, attachFilesWithCitation, attachShareLink, currentSessionId, inputMode, largeTextPasteBehavior, largeTextPasteGesture, readLargeTextPasteSnapshot, markFileMentionPasteSuppression, composerText, mobileShell, newSessionDraftOpen, insertTextAtSelection, setMessage, t, updateAutocompleteState, resolveSessionLinks, sessionLinkOrigins, pastedSessionIds, isBtwActive, readPastedReferenceLinks, receivedPageBases, pendingPastedAttachmentFilenamesRef, largeTextPasteOfferIdRef, setLargeTextPasteOffer, composerRef]);
 
     React.useEffect(() => {
         setNativeImagePasteEnabled(mobileShell.focused);

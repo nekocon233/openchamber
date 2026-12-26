@@ -18,6 +18,7 @@ const seedScope = (partial: Partial<QuotaScope>) => useQuotaStore.setState((stat
   scopes: { ...state.scopes, [quotaScopeKey(null)]: { ...quotaScopeOf(state), ...partial } },
 }));
 const loadUsageSection = async () => (await import('./WorkStatusUsageSection')).WorkStatusUsageSection;
+const isRemoteLogo = (url: URL) => url.origin === 'https://models.dev' && url.pathname.startsWith('/logos/');
 
 const withWebRuntime = async (node: React.ReactNode) => {
   const { createWebAPIs } = await import('../../../../../web/src/api/index');
@@ -103,6 +104,38 @@ test('the collapsed headline shows the compacted count the row shows', async () 
   }
 });
 
+test('providers follow the saved order, so one dragged to the top stays there', async () => {
+  const { root, container, close } = mountUsage();
+  const WorkStatusUsageSection = await loadUsageSection();
+  const previousQuota = useQuotaStore.getState();
+  const previousSections = useUIStore.getState().workStatusExpandedSections;
+  const load = spyOn(useQuotaStore.getState(), 'ensureLoadedForRuntime').mockImplementation(async () => {});
+  const reading = (providerId: string, providerName: string): ProviderResult => ({
+    // SAFETY: both ids are built-in quota provider ids.
+    providerId: providerId as ProviderResult['providerId'], providerName, ok: true, configured: true, fetchedAt: 0,
+    usage: { windows: { '5h': { usedPercent: 10, remainingPercent: 90, windowSeconds: 18000, resetAfterSeconds: null, resetAt: null, resetAtFormatted: null, resetAfterFormatted: null } } },
+  });
+  const order = () => Array.from(container.querySelectorAll('button[aria-expanded]'))
+    .map((button) => document.getElementById(button.getAttribute('aria-labelledby') ?? '')?.textContent ?? button.textContent ?? '')
+    .filter((text) => /^(Claude|Codex)/.test(text))
+    .map((text) => text.startsWith('Claude') ? 'claude' : 'codex');
+  try {
+    useUIStore.setState({ workStatusExpandedSections: { ...previousSections, usage: true } });
+    useQuotaStore.setState({ savedDropdownProviderIds: ['codex', 'claude'] });
+    seedScope({ results: [reading('claude', 'Claude'), reading('codex', 'Codex')] });
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection directory={null} />)));
+    expect(order()).toEqual(['codex', 'claude']);
+    await act(async () => { useQuotaStore.getState().orderDropdownProviders(['claude', 'codex']); });
+    expect(order()).toEqual(['claude', 'codex']);
+    expect(useQuotaStore.getState().savedDropdownProviderIds).toEqual(['claude', 'codex']);
+  } finally {
+    await close();
+    load.mockRestore();
+    useUIStore.setState({ workStatusExpandedSections: previousSections });
+    useQuotaStore.setState({ savedDropdownProviderIds: previousQuota.savedDropdownProviderIds, scopes: previousQuota.scopes });
+  }
+});
+
 test('provider folds are independent, remembered, and leave the active headline and refresh available', async () => {
   const { dom, root, container, close } = mountUsage();
   const WorkStatusUsageSection = await loadUsageSection();
@@ -125,7 +158,9 @@ test('provider folds are independent, remembered, and leave the active headline 
   const dropdownProviderIds = results.map(({ providerId }) => providerId);
   const requests: string[] = [];
   const network = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-    const path = new URL(input instanceof Request ? input.url : input.toString(), dom.location.href).pathname;
+    const url = new URL(input instanceof Request ? input.url : input.toString(), dom.location.href);
+    if (isRemoteLogo(url)) return new Response(null, { status: 404 });
+    const path = url.pathname;
     requests.push(path);
     if (path === '/api/quota/providers') return Response.json({ providers: dropdownProviderIds });
     const answer = results.find(({ providerId }) => path === `/api/quota/${providerId}`);
@@ -163,6 +198,14 @@ test('provider folds are independent, remembered, and leave the active headline 
     await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection visible={false} directory={null} />)));
     await click(usage());
 
+    // Providers start folded, each on the limit closest to running out.
+    expect(labelFor(provider('Codex'))?.textContent).toBe('Codex5-Hour42%');
+    expect(labelFor(provider('Claude'))?.textContent).toBe('Claude5-Hour27%');
+    expect(bodyFor(provider('Codex')).hidden).toBe(true);
+    expect(bodyFor(provider('Claude')).hidden).toBe(true);
+    await click(provider('Codex'));
+    await click(provider('Claude'));
+
     const codexButton = provider('Codex');
     expect(codexButton.hasAttribute('aria-label')).toBe(false);
     expect(/Codex\s*Demo account/.test(labelFor(codexButton)?.textContent ?? '')).toBe(true);
@@ -175,28 +218,6 @@ test('provider folds are independent, remembered, and leave the active headline 
     expect(findProviderButton('OpenRouter')).toBeUndefined();
 
     // The label sits under the overlay button, so the row's tooltip carries the full account name.
-    const tooltipOf = async (target: HTMLButtonElement) => {
-      jest.useFakeTimers();
-      try {
-        await act(async () => {
-          // A pointer over the overlay button is also over the row around it.
-          const row = target.closest('[data-slot="tooltip-trigger"]');
-          target.dispatchEvent(new window.PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
-          target.dispatchEvent(new window.MouseEvent('mouseover', { bubbles: true }));
-          row?.dispatchEvent(new window.MouseEvent('mouseenter'));
-          target.dispatchEvent(new window.MouseEvent('mousemove', { bubbles: true }));
-          jest.advanceTimersByTime(300);
-        });
-      } finally {
-        jest.useRealTimers();
-      }
-      const text = document.querySelector('[data-slot="tooltip-content"]')?.textContent;
-      await act(async () => {
-        target.closest('[data-slot="tooltip-trigger"]')?.dispatchEvent(new window.MouseEvent('mouseleave'));
-        target.dispatchEvent(new window.PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' }));
-      });
-      return text;
-    };
     expect(await tooltipOf(codexButton)).toBe('Demo account');
     expect(container.querySelector('[title]')).toBeNull();
 
@@ -259,6 +280,29 @@ const usageWindow = {
   usedPercent: 42, remainingPercent: 58, windowSeconds: 18000,
   resetAfterSeconds: null, resetAt: null, resetAtFormatted: null, resetAfterFormatted: null,
 };
+const tooltipOf = async (target: HTMLButtonElement) => {
+  jest.useFakeTimers();
+  try {
+    await act(async () => {
+      // A pointer over the overlay button is also over the row around it.
+      const row = target.closest('[data-slot="tooltip-trigger"]');
+      target.dispatchEvent(new window.PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+      target.dispatchEvent(new window.MouseEvent('mouseover', { bubbles: true }));
+      row?.dispatchEvent(new window.MouseEvent('mouseenter'));
+      target.dispatchEvent(new window.MouseEvent('mousemove', { bubbles: true }));
+      jest.advanceTimersByTime(300);
+    });
+  } finally {
+    jest.useRealTimers();
+  }
+  const text = document.querySelector('[data-slot="tooltip-content"]')?.textContent;
+  await act(async () => {
+    target.closest('[data-slot="tooltip-trigger"]')?.dispatchEvent(new window.MouseEvent('mouseleave'));
+    target.dispatchEvent(new window.PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' }));
+  });
+  return text;
+};
+
 const usageAnswer = (providerId: ProviderResult['providerId'], providerName: string): ProviderResult => ({
   providerId, providerName, configured: true, ok: true, fetchedAt: 123, usage: { windows: { '5h': usageWindow } },
 });
@@ -507,6 +551,7 @@ test('Reconnect on a local account opens Providers on this computer, not the mac
   const requests: string[] = [];
   const network = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const url = new URL(input instanceof Request ? input.url : input.toString(), dom.location.href);
+    if (isRemoteLogo(url)) return new Response(null, { status: 404 });
     requests.push(url.pathname);
     if (url.pathname === '/api/quota/accounts/readable') return Response.json({ readable: { codex: 2 } });
     if (url.pathname === '/api/quota/accounts/usage') {
@@ -536,6 +581,56 @@ test('Reconnect on a local account opens Providers on this computer, not the mac
     await close();
     network.mockRestore();
     selectSettingsTarget('opencode', null, null);
+    useUIStore.setState(previousUI);
+    useQuotaStore.setState(previousQuota);
+  }
+});
+
+test('a refused Claude login is named over its old numbers, dated, and opens the login that was refused', async () => {
+  const { root, container, close } = mountUsage();
+  const WorkStatusUsageSection = await loadUsageSection();
+  const previousUI = useUIStore.getState();
+  const previousQuota = useQuotaStore.getState();
+  const load = spyOn(useQuotaStore.getState(), 'ensureLoadedForRuntime').mockImplementation(async () => {});
+  const network = spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ account: 'x', limitResets: [] }));
+  // The kept numbers came from the Claude Code login, so their source must not decide where Reconnect leads.
+  const refused = (loginExpired: ProviderResult['loginExpired']) => seedScope({
+    loadedRuntimeKey: 'test',
+    results: [{ ...usageAnswer('claude', 'Claude'), accountSource: 'claude-code', loginExpired }, usageAnswer('codex', 'Codex')],
+    refreshErrors: { claude: 'Claude session expired.', codex: 'Request timed out' },
+  });
+  const reconnect = async () => {
+    useUIStore.setState({ isSettingsDialogOpen: false, settingsProvidersOpenRequested: null });
+    const row = container.querySelector<HTMLButtonElement>('button[aria-label^="Login expired."]');
+    if (!row) throw new Error(`Missing reconnect row: ${container.textContent}`);
+    await act(async () => row.click());
+    expect(useUIStore.getState().isSettingsDialogOpen).toBe(true);
+    return useUIStore.getState().settingsProvidersOpenRequested;
+  };
+  try {
+    useUIStore.setState({ workStatusExpandedSections: { usage: true } });
+    useQuotaStore.setState({ savedDropdownProviderIds: ['claude', 'codex'], displayMode: 'usage' });
+    refused('claude-code');
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection directory={null} />)));
+    expect(rowsUnder(container, 'Claude')).toEqual(['Login expired. Reconnect in Providers', '5-Hour42%']);
+    expect(rowsUnder(container, 'Codex')).toEqual(['5-Hour42%']);
+    expect(container.textContent?.match(/Stale/g)).toEqual(['Stale']);
+    expect(await reconnect()).toBe('claude-agent');
+    await act(async () => refused('opencode'));
+    expect(await reconnect()).toBeNull();
+
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection directory={null} />)));
+    expect(container.textContent?.match(/Stale/g)).toEqual(['Stale']);
+    const claude = [...container.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')].find((button) =>
+      document.getElementById(button.getAttribute('aria-labelledby') ?? '')?.textContent?.startsWith('Claude'));
+    if (!claude) throw new Error('Missing Claude provider row');
+    const tooltip = await tooltipOf(claude);
+    expect(tooltip?.match(/Last successful read: /g)).toHaveLength(1);
+    expect(tooltip).toContain(new Date(123).toLocaleString('en-US'));
+  } finally {
+    await close();
+    load.mockRestore();
+    network.mockRestore();
     useUIStore.setState(previousUI);
     useQuotaStore.setState(previousQuota);
   }
@@ -651,5 +746,31 @@ test("picking relative reset times turns the row's clock time into a countdown",
     useUIStore.setState(previousUI);
     useQuotaStore.setState(previousQuota);
     useConfigStore.setState({ currentProviderId: previousProvider });
+  }
+});
+
+test('a long folded provider name can shrink so it truncates before the value', async () => {
+  const { root, container, close } = mountUsage();
+  const WorkStatusUsageSection = await loadUsageSection();
+  const previousQuota = useQuotaStore.getState();
+  const previousUI = useUIStore.getState();
+  const load = spyOn(useQuotaStore.getState(), 'ensureLoadedForRuntime').mockImplementation(async () => {});
+  try {
+    useUIStore.setState({ workStatusExpandedSections: { usage: true } });
+    useQuotaStore.setState({ savedDropdownProviderIds: ['ext-codebuddy-usage'] });
+    seedScope({
+      extensionProviders: [{ id: 'ext-codebuddy-usage', name: 'CodeBuddy Usage', icon: 'cup', guestId: 'codebuddy-usage', providers: [] }],
+      results: [usageAnswer('ext-codebuddy-usage', 'CodeBuddy Usage')],
+    });
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection directory={null} />)));
+    const name = Array.from(container.querySelectorAll('span')).find((candidate) => candidate.textContent === 'CodeBuddy Usage');
+    expect(name).toBeDefined();
+    expect(name?.className).toContain('min-w-0');
+    expect(name?.className).not.toContain('shrink-0');
+  } finally {
+    await close();
+    load.mockRestore();
+    useUIStore.setState(previousUI);
+    useQuotaStore.setState(previousQuota);
   }
 });

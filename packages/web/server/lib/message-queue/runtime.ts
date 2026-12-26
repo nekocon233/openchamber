@@ -3,7 +3,8 @@ import fs from 'fs';
 import path from 'path';
 import { z } from 'zod';
 import { isRecord, isString } from '../shared/object-guards.js';
-import type { GlobalMessageStreamHub, GlobalStreamEvent } from '../event-stream/global-hub.js';
+import { createHubSubscription } from '../event-stream/hub-subscription.js';
+import type { GlobalMessageStreamHub } from '../event-stream/global-hub.js';
 import type { createSessionKnowledgeRuntime } from '../session-knowledge/runtime.js';
 import type { createRoutingRuntime } from '../routing/runtime.js';
 import type { ScheduledTaskProvenance, createExistingSessionTasks } from '../scheduled-tasks/existing-session.js';
@@ -16,6 +17,7 @@ import { attachmentHint } from '../routing/runtime.js';
 import { buildGoalIntroText, createSessionGoal } from '../session-goal/create.js';
 import type { QueuedAttachment } from './attachments.js';
 import { createQueuedSkills } from './skills.js';
+import { scheduledPromptMetadata } from './scheduled-provenance.js';
 import { resolveQueuedSlashCommand } from './slash-command.js';
 import { switchesQueuedModel } from './send-config.js';
 import { createEnqueueCancels, parseClientKey } from './enqueue-cancels.js';
@@ -24,6 +26,8 @@ import { asCount, asList, asNonEmptyString, asRecord, hasReadableFields, isList,
 import type { listSchema, PublicQueuedItem, QueuedContextPart, QueuedItem, QueueRecord, queuedItemInputSchema, SessionQueue, textSchema } from './queued-item.js';
 
 import { isNativeSessionId } from '../native-agents/ids.js';
+import { createScheduledSends } from './scheduled-sends.js';
+import { dispatchQueuedCompact, UnconfirmedCompactError } from './queued-compact.js';
 
 const QUEUE_FILE_NAME = 'message-queue.json';
 const QUEUE_FILE_VERSION = 1;
@@ -49,7 +53,7 @@ const isLegacyImportKeyArg = (value: string) =>
   value.startsWith('host-import-') || value.includes(':') || value.includes('.');
 
 export interface MessageQueueOptions {
-  globalEventHub: Pick<GlobalMessageStreamHub, 'subscribeEvent' | 'subscribeStatus'>;
+  globalEventHub: Pick<GlobalMessageStreamHub, 'subscribeEvent' | 'subscribeStatus'> & Partial<Pick<GlobalMessageStreamHub, 'isConnected'>>;
   buildOpenCodeUrl: (route: string, query: string) => string | URL;
   getOpenCodeAuthHeaders: () => Record<string, string>;
   sessionKnowledgeRuntime?: Pick<ReturnType<typeof createSessionKnowledgeRuntime>, 'sync'> | null;
@@ -187,6 +191,8 @@ export function createMessageQueueRuntime({
   let loadPromise: Promise<void> | null = null;
   let writePromise = Promise.resolve();
   let stopped = false;
+  const hub = createHubSubscription();
+  const isOpenCodeConnected = () => globalEventHub.isConnected?.() ?? true;
 
   const runtimeStartedAt = now();
 
@@ -196,6 +202,7 @@ export function createMessageQueueRuntime({
   const abortedAt = new Map<string, number>();
   const directories = new Map<string, string | undefined>();
   const enqueueCancels = createEnqueueCancels();
+  const scheduledSends = createScheduledSends(beforeScheduledTaskSend, Boolean(resolveAutoSelection));
 
   const serialize = () => ({
     version: QUEUE_FILE_VERSION,
@@ -244,7 +251,7 @@ export function createMessageQueueRuntime({
           for (const [key, fingerprint] of Object.entries(stored.imported).slice(-MAX_IMPORT_RECEIPTS)) {
             if (key.startsWith('imported-') && isString(fingerprint)) importedItems.set(key, fingerprint);
           }
-          revision = Math.max(revision, stored.revision);
+          revision = Math.max(revision, stored.revision, now());
         })
         .catch((error) => {
           loadPromise = null;
@@ -391,6 +398,7 @@ export function createMessageQueueRuntime({
   };
 
   const sendItem = async (sessionId: string, directory: string, item: QueuedItem, steer = false) => {
+    if (item.action) return dispatchQueuedCompact({ item, sessionId, now, persist, request: (route, body) => openCodeFetch(route, body ? { directory, method: 'POST', body } : { directory }) });
     const { providerID, modelID, variant } = item.sendConfig;
     let agent = item.sendConfig.agent;
     let model: QueueModel = { id: modelID, providerID };
@@ -407,11 +415,13 @@ export function createMessageQueueRuntime({
       model,
       agent,
       requestText: `${item.text}${attachmentHint({ files: promptFiles })}`.trim(),
+      checkAgent: isScheduledItem(item) ? (sent) => scheduledSends.check(sessionId, directory, item, sent) : undefined,
     }) : null;
     if (routed) {
       model = routed.model;
       agent = routed.agent ?? agent;
     }
+    scheduledSends.assertNotCancelled(item);
 
     if (switchesQueuedModel(item.sendConfig, Boolean(routed), Boolean(item.scheduledTask))) await openCodeFetch(`/api/session/${encodeURIComponent(sessionId)}/model`, {
       directory,
@@ -471,6 +481,7 @@ export function createMessageQueueRuntime({
       });
     }
     await skills.admitUnresolved();
+    scheduledSends.assertNotCancelled(item);
 
     if (command) {
       const body: CommandBody = { name: command.name, text: command.arguments };
@@ -483,7 +494,7 @@ export function createMessageQueueRuntime({
         body,
       });
     } else {
-      await skills.sendPrompt(item.text, promptFiles, item.agentMention);
+      await skills.sendPrompt(item.text, promptFiles, item.agentMention, item.scheduledTask && scheduledPromptMetadata(item.scheduledTask));
     }
   };
 
@@ -508,7 +519,7 @@ export function createMessageQueueRuntime({
     timers.set(sessionId, timer);
   };
 
-  const dropScheduledItem = (sessionId: string, item: QueuedItem, message: string) => {
+  const dropFailedItem = (sessionId: string, item: QueuedItem, message: string) => {
     const after = queues.get(sessionId);
     if (after) setQueueItems(sessionId, after.directory, after.items.filter((entry) => entry.id !== item.id), 'failed', message);
     failures.clear(sessionId);
@@ -516,16 +527,16 @@ export function createMessageQueueRuntime({
     armDispatch(sessionId);
   };
 
-  const retryAfterFailure = (sessionId: string, item: QueuedItem, message: string) => {
-    const delayMs = failures.record(sessionId, item, message);
-    if (delayMs === null) return dropScheduledItem(sessionId, item, message);
+  const retryAfterFailure = (sessionId: string, item: QueuedItem, message: string, unconfirmed = false) => {
+    const delayMs = failures.record(sessionId, item, message, unconfirmed || Boolean(item.scheduledTask));
+    if (delayMs === null) return dropFailedItem(sessionId, item, message);
     reportScheduledResult(item, 'queued', message);
     broadcast(sessionId);
     armDispatch(sessionId, delayMs);
   };
 
   async function tick(sessionId: string) {
-    if (stopped) return;
+    if (stopped || !isOpenCodeConnected()) return;
     const queue = queues.get(sessionId);
     if (!queue || queue.items.length === 0 || sending.has(sessionId) || isDeliveryHeld(sessionId)) return;
 
@@ -552,7 +563,7 @@ export function createMessageQueueRuntime({
         await validateScheduledTaskTarget?.(head.scheduledTask.projectId, sessionId);
       } catch (error) {
         cause = failureMessage(error);
-        if (hasReadableFields(error) && (error.statusCode === 404 || error.statusCode === 409)) return dropScheduledItem(sessionId, head, cause);
+        if (hasReadableFields(error) && (error.statusCode === 404 || error.statusCode === 409)) return dropFailedItem(sessionId, head, cause);
       }
       if (queues.get(sessionId)?.items[0]?.id === head.id) retryAfterFailure(sessionId, head, cause);
       return;
@@ -566,37 +577,33 @@ export function createMessageQueueRuntime({
     sending.set(sessionId, item.id);
     broadcast(sessionId);
     try {
-      if (isScheduledItem(item)) {
-        try {
-          await beforeScheduledTaskSend?.(sessionId, current.directory, item);
-        } catch (error) {
-          if (!hasReadableFields(error) || (error.statusCode !== 404 && error.statusCode !== 409)) throw error;
-          sending.delete(sessionId);
-          return dropScheduledItem(sessionId, item, failureMessage(error));
-        }
-      }
-      await sendItem(sessionId, current.directory, item);
+      if (isScheduledItem(item)) await scheduledSends.checkBeforeRouting(sessionId, current.directory, item);
+      const compaction = await sendItem(sessionId, current.directory, item);
       const after = queues.get(sessionId);
       if (after) setQueueItems(sessionId, after.directory, after.items.filter((entry) => entry.id !== item.id), 'sent');
       enqueueCancels.delivered(sessionId, item);
       failures.clear(sessionId);
       sending.delete(sessionId);
       commit(sessionId);
-      try {
-        onPromptSent?.(sessionId);
-      } catch {
-        void 0;
+      if (!item.action) {
+        try { onPromptSent?.(sessionId); } catch { void 0; }
       }
-      console.log(`[message-queue] sent queued message to ${sessionId}`);
+      if (compaction?.admittedEarlier) armDispatch(sessionId);
+      console.log(`[message-queue] dispatched queued ${item.action ?? 'message'} to ${sessionId}`);
     } catch (error) {
       sending.delete(sessionId);
-      retryAfterFailure(sessionId, item, failureMessage(error));
+      if (isScheduledItem(item) && scheduledSends.isFinal(item, error)) return dropFailedItem(sessionId, item, failureMessage(error));
+      retryAfterFailure(sessionId, item, failureMessage(error), error instanceof UnconfirmedCompactError);
+    } finally {
+      scheduledSends.finish(item);
     }
   }
 
-  const reconcileAll = () => {
+  const reconcileAll = ({ resetBackoff = false } = {}) => {
+    if (stopped || !isOpenCodeConnected()) return;
+    if (resetBackoff) failures.clearAll();
     for (const sessionId of queues.keys()) {
-      if (!timers.has(sessionId)) armDispatch(sessionId, dispatchQuietMs);
+      if (resetBackoff || !timers.has(sessionId)) armDispatch(sessionId, dispatchQuietMs);
     }
   };
 
@@ -771,7 +778,7 @@ export function createMessageQueueRuntime({
     const queue = queues.get(sessionId);
     const item = queue?.items.find((entry) => entry.id === itemId);
     if (!queue || !item) throw httpError('queued message not found', 404);
-    if (item.scheduledTask) throw httpError('scheduled messages cannot be taken', 409);
+    if (item.scheduledTask || item.action) throw httpError('queued actions cannot be taken', 409);
     setQueueItems(sessionId, queue.directory, queue.items.filter((entry) => entry.id !== itemId));
     return { ...commit(sessionId), item };
   };
@@ -782,9 +789,9 @@ export function createMessageQueueRuntime({
     const queue = queues.get(sessionId);
     if (!queue) return { revision, session: sessionSnapshot(sessionId), items: [] };
     const sendingId = sending.get(sessionId) ?? null;
-    const items = queue.items.filter((item) => item.id !== sendingId && !item.scheduledTask);
+    const items = queue.items.filter((item) => item.id !== sendingId && !item.scheduledTask && !item.action);
     if (items.length === 0) return { revision, session: sessionSnapshot(sessionId), items: [] };
-    setQueueItems(sessionId, queue.directory, queue.items.filter((item) => item.id === sendingId || item.scheduledTask));
+    setQueueItems(sessionId, queue.directory, queue.items.filter((item) => item.id === sendingId || item.scheduledTask || item.action));
     return { ...commit(sessionId), items };
   };
 
@@ -869,14 +876,10 @@ export function createMessageQueueRuntime({
     }
   }).parse;
 
-  const processEvent = (event: GlobalStreamEvent | null | undefined) => {
-    for (const payload of event?.translated?.() ?? []) processPayload(payload);
-  };
-
   const start = () => {
-    const unsubscribeEvent = globalEventHub.subscribeEvent(processEvent);
-    const unsubscribeStatus = globalEventHub.subscribeStatus((status) => {
-      if (status?.type === 'connect') reconcileAll();
+    const unsubscribe = hub.attach(globalEventHub, {
+      onPayload: processPayload,
+      onConnect: () => reconcileAll({ resetBackoff: true }),
     });
     void load()
       .then(async () => {
@@ -887,14 +890,12 @@ export function createMessageQueueRuntime({
       .catch((error) => {
         console.warn('[message-queue] failed to load queue file:', error?.message ?? error);
       });
-    return () => {
-      unsubscribeEvent();
-      unsubscribeStatus();
-    };
+    return unsubscribe;
   };
 
   const stop = () => {
     stopped = true;
+    hub.stop();
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
   };
@@ -902,7 +903,7 @@ export function createMessageQueueRuntime({
   const cancelScheduledTask = async (projectId: string, taskId: ScheduledTaskInput['id']) => {
     await load();
     for (const [sessionId, queue] of queues) {
-      const items = queue.items.filter((item) => item.scheduledTask?.projectId !== projectId || item.scheduledTask.taskId !== taskId || sending.get(sessionId) === item.id);
+      const items = queue.items.filter((item) => item.scheduledTask?.projectId !== projectId || item.scheduledTask.taskId !== taskId || scheduledSends.cancelIfSending(item, sending.get(sessionId)));
       if (items.length === queue.items.length) continue;
       setQueueItems(sessionId, queue.directory, items);
       commit(sessionId);

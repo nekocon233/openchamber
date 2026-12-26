@@ -3,6 +3,7 @@ import { isBoolean, isRecord, isString } from '../shared/guards.js';
 import type { JsonValue } from '../shared/json-values.js';
 import type { OpenCodeConfigLayer } from './config-files.js';
 import { toModelModalities } from './model-modalities.js';
+import { providerDiscoverySchema } from './provider-discovery-schema.js';
 import type {
   AgentEntity, AgentMode, AgentRequest, CommandEntity, ConfigField, DefinedFields,
   EffectivePermissionRule, JsonPluginEntity, McpEntity, McpOAuth, McpProtocol, McpTimeout,
@@ -272,7 +273,7 @@ export function fromAgentEntity<Entity>(entity: Entity) {
 
 export function isLegacyAgentFrontmatter<Frontmatter>(frontmatter: Frontmatter) {
   if (!isRecord(frontmatter)) return false;
-  return Object.keys(frontmatter).some((key) => key !== 'variant' && !AGENT_NATIVE_KEYS.has(key));
+  return Object.keys(frontmatter).some((key) => key !== 'name' && key !== 'variant' && !AGENT_NATIVE_KEYS.has(key));
 }
 export function toCommandEntity<Raw>(raw: Raw, body?: string): CommandEntity {
   const source = recordOrEmpty(raw);
@@ -555,25 +556,26 @@ function toProviderModelEntity<Raw>(raw: Raw): ProviderModelEntity {
 
 export function toProviderEntity<Raw>(raw: Raw): ProviderEntity {
   const source = recordOrEmpty(raw);
-  const legacyOptions = isRecord(source.options) ? { ...source.options } : {};
-  const { headers: legacyHeaders, body: legacyBody, ...legacySettings } = legacyOptions;
-  const settings = { ...legacySettings };
-  if (isRecord(source.settings)) Object.assign(settings, source.settings);
+  const { headers: legacyHeaders, body: legacyBody, ...legacySettings } = recordOrEmpty(source.options);
+  const { setCacheKey, ...settings } = { ...legacySettings, ...recordOrEmpty(source.settings) };
   const baseURL = trimmedString(readConfigField(source.settings, 'baseURL')) ?? trimmedString(legacySettings.baseURL) ?? trimmedString(source.api);
   if (baseURL) settings.baseURL = baseURL;
-  const models = isRecord(source.models)
-    ? Object.fromEntries(Object.entries(source.models).map(([id, model]) => [id, toProviderModelEntity(model)]))
-    : undefined;
+  const compatibility = { ...recordOrEmpty(source.compatibility) };
+  if (isBoolean(setCacheKey) && compatibility.supportsPromptCacheKey === undefined) compatibility.supportsPromptCacheKey = setCacheKey;
   const body = source.body ?? legacyBody;
   return pickDefined({
+    discovery: providerDiscoverySchema.safeParse(source.discovery).data,
     canonical: trimmedString(source.canonical),
     name: trimmedString(source.name),
     package: toProviderPackage(source.package ?? source.npm),
     env: isList(source.env) ? source.env.filter((entry): entry is string => isString(entry) && Boolean(entry.trim())).map((entry) => entry.trim()) : undefined,
+    compatibility: Object.keys(compatibility).length ? compatibility : undefined,
     settings: Object.keys(settings).length ? settings : undefined,
     headers: cleanStringMap(source.headers ?? legacyHeaders),
     body: isRecord(body) ? { ...body } : undefined,
-    models,
+    models: isRecord(source.models)
+      ? Object.fromEntries(Object.entries(source.models).map(([id, model]) => [id, toProviderModelEntity(model)]))
+      : undefined,
   });
 }
 

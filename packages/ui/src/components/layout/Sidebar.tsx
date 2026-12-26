@@ -1,4 +1,4 @@
-import { beginLayoutAnimation, holdLayoutAnimation, LAYOUT_ANIMATION_EASING, runWhenLayoutSettled } from '@/lib/layoutAnimation';
+import { holdLayoutAnimation, LAYOUT_ANIMATION_EASING } from '@/lib/layoutAnimation';
 import React from 'react';
 import { cn } from '@/lib/utils';
 import { ErrorBoundary } from '../ui/ErrorBoundary';
@@ -7,22 +7,23 @@ import { useUIStore } from '@/stores/useUIStore';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { PauseClock } from '@/components/ui/pause-clock';
 import { useLayoutAnimationMs } from '@/hooks/useLayoutAnimationMs';
+import { useSidebarSpring } from '@/hooks/useSidebarSpring';
 import type { SidebarPeek } from './useSidebarPeek';
 import { clampSidebarWidth, getSidebarWidth } from '@/lib/workspace/sidebarGeometry';
 
 interface SidebarProps {
     overlay?: boolean;
+    className?: string;
     isOpen: boolean;
     isMobile: boolean;
     children: React.ReactNode;
-    className?: string;
     topBar?: React.ReactNode;
     peek?: SidebarPeek;
     /** Draws the column as a framed card like the editor layout's other panels. */
     framed?: boolean;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, className, topBar, peek, overlay = false, framed = false }) => {
+export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, topBar, peek, className, overlay = false, framed = false }) => {
     const { t, direction } = useI18n();
     const sidebarWidth = useUIStore((state) => state.sidebarWidth);
     const setSidebarWidth = useUIStore((state) => state.setSidebarWidth);
@@ -33,7 +34,13 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, cl
     const activeResizePointerIDRef = React.useRef<number | null>(null);
     const releaseResizeHoldRef = React.useRef<(() => void) | null>(null);
     const sidebarRef = React.useRef<HTMLDivElement | null>(null);
+    const asideRef = React.useRef<HTMLElement | null>(null);
     const titlebarOverlayRef = React.useRef<HTMLElement | null>(null);
+    const peekOverlayRef = peek?.overlayRef;
+    const setAsideRef = React.useCallback((element: HTMLElement | null) => {
+        asideRef.current = element;
+        if (peekOverlayRef) peekOverlayRef.current = element;
+    }, [peekOverlayRef]);
 
     const getTitlebarOverlay = React.useCallback(() => {
         const cached = titlebarOverlayRef.current;
@@ -104,19 +111,20 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, cl
         setContentSkipped(false);
     }
     const layoutAnimationMs = useLayoutAnimationMs();
-    const isOpenRef = React.useRef(isOpen);
-    const previousOpenRef = React.useRef(isOpen);
-    React.useLayoutEffect(() => {
-        isOpenRef.current = isOpen;
-        if (previousOpenRef.current === isOpen) return;
-        previousOpenRef.current = isOpen;
-        beginLayoutAnimation(layoutAnimationMs);
-        if (!isOpen) {
-            runWhenLayoutSettled(() => {
-                if (!isOpenRef.current) setContentSkipped(true);
-            });
-        }
-    }, [isOpen, layoutAnimationMs]);
+    const peekState = !isOpen && peek ? peek.state : false;
+    const peeking = peekState !== false;
+    const markContentSkipped = React.useCallback(() => setContentSkipped(true), []);
+    const sidebarSpring = useSidebarSpring({
+        sidebarRef,
+        asideRef,
+        isOpen,
+        isMobile,
+        isResizing,
+        peeking,
+        openWidth,
+        layoutAnimationMs,
+        onSettledClosed: markContentSkipped,
+    });
 
     if (isMobile) {
         return null;
@@ -133,6 +141,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, cl
             // ignore
         }
 
+        sidebarSpring.snapForDragStart(appliedWidth);
         activeResizePointerIDRef.current = event.pointerId;
         setIsResizing(true);
         startXRef.current = event.clientX;
@@ -179,13 +188,13 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, cl
         releaseResizeHoldRef.current = null;
     };
 
-    const peekState = !isOpen && peek ? peek.state : false;
-    const peeking = peekState !== false;
     const peekAnimation = peeking && peek && peek.animationMs > 0
         ? `${peekState === 'in' ? 'oc-sidebar-peek-in' : 'oc-sidebar-peek-out'} ${peek.animationMs}ms ${LAYOUT_ANIMATION_EASING} forwards`
         : undefined;
+    const isClosing = !isOpen && !contentSkipped && !peeking;
 
     return (
+        <>
         <div
             ref={sidebarRef}
             data-left-sidebar=""
@@ -202,13 +211,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, cl
                 className,
             )}
             style={{
-                width: `${currentWidth}px`,
-                minWidth: `${currentWidth}px`,
-                maxWidth: `${currentWidth}px`,
                 ['--oc-left-sidebar-width' as string]: `${publishedWidth}px`,
                 overflowX: peeking ? undefined : 'clip',
-                transitionDuration: `${layoutAnimationMs}ms`,
-                transitionTimingFunction: LAYOUT_ANIMATION_EASING,
             }}
         >
             {!framed && isOpen && (
@@ -238,7 +242,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, cl
                 />
             )}
             <aside
-                ref={peek?.overlayRef}
+                ref={setAsideRef}
                 data-sidebar-peek={peeking ? peekState : undefined}
                 className={cn(
                     'flex shrink-0 flex-col',
@@ -249,13 +253,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, cl
                         // Above the chat, the header and an expanded zone (z-20);
                         // under the titlebar controls (z-30).
                         ? 'absolute inset-s-0 top-0 z-[25] border-e border-border bg-sidebar shadow-xl'
-                        : 'relative z-10 transition-opacity ease-out motion-reduce:transition-none',
+                        : 'relative z-10',
                     isResizing && 'pointer-events-none',
-                    !isOpen && !peeking && 'pointer-events-none select-none opacity-0'
+                    contentSkipped && !peeking && 'pointer-events-none select-none'
                 )}
                 style={{
                     width: framed ? 'calc(100% - 0.5rem)' : 'var(--oc-left-sidebar-width)',
-                    transitionDuration: `${layoutAnimationMs}ms`,
                     ...(framed ? {} : { overflowX: 'hidden' }),
                     contentVisibility: contentSkipped && !peeking ? 'hidden' : undefined,
                     animation: peekAnimation,
@@ -266,11 +269,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, cl
                     // SAFETY: a CSS custom property, which `CSSProperties` has no key for.
                     ['--oc-peek-offset' as string]: direction === 'rtl' ? '100%' : '-100%',
                 }}
-                inert={(!isOpen && !peeking) || undefined}
+                inert={(contentSkipped && !peeking) || undefined}
                 onPointerEnter={peeking ? peek?.overlayHandlers.onPointerEnter : undefined}
                 onPointerLeave={peeking ? peek?.overlayHandlers.onPointerLeave : undefined}
                 onAnimationEnd={peeking ? peek?.overlayHandlers.onAnimationEnd : undefined}
             >
+                {isClosing ? <div className="absolute inset-0 z-50" aria-hidden="true" /> : null}
                 <PauseClock paused={!isOpen && !peeking}>
                     {topBar}
                     <ScrollableOverlay outerClassName="overlay-scrollbar-wrapper--no-gutter flex-1 min-h-0" disableHorizontal>
@@ -279,5 +283,22 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, cl
                 </PauseClock>
             </aside>
         </div>
+        {isOpen && (
+            <div
+                className={cn(
+                    'oc-sidebar-resize relative z-20 shrink-0 cursor-col-resize touch-none after:absolute after:inset-y-0 after:inset-s-0 after:w-[3px] after:rounded-full after:transition-colors hover:after:bg-[var(--interactive-border)]/80',
+                    isResizing && 'after:bg-[var(--interactive-border)]'
+                )}
+                onPointerDown={handlePointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerEnd}
+                onPointerCancel={handlePointerEnd}
+                onLostPointerCapture={handlePointerEnd}
+                role="separator"
+                aria-orientation="vertical"
+                aria-label={t('sidebar.resize.leftPanelAria')}
+            />
+        )}
+        </>
     );
 };

@@ -158,7 +158,7 @@ export const createAgentMemoryActions = (dependencies: MemoryActionDependencies)
     fail('No memory matches that id or title', 404);
   };
 
-  const save = async (input: MemoryActionInput, contextDirectory: ControlInput['directory']) => {
+  const save = async (input: MemoryActionInput, contextDirectory: ControlInput['directory'], sessionId?: string) => {
     const target = await resolveTarget(input, contextDirectory);
     const title = asNonEmptyString(input.title);
     const body = asNonEmptyString(input.body);
@@ -177,12 +177,13 @@ export const createAgentMemoryActions = (dependencies: MemoryActionDependencies)
     const memoryId = asNonEmptyString(input.memoryId);
     let saved: Pick<Awaited<ReturnType<AgentMemoryRuntime['create']>>, 'entry' | 'replaced' | 'related'>;
     if (memoryId) {
-      const rewritten = await agentMemoryRuntime.update(target, memoryId, { title, body, type: input.type });
+      const rewritten = await agentMemoryRuntime.update(target, memoryId, { title, body, type: input.type }, sessionId ? { sessionId } : undefined);
       if (!rewritten) {
         fail('No memory has that id in this scope', 404);
       }
       saved = { entry: rewritten.entry, replaced: true };
     } else {
+      agentMemoryRuntime.assertDreamMayCreate(sessionId);
       saved = await agentMemoryRuntime.create(target, {
         title,
         body,
@@ -205,12 +206,12 @@ export const createAgentMemoryActions = (dependencies: MemoryActionDependencies)
     return response;
   };
 
-  const remove = async (input: MemoryActionInput, contextDirectory: ControlInput['directory']) => {
+  const remove = async (input: MemoryActionInput, contextDirectory: ControlInput['directory'], sessionId?: string) => {
     const target = await resolveTarget(input, contextDirectory);
     const memoryId = asNonEmptyString(input.memoryId);
     if (!memoryId) fail('memoryId is required for memory.delete', 400);
 
-    const result = await agentMemoryRuntime.remove(target, memoryId);
+    const result = await agentMemoryRuntime.remove(target, memoryId, sessionId ? { sessionId } : undefined);
     if (!result.deleted) {
       fail('No memory has that id in this scope', 404);
     }
@@ -218,7 +219,7 @@ export const createAgentMemoryActions = (dependencies: MemoryActionDependencies)
     return { deleted: true, memoryId };
   };
 
-  const execute = async (action: string, input: MemoryActionInput = {}, contextDirectory?: ControlInput['directory']) => {
+  const execute = async (action: string, input: MemoryActionInput = {}, contextDirectory?: ControlInput['directory'], sessionId?: string) => {
     if (action === 'memory.context' || action === 'memory.checkpoint') {
       if (!sharing) return fail('Native memory sharing is unavailable', 503);
       return sharing.execute(action, input);
@@ -238,8 +239,8 @@ export const createAgentMemoryActions = (dependencies: MemoryActionDependencies)
     switch (action) {
       case 'memory.list': return list(input, contextDirectory ?? input.directory);
       case 'memory.read': return read(input, contextDirectory ?? input.directory);
-      case 'memory.save': return save(input, contextDirectory ?? input.directory);
-      case 'memory.delete': return remove(input, contextDirectory ?? input.directory);
+      case 'memory.save': return save(input, contextDirectory ?? input.directory, sessionId);
+      case 'memory.delete': return remove(input, contextDirectory ?? input.directory, sessionId);
       default: return fail(`Unsupported memory action: ${action || 'missing'}`, 400);
     }
   };

@@ -22,8 +22,9 @@ import {
   getDirectoryOwnedSessionIds,
   getGlobalSessionStatusRevision,
 } from "./global-session-status"
-import { detachedChildren, heldDetachedRequests } from "./detached-child"
+import { detachedChildDirectory, detachedChildren, heldDetachedRequests } from "./detached-child"
 import { noteQuestionFormSnapshot } from "./recoverable-questions"
+import { watchListedForms } from "./global-blocking-requests"
 import { readDirectoryWindowChildren } from "./session-lineage-loader"
 import { hasKnownCost } from "@/components/chat/work-status/subagentCost"
 import { streamGapRevision } from "./stream-gap"
@@ -199,6 +200,7 @@ async function initializeDirectory(input: DirectoryBootstrapInput, sessions: Pro
       }, "active-session")
     }),
     read(async () => {
+      const reviveListedForms = watchListedForms(directory)
       const form = await readDirectoryFormSnapshot(store, async () => {
         const [openCode, native] = await Promise.all([
           opencodeClient.listPendingForms({ directories: [directory] }),
@@ -210,7 +212,9 @@ async function initializeDirectory(input: DirectoryBootstrapInput, sessions: Pro
           ...heldDetachedRequests(directory, store.getState().form),
         ]
       })
-      if (commit({ form })) noteQuestionFormSnapshot(directory, Object.values(form).flat())
+      if (!commit({ form })) return
+      noteQuestionFormSnapshot(directory, Object.values(form).flat())
+      reviveListedForms(Object.values(form).flat())
     }),
     read(async () => {
       const permission = await readDirectoryPermissionSnapshot(store, async () => [
@@ -246,6 +250,6 @@ async function initializeDirectory(input: DirectoryBootstrapInput, sessions: Pro
     console.error(`[bootstrap] environment initialization failed for ${directory}`, errors[0].reason)
     return "failed"
   }
-  commit({ status: "complete", requestCoverage: new Set(store.getState().session.map((session) => session.id)) })
+  commit({ status: "complete", requestCoverage: new Set(store.getState().session.filter((session) => !detachedChildDirectory(session.id, directory)).map((session) => session.id)) })
   return "complete"
 }

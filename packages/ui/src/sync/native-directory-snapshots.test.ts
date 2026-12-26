@@ -317,7 +317,7 @@ describe("blocking request resync with native sessions", () => {
 
     const ok = await resyncBlockingRequestsForDirectory(DIRECTORY, store)
 
-    expect(ok).toBe(false)
+    expect(ok.succeeded).toBe(false)
     expect(store.getState().form[OPENCODE]?.map((item) => item.id)).toEqual(["que_opencode_kept"])
     expect(store.getState().form[NATIVE]?.map((item) => item.id)).toEqual(["que_native_live"])
   })
@@ -330,14 +330,14 @@ describe("blocking request resync with native sessions", () => {
       form: { [NATIVE]: [form("que_held")], [NATIVE_CODEX]: [form("que_answered", NATIVE_CODEX)] },
     })
 
-    expect(await resyncBlockingRequestsForDirectory(DIRECTORY, store, [NATIVE_CONVERSATION])).toBe(true)
-    expect(await resyncBlockingRequestsForDirectory(DIRECTORY, store)).toBe(false)
+    expect((await resyncBlockingRequestsForDirectory(DIRECTORY, store, [NATIVE_CONVERSATION])).succeeded).toBe(true)
+    expect((await resyncBlockingRequestsForDirectory(DIRECTORY, store)).succeeded).toBe(false)
     expect(store.getState().form[NATIVE_CONVERSATION]?.map((item) => item.id)).toEqual(["que_live"])
     expect(store.getState().form[NATIVE]?.map((item) => item.id)).toEqual(["que_held"])
     expect(store.getState().form[NATIVE_CODEX]).toBeUndefined()
 
     nativeQuestions = async () => questionSnapshot([live])
-    expect(await resyncBlockingRequestsForDirectory(DIRECTORY, store)).toBe(true)
+    expect((await resyncBlockingRequestsForDirectory(DIRECTORY, store)).succeeded).toBe(true)
     expect(store.getState().form[NATIVE]).toBeUndefined()
   })
 

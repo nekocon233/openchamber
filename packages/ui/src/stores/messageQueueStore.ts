@@ -1,3 +1,4 @@
+import { ascendingId } from '@/lib/opencode/ids';
 import { create } from 'zustand';
 import type { z } from 'zod';
 import type { SyncEvent } from '@/lib/opencode/events';
@@ -35,7 +36,8 @@ import {
 export { messageQueueUpdatedEventSchema };
 export type { MessageQueueUpdatedEvent };
 import { isVSCodeRuntime } from '@/lib/desktop';
-import type { ContextPartMetadata } from '@/lib/messages/contextParts';
+import type { QueuedContextPart } from './messageQueueItem';
+export type { QueuedContextPart };
 import type { MessageQueueState, PendingOperation, StoredQueueLane } from './storedMessageQueue';
 import {
   DEFAULT_FOLLOW_UP_BEHAVIOR,
@@ -97,35 +99,6 @@ export interface QueuedMessageGoal {
     tokenBudget: number | null;
 }
 
-/**
- * Context captured with a queued message: whatever the composer had attached
- * when the message was queued. It leaves the composer with the message, so
- * delivery carries it and editing the message brings it back.
- */
-export type QueuedContextPart =
-    | {
-        /** An attached context item: a draft chip or a linked issue/PR. Restored on edit. */
-        kind: 'context';
-        text: string;
-        metadata: ContextPartMetadata;
-        /**
-         * Delivered as its own synthetic part right before this one. Nothing writes it any
-         * more (attached PRs no longer carry review instructions); messages queued before
-         * that still do, and are delivered as they were captured.
-         */
-        instructions?: string;
-    }
-    | {
-        /** Derived from the message text (the skill instruction); re-derived when the text is sent again, so never restored. */
-        kind: 'instruction';
-        text: string;
-    }
-    | {
-        /** Handed to the composer by another surface (conflict resolution); restored as pending on edit. */
-        kind: 'synthetic';
-        text: string;
-        id?: string;
-    };
 export type MessageQueueTarget = {
     runtimeKey: string;
     directory: string;
@@ -1472,6 +1445,7 @@ export const createMessageQueueStore = (
                 if (isServerTarget(identity)) return server.add(identity, message);
                 const item = parseFollowUpQueueItem({
                     id: dependencies.createItemId(),
+                    ...(message.action && { action: message.action, actionId: ascendingId('msg'), actionSelection: message.actionSelection }),
                     messageId: null,
                     content: message.content,
                     ...(message.attachments && message.attachments.length > 0 ? {
@@ -1484,7 +1458,7 @@ export const createMessageQueueStore = (
                         agentMentionName: message.agentMentionName,
                     } : {}),
                     createdAt: dependencies.now(),
-                    status: message.status ?? 'staged',
+                    status: message.status ?? (message.action === 'compact' ? 'queued' : 'staged'),
                     ...(message.goal ? { goal: message.goal } : {}),
                     ...(message.sendConfig ? { sendConfig: toFollowUpSendConfig(message.sendConfig) } : {}),
                 }, { allowClaim: false });

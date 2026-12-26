@@ -129,6 +129,12 @@ export function useComposerSelection({
         composerVariant: btwComposerVariant,
     }), [agents, autoReady, btwAgentSelection, btwComposerVariant, btwModelSelection, btwSavedVariant, currentModelId, currentProviderId, isNativeTarget, spaceOffer, usableProviders]);
 
+    const btwModel = isBtwActive ? effectiveBtwSelection.model : null;
+    const btwModelMetadata = React.useMemo(
+        () => btwModel ? resolveModelMetadata(modelsMetadata, providerCatalog, btwModel.providerId, btwModel.modelId) : undefined,
+        [btwModel, modelsMetadata, providerCatalog],
+    );
+
     const promptSessionId = isBtwActive ? btwSessionId : currentSessionId;
     const promptDirectory = (isBtwActive ? btwDirectory : null) ?? currentSessionDirectoryForSync ?? currentDirectory;
     const recordedAgent = useSessionSelector(promptSessionId, promptSessionId ? promptDirectory ?? undefined : undefined, selectRecordedAgent);
@@ -222,7 +228,7 @@ export function useComposerSelection({
 
     return {
         currentProviderId, currentModelId, currentModelMetadata, agents, mailboxTarget, shownSessionId,
-        currentAgentName, currentVariant, effectiveBtwSelection, configCatalogLoaded, setAgent,
+        currentAgentName, currentVariant, effectiveBtwSelection, btwModelMetadata, configCatalogLoaded, setAgent,
         scopedModelSelectorOpen, setScopedModelSelectorOpen, pinnedComposerSelection, unifiedState, nativeTargetBackend, isNativeTarget,
         agentStatus: { promptAgent, recordedAgent, pickedAgent, reconcilingAgent, routedByAuto, catalog: agentStatusCatalog },
     };

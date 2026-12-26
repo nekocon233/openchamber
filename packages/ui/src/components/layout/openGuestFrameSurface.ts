@@ -1,3 +1,4 @@
+import { isZoneCoveredByPage } from './chatCoverage';
 import type { OpenSurfaceOptions } from '@openchamber/sdk';
 import { resolveEffectiveDirectory, useVisibleDirectory } from '@/hooks/useEffectiveDirectory';
 import { openGuestSurfaceInContextWindow } from '@/lib/contextWindow/owner';
@@ -27,7 +28,7 @@ const viewRefusal = (mode: ContextPanelMode, directory: string | null, view: Fra
     return 'The requested panel belongs to a chat or project outside the current view.';
   }
   if (directory && view.detached) return null;
-  return !isMobileSurfaceRuntime() && view.chatCovered && zoneOfMode(view.zones, mode) === 'bottom'
+  return !isMobileSurfaceRuntime() && isZoneCoveredByPage(zoneOfMode(view.zones, mode), view.chatCovered)
     ? 'The current page covers the requested panel.'
     : null;
 };

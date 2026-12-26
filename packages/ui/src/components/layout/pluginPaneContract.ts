@@ -1,3 +1,4 @@
+import type { GuestStatusSummaryHandler } from '@/lib/guests/status-summary';
 import {
   type AttachIssueRequest,
   type GuestBlockCall,
@@ -21,12 +22,15 @@ export type PluginPaneProps = {
   onDismiss?: () => void;
   onAttach?: (issue: AttachIssueRequest) => void;
   onSessionStarted?: () => void;
-  block?: { call: GuestBlockCall; entry: string; answer: (text: string) => Promise<void> };
+  block?: { call: GuestBlockCall; entry: string; answer?: (text: string) => Promise<void> };
   onResize?: (height: number) => void;
   onStatusControls?: (binding: GuestStatusControlBinding | null) => void;
   statusDirectory?: string | null;
   fileEditor?: { editorId: string; channel: GuestFileChannel };
   pinnedDirectory?: string;
+  pinnedSessionId?: string;
+  statusSessionId?: string | null;
+  onStatusSummary?: GuestStatusSummaryHandler;
   popover?: GuestPopoverContext;
   popoverHost?: { entry: string; directory: string; context: GuestPopoverContext; activation: GuestPopoverActivation; focus: boolean };
   isActive?: () => boolean;

@@ -14,7 +14,11 @@
     "skipLibCheck": true,
     "preserveSymlinks": true,
     "resolveJsonModule": true,
-    "types": ["node"]
+    "types": ["node"],
+    "paths": {
+      "@clack/core": ["../../node_modules/.bun/node_modules/@clack/core/dist/index.d.mts"],
+      "chai": ["../../node_modules/.bun/node_modules/@types/chai/index.d.ts"]
+    }
   },
   "include": ["server/**/*.ts", "bin/**/*.ts"],
   "exclude": ["node_modules", "build"]

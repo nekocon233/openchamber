@@ -17,6 +17,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useUIStore } from '@/stores/useUIStore';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useGlobalSessionsStore, resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
 import { orderVisibleRootSessions } from '@/lib/sessionListOrder';
@@ -47,6 +48,7 @@ import {
   showDiagnosticTimeline,
 } from '@/lib/paletteCommands';
 import { appearanceCommands } from './commandPaletteAppearance';
+import { activeSearchMetadata } from './commandPaletteSessions';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { toastContextFileOpenFailure, validateContextFileOpen } from '@/lib/contextFileOpenGuard';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
@@ -72,10 +74,12 @@ import { openSessionLink } from '@/lib/router/openSessionFromRoute';
 import { useMessageSearch } from '@/hooks/useMessageSearch';
 import { readMessageSearchStatus, type MessageSearchHit, type MessageSearchServerStatus } from '@/lib/messageSearch';
 import { MessageHitItem } from './commandPaletteMessages';
+import { messageIndexingText } from './commandPaletteMessageStatus';
 import { requestReasoningReveal } from '@/components/chat/search/reasoningReveal';
 import { useObserveProjectActionRuns, useProjectActions } from '@/components/layout/projectActionsRunnerContext';
 import { resolveProjectActionIconName } from '@/lib/projectActions';
 import { isSessionDirectoryAdmitted } from '@/sync/session-admission-rule';
+import { usePendingSessionRemovalStore } from '@/sync/session-optimistic-edits';
 import { useGuestActions, useGuestCommands } from '@/hooks/useGuestSurfaces';
 import { useGuestsStore } from '@/lib/guests/store';
 import { guestSessionActions, type GuestActionEntry } from '@/lib/guests/actions';
@@ -215,10 +219,7 @@ export const CommandPalette: React.FC = () => {
   const overviewAvailable = useUIStore((state) => state.overviewFeatureAvailable);
   const commands = React.useMemo<CommandEntry[]>(() => {
     const list: CommandEntry[] = [
-      ...createCommands({ t, run, startSession: () => {
-        setSessionSwitcherOpen(false);
-        openNewSessionDraft();
-      } }),
+      ...createCommands({ t, run, startSession: () => guardGuestPageLeave(() => { setSessionSwitcherOpen(false); openNewSessionDraft(); }) }),
       {
         id: 'add-project',
         title: t('commandPalette.item.addProject'),
@@ -511,7 +512,7 @@ export const CommandPalette: React.FC = () => {
     if (hasCurrentSession) {
       for (const entry of guestSessionActions(guestActions)) {
         list.push({
-          id: `extension-action:${entry.guest.id}:${entry.action.id}`,
+          id: `extension-action:${entry.nodeId ?? 'local'}:${entry.guest.id}:${entry.action.id}`,
           secondary: true,
           title: entry.action.label,
           detail: entry.guest.name,
@@ -526,22 +527,22 @@ export const CommandPalette: React.FC = () => {
       const authenticatedAsset = getRuntimeUrlResolver().authenticatedAsset;
       const guestsById = new Map(guestGuests.map((guest) => [guest.id, guest]));
       for (const entry of guestCommands) {
-        const guestIcon = guestsById.get(entry.guestId)?.icon ?? '';
+        const guestIcon = entry.nodeId ? '' : guestsById.get(entry.guestId)?.icon ?? '';
         const title = `/${entry.command.name}`;
         list.push({
-          id: `extension-command:${entry.guestId}:${entry.command.name}`,
+          id: `extension-command:${entry.nodeId ?? 'local'}:${entry.guestId}:${entry.command.name}`,
           secondary: true,
           title,
           detail: entry.guestName,
           icon: <GuestIcon icon={resolveGuestIconName(guestIcon)} iconSrc={guestPackageIconSrc(entry.guestId, guestIcon, authenticatedAsset)} className="me-2 h-4 w-4" />,
           searchText: title,
           keywords: `${entry.guestName} ${entry.command.description ?? ''}`,
-          onSelect: run(() => {
+          onSelect: run(() => guardGuestPageLeave(() => {
             const ui = useUIStore.getState();
             ui.setSettingsDialogOpen(false);
             ui.closeMainSurfaces();
             useInputStore.getState().setPendingInputText(entry.command.name, 'slash-command');
-          }),
+          })),
         });
       }
     }
@@ -575,17 +576,19 @@ export const CommandPalette: React.FC = () => {
   const worktreesByProject = useSessionUIStore((state) => state.availableWorktreesByProject);
   const archivedSessionIds = React.useMemo(() => new Set(archivedSessions.map((session) => session.id)), [archivedSessions]);
   const activeSessionIds = React.useMemo(() => new Set(activeSessions.map((session) => session.id)), [activeSessions]);
+  const pendingRemovalIds = usePendingSessionRemovalStore((state) => state.ids);
+  const isListed = React.useCallback((sessionId: string, directory: string | null | undefined): boolean => (
+    !pendingRemovalIds.has(sessionId) && isSessionDirectoryAdmitted(directory, projects, worktreesByProject)
+  ), [pendingRemovalIds, projects, worktreesByProject]);
   const orderedActiveSessions = React.useMemo(
     () => orderVisibleRootSessions(activeSessions.filter((session) => (
-      isSessionDirectoryAdmitted(resolveGlobalSessionDirectory(session), projects, worktreesByProject)
+      isListed(session.id, resolveGlobalSessionDirectory(session))
     )), pinnedSessionIds, sessionOrderRanks, openTurnSessionIds),
-    [activeSessions, openTurnSessionIds, pinnedSessionIds, projects, sessionOrderRanks, worktreesByProject],
+    [activeSessions, isListed, openTurnSessionIds, pinnedSessionIds, sessionOrderRanks],
   );
   const orderedArchivedSessions = React.useMemo(
-    () => orderVisibleRootSessions(archivedSessions.filter((session) => (
-      isSessionDirectoryAdmitted(resolveGlobalSessionDirectory(session), projects, worktreesByProject)
-    )), pinnedSessionIds, sessionOrderRanks),
-    [archivedSessions, pinnedSessionIds, projects, sessionOrderRanks, worktreesByProject],
+    () => orderVisibleRootSessions(archivedSessions.filter((session) => isListed(session.id, resolveGlobalSessionDirectory(session))), pinnedSessionIds, sessionOrderRanks),
+    [archivedSessions, isListed, pinnedSessionIds, sessionOrderRanks],
   );
 
   const allBranches = useGitAllBranches();
@@ -625,25 +628,18 @@ export const CommandPalette: React.FC = () => {
     return project.label || root.split('/').pop() || root;
   }, [projects, worktreesByProject]);
 
-  const sessionMetadata = React.useCallback((session: Session, archived: boolean) => {
-    const directory = resolveGlobalSessionDirectory(session);
-    return {
+  const hasQuery = liveTrimmed.length > 0;
+  const activeSessionMetadata = React.useMemo(() => {
+    if (!hasQuery) return [];
+    return activeSearchMetadata(orderedActiveSessions, projectLabelForDirectory, registeredWorktreeText, branchForSession);
+  }, [hasQuery, orderedActiveSessions, projectLabelForDirectory, registeredWorktreeText, branchForSession]);
+  const archivedSessionMetadata = React.useMemo(
+    () => hasQuery ? orderedArchivedSessions.map((session) => ({
       sessionId: session.id,
       title: session.title ?? '',
-      projectLabel: projectLabelForDirectory(directory),
-      worktreeLabel: branchForSession(session.id, directory) ?? registeredWorktreeText(directory),
-      directory,
-      archived,
-      updatedAt: (archived ? session.time?.archived : undefined) ?? session.time?.updated,
-    };
-  }, [projectLabelForDirectory, branchForSession, registeredWorktreeText]);
-  const activeSessionMetadata = React.useMemo(
-    () => orderedActiveSessions.map((session) => sessionMetadata(session, false)),
-    [orderedActiveSessions, sessionMetadata],
-  );
-  const archivedSessionMetadata = React.useMemo(
-    () => orderedArchivedSessions.map((session) => sessionMetadata(session, true)),
-    [orderedArchivedSessions, sessionMetadata],
+      updatedAt: session.time?.archived ?? session.time?.updated,
+    })) : [],
+    [hasQuery, orderedArchivedSessions],
   );
   const sessionsById = React.useMemo(
     () => new Map([...orderedActiveSessions, ...orderedArchivedSessions].map((session) => [session.id, session])),
@@ -705,7 +701,7 @@ export const CommandPalette: React.FC = () => {
     return () => controller.abort();
   }, [isCommandPaletteOpen, messageSearch.status, messageSearchSupported, unavailableProbeKey]);
   const messageHits = ('hits' in messageSearch ? messageSearch.hits : []).flatMap((hit) => {
-    if (!isSessionDirectoryAdmitted(hit.directory, projects, worktreesByProject)) return [];
+    if (!isListed(hit.sessionId, hit.directory)) return [];
     if (archivedSessionIds.has(hit.sessionId)) return [{ ...hit, archived: true }];
     if (activeSessionIds.has(hit.sessionId)) return [{ ...hit, archived: false }];
     return [hit];
@@ -715,8 +711,7 @@ export const CommandPalette: React.FC = () => {
   const listedMessageKeys = new Set(messageHits.map((hit) => `${hit.role}:${hit.id}`));
   const archivedMessageHits = archivedAnswerUsable ? archivedAnswer.filter((hit) => (
     !listedMessageKeys.has(`${hit.role}:${hit.id}`)
-    && !activeSessionIds.has(hit.sessionId)
-    && isSessionDirectoryAdmitted(hit.directory, projects, worktreesByProject)
+    && !activeSessionIds.has(hit.sessionId) && isListed(hit.sessionId, hit.directory)
   )) : [];
   const moreArchivedMessages = archivedAnswerUsable && archivedMessageSearch.status === 'ready' && archivedMessageSearch.next !== null;
 
@@ -763,8 +758,6 @@ export const CommandPalette: React.FC = () => {
       cancelled = true;
     };
   }, [isCommandPaletteOpen, currentRoot, trimmedQuery, fileSearchKey, searchFiles]);
-
-  const hasQuery = liveTrimmed.length > 0;
 
   const scoredCommands = React.useMemo(() => {
     if (!hasQuery) {
@@ -856,30 +849,21 @@ export const CommandPalette: React.FC = () => {
     return [...groups.map((g) => g.key), 'messages'];
   }, [hasQuery, scoredCommands, scoredSettings, scoredSessions, scoredArchivedSessions, scoredFiles, scoredProjects]);
 
-  const handleOpenMessage = React.useCallback(
-    (hit: MessageSearchHit) => {
-      close();
-      requestReasoningReveal(null);
-      void openSessionLink(hit.sessionId, hit.id);
-    },
-    [close],
-  );
+  const handleOpenMessage = React.useCallback((hit: MessageSearchHit) => {
+    close();
+    requestReasoningReveal(null);
+    void openSessionLink(hit.sessionId, hit.id);
+  }, [close]);
 
-  const handleOpenSession = React.useCallback(
-    (session: Session) => {
-      close();
-      setCurrentSession(session.id, resolveGlobalSessionDirectory(session));
-    },
-    [close, setCurrentSession],
-  );
+  const handleOpenSession = React.useCallback((session: Session) => {
+    close();
+    setCurrentSession(session.id, resolveGlobalSessionDirectory(session));
+  }, [close, setCurrentSession]);
 
-  const handleOpenArchivedSession = React.useCallback(
-    (session: Session) => {
-      close();
-      void openSessionLink(session.id, null);
-    },
-    [close],
-  );
+  const handleOpenArchivedSession = React.useCallback((session: Session) => {
+    close();
+    void openSessionLink(session.id, null);
+  }, [close]);
 
   const handleOpenFile = React.useCallback(
     async (filePath: string) => {
@@ -895,13 +879,10 @@ export const CommandPalette: React.FC = () => {
     [currentRoot, filesApi, openContextFile, close],
   );
 
-  const handleOpenProject = React.useCallback(
-    (projectId: string, projectPath: string) => {
-      close();
-      openNewSessionDraft({ selectedProjectId: projectId, directoryOverride: projectPath });
-    },
-    [close, openNewSessionDraft],
-  );
+  const handleOpenProject = React.useCallback((projectId: string, projectPath: string) => {
+    close();
+    guardGuestPageLeave(() => openNewSessionDraft({ selectedProjectId: projectId, directoryOverride: projectPath }));
+  }, [close, openNewSessionDraft]);
 
   const shortcut = React.useCallback(
     (actionId: ShortcutActionId) =>
@@ -944,9 +925,7 @@ export const CommandPalette: React.FC = () => {
                 ? t('search.omni.status.failed')
                 : t('search.omni.status.unsupported')
               : null;
-  const messageIndexing = messageSearch.status === 'ready' && messageSearch.index?.backfill.state === 'running'
-    ? t('commandPalette.messages.indexing', { done: messageSearch.index.backfill.done, total: messageSearch.index.backfill.total })
-    : null;
+  const messageIndexing = messageIndexingText(messageSearch.status === 'ready' ? messageSearch.index : null, t);
   const noMessageHits = messageSearch.status === 'ready' && messageHits.length === 0 && archivedMessageHits.length === 0;
   const messageContentBlocksGlobalEmpty = hasQuery
     && !messageSearchOff

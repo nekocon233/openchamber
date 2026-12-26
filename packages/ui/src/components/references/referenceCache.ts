@@ -139,6 +139,7 @@ export type ListCache<T> = {
     subscribe: (key: string, listener: Listener) => () => void;
     /** Retain matching lists while retiring reads started before invalidation. */
     invalidate: (matches: (key: string) => boolean) => void;
+    forget: (picked: (key: string) => boolean) => void;
     clear: () => void;
 };
 
@@ -307,6 +308,7 @@ export function createListCache<T>(keyOf: ItemKey<T> = (item) => String(item), l
         loadMore,
         read: (key) => store.get(key) ?? null,
         subscribe: (key, listener) => store.subscribe(key, listener),
+        forget: (picked) => store.forget(picked),
         invalidate: (matches) => {
             for (const [key, record] of store.entries()) {
                 if (matches(key)) update(key, record, { fetchedAt: -Infinity, generation: ++generationSequence, refreshing: false, loadingMore: false });

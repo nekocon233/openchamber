@@ -16,6 +16,8 @@ import type { useComposerDraftText } from './useComposerDraftText';
 import type { useComposerDraftTarget } from './useComposerDraftTarget';
 import type { ChatInputProps } from './chatInputProps';
 import React from 'react';
+import { getChatDraftIdentityKey } from '@/lib/chatDraftPersistence';
+import { AttachmentUploadStrip } from './AttachmentUploadStrip';
 import { QueuedMessagesStrip } from '../../QueuedMessagesStrip';
 import { AutoReviewStrip } from '../../AutoReviewStrip';
 import { NativeRelayStrip } from '../../NativeRelayStrip';
@@ -53,7 +55,7 @@ type Dependencies = {
     inlineContext: Pick<ReturnType<typeof useComposerInlineContext>, 'hasDrafts' | 'inlineDraftTarget'>;
     referenceActions: Pick<ReturnType<typeof useComposerReferenceActions>, 'openAttachmentByName'>;
     sendAvailability: Pick<ReturnType<typeof useComposerSendAvailability>, 'hasContent' | 'pendingFirstSend' | 'isPageWaiting'>;
-    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'newSessionDraftOpen' | 'isBtwActive' | 'isBtwPanelVisible' | 'hasPendingForm' | 'currentSessionId' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'setReviewDialogOpen' | 'sessionFolder' | 'trustPausedDirectory' | 'btwComposerSessionId' | 'inputMode'>;
+    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'chatDraftIdentity' | 'newSessionDraftOpen' | 'isBtwActive' | 'isBtwPanelVisible' | 'hasPendingForm' | 'currentSessionId' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'setReviewDialogOpen' | 'sessionFolder' | 'trustPausedDirectory' | 'btwComposerSessionId' | 'inputMode'>;
     queueState: Pick<ReturnType<typeof useComposerQueueState>, 'queuedMessages' | 'parentMessageQueueTarget' | 'followUpBehavior'>;
     draftTarget: Pick<ReturnType<typeof useComposerDraftTarget>, 'showDraftTargetSelectors' | 'messageWaitsForSpace' | 'unavailableDraftMachine'>;
     selection: Pick<ReturnType<typeof useComposerSelection>, 'currentAgentName' | 'effectiveBtwSelection' | 'agentStatus' | 'currentProviderId' | 'currentModelId'>;
@@ -213,15 +215,14 @@ export function useComposerRows({
     }
     const agentStatusRow = agentStatusText ? <ComposerStatusStrip text={agentStatusText} /> : null;
 
-    const composerTopRows = folderMissingRow || trustPausedRow || worktreeSetupRow || creatingSessionRow || spaceWaitRow || machineUnavailableRow || draftAttachmentNotesRow || goalRow || autoReviewRow || nativeRelayRow || prWatchRow || extensionWaitRow || backgroundShellsRow || revertRow || queueRow || doneHintRow || reviewHintRow || suggestionRow || agentStatusRow ? (
-        <>
+    const persistentTopRows = folderMissingRow || trustPausedRow || worktreeSetupRow || creatingSessionRow || spaceWaitRow || machineUnavailableRow || goalRow || autoReviewRow || nativeRelayRow || prWatchRow || extensionWaitRow || backgroundShellsRow || revertRow || queueRow || agentStatusRow ? (
+        <div data-composer-persistent-rows="">
             {folderMissingRow}
             {trustPausedRow}
             {worktreeSetupRow}
             {creatingSessionRow}
             {spaceWaitRow}
             {machineUnavailableRow}
-            {draftAttachmentNotesRow}
             {goalRow}
             {autoReviewRow}
             {nativeRelayRow}
@@ -230,12 +231,20 @@ export function useComposerRows({
             {backgroundShellsRow}
             {revertRow}
             {queueRow}
+            {agentStatusRow}
+        </div>
+    ) : null;
+
+    const composerTopRows = (
+        <>
+            {persistentTopRows}
+            {draftAttachmentNotesRow}
             {doneHintRow}
             {reviewHintRow}
             {suggestionRow}
-            {agentStatusRow}
+            <AttachmentUploadStrip draftKey={sessionScope.chatDraftIdentity ? getChatDraftIdentityKey(sessionScope.chatDraftIdentity) : null} isMobile={isMobile} />
         </>
-    ) : null;
+    );
 
     const mobileModelAgentRow = isMobile ? (
         <div className="flex items-center justify-between gap-x-2 px-3.5 pb-2 pt-0.5">

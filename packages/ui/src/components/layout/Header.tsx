@@ -1,3 +1,4 @@
+import { useWorkStatusToggle } from './useWorkStatusToggle';
 import { useQuotaAutoRefresh, useQuotaStore } from '@/stores/useQuotaStore';
 import { SpaceAccessButton } from '@/components/session/spaces/SpaceAccessButton';
 import { SpaceApplyButton } from '@/components/session/spaces/SpaceApplyButton';
@@ -31,7 +32,7 @@ import { useOpenProjectLabel } from '@/components/session/useOpenProjectLabel';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useGitBranchLabel } from '@/stores/useGitStore';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
-import { archiveUndoToastOptions, collectSessionSubtreeIds } from '@/components/session/sidebar/sessions/sessionSubtreeActions';
+import { archiveUndoToastOptions, collectSessionSubtreeIds, deleteSessionsAfterUndo } from '@/components/session/sidebar/sessions/sessionSubtreeActions';
 import { streamPerfCount } from '@/stores/utils/streamDebug';
 
 import { useDesktopWindowControlsLayout } from '@/hooks/useDesktopWindowControlsLayout';
@@ -73,12 +74,9 @@ import { findWorktreeHoldingDirectory } from '@/lib/worktrees/worktreePaths';
 import { ChatSessionActions } from './ChatSessionActions';
 
 const normalize = (value: string): string => {
-  if (!value) return '';
-  const replaced = value.replace(/\\/g, '/');
-  return replaced === '/' ? '/' : replaced.replace(/\/+$/, '');
+  const path = value.replace(/\\/g, '/');
+  return path === '/' ? '/' : path.replace(/\/+$/, '');
 };
-
-
 
 type HeaderSessionSnapshot = {
   title: string | null;
@@ -182,6 +180,7 @@ export const Header: React.FC = () => {
 
   const isVSCode = React.useMemo(() => isVSCodeRuntime(), []);
   const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
+  useWorkStatusToggle(!isMobile && !isVSCode);
   const workStatusOverlayOpen = useUIStore((state) => state.workStatusOverlayOpen);
   const setWorkStatusOverlayOpen = useUIStore((state) => state.setWorkStatusOverlayOpen);
 
@@ -433,12 +432,13 @@ export const Header: React.FC = () => {
     const ids = [sessionId, ...collectSessionSubtreeIds(sessionId, [], action === 'delete')];
     const reopenId = useSessionUIStore.getState().currentSessionId === sessionId ? sessionId : null;
     if (action === 'delete') {
-      const { failedIds } = await deleteSessions(ids);
+      const result = await deleteSessionsAfterUndo({ ids, message: t('sessions.sidebar.session.delete.success'), remove: deleteSessions }, t);
+      if (!result) return;
+      const { failedIds } = result;
       if (failedIds.length > 0) {
         const error = takeSessionActionFailure(failedIds);
         toast.error(t('sessions.sidebar.session.delete.error'), error ? { description: describeSessionActionError(error, t) } : undefined);
       }
-      else toast.success(t('sessions.sidebar.session.delete.success'));
       return;
     }
     const { archivedIds, failedIds } = await archiveSessions(ids);
@@ -623,7 +623,7 @@ export const Header: React.FC = () => {
       return '';
     }
     if (macosMajorVersion >= 26) {
-      return 'h-11';
+      return 'h-10';
     }
     if (macosMajorVersion <= 15) {
       return 'h-14';
@@ -633,13 +633,13 @@ export const Header: React.FC = () => {
 
   const titlebarMinHeight = React.useMemo(() => {
     if (isDesktopApp && isMacPlatform && !isDesktopWindowFullscreen) {
-      return macosMajorVersion !== null && macosMajorVersion <= 15 ? '56px' : '44px';
+      return macosMajorVersion !== null && macosMajorVersion <= 15 ? '56px' : '40px';
     }
     return '0px';
   }, [isDesktopApp, isDesktopWindowFullscreen, isMacPlatform, macosMajorVersion]);
 
   const headerChromeStyle = React.useMemo<React.CSSProperties>(() => {
-    const remFloor = isDesktopApp && isMacPlatform ? '2.75rem' : '3rem';
+    const remFloor = usesFramelessChrome ? '3rem' : '2.5rem';
     const height = `max(${remFloor}, ${titlebarMinHeight}, var(--oc-wco-titlebar-height, 0px))`;
 
     const sizesItsOwnHeader = (isDesktopApp && !usesFramelessChrome) || isVSCode;
@@ -653,7 +653,7 @@ export const Header: React.FC = () => {
       style.paddingInlineEnd = titlebarEndInset;
     }
     return style;
-  }, [endEdgeOwnedByInWindowControls, isDesktopApp, isMacPlatform, isRtl, isVSCode, titlebarEndInset, titlebarMinHeight, usesFramelessChrome]);
+  }, [endEdgeOwnedByInWindowControls, isDesktopApp, isRtl, isVSCode, titlebarEndInset, titlebarMinHeight, usesFramelessChrome]);
 
   const publishedHeaderHeightRef = React.useRef<number | null>(null);
   const publishHeaderHeight = React.useCallback((height: number | undefined) => {

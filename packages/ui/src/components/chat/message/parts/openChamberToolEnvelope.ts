@@ -68,6 +68,7 @@ export const movedSchema = z.object({
   sessionId: z.string().min(1),
   directory: text,
   worktree: z.object({ name: text, branch: text, path: text }).optional().catch(undefined),
+  stashNotDropped: text,
 });
 
 export const memorySavedSchema = z.object({
@@ -632,6 +633,7 @@ export const OPENCHAMBER_ACTION_VERB_KEYS = {
   'render.page': 'chat.toolPart.openchamber.action.renderPage',
   'secret.request': 'chat.toolPart.openchamber.action.secretRequest',
   'secret.forget': 'chat.toolPart.openchamber.action.secretForget',
+  'secret.list': 'chat.toolPart.openchamber.action.secretList',
   'workflow.check': 'chat.toolPart.openchamber.action.workflowCheck',
   'workflow.run': 'chat.toolPart.openchamber.action.workflowRun',
   'workflow.status': 'chat.toolPart.openchamber.action.workflowStatus',

@@ -21,7 +21,7 @@ export interface GitHubMutationOptions {
 export interface GitHubMutationInput {
   action?: PendingReviewAction;
   title?: string | undefined; body?: string | undefined; draft?: boolean | undefined; remote?: string | undefined;
-  headRemote?: string | undefined; head?: string | undefined; base?: string | undefined; method?: MergeMethod; cancel?: boolean; cancelAutoMerge?: AutoMergeRequest; force?: true;
+  headRemote?: string | undefined; head?: string | undefined; base?: string | undefined; method?: MergeMethod; cancel?: boolean; cancelAutoMerge?: AutoMergeRequest; force?: true; bypassRules?: boolean;
   labels?: string[]; addLabels?: string[]; removeLabels?: string[]; reviewers?: string[]; assignees?: string[]; replyTo?: string | undefined; state?: ItemState; reason?: SourceControlJson | undefined;
   commentId?: number | string; answer?: boolean; threadId?: string; resolved?: boolean; verdict?: SourceControlJson | undefined;
   path?: string; side?: ReviewPosition['side']; line?: number; startLine?: number; expectedHeadSha?: string;

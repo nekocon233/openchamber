@@ -238,6 +238,16 @@ describe('i18n dictionaries', () => {
     }
   });
 
+  // The work panel wraps the cost split only at this separator; without it the line cannot break.
+  test('the session cost split has one separator between its two amounts in every locale', () => {
+    for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
+      const amounts = dictionary['chat.workStatus.cost.breakdown']
+        .split(' · ')
+        .map((part) => part.match(/\{\w+\}/g));
+      expect({ locale, amounts }).toEqual({ locale, amounts: [['{session}'], ['{subagents}']] });
+    }
+  });
+
   test('telemetry translations retain the numeric token placeholders', () => {
     for (const dictionary of Object.values(localeDictionaries)) {
       expect(dictionary['chat.workStatus.telemetry.tokens.inOut']).toContain('{input}');
@@ -258,6 +268,25 @@ describe('i18n dictionaries', () => {
         expect(description.length > 30).toBe(true);
         if (locale !== 'en') expect(description === enDict[`chat.workStatus.telemetry.${metric}Description`]).toBe(false);
       }
+    }
+  });
+
+  test('a draft change and running checks have distinct labels in every locale', () => {
+    for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
+      const draft = dictionary['sessions.sidebar.group.change.status.draft'].trim();
+      const running = dictionary['sessions.sidebar.group.pr.status.checksRunning'].trim();
+      expect(draft).toBeTruthy();
+      expect(running).toBeTruthy();
+      expect(draft.toLocaleLowerCase(locale)).not.toBe(running.toLocaleLowerCase(locale));
+    }
+  });
+
+  test('chat quote jump action is translated in every locale', () => {
+    const key = 'chat.message.context.jumpToUserMessage';
+    expect(enDict[key]).toBe('Jump to the user message');
+    for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
+      expect(dictionary[key]).toBeTruthy();
+      if (locale !== 'en') expect(dictionary[key]).not.toBe(enDict[key]);
     }
   });
 

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { isVSCodeRuntime } from '@/lib/desktop';
+import { directoryKeyOn, locationOf } from '@/lib/locations/location';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 
 import { isFilePathWithinDirectory, normalizeFilePath } from '@/lib/path-utils';
@@ -109,8 +110,24 @@ const fileNameLookupSchema = z.object({ paths: z.array(z.string()) });
 const FILE_NAME_LOOKUP_CACHE = new Map<string, Promise<string | null>>();
 const FILE_NAME_LOOKUP_CACHE_MAX = 200;
 
-export const lookupFilesByName = (name: string, effectiveDirectory: string): Promise<string[] | null> => (
-  runtimeFetch(`/api/fs/find-by-name?name=${encodeURIComponent(name)}`, {
+const UNSUPPORTED_SEGMENT_CHAR = /[\\*?[\]:]/;
+
+const isLookupableSegment = (segment: string) => (
+  segment.length > 0
+  && segment !== '.'
+  && segment !== '..'
+  && !UNSUPPORTED_SEGMENT_CHAR.test(segment)
+);
+
+export const isLookupableFilePath = (path: string): boolean => (
+  path.length > 0
+  && path.length <= 255
+  && !/^(?:[\\/]|~[\\/]|[A-Za-z]:[\\/])/.test(path)
+  && path.split('/').every(isLookupableSegment)
+);
+
+export const lookupFilesByName = (name: string, effectiveDirectory: string, live = false): Promise<string[] | null> => (
+  runtimeFetch(`/api/fs/find-by-name?name=${encodeURIComponent(name)}${live ? '&live=true' : ''}`, {
     method: 'GET',
     cache: 'no-store',
     headers: { 'x-opencode-directory': effectiveDirectory },
@@ -118,13 +135,13 @@ export const lookupFilesByName = (name: string, effectiveDirectory: string): Pro
     .then(async (response) => {
       if (!response.ok) return null;
       const parsed = fileNameLookupSchema.safeParse(await response.json().catch(() => null));
-      return parsed.success ? parsed.data.paths : null;
+      return parsed.success ? parsed.data.paths.map((path) => directoryKeyOn(locationOf(effectiveDirectory), path)) : null;
     })
     .catch(() => null)
 );
 
 export const findUniqueFileByName = (name: string, effectiveDirectory: string): Promise<string | null> => {
-  if (!name || !effectiveDirectory || isVSCodeRuntime()) return Promise.resolve(null);
+  if (!name || !effectiveDirectory) return Promise.resolve(null);
   const cacheKey = statCacheKey(effectiveDirectory, name);
   const cached = FILE_NAME_LOOKUP_CACHE.get(cacheKey);
   if (cached) return cached;

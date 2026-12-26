@@ -1,4 +1,4 @@
-import { isSessionGoalMaxAutoTurns } from '@/lib/sessionGoalTurnLimit';
+import { isSessionGoalAuditTimeoutSeconds, isSessionGoalMaxAutoTurns } from '@/lib/sessionGoalTurnLimit';
 import { clampLiveBrowserTabs } from '@/lib/browser/liveTabs';
 import { normalizeLargeTextPasteBehavior, normalizeFileEditorKeymap } from './preferences';
 import type { UIStoreSlice } from './types';
@@ -25,6 +25,8 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setSessionGoalEnabled'
   | 'setSessionGoalChecker'
   | 'setSessionGoalMaxAutoTurns'
+  | 'setSessionGoalAuditTimeout'
+  | 'setSessionGoalAuditTimeoutSeconds'
   | 'setSessionGoalDefaultBudgetEnabled'
   | 'setSessionGoalDefaultBudget'
   | 'setCollapsibleThinkingBlocks'
@@ -35,6 +37,7 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setWorktreeArchiveOnDoneEnabled'
   | 'setAutoSaveEnabled'
   | 'setFileEditorWrapLines'
+  | 'setFileEditorLineBlame'
   | 'setConfirmFileTreeMove'
   | 'setLayoutAnimations'
   | 'setSidebarEdgePeekEnabled'
@@ -84,8 +87,9 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setChatWidth'
   | 'setCodeBlockLineWrap'
   | 'setTableCellWrap'
-  | 'setSelectionApprovalText'
+  | 'setSelectionQuickReplies'
   | 'setCopyMessagesAsPlainText'
+  | 'setImageExportTarget'
   | 'setShowToolFileIcons'
   | 'setShowTurnChangedFiles'
   | 'setKeepEarlierReplies'
@@ -102,7 +106,7 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setPromptNavigatorEnabled'
   | 'setShowSplitAssistantMessageActions'
   | 'setAllowPromptingSubagentSessions'
-  | 'setSavePastedImagesAsFiles'
+  | 'setAttachmentSaveMode'
   | 'setSnippetPickerEnabled'
   | 'setKeepModelOnAgentSwitch'
   | 'setReportUsage'
@@ -190,6 +194,15 @@ export const createPreferenceActions: UIStoreSlice<
     set({ sessionGoalMaxAutoTurns: value });
   },
 
+  setSessionGoalAuditTimeout: (value) => {
+    set({ sessionGoalAuditTimeout: value });
+  },
+
+  setSessionGoalAuditTimeoutSeconds: (value) => {
+    if (!isSessionGoalAuditTimeoutSeconds(value)) return;
+    set({ sessionGoalAuditTimeoutSeconds: value });
+  },
+
   setSessionGoalDefaultBudgetEnabled: (value) => {
     set({ sessionGoalDefaultBudgetEnabled: value });
   },
@@ -228,6 +241,10 @@ export const createPreferenceActions: UIStoreSlice<
 
   setFileEditorWrapLines: (value) => {
     set({ fileEditorWrapLines: value });
+  },
+
+  setFileEditorLineBlame: (value) => {
+    set({ fileEditorLineBlame: value });
   },
 
   setConfirmFileTreeMove: (value) => {
@@ -352,7 +369,7 @@ export const createPreferenceActions: UIStoreSlice<
   },
 
   setGitChangesViewMode: (mode) => {
-    set({ gitChangesViewMode: mode });
+    set({ gitChangesViewMode: mode, gitChangesViewModeExplicit: true });
   },
 
   setGitShowAllRepositories: (show) => {
@@ -439,12 +456,16 @@ export const createPreferenceActions: UIStoreSlice<
     set({ tableCellWrap: value });
   },
 
-  setSelectionApprovalText: (value) => {
-    set({ selectionApprovalText: value });
+  setSelectionQuickReplies: (value) => {
+    set({ selectionQuickReplies: value });
   },
 
   setCopyMessagesAsPlainText: (value) => {
     set({ copyMessagesAsPlainText: value });
+  },
+
+  setImageExportTarget: (value) => {
+    set({ imageExportTarget: value });
   },
 
   setShowToolFileIcons: (value) => {
@@ -511,8 +532,8 @@ export const createPreferenceActions: UIStoreSlice<
     set({ allowPromptingSubagentSessions: value });
   },
 
-  setSavePastedImagesAsFiles: (value) => {
-    set({ savePastedImagesAsFiles: value });
+  setAttachmentSaveMode: (value) => {
+    set({ attachmentSaveMode: value });
   },
 
   setSnippetPickerEnabled: (value) => {

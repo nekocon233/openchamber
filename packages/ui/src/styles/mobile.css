@@ -54,9 +54,9 @@
      the rows around it. The rules below restore their hit area without
      growing the row, because a button in a static row (a Read row with an
      image) has no row-level tap to fall back on. */
-  :root.mobile-pointer:not(.desktop-runtime) button:not([role="radio"]):not([data-slot="radio"]):not([role="checkbox"]):not([role="switch"]):not(.oc-row-icon-button),
+  :root.mobile-pointer:not(.desktop-runtime) button:not([role="radio"]):not([data-slot="radio"]):not([role="checkbox"]):not([role="switch"]):not(.oc-row-icon-button):not(.oc-choice-radio):not(.oc-inline-widget-button),
   :root.mobile-pointer:not(.desktop-runtime) .btn,
-  :root.mobile-pointer:not(.desktop-runtime) [role="button"],
+  :root.mobile-pointer:not(.desktop-runtime) [role="button"]:not(.oc-inline-widget-main),
   /* Static chat tool rows: not interactive as a whole, but they must share
      the 36px rhythm of the [role="button"] expandable/reasoning rows. */
   :root.mobile-pointer:not(.desktop-runtime) .oc-static-tool-row {
@@ -80,6 +80,22 @@
     right: 0;
     top: calc(50% - 18px);
     height: 36px;
+  }
+
+  /* A button inside an extension's inline widget sits in a line of text. The
+     36px minimum width left an empty lane after its icon, so it keeps its own
+     size and the hit area reaches past it instead. The hit area is 28px tall,
+     not 36px, so it does not cover the lines above and below. */
+  :root.mobile-pointer:not(.desktop-runtime) .oc-inline-widget-button {
+    position: relative;
+  }
+  :root.mobile-pointer:not(.desktop-runtime) .oc-inline-widget-button::after {
+    content: '';
+    position: absolute;
+    left: -4px;
+    right: -4px;
+    top: calc(50% - 14px);
+    height: 28px;
   }
 
   /* A detailed sidebar row's chevron stands in a 12px place on the row's
@@ -185,7 +201,7 @@
 
   /* An expanded chat table reaches past the message text; the rule above
      would clip it back (see index.css). */
-  :root.mobile-pointer:not(.desktop-runtime) .message-content-text:has(.markdown-content [data-streamdown="table-wrapper"][data-table-expanded="true"]) {
+  :root.mobile-pointer:not(.desktop-runtime) .message-content-text[data-table-expanded="true"] {
     overflow-x: visible !important;
     overflow-y: clip !important;
   }
@@ -497,6 +513,36 @@
 .oc-side-safe-area {
   padding-left: var(--oc-safe-area-left, 0px);
   padding-right: var(--oc-safe-area-right, 0px);
+}
+
+/* iPadOS draws the window buttons of a windowed app over its top corner, inside
+   the safe area. The iOS shell publishes the room they take on each side
+   (--oc-window-controls-*, 0 in full screen and on iPhone), and the header row
+   that sits in that corner steps aside. Only such a row may: a surface that
+   reaches the top of the window is .oc-window-top, one column of several drops
+   the corner its neighbour holds, and a header further down
+   (.oc-below-window-top) keeps its plain padding. The buttons are on a
+   physical side, so the padding is too. */
+.oc-header-row {
+  padding-left: max(0.5rem, var(--oc-corner-left, 0px));
+  padding-right: max(0.5rem, var(--oc-corner-right, 0px));
+}
+
+.oc-window-top {
+  --oc-corner-left: var(--oc-window-controls-left, 0px);
+  --oc-corner-right: var(--oc-window-controls-right, 0px);
+}
+
+.oc-window-top-no-start:dir(ltr),
+.oc-window-top-no-end:dir(rtl),
+.oc-below-window-top {
+  --oc-corner-left: 0px;
+}
+
+.oc-window-top-no-start:dir(rtl),
+.oc-window-top-no-end:dir(ltr),
+.oc-below-window-top {
+  --oc-corner-right: 0px;
 }
 
 /* Phone toasts between their two side offsets. Sonner's narrow-screen CSS sizes

@@ -2,7 +2,7 @@ import React from 'react';
 import { createChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { createPortal, flushSync } from 'react-dom';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { useChatColumnActions, useChatSessionSelection } from '../chatColumnSession';
+import { ChatTranscriptDirectoryContext, useChatColumnActions, useChatSessionSelection } from '../chatColumnSession';
 import { useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore';
 import { useSessionDirectory } from '@/sync/sync-context';
 import { useInputStore } from '@/sync/input-store';
@@ -12,6 +12,8 @@ import { toast } from '@/components/ui';
 import { Icon } from "@/components/icon/Icon";
 import { PROJECT_NOTE_BODY_MAX_LENGTH } from '@/lib/projectContextApi';
 import { useProjectContextStore } from '@/stores/useProjectContextStore';
+import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useSelectionProjectRef } from './useSelectionProjectRef';
 import { summarizeSelectionForNotes } from '@/lib/smallModel';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useElementSize } from '@/hooks/useElementSize';
@@ -29,20 +31,18 @@ import {
     useMobileCommentDraft,
 } from '../composer/comment/MobileCommentComposerContext';
 import { appendWithLineBreaks } from '../composer/text';
-import { SelectionApprovalButton } from './SelectionApprovalButton';
+import { SelectionQuickReplyGroup } from './SelectionQuickReplyGroup';
 import { SelectionCommentInput } from './SelectionCommentInput';
 import { useSelectionCommentDictation } from '@/hooks/useSelectionCommentDictation';
 import { useSelectionCommentState } from './useSelectionCommentState';
-import { GUEST_ITEM_MESSAGE_TEXT_MAX } from '@openchamber/sdk';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { useGuestActions } from '@/hooks/useGuestSurfaces';
-import { guestActionsWhere, type GuestActionEntry } from '@/lib/guests/actions';
-import { runGuestAction } from '@/lib/guests/run-action';
 import { rangeToMarkdown, trimSelectionValue, wrapMarkdownSelectionForChat } from './selectionMarkdown';
+import { useGuestSelectionActions } from './useGuestSelectionActions';
 import { resolveShadowSelectionRange } from './shadowSelection';
 import { registerActiveSelectionToolbar } from '@/lib/addSelectionToChat';
 import { frameRectInApp, onFrameSelection } from './frameSelection';
-import { answerRootOfSelection, ownsSelection } from './selectionOwner';
+import { noteOrigin, ownedSelectionRange, renderedDiffHost } from './selectionOwner';
 import { captureChatQuoteAnchor, findChatQuoteRoots, type ChatQuoteAnchor } from '@/lib/chatQuoteAnchor';
 import { useCommentAnchorRestore } from '@/hooks/useCommentAnchorRestore';
 import {
@@ -120,7 +120,10 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
   const activeAddToChatCleanupRef = React.useRef<(() => void) | null>(null);
   const currentSessionId = useChatSessionSelection().sessionId;
   const canAskOpenChamber = Boolean(currentSessionId && nativeBackendOfSessionId(currentSessionId) !== 'antigravity');
+  const nestedTranscript = React.useContext(ChatTranscriptDirectoryContext) !== null;
   const { focusInput: focusColumnInput, pinned: columnPinned } = useChatColumnActions();
+  const projects = useProjectsStore((state) => state.projects);
+  const availableWorktreesByProject = useSessionUIStore((state) => state.availableWorktreesByProject);
   const newSessionDraftOpen = useSessionUIStore((state) => state.newSessionDraft?.open);
   const addContextDraft = useInlineCommentDraftStore((state) => state.addDraft);
   const setPendingInputText = useInputStore((state) => state.setPendingInputText);
@@ -342,7 +345,8 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
       return;
     }
 
-    const text = trimSelectionValue(selection.toString());
+    const selectionText = selection.toString();
+    const text = trimSelectionValue(selectionText);
 
     if (!text && pendingSelectionRef.current && !pendingSelectionRef.current.range) {
       return;
@@ -355,8 +359,8 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
       return;
     }
 
-    const range = selection.getRangeAt(0);
-    if (answerSelection ? !container.contains(answerRootOfSelection(range)) : !ownsSelection(container, range)) {
+    const range = ownedSelectionRange(container, selection.getRangeAt(0), answerSelection);
+    if (!range) {
       if (!isDraggingRef.current) {
         hideMenu();
       }
@@ -366,13 +370,12 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     const measuredRange = resolveShadowSelectionRange(range, text) ?? range;
     const rect = measuredRange.getBoundingClientRect();
 
-    const anchorElement = range.startContainer instanceof Element
-      ? range.startContainer
-      : range.startContainer.parentElement;
+    const anchorElement = renderedDiffHost(range.startContainer)
+      ?? (range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement);
     const replaced = pendingSelectionRef.current;
     pendingSelectionRef.current = {
       plainText: text,
-      markdownText: rangeToMarkdown(range, text),
+      markdownText: rangeToMarkdown(range, selectionText, measuredRange),
       rect,
       messageId: anchorElement?.closest('[data-message-id]')?.getAttribute('data-message-id') ?? null,
       range: measuredRange.cloneRange(),
@@ -419,7 +422,6 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     };
 
     document.addEventListener('selectionchange', handleSelectionChange);
-    
     container.addEventListener('mousedown', handleMouseDown);
     document.addEventListener('mouseup', handleMouseUp);
 
@@ -496,7 +498,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
       return;
     }
     if (!selectedText) return;
-    void playReading(selectedText, { summarize: false });
+    void playReading(selectedText, { summarize: false, fromUserGesture: true });
     hideMenu();
     window.getSelection()?.removeAllRanges();
   }, [hideMenu, isReading, playReading, selectedText, stopReading]);
@@ -618,27 +620,37 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     });
   }, [addContextDraft, attachCitedImages, commentText, focusColumnInput, hideMenu, mobileCommentController, selectedAnchor, selectedMessageId, selectedTextMarkdown, t]);
 
-  const getApprovalSelection = React.useCallback(() => {
+  const getReplySelection = React.useCallback(() => {
     if (!pendingSelectionRef.current || !selectedTextMarkdown) return null;
     return { markdownText: selectedTextMarkdown, messageId: selectedMessageId, anchor: captureCommentAnchor() };
   }, [captureCommentAnchor, selectedMessageId, selectedTextMarkdown]);
 
-  const finishApproval = React.useCallback(() => {
+  const finishReply = React.useCallback(() => {
     hideMenu();
     window.getSelection()?.removeAllRanges();
   }, [hideMenu]);
 
   const selectionDirectory = effectiveDirectory ?? currentSessionDirectory ?? '';
 
+  const { currentProjectRef, isRemoteSession } = useSelectionProjectRef(projects, availableWorktreesByProject, selectionDirectory, currentSessionId);
+
   const handleAddToNotes = React.useCallback(async () => {
     if (!selectedText) return;
+    if (isRemoteSession && !currentProjectRef) {
+      toast.error(t('chat.textSelection.toast.remoteNotesUnavailable'));
+      return;
+    }
 
     const started = pendingSelectionRef.current;
     notesSelectionRef.current = started;
     try {
       setIsAddingToNotes(true);
-      const noteText = await summarizeSelectionForNotes(selectedTextMarkdown || selectedText, currentSessionId);
-      const insight = normalizeDistilledInsight(noteText);
+      const selection = selectedTextMarkdown || selectedText;
+      const insight = isRemoteSession ? selection.trim() : normalizeDistilledInsight(await summarizeSelectionForNotes(selection, currentSessionId));
+      if (insight.length > PROJECT_NOTE_BODY_MAX_LENGTH) {
+        toast.error(t('chat.textSelection.toast.addToNotesFailed'), { description: t('chat.textSelection.toast.addToNotesTooLong', { limit: PROJECT_NOTE_BODY_MAX_LENGTH }) });
+        return;
+      }
       if (!insight) {
         toast.error(t('chat.textSelection.toast.addToNotesFailed'));
         return;
@@ -646,7 +658,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
       const saved = await useProjectContextStore.getState().createNote({
         body: insight,
         source: 'selection',
-        ...(currentSessionId ? { origin: { sessionId: currentSessionId } } : {}),
+        ...(currentSessionId ? { origin: noteOrigin(currentSessionId, nestedTranscript ? null : selectedMessageId) } : {}),
       });
       if (!saved) {
         toast.error(t('chat.textSelection.toast.addToNotesFailed'));
@@ -662,7 +674,12 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     } finally {
       setIsAddingToNotes(false);
     }
-  }, [currentSessionId, hideMenu, selectedText, selectedTextMarkdown, t]);
+  }, [currentProjectRef, currentSessionId, hideMenu, isRemoteSession, nestedTranscript, selectedMessageId, selectedText, selectedTextMarkdown, t]);
+
+  const { selectionActions, runSelectionAction } = useGuestSelectionActions({
+    entries: guestActions, sessionId: currentSessionId, messageId: selectedMessageId,
+    directory: selectionDirectory, text: selectedTextMarkdown, onRun: hideMenu, t,
+  });
 
   if (!position.show) return null;
   const isAddingToNotes = notesBusy && notesSelectionRef.current === pendingSelectionRef.current;
@@ -682,23 +699,9 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     )
     : null;
 
-  const selectionActions = currentSessionId && selectedMessageId ? guestActionsWhere(guestActions, 'selection') : [];
-  const runSelectionAction = (entry: GuestActionEntry) => {
-    if (!currentSessionId || !selectedMessageId) return;
-    void runGuestAction(entry, {
-      kind: 'selection',
-      action: entry.action.id,
-      sessionId: currentSessionId,
-      directory: selectionDirectory || null,
-      messageId: selectedMessageId,
-      text: selectedTextMarkdown.slice(0, GUEST_ITEM_MESSAGE_TEXT_MAX),
-    }, t);
-    hideMenu();
-  };
-
-  const approvalButton = currentSessionId && selectedMessageId
-    ? <SelectionApprovalButton mobile={isMobile} getSelection={getApprovalSelection} onSuccess={finishApproval} />
-    : null;
+  const quickReplyGroup = currentSessionId && selectedMessageId ? (
+    <SelectionQuickReplyGroup mobile={isMobile} getSelection={getReplySelection} onSuccess={finishReply} />
+  ) : null;
 
   const commentInput = (
     <SelectionCommentInput
@@ -724,6 +727,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
           'oc-glass-popover oc-glass-floating rounded-2xl',
           'p-2',
           'safe-area-bottom',
+          'max-h-[calc(100dvh-1rem)] overflow-y-auto',
           'transition-[opacity,transform] duration-200 ease-out will-change-[opacity,transform]',
           isOpening ? 'opacity-0 translate-y-[4px]' : 'opacity-100 translate-y-0'
         )}
@@ -825,9 +829,9 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
                 <span className="min-w-0 whitespace-normal">{entry.action.label}</span>
               </button>
             ))}
-
-            {approvalButton}
           </div>
+
+          {quickReplyGroup}
         </div>
       </div>,
       document.body
@@ -945,12 +949,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
             </HoverTooltip>
           ))}
 
-          {approvalButton ? (
-            <>
-              <div className="mx-0.5 h-5 w-px shrink-0 bg-[var(--interactive-border)]" />
-              {approvalButton}
-            </>
-          ) : null}
+          {quickReplyGroup}
 
           {canReadAloud ? (
             <>

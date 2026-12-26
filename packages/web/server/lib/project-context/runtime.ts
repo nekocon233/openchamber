@@ -3,6 +3,7 @@ import { createPlanSummaryCache } from './plan-progress.js';
 import { PLAN_FILE_MAX_BYTES, readPlanFile, writePlanFile } from './plan-file.js';
 import { createContextImports } from './imports.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { withJsonTargets, writeJsonAtomic } from '../shared/atomic-json.js';
 import { z } from 'zod';
 import type { KnowledgeContext, NoteInput, PlanInput, ProjectContextDependencies, ProjectNote, ProjectTodo, PublicPlan, ReadPlan, StoredContext, StoredContextInput, TodoInput } from './contracts.js';
 import {
@@ -105,7 +106,7 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
 
   let queue: Promise<void> = Promise.resolve();
   const withWriteLock = <T>(mutate: () => Promise<T>): Promise<T> => {
-    const run = queue.then(mutate);
+    const run = queue.then(() => withJsonTargets(fsPromises, [contextPath], mutate));
     queue = run.then(() => {}, () => {});
     return run;
   };
@@ -126,20 +127,17 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
     }
   };
 
-  const writeJsonAtomic = async (filePath: string, value: StoredContextInput) => {
-    const temporaryPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    await fsPromises.mkdir(path.dirname(filePath), { recursive: true });
-    try {
-      await fsPromises.writeFile(temporaryPath, JSON.stringify(value, null, 2), 'utf8');
-      await fsPromises.rename(temporaryPath, filePath);
-    } catch (error) {
-      await fsPromises.rm(temporaryPath, { force: true }).catch(() => {});
-      throw error;
+  const readContextJson = async (filePath: string) => {
+    const stored = await readJson(filePath);
+    if (stored.value && ('entries' in stored.value || 'lastRunAt' in stored.value)) {
+      throw mutationError('Project context points to an agent memory file', 409);
     }
+    return stored;
   };
+  const writeContextJson = (filePath: string, value: StoredContextInput, links: 'follow' | 'replace' = 'follow') => writeJsonAtomic(fsPromises, filePath, JSON.stringify(value, null, 2), links);
 
   const readStoredContext = async (strict = false): Promise<StoredContext> => {
-    const stored = await readJson(contextPath);
+    const stored = await readContextJson(contextPath);
     if (stored.missing) return createEmptyContext();
     if (!stored.value) throw new Error('Stored knowledge is malformed');
     const storedAt = strict ? 0 : Date.now();
@@ -173,7 +171,7 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
   };
 
   const writeContext = async (context: StoredContext) => {
-    await writeJsonAtomic(contextPath, {
+    await writeContextJson(contextPath, {
       version: PROJECT_CONTEXT_VERSION,
       notes: context.notes,
       todos: context.todos,
@@ -533,7 +531,7 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
     planExists,
     assertTodoGraph,
     async writePersonalContext(context) {
-      await writeJsonAtomic(contextPath, context);
+      await writeContextJson(contextPath, context);
       notify();
     },
   });

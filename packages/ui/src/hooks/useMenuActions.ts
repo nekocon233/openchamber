@@ -6,6 +6,7 @@ import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
 import { getDefaultContextZone, shownContextModes, zoneOfMode } from '@/lib/workspace/zones';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { toggleExpandedContextZone } from '@/lib/workspace/toggleExpandedZone';
 import { useUpdateStore } from '@/stores/useUpdateStore';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
@@ -204,19 +205,21 @@ export const useMenuActions = (
           break;
 
         case 'new-session':
-                setSessionSwitcherOpen(false);
-          {
+          guardGuestPageLeave(() => {
+            setSessionSwitcherOpen(false);
             const sessionState = useSessionUIStore.getState();
             const directory = useDirectoryStore.getState().currentDirectory;
             openNewSessionDraft(sessionState.currentSessionId && directory
               ? { directoryOverride: directory }
               : undefined);
-          }
+          });
           break;
 
         case 'new-worktree-session':
-                setSessionSwitcherOpen(false);
-          createWorktreeSession(machineProjectInView());
+          guardGuestPageLeave(() => {
+            setSessionSwitcherOpen(false);
+            createWorktreeSession(machineProjectInView());
+          });
           break;
 
         case 'change-workspace':

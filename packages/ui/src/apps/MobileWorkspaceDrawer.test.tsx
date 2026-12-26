@@ -330,7 +330,7 @@ test('MobileWorkspaceDrawer exposes standalone PR and CI tabs, retains visited p
                     currentTab = next;
                   },
                   openChangeRequest: () => {},
-                  closeWorkStatusSheet: () => {}, openPlan: () => {}, openReceivedPage: () => {},
+                  closeWorkStatusSheet: () => {}, openPlan: () => {}, openSharedPage: () => {},
                 }}
               >
                 <MobileWorkspaceDrawer
@@ -366,6 +366,7 @@ test('MobileWorkspaceDrawer exposes standalone PR and CI tabs, retains visited p
     const workspaceTablist = container.querySelector('[role="tablist"]');
     const stripButtons = [...(workspaceTablist?.querySelectorAll('[role="tab"]') ?? [])];
     expect(stripButtons.map((button) => button.getAttribute('aria-label') ?? button.textContent?.trim())).toEqual([
+      'Shared pages',
       'Git',
       'Pull Request',
       'Issues',
@@ -514,7 +515,7 @@ test('MobileWorkspaceDrawer hides Workflows when the workflow tool is off and us
                 openChangeRequest: () => {},
                 closeWorkStatusSheet: () => {},
                 openPlan: () => {},
-                openReceivedPage: () => {},
+                openSharedPage: () => {},
               }}
             >
               <Harness />

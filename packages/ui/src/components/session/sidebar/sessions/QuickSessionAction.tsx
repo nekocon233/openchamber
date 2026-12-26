@@ -1,7 +1,7 @@
 import React from 'react';
 import { TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
 import { Icon } from '@/components/icon/Icon';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { DeferredTooltip } from '@/components/ui/row-tooltip';
 import { cn } from '@/lib/utils';
 import { useShiftKeyHeld } from '@/hooks/useShiftKeyHeld';
 
@@ -14,7 +14,7 @@ type QuickSessionActionProps = {
   onPointerDown: (event: React.PointerEvent<HTMLButtonElement>) => void;
   onMouseDown: (event: React.MouseEvent<HTMLButtonElement>) => void;
   onArchive: (event: React.MouseEvent<HTMLButtonElement>) => void;
-  onDelete?: ((event: React.MouseEvent<HTMLButtonElement>) => void) | undefined;
+  onDelete?: (event: React.MouseEvent<HTMLButtonElement>) => void;
 };
 
 export const QuickSessionAction = React.memo(function QuickSessionAction({
@@ -28,12 +28,11 @@ export const QuickSessionAction = React.memo(function QuickSessionAction({
   onArchive,
   onDelete,
 }: QuickSessionActionProps): React.ReactNode {
-  const shiftHeld = useShiftKeyHeld();
-  const deleting = shiftHeld && Boolean(onDelete);
-  const label = deleting ? deleteLabel : archiveLabel;
+  const shiftHeld = useShiftKeyHeld() && Boolean(onDelete);
+  const label = shiftHeld ? deleteLabel : archiveLabel;
 
   const handleClick = (event: React.MouseEvent<HTMLButtonElement>) => {
-    if ((shiftHeld || event.shiftKey) && onDelete) {
+    if (onDelete && (shiftHeld || event.shiftKey)) {
       onDelete(event);
       return;
     }
@@ -41,29 +40,24 @@ export const QuickSessionAction = React.memo(function QuickSessionAction({
   };
 
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          className={cn(
-            'inline-flex items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-            deleting
-              ? 'text-destructive hover:text-destructive'
-              : 'text-muted-foreground hover:text-foreground',
-            buttonSizeClass,
-          )}
-          aria-label={label}
-          onPointerDown={onPointerDown}
-          onMouseDown={onMouseDown}
-          onClick={handleClick}
-          onKeyDown={(event) => event.stopPropagation()}
-        >
-          <Icon name={deleting ? 'delete-bin' : 'archive'} className={iconSizeClass} />
-        </button>
-      </TooltipTrigger>
-      <TooltipContent side="top" sideOffset={6}>
-        <TooltipLabelWithShortcut label={label} shortcut={deleting ? undefined : shortcut} />
-      </TooltipContent>
-    </Tooltip>
+    <DeferredTooltip label={<TooltipLabelWithShortcut label={label} shortcut={shiftHeld ? undefined : shortcut} />}>
+      <button
+        type="button"
+        className={cn(
+          'inline-flex items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+          shiftHeld
+            ? 'text-destructive hover:text-destructive'
+            : 'text-muted-foreground hover:text-foreground',
+          buttonSizeClass,
+        )}
+        aria-label={label}
+        onPointerDown={onPointerDown}
+        onMouseDown={onMouseDown}
+        onClick={handleClick}
+        onKeyDown={(event) => event.stopPropagation()}
+      >
+        <Icon name={shiftHeld ? 'delete-bin' : 'archive'} className={iconSizeClass} />
+      </button>
+    </DeferredTooltip>
   );
 });

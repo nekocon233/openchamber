@@ -27,7 +27,9 @@ with the owner's runtime; the web opens a same-origin popup with
   from the panel's state what to do (`toggleContextPanel`) joins that list;
   an entry point that writes or reads panel state any other way talks to the
   main window's hidden copy. A forwarded call returns null, because a tab id
-  it would return belongs to the other window.
+  it would return belongs to the other window. `showSharedContextPanels`
+  is not routed: the rail of the window that holds the panel calls it, and a
+  detached main window has no such rail.
 - The owner queues forwarded actions until its panel window says
   `panel-hello`, and again after `panel-gone` while a panel window reloads,
   so a click during startup or a reload is not lost. A panel window that
@@ -51,9 +53,12 @@ with the owner's runtime; the web opens a same-origin popup with
   composer address, so in the owner's composer; files for the composer (an
   annotation's screenshot, an image pasted into a comment) go to the owner
   over the channel, because the panel window has no composer. So do Add
-  Selection to Chat and a received page's Add to Chat, through
+  Selection to Chat and a received page's Ask agent, through
   `sendToOwnerComposer` (`ownerComposer.ts`; `pending-text`,
-  `pending-references`). That call is explicit at those two entry points: the
+  `ask-about-page`). Only the page id and display metadata travel with the
+  destination. The owner checks the runtime, session and draft before adding
+  the page, and opens a draft itself when no chat is active.
+  That call is explicit at those two entry points: the
   panel window's own composers (a pinned chat, a draft a conflict dialog
   opens) keep writing to its local stores. For the same reason
   `focusChatInput` there sends `focus-composer`: the owner focuses its

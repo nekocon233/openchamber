@@ -5,6 +5,8 @@ import { GUEST_PROVIDER_LOGOS_MAX, GUEST_TONES, GUEST_TOOL_CARD_FIELDS_MAX, GUES
 import type { JsonValue } from './contract.ts';
 import type { LinksContribution } from './manifest.ts';
 import { parseManifest, parseManifestJson } from './parse.ts';
+import { GUEST_ICON_PACKS_MAX, GUEST_ICON_PACK_ICONS_MAX, GUEST_ICON_PACK_IMAGE_SIDE_MAX, parseGuestIconRef } from './index.ts';
+import { guestIconPackSchema, guestIconPacksSchema, isIconPngHeader } from './schemas.ts';
 import { WAIT_CHECK_INTERVAL_DEFAULT, toPublicWaits } from './waits.ts';
 
 const validBlock = {
@@ -20,6 +22,28 @@ const validBlock = {
 };
 
 describe('parseManifest', () => {
+  test('extension settings have one unambiguous key and a valid default per control', () => {
+    const parse = (fields: unknown[], integration?: unknown) => parseManifestJson(JSON.stringify({
+      ...validBlock, contributes: { ...validBlock.contributes, settings: [{ title: 'Board', fields }], integration },
+    }));
+    const text = { type: 'text', id: 'name', label: 'Name' };
+    const choice = { value: 'list', label: 'List' };
+    const select = { type: 'select', id: 'view', label: 'View', options: [choice], default: 'list' };
+    const fields = [text, select, { type: 'boolean', id: 'compact', label: 'Compact', default: true }];
+    expect(parse(fields)).toMatchObject({ ok: true, manifest: { contributes: { settings: [{ title: 'Board', fields }] } } });
+    for (const field of [
+      { ...text, id: '__proto__' }, { ...text, id: 'constructor' }, { ...text, id: 'prototype' },
+      { ...text, secret: true, default: 'visible' }, { ...text, html: '<input>' },
+      { ...select, default: 'missing' }, { ...select, options: [choice, choice] },
+      { ...select, secret: true }, { ...text, type: 'boolean', default: 'true' },
+    ]) expect(parse([field])).toMatchObject({ ok: false, code: 'invalid-settings' });
+    expect(parse([text, text])).toMatchObject({ ok: false, code: 'invalid-settings' });
+    expect(parse([text], {
+      name: 'Acme', description: 'Tasks', token: { apiOrigin: 'https://api.acme.example' },
+      settings: [{ id: 'name', label: 'Name', secret: true }],
+    })).toMatchObject({ ok: false, code: 'invalid-settings' });
+  });
+
   test('preserves background action mode without changing legacy actions', () => {
     const actions = [
       { id: 'toast', label: 'Toast', where: 'message', mode: 'background' },
@@ -218,6 +242,21 @@ describe('parseManifest', () => {
     if (result.ok) {
       expect(result.manifest.contributes.capabilities).toEqual(['model', 'prompt']);
       expect(requestedGuestCapabilities(result.manifest.contributes)).toEqual(['prompt', 'model']);
+    }
+  });
+
+  test('accepts notify in capabilities and keeps it in the requested list', () => {
+    const result = parseManifest({
+      apiVersion: 1,
+      contributes: {
+        panel: validBlock.contributes.panel,
+        capabilities: ['notify'],
+      },
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.manifest.contributes.capabilities).toEqual(['notify']);
+      expect(requestedGuestCapabilities(result.manifest.contributes)).toEqual(['notify']);
     }
   });
 
@@ -963,6 +1002,23 @@ describe('contributes.actions and contributes.commands', () => {
   });
 });
 
+test('tool accents work without a panel or tool presentation and only read input fields', () => {
+  const labels = { apiVersion: 1, id: 'labels', name: 'Labels', icon: 'tools' };
+  const agent = { match: 'subagent', agent: 'input.agent' };
+  const status = { match: 'deploy_*', value: 'input.target.env', tones: { production: 'warning' } };
+  const result = parseManifest({ ...labels, contributes: { toolAccents: [agent, status] } });
+  expect(result.ok).toBe(true);
+  if (result.ok) expect(result.manifest.contributes.toolAccents).toEqual([agent, status]);
+  for (const invalid of [
+    [], Array(17).fill(agent), [{ ...agent, match: '*' }], [{ ...agent, agent: 'output.agent' }],
+    [{ ...agent, agent: 'input..name' }], [{ ...agent, color: 'red' }], [{ ...status, ...agent }],
+    [{ ...status, tones: {} }], [{ ...status, tones: { production: '#ff0000' } }],
+    [{ ...status, tones: Object.fromEntries(Array.from({ length: 17 }, (_, i) => [i, 'info'])) }],
+  ]) {
+    expect(parseManifest({ ...labels, contributes: { toolAccents: invalid } })).toMatchObject({ ok: false, code: 'invalid-tools' });
+  }
+});
+
 describe('contributes.tools', () => {
   const withTools = (tools: unknown) => parseManifest({
     apiVersion: 1,
@@ -1242,6 +1298,71 @@ describe('page-less extensions', () => {
   const withContributes = (extra: Partial<Omit<OpenChamberContributes, 'panel'>>) => parseManifest({
     apiVersion: 1,
     contributes: { panel: pageless, ...extra },
+  });
+
+  test('icon packs need no page or capability and list distinct package JSON files', () => {
+    const iconPacks = ['pixel/icon-pack.json', 'silhouette/icon-pack.json'];
+    const result = withContributes({ iconPacks });
+    expect(result).toMatchObject({ ok: true, manifest: { contributes: { iconPacks } } });
+    if (result.ok) expect(requestedGuestCapabilities(result.manifest.contributes)).toEqual([]);
+    const longest = `${'a/'.repeat(16)}${'b'.repeat(463)}.json`;
+    expect(withContributes({ iconPacks: [longest] }).ok).toBe(true);
+    for (const paths of [[], ['a.json', 'a.json'], ['../a.json'], ['https://example.org/a.json'], ['a.png'],
+      ['art/.detail/pack.json'], ['art/.pack.json'], [`a${longest}`], [`${'a/'.repeat(17)}pack.json`],
+      Array.from({ length: GUEST_ICON_PACKS_MAX + 1 }, (_, i) => `${i}.json`)]) {
+      expect(withContributes({ iconPacks: paths })).toMatchObject({ ok: false, code: 'invalid-icon-packs' });
+    }
+  });
+
+  test('pack and catalog images stay within machine file limits after adding the manifest folder', () => {
+    const pack = { id: 'mono', name: 'Mono', tint: true };
+    const boundary = `${'a/'.repeat(16)}${'b'.repeat(464)}.png`;
+    const catalog = (image: string, detail: string) => guestIconPacksSchema.safeParse([{
+      ...pack, icons: { cat: image }, details: { cat: detail },
+    }]).success;
+    expect(catalog(boundary, 'art/eyes.dark.PNG')).toBe(true);
+    for (const path of ['art/.detail/cat.png', 'art/.cat.png', `a${boundary}`, `${'a/'.repeat(17)}cat.png`]) {
+      expect(catalog(path, 'eyes.png')).toBe(false);
+      expect(catalog('cat.png', path)).toBe(false);
+    }
+  });
+
+  test('each pack owns its PNG paths and detail layers, and a key from a newer SDK is dropped', () => {
+    const pixel = { id: 'pixel', name: 'Pixel', icons: { '025': 'icons/025.png' } };
+    const mono = { ...pixel, id: 'mono', tint: true, details: { '025': 'details/025.png' } };
+    expect(guestIconPacksSchema.parse([{ ...pixel, labels: { '025': 'Pal' } }, mono])).toEqual([pixel, mono]);
+    expect(guestIconPacksSchema.safeParse([pixel, pixel]).success).toBe(false);
+    const tooMany = Object.fromEntries(Array.from({ length: GUEST_ICON_PACK_ICONS_MAX + 1 }, (_, i) => [i, `${i}.png`]));
+    for (const change of [
+      { id: 'pack:id' }, { name: ' ' }, { icons: {} }, { icons: tooMany }, { icons: { 'bad:key': 'icon.png' } },
+      { icons: { ...pixel.icons, ['__proto__']: 'icon.png' } },
+      { icons: { a: '../icon.png' } }, { icons: { a: 'icon.svg' } }, { details: { '025': '/025.png' } },
+      { details: { absent: 'a.png' } }, { tint: 'yes' },
+    ]) expect(guestIconPackSchema.safeParse({ ...pixel, ...change }).success).toBe(false);
+  });
+
+  test('an icon image is a PNG whose sides fit the limit', () => {
+    const header = (width: number, height: number) => {
+      const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 0, 0, 0, 0, 0]);
+      const view = new DataView(bytes.buffer);
+      view.setUint32(16, width);
+      view.setUint32(20, height);
+      return bytes;
+    };
+    const max = GUEST_ICON_PACK_IMAGE_SIDE_MAX;
+    expect(isIconPngHeader(header(max, max))).toBe(true);
+    expect(isIconPngHeader(header(max + 1, 1))).toBe(false);
+    expect(isIconPngHeader(header(1, max + 1))).toBe(false);
+    expect(isIconPngHeader(header(0, 1))).toBe(false);
+    expect(isIconPngHeader(header(1, 1).subarray(0, 20))).toBe(false);
+    expect(isIconPngHeader(new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>'))).toBe(false);
+  });
+
+  test('a stored extension icon has three unambiguous identity parts', () => {
+    expect(parseGuestIconRef('poke-chamber:Pack.1:025_A')).toEqual({ extensionId: 'poke-chamber', packId: 'Pack.1', iconId: '025_A' });
+    for (const value of ['cat', 'X:mono:025', 'x::025', 'x:mono:', 'x:mono:025:', 'x:mono:../a', `x:mono:${'x'.repeat(129)}`]) {
+      expect(parseGuestIconRef(value)).toBeNull();
+    }
   });
 
   test('provider logos need no page and no capability', () => {
@@ -1890,13 +2011,14 @@ describe('contributes.sessionEvents', () => {
 describe('contributes.waits', () => {
   const pageless = { id: 'wait-kit', name: 'Wait Kit', icon: 'timer' };
   const service = { entry: 'service/main.js', runtime: 'host' };
-  const timer = { id: 'timer', title: 'Timer', description: 'Wakes the session after some seconds', params: { seconds: { type: 'number', required: true } }, interval: 10_000 };
+  const timer = { id: 'timer', title: 'Timer', description: 'Wakes the session after some seconds', params: { seconds: { type: 'number', required: true } }, interval: 10_000, stop: true };
   const parse = <T,>(contributes: T) => parseManifestJson(JSON.stringify({ apiVersion: OPENCHAMBER_SDK_API_VERSION, contributes }));
 
   test('a service-only package may declare waits and asks for wake', () => {
     const result = parse({ panel: pageless, service, waits: [timer, { id: 'url-ready', title: 'URL ready', description: 'Wakes when a URL answers' }] });
     if (!result.ok) throw new Error(result.message);
     expect(requestedGuestCapabilities(result.manifest.contributes)).toEqual(['service', 'wake']);
+    expect(result.manifest.contributes.waits?.[0]).toMatchObject({ stop: true });
     expect(toPublicWaits(result.manifest.contributes.waits!)).toEqual([
       { id: 'timer', title: 'Timer', description: 'Wakes the session after some seconds', params: { seconds: { type: 'number', required: true } }, interval: 10_000 },
       { id: 'url-ready', title: 'URL ready', description: 'Wakes when a URL answers', params: {}, interval: WAIT_CHECK_INTERVAL_DEFAULT },
@@ -1918,6 +2040,7 @@ describe('contributes.waits', () => {
       [{ ...timer, params: { 'two words': { type: 'string' } } }],
       [{ ...timer, params: Object.fromEntries(Array.from({ length: 9 }, (_, index) => [`p${index}`, { type: 'string' }])) }],
       [{ ...timer, schedule: 'daily' }],
+      [{ ...timer, stop: false }],
     ];
     for (const waits of invalid) {
       expect(parse({ panel: pageless, service, waits })).toMatchObject({ ok: false, code: 'invalid-waits' });
@@ -2215,6 +2338,16 @@ describe('contributes.blocks', () => {
     expect(parse([block]).ok).toBe(true);
   });
 
+  test('JSON arguments opt in by name without changing argument order', () => {
+    const declared = { ...block, args: ['key', 'spec'], jsonArgs: ['spec'] };
+    const accepted = parse([declared]);
+    if (!accepted.ok) throw new Error(accepted.message);
+    expect(accepted.manifest.contributes.blocks).toEqual([declared]);
+    for (const jsonArgs of [['missing'], ['spec', 'spec'], 'spec']) {
+      expect(parse([{ ...declared, jsonArgs }])).toMatchObject({ ok: false, code: 'invalid-blocks' });
+    }
+  });
+
   test('refuses a name an agent could not write, and repeated names or arguments', () => {
     expect(parse([{ ...block, name: 'jira-issue' }])).toMatchObject({ ok: false, code: 'invalid-blocks' });
     expect(parse([block, block])).toMatchObject({ ok: false, code: 'invalid-blocks' });
@@ -2286,6 +2419,81 @@ describe('contributes.links', () => {
     expect(parse({ action: 'attach', urls }, { id: 'tasks', name: 'Tasks', icon: 'task' }).ok).toBe(true);
     expect(parse({ action: 'open' })).toMatchObject({ ok: false, code: 'invalid-links' });
     expect(parse({ action: 'jump', urls })).toMatchObject({ ok: false, code: 'invalid-links' });
+  });
+});
+
+describe('contributes.inlineWidgets', () => {
+  const blocks = [{ name: 'PrCard', description: 'A pull request', args: ['url', 'summary'], entry: 'blocks/pr.html' }];
+  const service = { entry: 'service/main.js', runtime: 'host' };
+  const urls = { origin: 'https://github.com', identifier: 'number', item: ['/{segment}/{segment}/pull/{id}'] };
+  const pr = {
+    name: 'PrStatus', description: 'A pull request and its state', args: ['url'], triggers: { urls },
+    widget: { parts: [{ icon: 'github' }, { text: '#{id}', mono: true }, { button: { icon: 'eye', title: 'Open {url}', action: { block: { name: 'PrCard', args: { url: '{url}' } } } } }] },
+    content: { path: '/widgets/pr' },
+  };
+  const build = { name: 'CiBuild', description: 'A build', args: ['id'], triggers: { urls: { origin: 'https://ci.example.com', identifier: 'number', item: ['/runs/{id}'] } }, widget: { tone: 'info', parts: [{ icon: 'play' }, { text: '#{id}', mono: true }] } };
+  const parse = (inlineWidgets: JsonValue, extra: Record<string, JsonValue> = { blocks, service }) => parseManifestJson(JSON.stringify({
+    apiVersion: OPENCHAMBER_SDK_API_VERSION,
+    contributes: { panel: { id: 'prs', name: 'PRs', icon: 'git-pull-request' }, ...extra, inlineWidgets },
+  }));
+
+  test('accepts a link-placed widget with a service and a static one with no service, and asks for its own capability', () => {
+    const accepted = parse([pr, build]);
+    if (!accepted.ok) throw new Error(accepted.message);
+    expect(accepted.manifest.contributes.inlineWidgets).toEqual([pr, build]);
+    expect(requestedGuestCapabilities(accepted.manifest.contributes)).toEqual(['service', 'inlineWidgets']);
+    const alone = parse([build], {});
+    if (!alone.ok) throw new Error(alone.message);
+    expect(requestedGuestCapabilities(alone.manifest.contributes)).toEqual(['inlineWidgets']);
+  });
+
+  test('a service source or action needs the service, and a block action a declared block and its args', () => {
+    expect(parse([pr], { blocks })).toMatchObject({ ok: false, code: 'invalid-inline-widgets', message: expect.stringContaining('contributes.service') });
+    const rerun = { ...build, widget: { parts: [{ button: { icon: 'refresh-line', title: 'Re-run', action: { service: { path: '/runs/rerun', body: { id: '{id}' } } } } }] } };
+    expect(parse([rerun], {})).toMatchObject({ ok: false, code: 'invalid-inline-widgets' });
+    expect(parse([rerun], { service }).ok).toBe(true);
+    expect(parse([pr], { service })).toMatchObject({ ok: false, message: expect.stringContaining('"PrCard" names no block') });
+    const wrongArg = { ...pr, widget: { parts: [{ button: { label: 'Open', title: 'Open', action: { block: { name: 'PrCard', args: { title: '{url}' } } } } }] } };
+    expect(parse([wrongArg])).toMatchObject({ ok: false, message: expect.stringContaining('url, summary') });
+  });
+
+  test('placeholders are the id and url a link gives', () => {
+    expect(parse([{ ...build, widget: { parts: [{ text: '{title}' }] } }])).toMatchObject({ ok: false, message: expect.stringContaining('"{title}" names no arg') });
+    expect(parse([{ ...pr, widget: { parts: [{ text: '{id}' }, { text: '{url}' }] } }]).ok).toBe(true);
+  });
+
+  test('a widget needs a link trigger, takes only url and id, and keeps the links origin and template rules', () => {
+    expect(parse([{ ...pr, args: ['url', 'summary'] }])).toMatchObject({ ok: false, message: expect.stringContaining('"url"') });
+    expect(parse([{ ...pr, args: [] }])).toMatchObject({ ok: false, code: 'invalid-inline-widgets' });
+    for (const origin of ['http://github.com', 'https://localhost', 'https://*.com']) {
+      expect(parse([{ ...pr, triggers: { urls: { ...urls, origin } } }]), origin).toMatchObject({ ok: false, code: 'invalid-inline-widgets' });
+    }
+    expect(parse([{ ...pr, triggers: { urls: { ...urls, item: ['/pull/(.*)'] } } }])).toMatchObject({ ok: false, code: 'invalid-inline-widgets' });
+    const { triggers: _triggers, ...unplaced } = pr;
+    expect(parse([unplaced])).toMatchObject({ ok: false, code: 'invalid-inline-widgets' });
+    expect(parse([{ ...pr, triggers: {} }])).toMatchObject({ ok: false, code: 'invalid-inline-widgets' });
+  });
+
+  test('a widget draws something and stays within its bounds', () => {
+    const { widget: _template, ...noTemplate } = build;
+    expect(parse([noTemplate])).toMatchObject({ ok: false, message: expect.stringContaining('declare widget, content or both') });
+    for (const parts of [
+      [],
+      Array.from({ length: 17 }, () => ({ icon: 'github' })),
+      [{ icon: '../x.svg' }],
+      [{ text: 'x'.repeat(121) }],
+      [{ badge: 'open' }],
+      [{ button: { title: 'Nothing to show', action: { url: 'https://example.com' } } }],
+      [{ button: { label: 'Go', title: 'Go', action: { url: 'javascript:alert(1)' } } }],
+      [{ progress: { value: 1, max: 0 } }],
+      [{ text: 'x', extra: true }],
+    ]) {
+      expect(parse([{ ...build, widget: { parts } }]), JSON.stringify(parts)).toMatchObject({ ok: false, code: 'invalid-inline-widgets' });
+    }
+    expect(parse([{ ...build, widget: { parts: [{ icon: 'prs:states:merged' }, { badge: 'merged', tone: 'success' }, { progress: { value: 3, max: 5 } }] } }]).ok).toBe(true);
+    expect(parse([build, build])).toMatchObject({ ok: false, code: 'invalid-inline-widgets' });
+    expect(parse(Array.from({ length: 9 }, (_, index) => ({ ...build, name: `Branch${index}` })))).toMatchObject({ ok: false, code: 'invalid-inline-widgets' });
+    expect(parse([])).toMatchObject({ ok: false, code: 'invalid-inline-widgets' });
   });
 });
 

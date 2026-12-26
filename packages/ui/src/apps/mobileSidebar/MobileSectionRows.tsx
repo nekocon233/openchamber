@@ -1,3 +1,4 @@
+import { MachineIcon } from '@/components/icon/MachineIcon';
 import React from 'react';
 import { FolderFailureText } from '@/components/session/sidebar/list/FolderFailureText';
 import { useResumeOpenCodeFolder } from '@/components/projects/useOpenCodeTrustPause';
@@ -10,7 +11,7 @@ import { ACTIVITY_TITLE_KEY, isBuiltinActivityKey } from '@/components/session/s
 import type { SessionSidebarRow } from '@/components/session/sidebar/sessionSidebarRowModel';
 import { CollapsedSessionActivityIndicator } from '@/components/session/sidebar/sessions/collapsedActivityIndicator';
 import { FileTreeChevron } from '@/components/views/files/FileTreeRowParts';
-import { ProjectMachineMark } from '@/components/session/sidebar/works/MachineStatus';
+import { MachineStatusMark, ProjectMachineMark } from '@/components/session/sidebar/works/MachineStatus';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { formatProjectLabel } from '@/components/session/sidebar/utils';
@@ -68,6 +69,34 @@ export const MobileZoneHeader: React.FC<{
   return <MobileCaption label={row.label ?? (isBuiltinActivityKey(row.activityKey) ? t(ACTIVITY_TITLE_KEY[row.activityKey]) : '')} collapsed={row.collapsed} statusIndicator={statusIndicator} onToggle={onToggle} />;
 };
 
+const MobileComputerHeading: React.FC<{
+  nodeId: string | null;
+  label: string;
+  collapsed: boolean;
+  statusIndicator: React.ReactNode;
+  onToggle: () => void;
+}> = ({ nodeId, label, collapsed, statusIndicator, onToggle }) => {
+  const { t } = useI18n();
+  return (
+    <button
+      type="button"
+      className={cn(SECTION_HEADER_CLASS, 'w-full')}
+      onClick={() => {
+        if (!putAwayRevealed()) onToggle();
+      }}
+      aria-expanded={!collapsed}
+      aria-label={collapsed ? t('sessions.sidebar.group.expandAria', { label }) : t('sessions.sidebar.group.collapseAria', { label })}
+      style={{ touchAction: 'manipulation' }}
+    >
+      <MachineIcon nodeId={nodeId} className="size-4 shrink-0 text-muted-foreground" />
+      <span dir="auto" className="min-w-0 truncate typography-ui-label font-semibold text-foreground">{label}</span>
+      {nodeId ? <MachineStatusMark nodeId={nodeId} /> : null}
+      <Icon name={collapsed ? 'arrow-right-s' : 'arrow-down-s'} className="size-4 shrink-0 text-muted-foreground" />
+      {statusIndicator}
+    </button>
+  );
+};
+
 export const MobileProjectsCaption: React.FC<{
   row: Extract<SessionSidebarRow, { kind: 'caption' }>;
   onToggle: () => void;
@@ -76,6 +105,7 @@ export const MobileProjectsCaption: React.FC<{
   const statusIndicator = row.collapsed && row.collapsedNodes && row.collapsedNodes.length > 0
     ? <CollapsedSessionActivityIndicator nodes={row.collapsedNodes} />
     : null;
+  if (row.computer) return <MobileComputerHeading nodeId={row.computer.nodeId} label={row.label ?? ''} collapsed={row.collapsed} statusIndicator={statusIndicator} onToggle={onToggle} />;
   return <MobileCaption label={row.label ?? t('sessions.sidebar.activity.projectsTitle')} collapsed={row.collapsed} statusIndicator={statusIndicator} onToggle={onToggle} />;
 };
 

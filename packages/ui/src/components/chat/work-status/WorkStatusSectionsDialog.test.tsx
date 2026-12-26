@@ -124,7 +124,8 @@ describe('section arrangement dialog', () => {
     await act(async () => useUIStore.getState().setWorkStatusSectionOrder(['mcp', 'repository', 'session']));
     const before = order();
     await act(async () => rows()[0].click());
-    expect(useUIStore.getState().workStatusHiddenSections).toEqual(['mcp']);
+    expect(order()).not.toContain('mcp');
+    expect(useUIStore.getState().workStatusHiddenSections).toEqual(['repository']);
     expect(order()).toEqual(before);
     await act(async () => root.render(null));
     await render();
@@ -175,7 +176,7 @@ describe('section arrangement dialog', () => {
     await act(async () => dispatch('touchend', 90));
     // Workflows are not in this build and the todo tool is off here, so
     // neither section is listed.
-    expect(order()).toEqual(WORK_STATUS_SECTION_IDS.filter((id) => id !== 'workflows' && id !== 'tasks'));
+    expect(order()).toEqual(WORK_STATUS_SECTION_IDS.filter((id) => id !== 'workflows' && id !== 'tasks' && id !== 'mcp'));
     await act(async () => {
       dispatch('touchstart', 18);
       await new Promise((resolve) => setTimeout(resolve, 220));

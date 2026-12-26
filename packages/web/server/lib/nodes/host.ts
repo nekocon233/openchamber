@@ -1,10 +1,12 @@
 import { z } from 'zod';
+import { machineIcon, type MachineIcon } from '../node-self/machine-icon.js';
 
 import { createNodeEnrollment, readRelayCandidate, revokeOnNode } from './enroll.js';
 import type { EnrollRequest, HubIdentity } from './enroll.js';
 import { NodeError, failureCode, failureMessage, isRouteRefusal } from './errors.js';
 import { isHubLinked, mergeRoutes } from './registry.js';
 import { absorbWindows } from './windows.js';
+import { projectsSchema, type NodeProjectEntry, type NodeSidebarEntry } from './project-report.js';
 import type { NodeRecord, NodeRegistry, NodeRoute } from './registry.js';
 import { chooseRoute } from './route-choice.js';
 import type { RouteChoice } from './route-choice.js';
@@ -38,6 +40,7 @@ export type NodeReach = 'checking' | 'online' | 'unreachable' | 'needs_update' |
 const healthSchema = z.object({ serverId: z.string().optional() }).passthrough();
 const slotsSchema = z.object({ total: z.number(), busy: z.number(), free: z.number() });
 const statusSchema = z.object({
+  icon: machineIcon.optional().catch(undefined),
   v: z.literal(1),
   serverId: z.string(),
   name: z.string(),
@@ -49,19 +52,9 @@ const statusSchema = z.object({
   satellite: z.array(satelliteStatusSchema).optional().catch(undefined),
   agentsOff: z.array(z.string()).optional().catch(undefined),
 });
-const projectSchema = z.object({
-  projectId: z.string().optional(),
-  directory: z.string(),
-  name: z.string(),
-  identity: z.string().nullable(),
-  identityUnread: z.boolean().optional(),
-  defaultBranch: z.string().nullable(),
-  worktrees: z.array(z.object({ directory: z.string(), branch: z.string().nullable(), title: z.string().optional(), pinnedAt: z.number().optional(), pinList: z.string().optional() })),
-});
-const projectsSchema = z.object({ projects: z.array(projectSchema) });
 
 export type NodeLiveStatus = z.infer<typeof statusSchema>;
-export type NodeProjectEntry = z.infer<typeof projectSchema>;
+export type { NodeProjectEntry, NodeSidebarEntry };
 
 interface NodeState {
   reach: NodeReach;
@@ -69,6 +62,8 @@ interface NodeState {
   routeKey: string | null;
   status: NodeLiveStatus | null;
   projects: NodeProjectEntry[] | null;
+  sidebar: NodeSidebarEntry | null;
+  chatsRoots: string[] | null;
   projectsReadAt: number;
   readingProjects: Promise<void> | null;
   error: string | null;
@@ -91,6 +86,7 @@ interface KnownNodes {
 }
 
 export interface NodeView {
+  icon?: MachineIcon;
   id: string;
   linked: boolean;
   removal: 'pending' | null;
@@ -195,7 +191,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
   const stateOf = (nodeId: string) => {
     let state = states.get(nodeId);
     if (!state) {
-      state = { reach: 'checking', route: null, routeKey: null, status: null, projects: null, projectsReadAt: -Infinity, readingProjects: null, error: null, errorCode: null, failures: 0, checkedAt: null, timer: null, probing: null, connections: new Map(), controlConnected: false, wantedAt: -Infinity, demandAt: -Infinity, retryAt: -Infinity, demandRelay: false };
+      state = { reach: 'checking', route: null, routeKey: null, status: null, projects: null, sidebar: null, chatsRoots: null, projectsReadAt: -Infinity, readingProjects: null, error: null, errorCode: null, failures: 0, checkedAt: null, timer: null, probing: null, connections: new Map(), controlConnected: false, wantedAt: -Infinity, demandAt: -Infinity, retryAt: -Infinity, demandRelay: false };
       states.set(nodeId, state);
     }
     return state;
@@ -259,9 +255,16 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     return { connection, status, reach: 'online' as const };
   };
 
-  const readProjects = async (connection: RouteConnection, token: string) => {
+  const readProjects = async (connection: RouteConnection, token: string, previous: NodeProjectEntry[] | null) => {
     const answer = await sendToNode(connection, { path: '/api/openchamber/node/projects', headers: { authorization: `Bearer ${token}` }, timeoutMs: PROJECTS_TIMEOUT_MS });
-    return answer.status === 200 ? parseJsonAnswer(answer, projectsSchema)?.projects ?? null : null;
+    const report = answer.status === 200 ? parseJsonAnswer(answer, projectsSchema) : null;
+    if (!report) return null;
+    const projects = report.projects.map((project) => {
+      if (!project.worktreesUnread) return project;
+      const last = previous?.find((entry) => entry.directory === project.directory && entry.projectId === project.projectId);
+      return { ...project, worktrees: last?.worktrees ?? [] };
+    });
+    return { projects, sidebar: report.sidebar, chatsRoots: report.chatsRoots ?? null };
   };
 
   const isLive = (nodeId: string, state: NodeState) => !closed && states.get(nodeId) === state;
@@ -315,9 +318,13 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
       state.checkedAt = now();
       if (verified || `${state.reach}:${state.route}` !== before) changed(nodeId, true);
       if (!state.readingProjects && result.status && token && now() - state.projectsReadAt >= PROJECTS_MAX_AGE_MS) {
-        state.readingProjects = readProjects(result.connection, token).then((projects) => {
-          if (isLive(nodeId, state) && projects && JSON.stringify(state.projects) !== JSON.stringify(projects)) {
+        state.readingProjects = readProjects(result.connection, token, state.projects).then((answer) => {
+          if (!answer) return;
+          const { projects, sidebar = null, chatsRoots = null } = answer;
+          if (isLive(nodeId, state) && JSON.stringify([state.projects, state.sidebar, state.chatsRoots]) !== JSON.stringify([projects, sidebar, chatsRoots])) {
             state.projects = projects;
+            state.sidebar = sidebar;
+            state.chatsRoots = chatsRoots;
             changed(nodeId, true);
           }
         }).catch(() => undefined).finally(() => {
@@ -325,7 +332,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
           state.readingProjects = null;
         });
       }
-      const last = result.status ? { version: result.status.version, platform: result.status.platform, capabilities: result.status.capabilities } : node.last;
+      const last = result.status ? { version: result.status.version, platform: result.status.platform, capabilities: result.status.capabilities, ...(result.status.icon && { icon: result.status.icon }) } : node.last;
       if (!node.lastSeenAt || now() - Date.parse(node.lastSeenAt) >= HEALTH_INTERVAL_MS || JSON.stringify(node.last) !== JSON.stringify(last)) {
         void registry.update(nodeId, (entry) => isLive(nodeId, state) && entry.clientId === node.clientId ? { ...entry, lastSeenAt: new Date(now()).toISOString(), last } : entry, true)
           .catch(() => logger.warn?.(`[nodes] could not save the last status of machine ${nodeId}`));
@@ -368,9 +375,11 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     const state = states.get(node.id);
     const linkFailure = state?.reach === 'refused' ? linkFailures.get(node.id) : undefined;
     const accessRevoked = linkFailure?.code === 'account_access_revoked' ? linkFailure : undefined;
+    const icon = state?.status?.icon ?? node.last?.icon;
     return {
       id: node.id,
       linked: true,
+      ...(icon && { icon }),
       removal: node.removal ?? null,
       name: node.name,
       serverId: node.serverId,
@@ -533,11 +542,28 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     return view(node);
   };
 
-  const rename = (nodeId: string, name: string) => registry.update(nodeId, (node) => ({ ...node, name: name.trim().slice(0, 80) || node.name }));
+  const updateKnown = async (nodeId: string, mutate: (node: NodeRecord) => NodeRecord) => {
+    const updated = await registry.update(nodeId, mutate);
+    if (updated) invalidateKnown();
+    return updated;
+  };
 
-  const setAuto = (nodeId: string, auto: boolean) => registry.update(nodeId, (node) => ({ ...node, auto }));
+  const rename = (nodeId: string, name: string) => updateKnown(nodeId, (node) => ({ ...node, name: name.trim().slice(0, 80) || node.name }));
 
-  const setAgents = (nodeId: string, agents: boolean) => registry.update(nodeId, (node) => ({ ...node, agents }));
+  const setAuto = (nodeId: string, auto: boolean) => updateKnown(nodeId, (node) => ({ ...node, auto }));
+
+  const setAgents = (nodeId: string, agents: boolean) => updateKnown(nodeId, (node) => ({ ...node, agents }));
+
+  const extensionChatPermissions = async (nodeId: string) =>
+    (await registry.list()).find((node) => node.id === nodeId)?.extensionChatPermissions ?? {};
+
+  const setExtensionChatPermission = (nodeId: string, guestId: string, decision: { storageId: string; allowed: boolean } | null) =>
+    registry.update(nodeId, (node) => {
+      const permissions = { ...node.extensionChatPermissions };
+      if (decision === null) delete permissions[guestId];
+      else permissions[guestId] = decision;
+      return { ...node, extensionChatPermissions: permissions };
+    });
 
   const revokeOn = async (node: NodeRecord, token: string) => {
     for (const route of node.routes) {
@@ -673,12 +699,23 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     if (!connected && state.route !== 'relay') schedule(nodeId, 0);
   };
 
+  const acceptIcon = (nodeId: string, icon: MachineIcon) => {
+    const state = states.get(nodeId);
+    if (!state?.status || state.status.icon === icon) return;
+    state.status = { ...state.status, icon };
+    void registry.update(nodeId, entry => entry.last && entry.serverId === state.status?.serverId
+      ? { ...entry, last: { ...entry.last, icon } } : entry, true)
+      .catch(() => logger.warn?.(`[nodes] could not cache the icon of machine ${nodeId}`));
+    changed(nodeId, true);
+  };
+
   const acceptStatus = <Status,>(nodeId: string, value: Status) => {
     const state = states.get(nodeId);
     const parsed = statusSchema.safeParse(value);
     if (!state || !parsed.success || state.reach !== 'online') return false;
     const node = known.nodes.find((entry) => entry.id === nodeId);
     if (node && parsed.data.serverId !== node.serverId) return false;
+    if (parsed.data.icon) acceptIcon(nodeId, parsed.data.icon);
     state.status = parsed.data;
     state.checkedAt = now();
     return true;
@@ -703,7 +740,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
 
   const liveOf = (nodeId: string) => {
     const state = states.get(nodeId);
-    return { reach: state?.reach ?? 'checking', route: state?.route ?? null, status: state?.status ?? null, projects: state?.projects ?? null, checkedAt: state?.checkedAt ?? null };
+    return { reach: state?.reach ?? 'checking', route: state?.route ?? null, status: state?.status ?? null, projects: state?.projects ?? null, sidebar: state?.sidebar ?? null, chatsRoots: state?.chatsRoots ?? null, checkedAt: state?.checkedAt ?? null };
   };
 
   const demandRoute = async (nodeId: string, signal: AbortSignal, retry = false) => {
@@ -735,11 +772,13 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
 
   return {
     start, list, add, link, retry, rename, setAuto, setAgents, remove, close,
+    extensionChatPermissions, setExtensionChatPermission,
     known: readKnown,
     isKnown: async (nodeId: string) => (await readKnown()).some((entry) => entry.id === nodeId),
     reachOf: (nodeId: string) => states.get(nodeId)?.reach ?? null,
-    request, openSocket, hostOf, want, open, isWanted, setControlConnected, acceptStatus, rereadProjects, keepRelayProjectsFresh, liveOf, demandStatus, onChange,
+    request, openSocket, hostOf, want, open, isWanted, setControlConnected, acceptStatus, acceptIcon, rereadProjects, keepRelayProjectsFresh, liveOf, demandStatus, onChange,
     tokenOf: (nodeId: string) => registry.tokenOf(nodeId),
+    nameOf: async (nodeId: string) => (isBlocked() ? '' : (await readKnown()).find((node) => node.id === nodeId)?.name ?? ''),
     isBlocked,
   };
 }

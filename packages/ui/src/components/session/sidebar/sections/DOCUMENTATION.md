@@ -14,6 +14,8 @@ with its named pin lists. How the rows are drawn stays with the row model
 - `sectionMembership.ts`: `resolveVisibleSidebarSections` (what this surface
   draws, the section being edited included) and
   `resolveSidebarSectionMembership` (which works each section lists).
+- `sidebarComputers.ts`: the same two steps once per computer, and the headings
+  between them, for Separate by machine (`../DOCUMENTATION.md`, *Machines*).
 - `workFacts.ts`, `useSidebarLiveFacts.ts`: what a filter is matched against.
 - `sectionActions.ts`: the editor's device-only state (`useSidebarSectionsUiStore`)
   and every write of sections, visibility and pin lists.
@@ -45,11 +47,44 @@ with its named pin lists. How the rows are drawn stays with the row model
 - Facts derived from session metadata cache by record identity because records
   replace on updates and a sidebar can contain thousands of them. Subagent work
   state does not count as the user's work state.
+- With worktree grouping off, each root in a local worktree matches filters independently.
+  Its subagents contribute live activity only to their own root. A root inherits
+  the worktree's folder and pin list unless it has its own, and still counts as
+  a worktree for the Worktree condition and its exclusion (`inWorktree`).
+  Grouped, one set of facts covers the whole worktree.
+- Custom time-grouped sections support `filter.exclude`, with the same values
+  as the positive filter. Every positive category must match one of its values.
+  Any matching excluded value rejects the work, including a value also included.
+  An exclusion-only section is valid. Empty exclusions have no effect.
+- Clicking a selected chip's label toggles its exclusion. Excluded chips show
+  "Not" and expose the pressed state. The separate cross removes either kind.
+  The editor normally selects one activity, included or excluded. Imported
+  positive and negative activity bounds are both shown; removing either bound
+  preserves the other. Whole-project grouping still keeps only positive project
+  IDs. Built-in filters do not change.
+- Exclusions use the same live, plan, and hourly activity dependencies as
+  included conditions. Running and Needs an answer can both match one work.
+  Excluding Running therefore excludes that work even while it needs an answer.
+  A separate Needs an answer section can still show it.
+- "Not Plan" requires a successful plan snapshot for the work's project.
+  Loading, a failed first read, and an unresolved project do not prove absence.
+  A failed refresh keeps the last successful snapshot. A project marked loaded
+  by a note or todo write has not read its plans: Not Plan matches there only
+  once `plansLoaded` is set, and a shown plan section reads them. Plan knowledge uses
+  sidebar project IDs, while the context store uses path-derived storage IDs.
+  The project-context reader is local to the current server. A virtual machine
+  project path cannot prove the machine has no plans. A machine project uses
+  the complete plan snapshot from its owning machine; an offline machine,
+  failed read, or partial shared-plan listing does not match Not Plan.
+- The UI and server validate excluded values at their existing settings
+  boundaries. Existing positive-only settings need no migration. Older builds
+  do not understand exclusions and can drop them when saving sections.
+
 - A section of the user's own lists every work that matches its filter, so one
   work can show in several. In work lists what no shown section of the user's
   own lists, so it holds what is not sorted yet; the work stays in work
-  everywhere else. A section filtered by state (`states`) takes nothing from In
-  work, nor does a group of projects. Hidden sections take nothing, and the
+  everywhere else. A section filtered by state (`states`, included or excluded)
+  takes nothing from In work, nor does a group of projects. Hidden sections take nothing, and the
   order does not matter. The section's one choice is about projects: with "Also show
   under projects" off (`claims`), its works leave their projects; on, they stay
   there too and leave them only during a search. Pinned and In work have the
@@ -117,6 +152,24 @@ with its named pin lists. How the rows are drawn stays with the row model
   Projects can be moved in the manager like any other section. Its heading
   is absent in both groupings in the app sidebar. Older clients can still read
   and write their stored `projects` entry in `sidebarHiddenSections`.
+- Starting a chat while Chats is hidden shows the section, since the chat would
+  otherwise be listed nowhere, and from then on the section follows the chats
+  (`chatsSectionFollowsChats`, the runtime key it was set on, stored on the
+  device): `sync/chats-section-visibility.ts` hides it when the last top-level
+  chat leaves the loaded list (deleted, archived, moved into a project, here or
+  on another device) and shows it when one comes back: an undone archive, or
+  any new chat, since a chat must never be listed nowhere. Subsessions do not count, since a deleted chat's subsessions stay in
+  the list until the server's events remove them. Any other change to the
+  section's visibility, by hand on this device or arriving from another one
+  through settings, ends the following, so a choice the user made is never
+  undone; another server never follows a choice made on this one. Following
+  resumes when the app comes back to its server: the first settings read after
+  a server switch rewrites the section with that server's saved value, which
+  is no one's toggle, so changes until that read lands do not end following.
+- It reacts to a chat leaving or joining the list, never to a list without
+  chats: a list still loading, a new chat that has not arrived yet, or a chats
+  folder the client does not know yet would all read as no chats. It subscribes
+  only while following, so a sidebar that was never hidden pays nothing.
 - Each page of Pages has its own switch and drag order in the manager's page
   list, opened from the Pages row's edit button as a custom section opens its
   editor. The order (`sidebarPageOrder`) and the hidden pages
@@ -143,10 +196,18 @@ with its named pin lists. How the rows are drawn stays with the row model
   session idling on a subagent, a background command, a workflow run or its
   pull request is running, and turns unread only when that work ends, though
   its record already carries `time.idle`.
+- Waiting on you matches a work with a top-level session whose last reply seems
+  to wait for the user (`isWaitingOnYou`) and that is not running. A subagent's
+  sign does not count. It is a classification model's guess, stored by the
+  server (`packages/web/server/lib/session-work/DOCUMENTATION.md`), so without
+  a classification provider the state matches nothing.
 - The Plan link comes from Knowledge, which lives outside the session. Its one
   store is read once through the background gate while a shown section asks for
   plans, and again on every `project-context-changed`; nothing polls. A
   section's project filter still applies to the sessions it lists.
+  Machine reads use the paired route and that machine's own project ID.
+  Changes carry their machine ID so an identical local path does not refresh
+  a different project's plans.
 - A pin's list lives where the pin does: `openchamber.pinned.list` in session
   metadata, `<at> <list>` in the branch's `openchamberPinned` for a worktree.
   Pinned lists the pins with no list. Deleting a list takes it out of every
@@ -164,6 +225,13 @@ noise and what was not sorted yet could not be seen (#6220; maintainer,
 mean something else; first match by order was tried and removed on 2026-10-31,
 because dragging a section then changed what others listed. State sections are
 excluded because their rows come and go with every turn.
+
+### Why exclusion chips keep separate removal controls
+
+The label toggles inclusion and exclusion, while the cross removes the value.
+This preserves explicit removal and gives keyboard users a named exclusion toggle.
+Exclusions reuse the existing filter categories, without adding nested rules or
+changing section order, claims, or the work facts.
 
 ### Why sections are filters over works and not a second list of sessions
 

@@ -1,6 +1,8 @@
 import { listGitIdentitiesForResponse, registerCatalogIdentityRoute } from './catalog-git-identities.js';
 import { createSkillClientFactory, withSkillBody } from './skill-body.js';
 import { createSkillDiscovery } from './skill-discovery.js';
+import { createSkillListReader } from './skill-list-read.js';
+import { waitForLocationPlugins } from './location-plugins.js';
 import { buildAppliedResponse } from './config-mutation-response.js';
 import { skillSwitchRequestSchema } from './config-v2.js';
 import { setSkillEnabled } from './skill-switch.js';
@@ -13,6 +15,7 @@ import { syncUserSkills } from '../skills-catalog/user-sync.js';
 import { appendInstalledSources, readInstalledSources, removeInstalledSources } from '../skills-catalog/installed-sources.js';
 import { getSkillDirAt, serializeSkillWrite } from './skills.js';
 import { catalogInstallation, checkedInstallationId, validSkillFolder } from './catalog-installation.js';
+import { retainedSkillSources } from './skill-deletion.js';
 import type { Application, Request } from '../shared/http-contracts.js';
 import type { JsonObject, JsonValue } from '../shared/json-values.js';
 import type { createProjectDirectoryRuntime } from '../projects/project-directory-runtime.js';
@@ -29,7 +32,7 @@ import type { parseSkillRepoSource } from '../skills-catalog/source.js';
 import type { SKILL_SCOPE } from './config-files.js';
 import type { createOpenCodeLifecycleRuntime } from './lifecycle.js';
 import type { readSkillSupportingFile, writeSkillSupportingFile, deleteSkillSupportingFile } from './skill-files.js';
-import type { ListedSkill, ParsedSkillFiles, createSkill, deleteSkill, discoverSkills, getSkillSources, isManagedSkillPath, mergeDiscoveredSkills, renameSkill, updateSkill } from './skills.js';
+import type { ListedSkill, createSkill, deleteSkill, discoverSkills, getSkillSources, isManagedSkillPath, mergeDiscoveredSkills, renameSkill, updateSkill } from './skills.js';
 
 type Directory = string | null;
 type SkillSource = ListedSkill['source'];
@@ -248,6 +251,7 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
   };
 
   const openCodeClient = createSkillClientFactory(getOpenCodeAuthHeaders, buildOpenCodeUrl);
+  const readSkillList = createSkillListReader({ discoverSkills, mergeDiscoveredSkills, isManagedSkillPath });
   const { fetchOpenCodeDiscoveredSkills } = createSkillDiscovery({
     fs, path, os, SKILL_SCOPE, getOpenCodePort, isManagedSkillPath, openCodeClient,
   });
@@ -269,27 +273,12 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
       if (error) {
         return res.status(400).json({ error });
       }
-      const openCodeSkills = await fetchOpenCodeDiscoveredSkills(directory, req);
-      const parsedFiles: ParsedSkillFiles = new Map();
-      const localSkills = await discoverSkills(directory, { parsedFiles });
-      const skills = mergeDiscoveredSkills(openCodeSkills ?? [], localSkills);
-
-      const enrichedSkills = [];
-      for (const skill of skills) {
-        const sources = await getSkillSources(skill.name, directory, skill, { includeSupportingFiles: false, parsedFiles });
-        const skillPath = isString(skill.path) ? skill.path : null;
-        enrichedSkills.push({
-          ...skill,
-          sources,
-          renamable: Boolean(
-            skillPath
-            && skillPath !== '<built-in>'
-            && isManagedSkillPath(skillPath, directory)
-          ),
-        });
-      }
-
-      res.json(buildSkillListResponse(enrichedSkills, getManagedOpenCodeProcessEnv(), openCodeSkills === null));
+      const scope = `${req.query.machineOnly === '1' ? 'machine' : 'project'}:${directory ?? ''}`;
+      const list = await readSkillList(scope, directory, async () => {
+        if (getOpenCodePort()) await waitForLocationPlugins(openCodeClient(directory)).catch(() => false);
+        return fetchOpenCodeDiscoveredSkills(directory, req);
+      });
+      res.json(buildSkillListResponse(list.skills, getManagedOpenCodeProcessEnv(), !list.complete));
     } catch (error) {
       console.error('Failed to list skills:', error);
       res.status(500).json({ error: 'Failed to list skills' });
@@ -941,21 +930,22 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
       const scope = asNonEmptyString(req.query.scope);
       const source = asNonEmptyString(req.query.source);
       let location: Parameters<typeof deleteSkill>[2];
-      if (scope || source) {
-        if (!isScope(scope) || !isSource(source)) {
+      const installationId = asNonEmptyString(req.query.installationId);
+      if (scope || source || req.query.installationId !== undefined) {
+        if (!isScope(scope) || !isSource(source) || (req.query.installationId !== undefined && !installationId)) {
           return res.status(400).json({ error: 'scope must be user or project and source opencode, claude or agents' });
         }
-        location = { scope, source };
+        location = { scope, source, installationId: installationId ?? undefined };
       }
 
       await serializeSkillWrite(async () => {
         const folder = location && getSkillDirAt(location, skillName, directory);
-        const installationId = checkedInstallationId(folder, asNonEmptyString(req.query.installationId));
+        const id = checkedInstallationId(folder, installationId?.startsWith('root:') ? null : installationId);
+        const keep = retainedSkillSources(location, id, directory);
         const projectDirectory = directory ? fs.realpathSync(directory) : null;
+        const keepCanonical = retainedSkillSources(location, id, projectDirectory);
         deleteSkill(skillName, directory, location, () => {
-          removeInstalledSources(skillName, undefined, location ? (entry) => installationId
-            ? entry.installationId !== installationId
-            : entry.scope !== scope || entry.source !== source || (scope === 'project' && entry.directory !== directory && (!projectDirectory || entry.projectDirectory !== projectDirectory)) : undefined);
+          removeInstalledSources(skillName, undefined, keep && keepCanonical ? (entry) => keep(entry) && keepCanonical(entry) : undefined);
         });
       });
       res.json(buildAppliedResponse(

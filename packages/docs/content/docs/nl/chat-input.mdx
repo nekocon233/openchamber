@@ -69,19 +69,33 @@ U kunt ook een afbeelding plakken of een bestand rechtstreeks op het chatvak sle
 
 Bij Word-, PowerPoint-, Excel- en OpenDocument-bestanden (docx, pptx, xlsx, odt, odp, ods) die je neerzet, plakt of kiest, vraagt OpenChamber wat ermee moet. **Ongewijzigd bijvoegen** zet het origineel waar OpenCode draait en linkt het via het pad, zodat de agent het met eigen tools opent. **Omzetten naar tekst** stuurt de uitgehaalde tekst. Een vaste keuze maak je in **Instellingen → Chat**, bij **Office-documenten**. Een bestand dat je uit het Files-paneel sleept of met `@` noemt, werkt zoals voorheen.
 
+## Opgemaakte tekst plakken
+
+Kopieer opgemaakte tekst, bijvoorbeeld uit Word, Outlook, Google Docs of van een webpagina, en plak die in het chatvak. OpenChamber behoudt de opmaak als Markdown (platte tekst met eenvoudige tekens), zodat de agent ziet wat je hebt benadrukt: vet, cursief, links, koppen, lijsten en codeblokken. Een lang geplakt stuk tekst dat het chatvak als bestand wil bijvoegen, behoudt dezelfde Markdown.
+
+Sommige dingen die je plakt blijven platte tekst: code die je uit een editor of terminal kopieert, cellen uit een spreadsheet en alles wat uit de chat van OpenChamber komt. In shell-modus (een bericht dat met `!` begint) is plakken altijd platte tekst.
+
+Zo plak je alleen platte tekst:
+
+- In een browser druk je op **Ctrl+Shift+V** in Windows en Linux, of op **Cmd+Option+Shift+V** in macOS (**Cmd+Shift+V** in Firefox).
+- In de desktop-app druk je in Windows en Linux op **Ctrl+Shift+V**. Op elk systeem kun je met de rechtermuisknop op het chatvak klikken en **Plak en pas stijl aan** kiezen.
+
+OpenChamber voegt in de VS Code-extensie en de telefoon-apps geen eigen manier toe om platte tekst te plakken.
+
 ## Een shell-opdracht uitvoeren
 
 Begin het bericht met `!`; OpenChamber voert het uit als shell-opdracht en stuurt niets naar de agent. Druk op **Esc**, of verwijder terug tot een leeg vak, om de shellmodus te verlaten.
 
 ## Toetsenbord
 
-- **Enter** verstuurt en **Shift+Enter** begint een nieuwe regel. In **Instellingen → Chat** kunt u ze omwisselen, zodat Enter een regel afbreekt en **Ctrl/Cmd+Enter** verstuurt. Ctrl/Cmd+Enter verstuurt altijd.
+- **Enter** verstuurt en **Shift+Enter** begint een nieuwe regel. In **Instellingen → Chat** kunt u ze omwisselen, zodat Enter een regel afbreekt en **Ctrl/Cmd+Enter** verstuurt.
+- Terwijl de agent antwoordt, volgt uw primaire sneltoets voor verzenden **Instellingen → Chat → Gedrag bij aanvullende berichten**, dus **Bijsturen** of **Wachtrij**. Gebruik de alternatieve sneltoets om voor een enkel bericht het tegenovergestelde te doen: **Ctrl/Cmd+Enter** wanneer Enter verstuurt, of **Ctrl/Cmd+Shift+Enter** wanneer Ctrl/Cmd+Enter verstuurt. Bijsturen met een concept verstuurt alleen dat concept en laat bestaande berichten in de wachtrij staan.
 - **ArrowUp** en **ArrowDown** halen eerdere berichten terug.
 - Met een kiezer open verplaatsen **Ctrl+N** en **Ctrl+P** u erdoorheen, kiest **Enter** of **Tab**, en sluit **Esc** hem.
 
-In de uitgebreide composer begint Enter altijd een nieuwe regel en verstuurt **Ctrl/Cmd+Enter**.
+In de uitgebreide composer op de desktop begint Enter altijd een nieuwe regel, gebruikt **Ctrl/Cmd+Enter** uw ingestelde gedrag bij aanvullende berichten en gebruikt **Ctrl/Cmd+Shift+Enter** het tegenovergestelde gedrag.
 
-Op een telefoon begint Enter altijd een nieuwe regel. Versturen doe je met de verzendknop of **Ctrl/Cmd+Enter**.
+Op een telefoon, ook in de composer op volledig scherm, begint Enter een nieuwe regel tenzij **Returntoets verstuurt** is ingeschakeld. Met een fysiek toetsenbord gebruikt **Ctrl/Cmd+Enter** uw gedrag bij aanvullende berichten en gebruikt **Ctrl/Cmd+Shift+Enter** het tegenovergestelde wanneer Enter een nieuwe regel begint; wanneer **Returntoets verstuurt** is ingeschakeld, gebruikt **Enter** uw gedrag bij aanvullende berichten en gebruikt **Ctrl/Cmd+Enter** het tegenovergestelde.
 
 ## Zie ook
 

@@ -239,6 +239,7 @@ export const parseFollowUpQueueItem = (
     'attachments',
     'additionalParts',
     'agentMentionName',
+    'action', 'actionId', 'actionSelection',
     'createdAt',
     'status',
     'sendConfig',
@@ -304,6 +305,14 @@ export const parseFollowUpQueueItem = (
     };
   }
 
+  const compact = value.action === 'compact';
+  if (value.action !== undefined && !compact) throw new Error('Invalid follow-up action');
+  if (!compact && (value.actionId !== undefined || value.actionSelection !== undefined)) throw new Error('Missing follow-up action');
+  if (compact && (value.goal !== undefined || attachments?.length || additionalParts?.length
+    || typeof value.actionId !== 'string' || !/^msg_[A-Za-z0-9]{8,64}$/.test(value.actionId)
+    || (value.actionSelection !== undefined && (value.actionSelection !== 'captured' || !value.sendConfig)))) {
+    throw new Error('Invalid queued compaction');
+  }
   let goal: FollowUpQueueItem['goal'];
   if (value.goal !== undefined) {
     const raw = value.goal;
@@ -319,6 +328,8 @@ export const parseFollowUpQueueItem = (
 
   return {
     id: parseIdentifier(value.id, `${field}.id`),
+    ...(compact && { action: 'compact' as const, actionId: parseIdentifier(value.actionId, 'item.actionId') }),
+    ...(value.actionSelection === 'captured' && { actionSelection: value.actionSelection }),
     messageId: value.messageId === null ? null : parseIdentifier(value.messageId, `${field}.messageId`),
     content,
     ...(attachments ? { attachments } : {}),
@@ -509,6 +520,7 @@ const additionalPartsEqual = (
 export const followUpQueueItemsEqual = (left: FollowUpQueueItem, right: FollowUpQueueItem): boolean => (
   left.id === right.id
   && left.messageId === right.messageId
+  && left.action === right.action && left.actionId === right.actionId && left.actionSelection === right.actionSelection
   && left.content === right.content
   && left.agentMentionName === right.agentMentionName
   && left.createdAt === right.createdAt
