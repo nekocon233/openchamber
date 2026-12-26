@@ -72,6 +72,7 @@ mock.module('@/sync/sync-context', () => ({
   useScopedBlockingForms: () => React.useSyncExternalStore(subscribePendingForms, () => pendingForms),
   useRecoveredQuestions: useDeferredQuestions,
   useSessions: () => [],
+  useSession: () => undefined,
 }));
 mock.module('@/components/icon/Icon', () => ({ Icon: () => null }));
 
@@ -532,6 +533,34 @@ describe('questions in the chat', () => {
       await type(shownDock(), 'Bob');
       await click(button(shownDock(), en['chat.formCard.submit']));
       expect([label, calls]).toEqual([label, [{ kind: 'reply', sessionID: second.sessionID, formID: 'form-same', answer: { codename: 'Borealis', owner: 'Bob' } }]]);
+    }
+  });
+
+  test('answers two sessions sharing a form id from the parent dock and transcript', async () => {
+    const parent = { ...noteOnly(), id: 'form-shared', title: 'Parent question' };
+    const child = { ...parent, sessionID: 'session-child', title: 'Child question' };
+
+    for (const inChat of [false, true]) {
+      await render(null);
+      resetFormDrafts();
+      calls = [];
+      pendingForms = [parent, child];
+      await render(inChat
+        ? <TranscriptForms sessionId={parent.sessionID} directory="/project" />
+        : <FormDock sessionId={parent.sessionID} directory="/project" hidden={false} />);
+      const panel = () => inChat
+        ? dom.container.querySelector<HTMLElement>('[data-waiting-page]')!
+        : [...dom.container.querySelectorAll<HTMLElement>('[role="dialog"]')].at(-1)!;
+      await type(panel(), 'first');
+      await click(button(panel(), en['chat.formCard.submit']));
+      await act(async () => refreshPendingForms([child]));
+      await type(panel(), 'second');
+      await click(button(panel(), en['chat.formCard.submit']));
+
+      expect(calls).toEqual([
+        { kind: 'reply', sessionID: parent.sessionID, formID: parent.id, answer: { note: 'first' } },
+        { kind: 'reply', sessionID: child.sessionID, formID: child.id, answer: { note: 'second' } },
+      ]);
     }
   });
 

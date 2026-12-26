@@ -36,6 +36,7 @@ interface PushSubscription {
 
 interface UiVisibility {
   visible: boolean;
+  desktopActive: boolean;
   updatedAt: number;
   platform: string | undefined;
 }
@@ -375,7 +376,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
     }
   };
 
-  const sendPushToAllUiSessions = async <Payload>(payload: Payload, options: { requireNoSse?: boolean } & PushDeadline = {}) => {
+  const sendPushToAllUiSessions = async <Payload>(payload: Payload, options: { requireNoSse?: boolean; suppressMobilePushWhileDesktopActive?: boolean } & PushDeadline = {}) => {
     const requireNoSse = options.requireNoSse === true;
     const store = await readPushSubscriptionsFromDisk();
     const invalidSessionKeys = await getInvalidSessionKeys();
@@ -386,7 +387,9 @@ export const createPushRuntime = (deps: PushDependencies) => {
     const devices = await deliverableDevices(registrations, invalidSessionKeys, (device) => device.endpoint, removePushSubscription);
     const sent = await Promise.all(devices.map(async (sub) => {
       if (requireNoSse) {
-        const suppressed = isMobilePlatform(sub.platform) ? isAnyInteractiveClientVisible() : isAnyUiVisible();
+        const suppressed = isMobilePlatform(sub.platform)
+          ? isAnyInteractiveClientVisible(options.suppressMobilePushWhileDesktopActive)
+          : isAnyUiVisible();
         if (suppressed) return false;
       }
       return sendPushToSubscription(sub, payload, options);
@@ -397,7 +400,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
   const MOBILE_PLATFORMS = new Set(['ios', 'android']);
   const isMobilePlatform = (platform: string | undefined) => platform !== undefined && MOBILE_PLATFORMS.has(platform);
 
-  const updateUiVisibility = (authValue: NotificationAuth | string | null, visible: boolean, platform?: string, clientId?: string) => {
+  const updateUiVisibility = (authValue: NotificationAuth | string | null, visible: boolean, platform?: string, clientId?: string, desktopActive?: boolean) => {
     const auth = parseNotificationRegistrationAuth(authValue);
     if (!auth) return;
     const now = Date.now();
@@ -412,7 +415,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
     const existing = entry.clients.get(clientKey);
     const nextPlatform = isString(platform) && platform ? platform : existing?.platform;
     entry.clients.delete(clientKey);
-    entry.clients.set(clientKey, { visible: Boolean(visible), updatedAt: now, platform: nextPlatform });
+    entry.clients.set(clientKey, { visible: Boolean(visible), desktopActive: desktopActive === true, updatedAt: now, platform: nextPlatform });
     if (entry.clients.size > MAX_VISIBILITY_CLIENTS_PER_TOKEN) {
       const oldest = entry.clients.keys().next().value;
       if (oldest !== undefined) entry.clients.delete(oldest);
@@ -431,13 +434,12 @@ export const createPushRuntime = (deps: PushDependencies) => {
     return false;
   };
 
-  const isAnyInteractiveClientVisible = () => {
+  const isAnyInteractiveClientVisible = (includeDesktopActivity = false) => {
     pruneUiVisibility();
     for (const entry of uiVisibilityByIdentity.values()) {
       for (const state of entry.clients.values()) {
-        if (state.visible === true && !isMobilePlatform(state.platform)) {
-          return true;
-        }
+        if (state.visible && !isMobilePlatform(state.platform)) return true;
+        if (includeDesktopActivity && state.platform === 'desktop' && state.desktopActive) return true;
       }
     }
     return false;

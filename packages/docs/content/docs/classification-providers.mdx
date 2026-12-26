@@ -16,6 +16,7 @@ Jev never writes code or replies in your chat. It only returns a verdict, and Op
 | [Permissions & safety net](/permissions/) | Should the agent ask you before running this action? |
 | [Auto model routing](/auto-model-routing/) | Which of your categories does this prompt belong to? |
 | [Sessions in work](/sessions-in-work/) | Does this turn look like the end of the work? |
+| [Waiting on you](/sessions-in-work/#waiting-on-you) | Does this reply wait for your answer or decision? |
 | [Session recap and suggestion](/sessions-in-work/#recap-and-next-message-suggestion) | Is a recap or a suggested next message worth generating after this turn? |
 
 Without a provider, the safety net and Auto are hidden, and sessions in work get no "looks done" hint. Sessions still go into work when you send a message. Recaps and suggestions still work, just without the filter.
@@ -55,7 +56,7 @@ Uses the AI Gateway API key saved in OpenCode, billed to your Vercel account. A 
 
 ### Google Gemini
 
-Uses Gemini Decision 1, Google's own decision model, through Google's Decisions API, billed to your Google account. OpenChamber asks it the same questions it asks Jev. On Google's free tier, Google may use what it receives to improve its products ([Gemini API terms](https://ai.google.dev/gemini-api/terms#data-use-unpaid)).
+Uses Google's Decisions API, billed to your Google account. Gemini Decision 1 is the default. Choose Decision 2 in the Gemini decision model setting to try it, or switch back to Decision 1 at any time. The model choice doesn't change your key or provider. Decision 2 can classify the same input differently; check its behavior before relying on your existing thresholds. OpenChamber asks it the same questions it asks Jev. On Google's free tier, Google may use what it receives to improve its products ([Gemini API terms](https://ai.google.dev/gemini-api/terms#data-use-unpaid)).
 
 1. Get an API key from [Google AI Studio](https://aistudio.google.com/apikey).
 2. Paste it into the **Gemini API key** field and press **Save**.

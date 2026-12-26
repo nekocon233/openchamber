@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { Window } from 'happy-dom';
 import { requireTheme } from './definition';
 import { CSSVariableGenerator } from './cssGenerator';
 import { themeLookCss } from './themeLook';
@@ -19,8 +20,39 @@ const generator = new CSSVariableGenerator();
 const look = (extra: Partial<ThemeDefinition>) => themeLookCss(requireTheme({ ...minimal, ...extra }), (theme) => generator.generate(theme));
 
 describe('theme look', () => {
+  test('keeps the artwork visible between docked Work Status cards while filling the popover', () => {
+    const window = new Window();
+    const css = look({ background: { image: 'forest.jpg' }, parts: { workStatus: { background: '#19242a' } } });
+    window.document.body.innerHTML = `<style>aside { background-color: transparent; } ${css}</style>
+      <div class="oc-chat-frame"><aside data-theme-part="work-status" class="oc-status-column"></aside></div>`;
+    const panel = window.document.querySelector('aside')!;
+    expect(window.getComputedStyle(panel).backgroundColor).toBe('transparent');
+    panel.classList.remove('oc-status-column');
+    expect(window.getComputedStyle(panel).backgroundColor).toBe('#19242a');
+  });
+
   test('draws nothing for a theme of colors only', () => {
     expect(look({})).toBe('');
+  });
+
+  test('paints a translucent context panel once even when its content fills the canvas', () => {
+    const css = look({ parts: { contextPanel: { background: '#25252780' } } });
+    expect(css).toContain('background-color: #25252780 !important;');
+    expect(css).toContain('--background: transparent !important;');
+  });
+
+  test('keeps the window tint through a cache round trip and scopes activity overrides', () => {
+    const theme = requireTheme({ ...minimal, windowTint: '#18406080', states: { activity: { busy: { windowTint: 'rgba(20, 40, 60, 0.75)' } } } });
+    const css = look(JSON.parse(JSON.stringify(theme)));
+    expect(css).toContain(':root .oc-workspace {\n  --oc-window-tint: #18406080;');
+    expect(css).toContain(':root[data-oc-activity="busy"] .oc-workspace {\n  --oc-window-tint: rgba(20, 40, 60, 0.75);');
+    expect(css).toContain('color-mix(in srgb, #14283c 75%, var(--oc-shell-default))');
+  });
+
+  test('keeps custom chat backgrounds visible through the scrolling layer', () => {
+    expect(look({ parts: { chat: { background: '#112233' } } })).toContain('--oc-transcript-fill: transparent;');
+    expect(look({ states: { activity: { busy: { background: { dim: 0.5 } } } } }))
+      .toContain(':root[data-oc-activity="busy"] .oc-chat-frame {\n  --oc-transcript-fill: transparent;');
   });
 
   test('paints the backdrop with pattern, dimming and picture, and drops the chat fades over it', () => {
@@ -52,27 +84,39 @@ describe('theme look', () => {
 
   test('applies states in order, daypart then agent then activity', () => {
     const css = look({ states: {
-      activity: { waiting: { parts: { header: { background: '#300' } } } },
-      agent: { plan: { parts: { header: { background: '#030' } } } },
-      daypart: { morning: { parts: { header: { background: '#003' } } } },
+      activity: { waiting: { windowTint: '#300' } },
+      agent: { plan: { windowTint: '#030' } },
+      daypart: { morning: { windowTint: '#003' } },
     } });
     const order = ['data-oc-daypart="morning"', 'data-oc-agent="plan"', 'data-oc-activity="waiting"'].map((needle) => css.indexOf(needle));
     expect(order.every((index) => index >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
+  test('legacy header, sidebar and rail fills cannot split the shared window tint', () => {
+    const parts = { header: { background: '#abc123' }, sidebar: { background: '#123456' }, iconRail: { background: '#191a1c' } };
+    const theme = requireTheme({
+      ...minimal,
+      background: { image: 'forest.jpg' },
+      windowTint: '#18406080',
+      parts,
+      states: { activity: { busy: { parts } } },
+    });
+    const css = themeLookCss(theme, (value) => generator.generate(value));
+    expect(css).toContain('--oc-window-tint: #18406080;');
+    for (const part of Object.values(parts)) expect(css).not.toContain(part.background);
+  });
+
   test('scales corners and draws the parts from their values', () => {
     const css = look({
       corners: 0,
       parts: {
-        sidebar: { edge: { color: '#0b0b0b', width: 2 } },
         userMessage: { background: '#0b0b0b', foreground: '#f5e60a', corners: 'square' },
         composer: { border: { color: '#0b0b0b', width: 2 }, shadow: { color: '#000000d9', x: 6, y: 6 }, focusShadow: { color: '#e0123c', x: 6, y: 6 } },
         sessionRow: { selectedEdge: { color: '#fcee0a', width: 2 }, busy: { background: '#fcee0a14' } },
       },
     });
     expect(css).toContain('--oc-corners: 0 !important;');
-    expect(css).toContain('border-inline-end: 2px solid #0b0b0b !important;');
     expect(css).toContain('--foreground: #f5e60a !important;');
     expect(css).toContain('border-radius: 0 !important;');
     expect(css).toContain(':root [data-theme-part="composer"]:focus-within {\n  box-shadow: 6px 6px 0px 0px #e0123c !important;\n}');

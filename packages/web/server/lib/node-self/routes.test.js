@@ -24,23 +24,46 @@ const createApp = async (agentsOff = async () => false) => {
   directories.push(dataDir);
   const outbox = createDispatchOutboxStore({ dataDir });
   const writeSlotSetting = vi.fn(async () => undefined);
+  const writeIcon = vi.fn(async () => undefined);
   const app = express();
-  registerHubAgentGate(app, agentsOff);
+  registerHubAgentGate(app, agentsOff, express);
   registerNodeSelfRoutes(app, {
     readStatus: async () => ({ slots: { total: 2, busy: 0, free: 2 } }),
     readProjects: async () => [],
+    readSidebar: async () => ({ sections: [], hiddenSections: [] }),
+    chatsRoots: () => ['/srv/chats', '/home/me/.config/openchamber/chats', '/srv/chats'],
     isActiveClientToken: async () => true,
     hubOf,
     agentsOff,
     outbox,
     writeSlotSetting,
+    writeIcon,
   });
-  return { app, outbox, writeSlotSetting, dataDir };
+  return { app, outbox, writeSlotSetting, writeIcon, dataDir };
 };
+
+it('only lets a paired hub set a known machine icon', async () => {
+  const { app, writeIcon } = await createApp();
+  const path = '/api/openchamber/node/icon';
+  await request(app).put(path).send({ icon: 'linux' }).expect(403);
+  await request(app).put(path).set('authorization', 'Bearer oc_client_a').send({ icon: 'auto' }).expect(400);
+  await request(app).put(path).set('authorization', 'Bearer oc_client_a').send({ icon: 'linux' }).expect(200, { icon: 'linux' });
+  expect(writeIcon.mock.calls).toEqual([['linux']]);
+});
 
 const result = (id, hub) => ({
   id, hub, recipient: { kind: 'session', sessionId: 'ses_parent' }, sessionId: 'ses_child', text: 'done', description: 'done',
   metadata: { source: 'openchamber-session', sessionID: 'ses_child', state: 'completed' }, wake: true, at: new Date().toISOString(), acked: false,
+});
+
+describe('what a machine tells a hub about itself', () => {
+  it('names its chats roots with its projects, so the hub window can place its chats', async () => {
+    const { app } = await createApp();
+    const answer = await request(app).get('/api/openchamber/node/projects').set('authorization', 'Bearer <redacted>').expect(200);
+    expect(answer.body.chatsRoots).toContain('/srv/chats');
+    expect(answer.body.chatsRoots).toContain('/home/me/.config/openchamber/chats');
+    expect(new Set(answer.body.chatsRoots).size).toBe(answer.body.chatsRoots.length);
+  });
 });
 
 describe('what a machine answers a hub about the results it holds', () => {
@@ -58,6 +81,15 @@ describe('what a machine answers a hub about the results it holds', () => {
 
     await request(app).get('/api/openchamber/node/outbox').expect(403);
     await request(app).post('/api/openchamber/node/outbox/ack').set('authorization', 'Bearer oc_client_phone').send({ ids: [] }).expect(403);
+  });
+
+  it('hands over the wait a waiting report carries', async () => {
+    const { app, outbox } = await createApp();
+    const wait = { since: 1, at: 2, minutes: 60, first: 20, reports: 2, waitingFor: 'the build', escalated: true };
+    const entry = result('msg_0000000000000000000001', 'hub-a-server-id-000000');
+    await outbox.write({ ...entry, metadata: { ...entry.metadata, status: 'waiting', wait } });
+    const listed = await request(app).get('/api/openchamber/node/outbox').set('authorization', 'Bearer oc_client_a').expect(200);
+    expect(listed.body.entries[0].metadata.wait).toEqual(wait);
   });
 
   it('sets its agent slots only for a hub and only to a whole number from 1 to 64', async () => {
@@ -165,6 +197,18 @@ describe('a hub whose agents the owner of this machine turned off', () => {
     }
     expect(execute).not.toHaveBeenCalled();
     expect(sessions.readUsage).not.toHaveBeenCalled();
+    const leadAction = (route, action) => request(app).post(route).set('authorization', 'Bearer oc_client_a')
+      .send({ action, input: { sessionId: 'ses_lead' } });
+    for (const action of ['lead.overview', 'lead.readBrief', 'lead.refreshOverview', 'lead.strategy', 'lead.poolDetails', 'lead.answer', 'lead.avatar']) {
+      await leadAction('/API/OpenChamber/Control/', action).expect(200);
+    }
+    await leadAction('/api/openchamber/control', 'lead.handover').expect(403);
+    await leadAction('/api/openchamber/control', 'lead.digest').expect(403);
+    await leadAction('/api/openchamber/control', 'lead.team').expect(403);
+    await leadAction('/api/openchamber/node/agent-action', 'lead.answer').expect(403);
+    expect(execute.mock.calls.map(([action]) => action)).toEqual([
+      'lead.overview', 'lead.readBrief', 'lead.refreshOverview', 'lead.strategy', 'lead.poolDetails', 'lead.answer', 'lead.avatar',
+    ]);
     await request(app).get('/api/openchamber/node/status').set('authorization', 'Bearer oc_client_a').expect(200);
     await request(app).get('/api/openchamber/node/projects').set('authorization', 'Bearer oc_client_a').expect(200);
     expect(await statusesOf('Bearer oc_client_b')).toEqual([200]);

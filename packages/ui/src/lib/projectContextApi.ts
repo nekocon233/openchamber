@@ -1,6 +1,7 @@
 
 import { z } from 'zod';
 
+import { locationOf } from './locations/location';
 import { runtimeFetch } from './runtime-fetch';
 
 export interface ProjectTodoItem {
@@ -35,6 +36,10 @@ export interface ProjectPlanSession {
 const planProgressSchema = z.object({ done: z.number().int().min(0), total: z.number().int().min(1) })
   .refine((value) => value.done <= value.total);
 const planSessionSchema = z.object({ sessionId: z.string().min(1), linkedAt: z.number() });
+const machinePlansSchema = z.object({
+  plans: z.array(z.object({ session: planSessionSchema.optional() })),
+  sharedPlansError: z.null().optional(),
+});
 
 const toPlanLink = (plan: ProjectPlanLink): ProjectPlanLink => {
   const { progress, session, ...link } = plan;
@@ -60,6 +65,7 @@ export interface ProjectNote {
 }
 
 interface ProjectContextData {
+  sharedPlansError?: string | null;
   notes: ProjectNote[];
   todos: ProjectTodoItem[];
   plans: ProjectPlanLink[];
@@ -75,6 +81,8 @@ export interface ProjectRef {
   id: string;
   path: string;
 }
+
+export const resolveProjectContextId = (project: ProjectRef | null): string => project ? 'knowledge' : '';
 
 export const PROJECT_NOTE_BODY_MAX_LENGTH = 3000;
 export const PROJECT_TODO_TEXT_MAX_LENGTH = 1000;
@@ -135,6 +143,7 @@ const parseContext = (payload: unknown): ProjectContextData => {
   return {
     notes: Array.isArray(record.notes) ? record.notes : [],
     todos: Array.isArray(record.todos) ? record.todos : [],
+    ...(typeof record.sharedPlansError === 'string' && { sharedPlansError: record.sharedPlansError }),
     plans: Array.isArray(record.plans) ? record.plans.map(toPlanLink) : [],
   };
 };
@@ -147,7 +156,25 @@ export const fetchProjectContext = async (options: { signal?: AbortSignal } = {}
   if (!response.ok) {
     throw new Error(await readErrorMessage(response, 'Failed to load knowledge'));
   }
-  return parseContext(await response.json());
+  const payload: unknown = await response.json();
+  machinePlansSchema.parse(payload);
+  return parseContext(payload);
+};
+
+export const fetchMachineProjectPlanSessions = async (
+  project: ProjectRef,
+  signal: AbortSignal,
+): Promise<ReadonlySet<string>> => {
+  const location = locationOf(project.path);
+  if (location.kind !== 'node') throw new Error('Expected a machine project');
+  const response = await runtimeFetch(KNOWLEDGE_PATH, {
+    query: { directory: location.directory },
+    cache: 'no-store',
+    signal,
+  });
+  if (!response.ok) throw new Error('Failed to load machine project plans');
+  const { plans } = machinePlansSchema.parse(await response.json());
+  return new Set(plans.flatMap((plan) => plan.session ? [plan.session.sessionId] : []));
 };
 
 export const saveProjectTodos = async (todos: ProjectTodoItem[]): Promise<ProjectContextData> => {

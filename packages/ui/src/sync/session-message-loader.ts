@@ -32,13 +32,13 @@ import { dropSessionCaches } from "./session-cache"
 import { SessionCacheRetention } from "./session-cache-retention"
 import { readOpeningInbox } from "./session-opening-inbox"
 import { SESSION_CACHE_LIMIT } from "./types"
-import { fitPageToCachedWindow, isCachedTranscriptRecord } from "./transcript-cache"
+import { resolveSessionRevertMessageID, fitPageToCachedWindow, isCachedTranscriptRecord } from "./transcript-cache"
 import {
   findHistoryTrimIndex,
   hasInitialTurns,
   hasUserMessage,
   INITIAL_USER_TURNS,
-  isUserMessage,
+  isUserMessage, readOlderWindow,
   MAX_MESSAGE_PAGE_SIZE,
   refreshWindowGoal,
   trimToColdWindow,
@@ -54,7 +54,6 @@ export { getInitialPageSize }
 
 const HISTORY_MESSAGE_PAGE_SIZE = 100
 // Extra pages one interactive history action may read to reach a user prompt.
-const HISTORY_TURN_ALIGNMENT_EXTRA_PAGES = 2
 const CONSTRAINED_SESSION_CACHE_LIMIT = 6
 // An extension page is sized from the turn density already fetched, with this
 // headroom so uneven turns rarely need one more round trip.
@@ -248,7 +247,7 @@ export class SessionMessageLoader {
     const current = store.getState()
     const messages = current.message[normalized.sessionID]
     if (!messages) return false
-    if (current.session.find((session) => session.id === normalized.sessionID)?.revert) return false
+    if (resolveSessionRevertMessageID(current.session, normalized.sessionID)) return false
     const cut = findHistoryTrimIndex(messages, getInitialWindowMaxRecords())
     if (cut < 0 || isUndelivered(messages[cut], entry.optimistic)) return false
     const undelivered = messages.slice(0, cut).filter((message) => isUndelivered(message, entry.optimistic))
@@ -494,60 +493,36 @@ export class SessionMessageLoader {
     return this.ensure(normalized, { reason: "prefetch", opening: options?.opening })
   }
 
-  loadOlder(target: SessionMessageTarget): Promise<void> {
-    return this.loadOlderPage(target, "interactive")
+  loadOlder(target: SessionMessageTarget, until?: (message: Message) => boolean): Promise<void> {
+    return this.loadOlderPage(target, "interactive", until)
   }
 
-  private loadOlderPage(target: SessionMessageTarget, mode: "interactive" | "opening" | "complete"): Promise<void> {
+  private loadOlderPage(target: SessionMessageTarget, mode: "interactive" | "opening" | "complete", until?: (message: Message) => boolean): Promise<void> {
     const normalized = this.normalizeTarget(target)
     if (!normalized || this.disposed) return Promise.resolve()
     const entry = this.getEntry(normalized)
     if (entry.inflight) {
       if (entry.snapshot.loadingKind === "older") return entry.inflight
-      return entry.inflight.then(() => this.loadOlderPage(normalized, mode))
+      return entry.inflight.then(() => this.loadOlderPage(normalized, mode, until))
     }
     if (entry.snapshot.complete || !entry.snapshot.cursor) return Promise.resolve()
     const store = this.childStores.ensureChild(normalized.directory, { bootstrap: false })
     const cursor = entry.snapshot.cursor
     return this.startLoad(normalized, entry, store, "older", async (isCurrent, performance) => {
       const settled = mode === "opening" ? [] : await this.readSettledIDs(normalized, inboxCandidateIDs([], entry.optimistic))
-      let page = await this.fetchPage(normalized, HISTORY_MESSAGE_PAGE_SIZE, cursor, "older", performance)
-      if (!isCurrent()) return
-      if (page.historyRevision !== undefined && page.historyRevision !== (entry.nativeHistoryRevision ?? 0)) {
-        page = await this.fetchPage(normalized, getInitialPageSize(), undefined, 'refresh', performance)
+      let revisionChanged = false
+      const fetchOlder = async (before: string) => {
+        const chunk = await this.fetchPage(normalized, HISTORY_MESSAGE_PAGE_SIZE, before, "older", performance)
+        if (chunk.historyRevision === undefined || chunk.historyRevision === (entry.nativeHistoryRevision ?? 0)) return chunk
+        revisionChanged = true
+        return { ...chunk, complete: true }
+      }
+      let page = mode === "complete" ? { ...await fetchOlder(cursor), failure: undefined } : await readOlderWindow(cursor, fetchOlder, isCurrent, until)
+      if (!page || !isCurrent()) return
+      if (revisionChanged) {
+        page = await this.fetchPage(normalized, getInitialPageSize(), undefined, "refresh", performance)
         if (!isCurrent()) return
       }
-      const visited = new Set([cursor])
-      // An interactive or opening batch tries to start on a user prompt so the
-      // oldest visible turn is whole. Every fetched record is kept, and the
-      // server cursor stays authoritative. Alignment reads are bounded, except
-      // that a batch holding no prompt at all would add nothing visible: it
-      // keeps reading until the turn's prompt arrives.
-      for (let extra = 0; mode !== "complete"; extra += 1) {
-        if (page.complete || !page.session[0] || isUserMessage(page.session[0])) break
-        if (extra >= HISTORY_TURN_ALIGNMENT_EXTRA_PAGES && hasUserMessage(page.session)) break
-        if (!page.cursor || visited.has(page.cursor)) throw new Error("Session history pagination made no progress")
-        visited.add(page.cursor)
-        const older = await this.fetchPage(normalized, HISTORY_MESSAGE_PAGE_SIZE, page.cursor, "older", performance)
-        if (!isCurrent()) return
-        if (older.session.length === 0 && !older.complete) throw new Error("Session history pagination made no progress")
-        if (page.historyRevision !== undefined && older.historyRevision !== page.historyRevision) {
-          page = await this.fetchPage(normalized, getInitialPageSize(), undefined, 'refresh', performance)
-          if (!isCurrent()) return
-          break
-        }
-        page = {
-          session: [...older.session, ...page.session],
-          partsByMessageID: new Map([...page.partsByMessageID, ...older.partsByMessageID]),
-          cursor: older.cursor,
-          complete: older.complete,
-          historyRevision: page.historyRevision,
-          historyUnavailable: older.historyUnavailable,
-          metadataComplete: page.metadataComplete === false || older.metadataComplete === false ? false : undefined,
-        }
-      }
-      // Commit the whole batch atomically. A failed follow-up read keeps the
-      // previous visible history and its retry cursor intact.
       dropShadowsOutsidePage(entry.optimistic, settled, page, store.getState().message[normalized.sessionID])
       const committed = this.commitPage(normalized, entry, store, page, "prepend", isCurrent)
       if (!committed || !isCurrent()) return
@@ -556,8 +531,8 @@ export class SessionMessageLoader {
           ...entry.snapshot.olderCompletedReplyIds,
           ...findCompletedReplyIds(page.session.map((info) => ({ info, parts: page.partsByMessageID.get(info.id) ?? [] }))),
         ]),
-        status: "ready",
-        loadingKind: null,
+        status: page.failure ? "loading" : "ready",
+        loadingKind: page.failure ? "older" : null,
         error: null,
         resolved: true,
         limit: Math.max(entry.snapshot.limit, committed.messages.length),
@@ -566,6 +541,7 @@ export class SessionMessageLoader {
         updatedAt: Date.now(),
       })
       this.persistCoverage(normalized, entry.snapshot)
+      if (page.failure) throw page.failure.error
     })
   }
 
@@ -985,7 +961,7 @@ export class SessionMessageLoader {
       : { isSatisfied: (window) => hasUserMessage(window.session), targetTurns: 1 }, isCurrent, performance)
     if (!extended) return
     const window = wholeWindow ? trimToColdWindow(extended, getInitialPageSize()) : extended
-    const acceptedPage = fitPageToCachedWindow(store.getState(), target.sessionID, window)
+    const acceptedPage = fitPageToCachedWindow(store.getState(), target.sessionID, window, Boolean(resolveSessionRevertMessageID(store.getState().session, target.sessionID)))
     const committed = this.commitPage(target, entry, store, acceptedPage, "initial", isCurrent)
     if (!committed || !isCurrent()) return
     entry.evicted = false

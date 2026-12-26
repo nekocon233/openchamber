@@ -3,13 +3,17 @@ import { app, BrowserWindow, nativeTheme, protocol, screen } from 'electron';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile, spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { createShellEnvironmentLoader } from './shell-environment.mjs';
 import { savedWindowBoundsAreNormal } from './window-state.mjs';
 import { isSplashColor } from './remote-page-policy.mjs';
 import { shouldUseLinuxTransparency } from './linux-window-transparency.mjs';
+import { NO_WINDOW_BLUR, connectWindowBlur, linuxTransparencyPreference, resolveWindowBlurHelper } from './linux-window-blur.mjs';
+import { clearWindowBlurStart, markWindowBlurStarted, reportWindowBlur, startWindowBlur } from './linux-window-blur-start.mjs';
+import { supportsAcrylic } from './windows-acrylic.mjs';
+import { macTrafficLightPosition, macosMajorVersion } from './macos-titlebar.mjs';
 import { clearAppImageArgv0FromProcessEnv } from '@openchamber/web/server/lib/inherited-env.js';
 import { WINDOWS_REGISTRY_PATH_KEYS, expandWindowsEnvReferences, parseWindowsRegistryPath, windowsRegistryPathQuery } from '@openchamber/web/server/lib/opencode/windows-registry-path.js';
 import { parseJsonFileText } from '@openchamber/web/server/lib/shared/json-values.js';
@@ -181,30 +185,6 @@ const clampWindowBoundsToVisibleWorkArea = (bounds, displayBounds = bounds) => {
   }
 };
 
-let cachedMacosMajorVersion = null;
-
-export const macosMajorVersion = () => {
-  if (process.platform !== 'darwin') return 0;
-  if (cachedMacosMajorVersion !== null) return cachedMacosMajorVersion;
-  const raw = typeof process.getSystemVersion === 'function'
-    ? process.getSystemVersion()
-    : (spawnSync('/usr/bin/sw_vers', ['-productVersion'], { encoding: 'utf8' }).stdout || '').trim();
-  const [majorRaw, minorRaw] = raw.split('.');
-  const major = Number.parseInt(majorRaw || '0', 10);
-  const minor = Number.parseInt(minorRaw || '0', 10);
-  cachedMacosMajorVersion = major === 10 ? minor : major;
-  return cachedMacosMajorVersion;
-};
-
-let cachedMacTrafficLightPosition = null;
-
-export const macTrafficLightPosition = () => {
-  if (!cachedMacTrafficLightPosition) {
-    cachedMacTrafficLightPosition = Object.freeze(macosMajorVersion() >= 26 ? { x: 14, y: 15 } : { x: 16, y: 17 });
-  }
-  return cachedMacTrafficLightPosition;
-};
-
 const SPLASH_DEFAULTS = { bgLight: '#FFFCF0', fgLight: '#100F0F', bgDark: '#151313', fgDark: '#CECDC3' };
 
 const readSplashColor = (settings, key, fallback) => {
@@ -353,6 +333,34 @@ const usesTransparentWindow = () => shouldUseLinuxTransparency({
   requested: process.env.OPENCHAMBER_TRANSPARENT_WINDOW,
 });
 
+const prefersWindowTransparency = () => (process.platform === 'linux'
+  ? linuxTransparencyPreference(app.getPath('userData')).read()
+  : readSettingsRoot().desktopWindowTransparency !== false);
+
+export { reclaimQuitSignals, takeOverQuitSignal } from './linux-window-blur-start.mjs';
+
+let windowBlur = NO_WINDOW_BLUR;
+export const linuxWindowBlur = () => windowBlur;
+
+export const startLinuxWindowBlur = async (connect = connectWindowBlur) => {
+  if (process.platform !== 'linux' || usesLinuxNativeFrame() || app.commandLine.getSwitchValue('ozone-platform') === 'x11') return;
+  const { restore, ...state } = await startWindowBlur({
+    userData: app.getPath('userData'),
+    connect: (enabled) => connect({
+      helper: resolveWindowBlurHelper({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, mainDirectory: __dirname }),
+      enabled,
+      logFile: path.join(app.getPath('logs'), 'main.log'),
+      report: reportWindowBlur,
+    }),
+  });
+  windowBlur = state;
+  if (state.active) app.once('quit', clearWindowBlurStart);
+  void app.whenReady().then(() => {
+    restore();
+    if (shouldStartInBackground()) markWindowBlurStarted();
+  });
+};
+
 export const buildWindowChromeOptions = () => {
   const usesCustomTitleBar = process.platform === 'darwin' || usesFramelessChrome();
   return {
@@ -364,6 +372,10 @@ export const buildWindowChromeOptions = () => {
 };
 
 export const buildMainWindowOptions = ({ bounds, backgroundColor, additionalArguments }) => {
+  const acrylic = supportsAcrylic();
+  const { supported: supportsLinuxBlur, active: linuxBlur } = linuxWindowBlur();
+  const supportsGlass = process.platform === 'darwin' || acrylic || supportsLinuxBlur;
+  const glass = supportsGlass && (!supportsLinuxBlur || linuxBlur) && prefersWindowTransparency();
   const options = {
     title: 'OpenChamber',
     width: bounds?.width ?? DEFAULT_WINDOW_WIDTH,
@@ -372,13 +384,21 @@ export const buildMainWindowOptions = ({ bounds, backgroundColor, additionalArgu
     minHeight: MIN_WINDOW_HEIGHT,
     icon: getWindowIconPath(),
     show: false,
-    backgroundColor,
+    ...(process.platform === 'darwin' && { visualEffectState: 'active' }),
+    ...(glass && process.platform === 'darwin' && { vibrancy: 'sidebar' }),
+    ...(glass && acrylic && { backgroundMaterial: 'acrylic' }),
+    backgroundColor: glass ? '#00000000' : backgroundColor,
     ...buildWindowChromeOptions(),
+    ...(linuxBlur && { transparent: true }),
     titleBarOverlay: false,
     trafficLightPosition: process.platform === 'darwin' ? macTrafficLightPosition() : undefined,
     acceptFirstMouse: true,
     webPreferences: {
-      additionalArguments,
+      additionalArguments: [
+        ...additionalArguments,
+        ...(acrylic || linuxBlur ? ['--openchamber-acrylic=1'] : []),
+        ...(supportsGlass ? [`--openchamber-window-transparency=${glass ? '1' : '0'}`] : []),
+      ],
       preload: resolvePreloadPath(),
       backgroundThrottling: false,
       contextIsolation: true,
@@ -464,6 +484,7 @@ export const createEarlyWindow = () => {
   };
   browserWindow.once('ready-to-show', () => {
     recordEarlyStartupMark('electron.window.ready-to-show', { documentClass: 'splash' });
+    markWindowBlurStarted();
     markShown();
   });
   browserWindow.once('closed', () => {

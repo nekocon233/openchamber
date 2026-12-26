@@ -10,7 +10,7 @@ const BACKGROUNDS = new Set([
 const isBackground = (path: string): boolean =>
   BACKGROUNDS.has(path) || path.endsWith('.background') || path.endsWith('Background');
 
-const opaqueSurface = (value: string): string =>
+export const opaqueSurface = (value: string): string =>
   value.trim().toLowerCase() === 'transparent' ? 'Canvas' : opaqueColor(value);
 
 export function opaqueWindowTheme(theme: Theme): Theme {
@@ -76,7 +76,12 @@ export function translucentWindowCSS(theme: Theme): string {
   }
 }
 
-#root [data-left-sidebar] ~ * {
+#root .oc-workspace {
+  background: var(--oc-window-tint, transparent);
+  --sidebar: ${surface.muted};
+}
+
+#root [data-left-sidebar] ~ [data-page-scroll-lock] {
   background-color: ${surface.background};
 }
 
@@ -98,7 +103,7 @@ export function translucentWindowCSS(theme: Theme): string {
   --sidebar: ${opaqueSurface(surface.muted)};
 }
 
-#root .oc-panel-edge:not([data-edge-floating]) {
+#root .oc-status-column {
   --background: ${surface.muted};
   --surface-background: ${surface.muted};
 }

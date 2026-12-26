@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { loadTerminalPtyProvider, windowsPty } from './pty-provider.js';
+export { loadTerminalPtyProvider };
 import { WebSocketServer } from 'ws';
 import { authorizeWebSocketUpgrade } from '../ui-auth/channel-auth.js';
 import { trackRequestClientConnection } from '../client-auth/client-connections.js';
@@ -17,7 +19,6 @@ import { consumeTerminalThemeQueries, terminalThemeModeReport } from './theme-re
 import { buildTerminalShellLaunch, createTerminalShellResolver, normalizeTerminalShell, terminalShellLaunches } from './shells.js';
 import { stripAppImageArgv0Leak, stripAppImageLauncherEnv, resolvePosixPtyLaunch } from '../inherited-env.js';
 import { shutdownTerminalProcesses } from './shutdown.js';
-import { bunVersionRunsBunPty } from './bun-pty-support.js';
 import { isString as isText } from '../shared/object-guards.js';
 import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
@@ -44,7 +45,7 @@ type PtyOptions = IPtyForkOptions & IWindowsPtyForkOptions;
 type PtyExit = { exitCode: number; signal?: number | string | undefined };
 type Disposable = { dispose(): void };
 
-interface TerminalPty {
+export interface TerminalPty {
   pid: number;
   onData(listener: (data: string) => void): Disposable;
   onExit(listener: (event: PtyExit) => void): Disposable;
@@ -53,7 +54,7 @@ interface TerminalPty {
   kill(signal?: string): void;
 }
 
-interface TerminalPtyModule {
+export interface TerminalPtyModule {
   spawn(executable: string, args: string[], options: PtyOptions): TerminalPty | Promise<TerminalPty>;
 }
 
@@ -302,17 +303,6 @@ const isFullTunnelAuthController = (
   && typeof controller.bindHubClient === 'function',
 );
 
-export async function loadTerminalPtyProvider(
-  bunVersion: string | null | undefined = globalThis.Bun?.version,
-  importPty: (name: TerminalBackend) => Promise<TerminalPtyModule> = (name) => name === 'bun-pty' ? import('bun-pty') : import('node-pty'),
-): Promise<TerminalPtyProvider> {
-  if (bunVersionRunsBunPty(bunVersion)) {
-    try { const pty = await importPty('bun-pty'); return { spawn: pty.spawn, backend: 'bun-pty' }; } catch { void 0; }
-  }
-  const pty = await importPty('node-pty');
-  return { spawn: pty.spawn, backend: 'node-pty' };
-}
-
 export function createTerminalRuntime({
   app, server, fs, path, uiAuthController, tunnelAuthController, buildAugmentedPath, searchPathFor, isExecutable,
   isRequestOriginAllowed, rejectWebSocketUpgrade, TERMINAL_INPUT_WS_HEARTBEAT_INTERVAL_MS,
@@ -357,7 +347,9 @@ export function createTerminalRuntime({
         const launch = resolvePosixPtyLaunch(shellLaunch.executable, shellLaunch.args);
         const options: PtyOptions = { name: 'xterm-256color', cwd, cols, rows, env };
         if (process.platform === 'win32') options.useConpty = true;
-        return { process: await provider.spawn(launch.executable, launch.args, options), backend: provider.backend, shell: resolvedShell.id, shellExecutable: executable, loginShell: login };
+        const pty = await provider.spawn(launch.executable, launch.args, options);
+        const terminal = process.platform === 'win32' && provider.backend === 'node-pty' ? windowsPty(pty) : pty;
+        return { process: terminal, backend: provider.backend, shell: resolvedShell.id, shellExecutable: executable, loginShell: login };
       } catch (error) { lastError = error; }
     }
     throw lastError ?? new Error('No executable shell found');

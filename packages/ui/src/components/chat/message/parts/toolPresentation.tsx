@@ -1,7 +1,7 @@
 import React from 'react';
 import { Icon } from "@/components/icon/Icon";
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
-import { resolveGuestToolIcon } from '@/lib/guests/icon';
+import { FALLBACK_GUEST_ICON, resolveGuestToolIcon, type GuestToolIcon } from '@/lib/guests/icon';
 import { isChecklistTool, opencodeNamespaceTool } from '@/lib/opencode/tools';
 import type { GuestToolRule } from '@/lib/guests/tool-presentation';
 import { getRuntimeUrlResolver } from '@/lib/runtime-url';
@@ -15,7 +15,8 @@ export const getToolDisplayName = (toolName: string, t: ReturnType<typeof useI18
 
 export const TOOL_ICON_CLASS = 'h-3.5 w-3.5 flex-shrink-0';
 
-export const resolveToolIcon = (toolName: string, presentation?: GuestToolRule | null): { icon: IconName; iconSrc?: string } => {
+export const resolveToolIcon = (toolName: string, presentation?: GuestToolRule | null): GuestToolIcon => {
+    if (presentation?.iconSrc) return { icon: FALLBACK_GUEST_ICON, iconSrc: presentation.iconSrc };
     const guestIcon = presentation
         ? resolveGuestToolIcon(presentation.guestId, presentation.icon, getRuntimeUrlResolver().authenticatedAsset)
         : null;
@@ -156,6 +157,9 @@ const getToolIconName = (toolName: string): IconName => {
     }
     if (tool === 'openchamber_render') {
         return 'bar-chart-box';
+    }
+    if (tool === 'generate_video') {
+        return 'file-video';
     }
     if (tool === 'openchamber_image') {
         return 'image';

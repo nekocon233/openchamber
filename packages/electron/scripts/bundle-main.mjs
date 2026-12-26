@@ -29,6 +29,7 @@ const buildOptions = {
     'zod',
     './main.mjs',
     './early-startup.mjs',
+    './linux-window-blur-start.mjs',
     './service.mjs',
   ],
   minify: false,
@@ -48,6 +49,7 @@ const builds = await Promise.all([
       path.join(root, 'entry.mjs'),
       path.join(root, 'main.mjs'),
       path.join(root, 'early-startup.mjs'),
+      path.join(root, 'linux-window-blur-start.mjs'),
       path.join(root, 'server-service', 'agent.mjs'),
     ],
   }),
@@ -68,7 +70,7 @@ for (const output of result.outputs) {
   if (oneByte) await fs.writeFile(output.path, oneByte.code);
 }
 
-console.log(`[electron] main process bundled -> dist-bundle/{entry,main,early-startup,service,agent}.mjs (updater=${updateOwner}/${updateRepo}, E2E=${updaterE2eBuild})`);
+console.log(`[electron] main process bundled -> dist-bundle/{entry,main,early-startup,linux-window-blur-start,service,agent}.mjs (updater=${updateOwner}/${updateRepo}, E2E=${updaterE2eBuild})`);
 
 const { serverBuildHash } = await import('./server-build-hash.mjs');
 const { unbundledServerView } = await import('./server-build-view.mjs');

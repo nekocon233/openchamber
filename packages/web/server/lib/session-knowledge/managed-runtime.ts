@@ -10,6 +10,7 @@ interface ToolSettings {
   agentControlToolEnabled?: unknown;
   agentRenderToolEnabled?: unknown;
   agentSecretToolEnabled?: unknown;
+  leadModelApprovalEnabled?: unknown;
 }
 
 type ManagedKnowledgeDependencies = Pick<SessionKnowledgeDependencies,
@@ -63,6 +64,7 @@ export const createManagedSessionKnowledgeRuntime = ({
     },
     isMemoryToolAvailable: isAgentMemoryEnabled,
     isSessionLinkingAvailable: toolSettingOn('agentControlToolEnabled'),
+    isLeadModelApprovalEnabled: toolSettingOn('leadModelApprovalEnabled'),
     isWorkNamingAvailable: async (directory) => {
       if (remoteDirectoryKind(directory) === 'space') return true;
       return linkedWorktreeOf(directory, await listWorktrees(directory)) !== null;
@@ -73,6 +75,8 @@ export const createManagedSessionKnowledgeRuntime = ({
     isMachineWorkAvailable: hasMachinesForAgents,
     hasProjectActions,
     instructionEntries: {
+      list: (sessionID, directory) => openCodeSessionClient(directory)
+        .experimental.session.instructions.entry.list({ sessionID }),
       put: (sessionID, directory, key, value) => openCodeSessionClient(directory)
         .experimental.session.instructions.entry.put({ sessionID, key, value }),
       remove: (sessionID, directory, key) => openCodeSessionClient(directory)

@@ -3,6 +3,7 @@ import type { Application, Request } from '../shared/http-contracts.js';
 import type { createBindingService } from '../source-control/binding-service.js';
 import type { createNetworkOperations } from './network-operations.js';
 import type { RemoteBranchFetcher } from './refresh-remote-ref.js';
+import { createSubmoduleWorkReader } from './worktree-submodule-work.js';
 
 type GitLibraries = typeof import('./index.js');
 
@@ -123,6 +124,22 @@ export function registerGitRangeRoutes(
     }
   });
 
+  app.get('/api/git/blame', async (req, res) => {
+    const { getBlame } = await getGitLibraries();
+    try {
+      const directory = resolveQueryString(req.query.directory);
+      const filePath = String(req.query.path ?? '');
+      if (!directory || !filePath) {
+        return res.status(400).json({ error: 'directory and path parameters are required' });
+      }
+      res.json(await getBlame(directory, filePath));
+    } catch (error) {
+      const notFound = error instanceof Error && 'code' in error && error.code === 'path_not_found';
+      if (!notFound) console.error('Failed to read git blame:', error);
+      res.status(notFound ? 404 : 500).json({ error: formatErrorMessage('Failed to read git blame', error instanceof Error ? error : null) });
+    }
+  });
+
   app.get('/api/git/branch-base', async (req, res) => {
     const { getBranchBase } = await getGitLibraries();
     try {
@@ -163,6 +180,19 @@ export function registerGitRangeRoutes(
     } catch (error) {
       console.error('Failed to get git range files:', error);
       res.status(500).json({ error: formatErrorMessage('Failed to get git range files', error instanceof Error ? error : null) });
+    }
+  });
+
+  app.get('/api/git/worktrees/submodule-work', async (req, res) => {
+    const directory = resolveQueryString(req.query.directory);
+    if (!directory) return res.status(400).json({ error: 'directory parameter is required' });
+    try {
+      const { runGitCommand } = await getGitLibraries();
+      const { uncommitted, unpushed } = await createSubmoduleWorkReader(runGitCommand)(directory);
+      res.json({ uncommitted, unpushed });
+    } catch (error) {
+      console.error('Failed to read the work in the worktree submodules:', error);
+      res.status(500).json({ error: formatErrorMessage('Failed to read the work in the worktree submodules', error instanceof Error ? error : null) });
     }
   });
 

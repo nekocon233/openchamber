@@ -431,7 +431,8 @@ describe('Antigravity live background tracking and idle wakeups', () => {
     ]);
     writeStatus('CASCADE_RUN_STATUS_IDLE', 0);
 
-    await vi.waitFor(() => expect(background.isWaking(SESSION_ID)).toBe(true), { timeout: 2000 });
+    // Sample inside the 40 ms grace window even when the monitor ticks immediately.
+    await vi.waitFor(() => expect(background.isWaking(SESSION_ID)).toBe(true), { timeout: 2000, interval: 5 });
     await vi.waitFor(() => expect(background.holdsProcess(SESSION_ID)).toBe(false), { timeout: 2000 });
     expect(onTurnFinished).not.toHaveBeenCalled();
     expect(ofType('session.background.updated').at(-1)).toEqual({ sessionID: SESSION_ID, tasks: [] });

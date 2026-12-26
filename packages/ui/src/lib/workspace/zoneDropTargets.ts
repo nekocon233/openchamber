@@ -14,6 +14,7 @@ export const computeZoneDropTargets = (
   bottomZone: ZoneRect | null = null,
   isRtl = false,
   editorColumn: ZoneRect | null = null,
+  openSides?: { left: boolean; right: boolean },
 ): ZoneDropTargets => {
   // The measured row starts after navigation and the rail in both layouts.
   const rowLeft = row.left;
@@ -26,8 +27,8 @@ export const computeZoneDropTargets = (
     ? bottomZone.top
     : chatBottom - Math.min(BOTTOM_TARGET_MAX, chatColumn.height * BOTTOM_TARGET_SHARE);
   const strip = Math.min(SIDE_TARGET_MAX, (rowRight - rowLeft) * SIDE_TARGET_SHARE, chatColumn.width / 4);
-  const leftOccupied = coreLeft - rowLeft >= 1;
-  const rightOccupied = rowRight - coreRight >= 1;
+  const leftOccupied = openSides?.left !== false && coreLeft - rowLeft >= 1;
+  const rightOccupied = openSides?.right !== false && rowRight - coreRight >= 1;
   const stripHeight = Math.max(0, bottomTop - row.top);
   const leftLeft = leftOccupied ? rowLeft : coreLeft;
   const leftRight = leftOccupied ? coreLeft : coreLeft + strip;

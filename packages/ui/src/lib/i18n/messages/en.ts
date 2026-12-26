@@ -1,5 +1,6 @@
 import { ciRunsI18n } from './ci-runs.i18n';
 import { diffFileFilterI18n } from './diff-file-filter.i18n';
+import { tourI18n } from './tour.i18n';
 import { settingsDict } from './en.settings';
 import { unifiedConversationsI18n } from './unified-conversations.i18n';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
@@ -13,6 +14,7 @@ import { routingI18n } from './routing.i18n';
 import { pluginPanelI18n } from './plugin-panel.i18n';
 import { surfacePanelI18n } from './surface-panel.i18n';
 import { fileArtifactsI18n } from './file-artifacts.i18n';
+import { imageViewerI18n } from './image-viewer.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileDownloadsI18n } from './file-downloads.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
@@ -30,6 +32,7 @@ import { partLoadFailedI18n } from './part-load-failed.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { folderGoneI18n } from './folder-gone.i18n';
+import { windowTransparencyFailureI18n } from './window-transparency-failure.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
 import { sessionNoticesI18n } from './session-notices.i18n';
 import { settingsHintsI18n } from './settings-hints.i18n';
@@ -39,14 +42,17 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
+import { workStatusLayoutI18n } from './work-status-layout.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -74,6 +80,7 @@ import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
 import { nativeRelayI18n } from './native-relay.i18n';
+import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
 import { overviewI18n } from './overview.i18n';
@@ -101,6 +108,7 @@ import { fileSymbolsI18n } from './file-symbols.i18n';
 import { markdownGithubI18n } from './markdown-github.i18n';
 import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
+import { pinnedRowI18n } from './pinned-row.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
 import { workflowsPanelI18n } from './workflows-panel.i18n';
@@ -532,6 +540,14 @@ const enInline = {
   'gitView.publish.stale': 'The branch or its remotes changed in the meantime. Nothing was pushed; choose where to push again.',
   'gitView.publish.cancelled': 'Push cancelled. Nothing was sent.',
   'gitView.publish.succeeded': 'Pushed',
+  ...tourI18n.en,
+  ...imageViewerI18n.en,
+  ...windowTransparencyFailureI18n.en,
+  ...scheduledTaskProjectsI18n.en,
+  ...workStatusLayoutI18n.en,
+  ...openCodeVoiceI18n.en,
+  ...squadI18n.en,
+  ...pinnedRowI18n['en'],
   'terminalView.actions.attachSelection': 'Attach selected output',
   'terminalView.actions.copySelection': 'Copy selected output',
   'terminalView.toast.selectionCopied': 'Output copied',
@@ -547,6 +563,7 @@ const enInline = {
   'chat.message.context.codeCommentFile': 'Comment on {file}',
   'chat.message.context.chatQuote': 'Quoted from an earlier message',
   'chat.message.context.showQuoteSource': 'Show in the original message',
+  'chat.message.context.jumpToUserMessage': 'Jump to the user message',
   'chat.message.context.fileQuote': 'Selection from {file}',
   'chat.chatInput.chatQuoteContextRemove': 'Remove chat quotes',
   'chat.chatInput.contextPreview.edit': 'Edit comment',
@@ -870,6 +887,8 @@ const enInline = {
   'sessions.scheduledTasks.editor.targetHint': 'Waits in the message queue until the session is idle. Use defaults keeps the target session selection.',
   'sessions.scheduledTasks.editor.targetLoadFailed': 'Couldn\'t load this project\'s sessions.',
   'sessions.scheduledTasks.editor.targetRetry': 'Try again',
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': "Couldn't load the models and agents for Chats.",
+  'sessions.scheduledTasks.editor.projectRemoved': "This project was removed, so its models and agents can't be loaded.",
   'sessions.scheduledTasks.editor.targetRequired': 'Select a target session.',
   'sessions.scheduledTasks.editor.target.search': 'Search sessions',
   'sessions.scheduledTasks.editor.target.empty': 'No sessions in this project.',
@@ -1004,6 +1023,7 @@ const enInline = {
   'sessions.sidebar.activity.chatsEmpty': 'No chats yet.',
   'sessions.sidebar.timeline.noSessionsYet': 'No sessions yet',
   'chat.chatInput.chooseProject': 'Choose project',
+  'chat.chatInput.noProject': 'No project',
   'sessions.sidebar.header.projectDisplay.label': 'Show projects',
   'sessions.sidebar.header.projectDisplay.all': 'All projects',
   'sessions.sidebar.header.listGrouping.label': 'Sessions',
@@ -1186,8 +1206,6 @@ const enInline = {
   'sessions.sidebar.dialogs.deleteFolder.withManySubfolders': '"{folderName}" will be deleted along with {count} sub-folders. Sessions inside will not be deleted.',
   'sessions.sidebar.dialogs.deleteFolder.withContentsNoSubfolders': '"{folderName}" will be deleted. Sessions inside will not be deleted.',
   'sessions.sidebar.dialogs.deleteFolder.single': '"{folderName}" will be permanently deleted.',
-  'sessions.sidebar.dialogs.deleteResult.singleFailedToDelete': '{count} session could not be deleted.',
-  'sessions.sidebar.dialogs.deleteResult.manyFailedToDelete': '{count} sessions could not be deleted.',
   'sessions.sidebar.dialogs.deleteResult.removedFromDate': 'Removed all sessions from {dateLabel}.',
   'sessions.sidebar.dialogs.deleteResult.tryAgain': 'Please try again in a moment.',
   'sessions.sidebar.dialogs.worktreeDelete.descriptionNoLinked': 'This removes the selected worktree.',
@@ -1214,6 +1232,7 @@ const enInline = {
   'sessions.sidebar.session.unshare.error': 'Unable to unshare session',
   'sessions.sidebar.session.delete.success': 'Session deleted',
   'sessions.sidebar.session.delete.error': 'Failed to delete session',
+  'sessions.sidebar.session.delete.undo': 'Undo',
   'sessions.sidebar.session.archive.success': 'Session archived',
   'sessions.sidebar.session.archive.undo': 'Undo',
   'sessions.sidebar.session.archive.error': 'Failed to archive session',
@@ -1226,19 +1245,19 @@ const enInline = {
   'sessions.sidebar.group.pr.mergeable': 'Mergeable',
   'sessions.sidebar.group.pr.mergeState': 'Merge state: {state}',
   'sessions.sidebar.group.pr.status.merged': 'Merged',
-  'sessions.sidebar.group.pr.status.readyToMerge': 'Ready to merge',
-  'sessions.sidebar.group.pr.status.open': 'PR open',
-  'sessions.sidebar.group.mr.status.open': 'MR open',
-  'sessions.sidebar.group.pr.status.mergeConflicts': 'Merge conflicts',
-  'sessions.sidebar.group.pr.status.mergeBlocked': 'Merge blocked',
-  'sessions.sidebar.group.pr.status.checksFailing': 'Checks failing',
-  'sessions.sidebar.group.pr.status.checksRunning': 'Checks running',
-  'sessions.sidebar.group.issue.status.open': 'Issue open',
+  'sessions.sidebar.group.pr.status.readyToMerge': 'Ready',
+  'sessions.sidebar.group.pr.status.open': 'Open',
+  'sessions.sidebar.group.mr.status.open': 'Open',
+  'sessions.sidebar.group.pr.status.mergeConflicts': 'Conflicts',
+  'sessions.sidebar.group.pr.status.mergeBlocked': 'Blocked',
+  'sessions.sidebar.group.pr.status.checksFailing': 'Failing',
+  'sessions.sidebar.group.pr.status.checksRunning': 'Running',
+  'sessions.sidebar.group.issue.status.open': 'Open',
   'sessions.sidebar.group.issue.status.completed': 'Completed',
-  'sessions.sidebar.group.issue.status.notPlanned': 'Not planned',
+  'sessions.sidebar.group.issue.status.notPlanned': 'Unplanned',
   'sessions.sidebar.group.issue.status.duplicate': 'Duplicate',
-  'sessions.sidebar.group.pr.status.draft': 'Draft PR',
-  'sessions.sidebar.group.mr.status.draft': 'Draft MR',
+  'sessions.sidebar.group.pr.status.draft': 'Draft',
+  'sessions.sidebar.group.mr.status.draft': 'Draft',
   'sessions.sidebar.group.pr.status.closed': 'Closed',
   'sessions.sidebar.group.empty.noArchivedSessions': 'No archived sessions yet.',
   'sessions.sidebar.group.empty.noSessionsInWorkspace': 'No sessions in this workspace yet.',
@@ -1269,7 +1288,6 @@ const enInline = {
   'sessions.sidebar.folderItem.deleteArchivedInFolderAria': 'Delete archived sessions in folder {folderName}',
   'sessions.sidebar.folderItem.deleteFolderAria': 'Delete folder {folderName}',
   'sessions.sidebar.folderItem.emptyFolder': 'Empty folder',
-  'sessions.sidebar.sessionDialogs.ok': 'OK',
   'sessions.sidebar.sessionDialogs.linkedSessionSingle': 'Linked session',
   'sessions.sidebar.sessionDialogs.linkedSessionPlural': 'Linked sessions',
   'sessions.sidebar.sessionDialogs.delete.note': 'Worktree directories stay intact. Subsessions linked to the selected sessions will also be removed.',
@@ -1301,6 +1319,7 @@ const enInline = {
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'Worktree path unavailable.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': 'Uncommitted changes will be discarded.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': 'Couldn\'t check for uncommitted changes. They will be lost.',
+  'sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning': 'Unpushed commits in {paths} will be lost.',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': 'Delete remote branch',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': 'Remote branch info unavailable',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': 'Delete local branch',
@@ -1494,6 +1513,7 @@ const enInline = {
   'gitView.history.renderDiffAnyway': 'Render anyway',
   'gitView.history.title': 'History',
   'gitView.history.refresh': 'Refresh',
+  'gitView.list.title': 'List',
   'gitView.graph.title': 'Graph',
   'gitView.integrate.checking': 'Checking…',
   'gitView.integrate.cherryPickAbortedToast': 'Cherry-pick aborted',
@@ -1558,6 +1578,9 @@ const enInline = {
   'gitView.stashes.description': 'Save, restore, and clean up Git stashes for this repository.',
   'gitView.stashes.empty.list': 'No stashes yet.',
   'gitView.stashes.empty.search': 'No matching stashes.',
+  'gitView.stashes.hashActions.multipleStashes': 'Drop and Pop are unavailable while more than one stash is listed. Apply still restores the changes and keeps the stash.',
+  'gitView.stashes.hashActions.gitTooOld': 'Drop and Pop need Git 2.33.1 or later; this Git is {version}. Apply still restores the changes and keeps the stash.',
+  'gitView.stashes.hashActions.gitVersionUnknown': 'Drop and Pop are unavailable because the Git version could not be read. Git 2.33.1 or later is needed; Apply still restores the changes and keeps the stash.',
   'gitView.stashes.includeUntrackedHint': 'Untracked files are included automatically.',
   'gitView.stashes.fileCount': '{count} files',
   'gitView.stashes.fileCountLoading': 'counting files...',
@@ -1890,6 +1913,8 @@ const enInline = {
   'walkthrough.export.menuAria': 'Export walkthrough',
   'walkthrough.blocked.noModel.title': 'No small model available',
   'walkthrough.blocked.noModel.description': 'Sign in to a model provider to generate a review.',
+  'walkthrough.blocked.trustRequired.title': 'Folder trust required',
+  'walkthrough.blocked.trustRequired.description': 'OpenChamber cannot read models in {directory} until you trust its configuration. Trust the folder, then check again.',
   'walkthrough.blocked.emptyDiff.title': 'Nothing to review',
   'walkthrough.blocked.emptyDiff.description': 'There are no changes in this scope yet.',
   'walkthrough.blocked.contextTooSmall.title': 'This diff is too large for the current model',
@@ -2382,6 +2407,7 @@ const enInline = {
   'chat.extensionWait.title': 'Waiting on {title}',
   'chat.extensionWait.status.waking': 'waking the agent',
   'chat.extensionWait.actions.stop': 'Stop waiting',
+  'chat.extensionWait.actions.stopAll': 'Stop all',
   'chat.extensionWait.toast.stopFailed': 'Could not reach the server to stop waiting. Try again.',
   'chat.draftDirtyNotice.tooltip': 'You have uncommitted changes on this branch.\nA new session could conflict with them. You may want to commit them first or use another worktree.',
   'chat.draftDirtyNotice.label': 'Uncommitted changes',
@@ -2854,12 +2880,10 @@ const enInline = {
   'chat.timeline.empty.session': 'No messages in this session yet',
   'chat.timeline.noTextContent': '[No text content]',
   'chat.timeline.actions.title': 'Actions',
-  'chat.timeline.actions.revertFromHere': 'Revert from here',
   'chat.timeline.actions.forkFromHere': 'Fork from here',
   'chat.timeline.actions.previousTurn': 'Previous turn',
   'chat.timeline.actions.latest': 'Latest',
   'chat.timeline.help.clickMessage': 'Click on a message to scroll to it in the conversation',
-  'chat.timeline.help.undoToPoint': 'Undo to this point (message text will populate input)',
   'chat.timeline.help.createSessionFromHere': 'Create a new session starting from here',
   'chat.statusRow.todo.status.inProgress': 'In progress',
   'chat.statusRow.todo.status.pending': 'Pending',
@@ -2892,6 +2916,11 @@ const enInline = {
   'chat.revert.toast.nativeMidTurn': 'Codex works in whole turns. Pick the message that started this turn.',
   'chat.revert.toast.nativeBeforeCompaction': 'This message is from before the last compaction. Claude Code can only revert or fork from a message after it.',
   "chat.revert.toast.filesUnchanged": "Chat reverted. Files weren't changed.",
+  "chat.revert.actions.conversationOnly": "Rewind conversation only",
+  "chat.revert.actions.conversationAndFiles": "Rewind conversation and files",
+  "chat.revert.toast.stagedFiles": "A file rewind is already staged in this session or a subagent. Restore it or send a new message before rewinding the conversation only.",
+  "chat.revert.toast.cascade": "This rewind affects subagents. OpenCode cannot safely rewind several conversations together.",
+  "chat.revert.toast.unsupported": "Conversation-only rewind is unavailable on this OpenCode server.",
   "chat.revert.toast.failed": "Couldn't revert to that message",
   'chat.toast.opencodeRestartInterrupted.title': 'Chat interrupted',
   'chat.toast.opencodeRestartInterrupted.description': 'OpenCode restarted while a response was still running. Send a message to continue.',
@@ -2927,7 +2956,7 @@ const enInline = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': 'Define a scheduled task through a guided dialogue.',
   'chat.chatInput.toast.craftGoalFailed': 'Failed to start Goal crafting',
   'chat.chatInput.toast.scheduleTaskFailed': 'Failed to start scheduled task setup',
-  'chat.commandAutocomplete.command.catchUpDescription': 'Re-establish context: what you were doing and where to pick up.',
+  'chat.commandAutocomplete.command.catchUpDescription': 'Review In work in a new chat. In this chat, the agent can push updates, close PRs and issues, and mark it done.',
   'chat.commandAutocomplete.command.debugDescription': 'Guided root-cause investigation for a bug before proposing a fix.',
   'chat.commandAutocomplete.command.weighDescription': 'Weigh 2-3 approaches with trade-offs and a recommendation before you commit.',
   'chat.commandAutocomplete.command.exploreDescription': 'Get oriented in this codebase: a high-level tour of the architecture and main parts.',
@@ -3013,7 +3042,9 @@ const enInline = {
   'chat.questionCard.dismissFailed': 'Failed to dismiss question',
   'chat.questionCard.noLongerPending': 'This question is no longer waiting for a response.',
   'chat.questionCard.tryAgain': 'Please try again in a moment.',
+  'chat.textSelection.toast.remoteNotesUnavailable': 'There is no matching project here to save this note to',
   'chat.textSelection.toast.addToNotesFailed': 'Failed to add to notes',
+  'chat.textSelection.toast.addToNotesTooLong': 'The selection is longer than {limit} characters. Select less text.',
   'chat.textSelection.toast.addToNotesSuccess': 'Added selected text to notes',
   'chat.textSelection.toast.addToNotesSummaryFailed': 'Could not summarize selection, added selected text to notes',
   'chat.textSelection.actions.read': 'Read',
@@ -3047,6 +3078,8 @@ const enInline = {
   'chat.messageBody.toast.copied': 'Copied to clipboard',
   'chat.messageBody.actions.savingImage': 'Saving image...',
   'chat.messageBody.actions.saveAsImage': 'Save as image',
+  'chat.messageBody.actions.copyAsImage': 'Copy as image',
+  'chat.messageBody.actions.saveAndCopyAsImage': 'Save and copy image',
   'chat.messageSelection.action': 'Select messages',
   'chat.messageSelection.count': '{count} selected',
   'chat.messageSelection.empty': 'Nothing selected',
@@ -3054,6 +3087,8 @@ const enInline = {
   'chat.messageSelection.copyMarkdown': 'Copy Markdown',
   'chat.messageSelection.copyMarkdownShort': 'Markdown',
   'chat.messageSelection.saveImage': 'Save image',
+  'chat.messageSelection.copyImage': 'Copy image',
+  'chat.messageSelection.saveAndCopyImage': 'Save and copy image',
   'chat.messageSelection.saveImageShort': 'Image',
   'chat.messageSelection.selectPrompt': 'Select prompt',
   'chat.messageSelection.selectAnswer': 'Select answer',
@@ -3078,6 +3113,7 @@ const enInline = {
   'chat.messageBody.tts.stopSpeaking': 'Stop speaking',
   'chat.messageBody.tts.readAloud': 'Read aloud',
   'chat.messageBody.tts.readAloudWithProvider': 'Read aloud ({provider} voice)',
+  'chat.messageBody.tts.nothingToRead': 'Nothing to read aloud. Code blocks and links are skipped.',
   'planView.tts.readAloud': 'Read plan aloud',
   'planView.tts.stopSpeaking': 'Stop speaking',
   'filesView.tts.readAloud': 'Read file aloud',
@@ -3085,6 +3121,10 @@ const enInline = {
   'chat.messageBody.toast.savePlanFailed': 'Failed to save plan',
   'chat.messageBody.toast.planSaved': 'Plan saved',
   'chat.messageBody.toast.imageSaved': 'Image saved',
+  'chat.messageBody.toast.imageCopied': 'Image copied',
+  'chat.messageBody.toast.imageSavedAndCopied': 'Image saved and copied',
+  'chat.messageBody.toast.imageCopyFailed': 'Could not copy the image to the clipboard',
+  'chat.messageBody.toast.imageSavedCopyFailed': 'Image saved, but copying it to the clipboard failed',
   'chat.messageBody.toast.generateImageFailed': 'Failed to generate image',
   'chat.chatInput.actions.commands': 'Commands',
   'chat.chatInput.actions.attachFiles': 'Attach files',
@@ -3111,6 +3151,19 @@ const enInline = {
   'chat.chatInput.placeholder.nativeCli': '@ for files; # for snippets; / commands go straight to the CLI',
   'chat.chatInput.placeholder.nativeCliCompact': 'Use @ # for helpers',
   'chat.chatInput.placeholder.selectSession': 'Select or create a session to start chatting',
+  'voice.chat.mode': 'Conversation',
+  'voice.chat.starting': 'Starting…',
+  'voice.chat.speaking': 'You’re speaking',
+  'voice.chat.reading': 'Agent speaking',
+  'voice.chat.working': 'Agent working',
+  'voice.chat.failed': 'Voice failed. Try again.',
+  'voice.chat.paused': 'Mic off',
+  'voice.chat.listening': 'Listening · Auto-send',
+  'voice.chat.stop': 'Stop agent',
+  'voice.chat.mute': 'Mute',
+  'voice.chat.resume': 'Resume',
+  'voice.chat.end': 'End',
+  'voice.chat.switchHere': 'Talk here',
   'chat.dictation.start': 'Start dictation',
   'chat.dictation.overlayAria': 'Dictation',
   'chat.dictation.downloadingModel': 'Downloading speech model...',
@@ -3165,6 +3218,9 @@ const enInline = {
   'chat.chatInput.toast.imagesSentAsPathsForTextModel': '{model} can\'t read images. The message will give it a file path for {files}.',
   'chat.chatInput.toast.textModelImageSaveFailed': "Couldn't save {files} for the agent to open. Message not sent. Try again or choose a model that can read these files.",
   'chat.chatInput.toast.imageCopySaveFailed': 'Couldn\'t save {files}.',
+  'chat.chatInput.uploading': 'Uploading',
+  'chat.chatInput.toast.fileSaveFailed': 'Couldn\'t upload {files}. Try again.',
+  'chat.chatInput.toast.uploadLimit': 'The server rejected the upload (413). Choose a smaller file or raise the upload limit on the server or reverse proxy.',
   'chat.chatInput.toast.someFilesSkipped': 'Some files were skipped:\n{summary}',
   'chat.chatInput.toast.sharedFileTooLarge': 'too large',
   'chat.chatInput.toast.sharedFileBatchLimit': 'share size limit',
@@ -3321,6 +3377,8 @@ const enInline = {
   'chat.modelControls.customPrompt': 'Custom Prompt',
   'chat.modelControls.selectModel': 'Select model',
   'chat.modelControls.thinking': 'Thinking',
+  'chat.modelControls.copyId': 'Copy model ID',
+  'chat.modelControls.idCopied': 'Model ID copied',
   'chat.modelControls.inheritedVariantTooltip': "Thinking: {variant}, this model's default",
   'chat.modelControls.rememberedVariantTooltip': "Thinking: {variant}, last used with this model",
   'chat.modelControls.default': 'Default',
@@ -3894,6 +3952,7 @@ const enInline = {
   'updateDialog.fallback.runAsRoot': 'Run on the server as root:',
   'updateDialog.error.npmPermissionDenied': "Can't write to {directory}.",
   'updateDialog.desktopHostInstall': 'OpenChamber {version} is available. Update it on the computer it runs on.',
+  'updateDialog.containerInstall': "OpenChamber {version} is available. This server runs in a container, and OpenChamber can't confirm it would start again after an update. Update it from the computer that runs the container: pull or build an image with the new version and recreate the container. If OpenChamber was installed inside the container with a package manager, install the new version with that package manager through docker exec, then run docker restart.",
   'updateDialog.openCodeTooOld': 'OpenChamber {version} needs OpenCode {required}. This server has {current}. Update OpenCode first.',
   'updateDialog.actions.copyCommand': 'Copy command',
   'updateDialog.actions.copied': 'Copied!',
@@ -4041,6 +4100,7 @@ const enInline = {
   'contextFileOpen.failure.tooLargeSize': 'Larger than {limit} · {size}',
   'contextFileOpen.failure.missing': '{name} was not found',
   'contextFileOpen.failure.unreadable': 'Couldn\'t open {name}',
+  'contextFileOpen.failure.ambiguous': 'More than one file matches {name}',
   'quota.window.5h': '5-Hour',
   'quota.reset.inDuration': 'in {duration}',
   'quota.reset.lessThanMinute': 'less than a minute',
@@ -4100,14 +4160,11 @@ const enInline = {
   'chat.workStatus.subagent.needsPermission': 'needs permission',
   'chat.workStatus.subagent.askedQuestion': 'asked a question',
   'chat.workStatus.section.contextBreakdown': 'Context sources',
-  'chat.workStatus.breakdown.skills': 'Skills',
   'chat.workStatus.breakdown.pinnedNote': 'note',
   'chat.workStatus.breakdown.unpin': 'Unpin from context',
   'chat.workStatus.breakdown.pinnedPlan': 'plan',
-  'chat.workStatus.breakdown.memory': 'Agent memory',
   'chat.workStatus.breakdown.pinnedKnowledgeSingle': '{count} pinned',
   'chat.workStatus.breakdown.pinnedKnowledgePlural': '{count} pinned',
-  'chat.workStatus.breakdown.mcp': 'MCP servers',
   'chat.workStatus.action.openChanges': 'Open changes',
   'chat.workStatus.action.openGit': 'Open Git panel',
   'chat.workStatus.action.openPr': 'Open pull request',
@@ -4177,6 +4234,9 @@ const enInline = {
   'chat.workStatus.breakdown.skillCountSingle': '{count} skill',
   'chat.workStatus.breakdown.skillCountPlural': '{count} skills',
   'chat.workStatus.breakdown.mcpCountSingle': '{count} MCP',
+  'chat.workStatus.breakdown.skills': 'Skills',
+  'chat.workStatus.breakdown.memory': 'Agent memory',
+  'chat.workStatus.breakdown.mcp': 'MCP servers',
   'chat.workStatus.breakdown.mcpCountPlural': '{count} MCP',
   'chat.workStatus.breakdown.planCountSingle': '{count} plan',
   'chat.workStatus.breakdown.planCountPlural': '{count} plans',
@@ -4247,6 +4307,7 @@ const enInline = {
   'chat.permissionCard.alwaysAllow': 'Always allow',
   'chat.permissionCard.alwaysAllowPatterns': 'Always: {patterns}',
   'chat.permissionCard.deny': 'Deny',
+  'chat.permissionCard.denyReasonPlaceholder': 'Tell the agent what to do instead (optional)',
   'chat.permissionCard.replaceAll': 'Replaces every occurrence',
   'chat.compaction.running': 'Compacting the conversation',
   'chat.compaction.completed': 'Conversation compacted',
@@ -4440,6 +4501,7 @@ const enInline = {
   'sessions.scheduledTasks.editor.worktree.hint': 'Each run gets its own worktree and branch.',
   'sessions.scheduledTasks.editor.check.label': 'Run only if',
   'sessions.scheduledTasks.editor.check.hint': 'Runs this command in the project folder before each run. If it prints nothing or exits with code 1, the run is skipped. Otherwise its output is added to the prompt.',
+  'sessions.scheduledTasks.editor.checkOnChange.label': 'Skip if the output hasn\'t changed since the last sent prompt',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': 'Source branch',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': 'Clean up worktree after run',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': 'The worktree and its branch are removed when the run ends.',

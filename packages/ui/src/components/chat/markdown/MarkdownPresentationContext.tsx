@@ -4,6 +4,7 @@ import type { Theme } from '@/types/theme';
 import type { ToolPopupContent } from '../message/types';
 import type { MarkdownCodePlugin } from './streamdownCode';
 import type { GuestLinkRule } from '@/lib/guests/links';
+import type { GuestInlineWidgetRule } from '@/lib/guests/inline-widgets';
 
 export type FileReferenceSource = 'path' | 'href';
 
@@ -27,6 +28,7 @@ export interface MarkdownPresentation {
   disableLinkSafety?: boolean;
   trackerLinksOnly?: boolean;
   guestLinks: readonly GuestLinkRule[] | null;
+  inlineWidgets?: readonly GuestInlineWidgetRule[] | null;
   tableWidthScope?: string;
   chatTableExpansion: boolean;
   theme: Theme;

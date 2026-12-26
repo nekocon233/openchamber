@@ -81,7 +81,8 @@ function sharedPins(runtimeKey: string): LegacyPin[] {
 const derivePinnedIds = (): Set<string> => {
   const runtimeKey = getRuntimeKey();
   const ids = new Set<string>();
-  for (const session of useGlobalSessionsStore.getState().activeSessions) {
+  const { activeSessions, archivedSessions } = useGlobalSessionsStore.getState();
+  for (const session of [...activeSessions, ...archivedSessions]) {
     if (!session.directory || !isPinnedInMetadata(session)) continue;
     const key = getPinnedSessionKey(runtimeKey, session.directory, session.id);
     if (key) ids.add(key);
@@ -114,7 +115,7 @@ useSidebarStateStore.subscribe((state, previous) => {
 });
 
 useGlobalSessionsStore.subscribe((state, previous) => {
-  if (state.activeSessions !== previous.activeSessions) publishPinnedIds();
+  if (state.activeSessions !== previous.activeSessions || state.archivedSessions !== previous.archivedSessions) publishPinnedIds();
 });
 
 export const setPendingPin = (key: string, pinned: boolean | null): void => {

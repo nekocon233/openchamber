@@ -20,12 +20,14 @@ import type { createApnsRuntime } from './apns-runtime.js';
 import type { createUiAuth } from '../ui-auth/ui-auth.js';
 import type { createTunnelAuth } from '../tunnels/tunnel-auth.js';
 import { wantsOwnState } from '../upstreams/own-origin.js';
+import { requestedDirectories } from '../upstreams/forwarder.js';
+import { isUnderNodesRoot } from '../nodes/paths.js';
 import type { Request, Response } from '../shared/http-contracts.js';
 import { isCallable } from '../shared/object-guards.js';
 
 type NotificationRequest = Request<unknown, { id: string }>;
 type NotificationResponse = Response & { flush?: () => void };
-type NotificationRouteHandler = (req: NotificationRequest, res: NotificationResponse) => void | Response | Promise<void | Response>;
+type NotificationRouteHandler = (req: NotificationRequest, res: NotificationResponse, next: () => void) => void | Response | Promise<void | Response>;
 type ApnsRuntime = ReturnType<typeof createApnsRuntime>;
 type SessionRuntime = ReturnType<typeof createSessionRuntime>;
 type PushRuntime = ReturnType<typeof createPushRuntime>;
@@ -341,7 +343,7 @@ export const registerNotificationRoutes = (app: {
     const platform = isString(body.platform) ? body.platform : undefined;
     const trimmedClientId = isString(body.clientId) ? body.clientId.trim() : '';
     const clientId = trimmedClientId.length >= 1 && trimmedClientId.length <= 128 ? trimmedClientId : undefined;
-    updateUiVisibility(visibilityIdentity, body.visible === true, platform, clientId);
+    updateUiVisibility(visibilityIdentity, body.visible === true, platform, clientId, body.desktopActive === true || body.desktopActive === false ? body.desktopActive : undefined);
     return res.json({ ok: true });
   });
 
@@ -493,10 +495,12 @@ export const registerNotificationRoutes = (app: {
     });
   });
 
-  app.get('/api/sessions/status', async (req, res) => {
+  app.get('/api/sessions/status', async (req, res, next) => {
+    const url = new URL(req.originalUrl ?? req.url ?? '/', 'http://localhost');
+    if (requestedDirectories(req, url).some(isUnderNodesRoot)) return next();
     await ensureSessionWatcher();
     const ownOnly = isRemoteSession !== undefined && await wantsOwnState(req);
-    const machines = new URL(req.originalUrl ?? req.url ?? '/', 'http://localhost').searchParams.get('machines');
+    const machines = url.searchParams.get('machines');
     const selected = machines === null ? null : new Set(machines.split(','));
     const own = <Entry,>(records: Record<string, Entry>) => {
       if (!ownOnly && !selected) return records;

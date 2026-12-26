@@ -37,6 +37,11 @@ functions.
 - Markdown preview containers accept programmatic focus without entering the
   tab order, so their scoped find shortcut works after opening or clicking them.
   The find controls mount with the row even when their trigger moves into More.
+- The active file's find shortcut is claimed while focus is in its visible
+  context panel, including the tab and header, as well as in the editor or
+  preview. Editable panel controls and hidden file panels leave it unclaimed,
+  and source search opens only while the source editor is mounted. Pressing it
+  again from the header returns focus to the search field that is already open.
 - Mobile line comments collapse native text selection while the comment bar is
   open because the system copy/paste toolbar would cover it. The line-range
   decoration preserves the selected range; desktop keeps native selection.
@@ -44,6 +49,19 @@ functions.
   Ignored and untracked-by-HEAD files can also return an empty original and must
   not appear wholly added. Refetch keys include the file's own status and branch,
   so unrelated status refreshes do not reload the baseline.
+- Line blame (Settings → Git, off by default) runs only on computers: phones,
+  tablets and VS Code get neither the note nor the setting. The server returns
+  the exact text Git blamed, and the note shows only when that text equals the
+  saved text the editor holds (byte order mark and line endings aside). Any other answer
+  names nobody, because a file rewritten on disk with the same line count would
+  put an author on someone else's line. Text reloaded from disk drops the blame
+  at once; the user's own edits and saves keep it, mapped through the edits,
+  until the new one arrives, so the note does not blink on autosave.
+- Line blame is read only while the loaded file's source editor is on screen.
+  It is read again when the saved text, HEAD commit, branch, ahead/behind or
+  the file's status entry changes, and when an agent command finishes in the
+  repository. A commit made in an outside terminal shows after the next Git
+  status read.
 - Shiki token colors replace Lezer colors when enabled, while Lezer's language
   remains for indentation and folding. Competing highlighters cannot both color
   the same source.
@@ -95,6 +113,11 @@ functions.
   defaults before pending navigation.
 - State, refs, effect dependencies, editor keys and lazy preview lifetimes
   survive the split unchanged.
+- The content area shows only the loaded file. A tab switch or close selects
+  the next file one render before its load starts, so until the loaded path
+  matches the selection the viewer shows the loading state; rendering the
+  previous file's text as the new file's kind parsed a 2 MB one-line JSON as
+  Markdown for minutes. A rename keeps the loaded document on screen.
 - The viewer's render functions return the existing element trees. Exactly one
   guest canvas mounts, with its existing remount key.
 - The file position cache remains module-scoped and bounded to 100 entries.
@@ -102,6 +125,12 @@ functions.
   read or write. Moving an operation does not change its authority.
 
 ## Decisions
+
+### Why blame has its own route client and not a `GitAPI` method
+
+Only the source editor on web and desktop reads blame, and both reach the same
+OpenChamber route. A `GitAPI` method would ask VS Code for an implementation
+that no view there calls.
 
 ### Why unsaved text waits per file and does not prompt on a switch
 
@@ -126,6 +155,13 @@ the text at once.
 was never saved, as it always did for the open file. Persisting file contents
 to local storage would keep source text in the browser profile and needs its
 own decision.
+
+### Why the viewer waits for the loaded path and not every select handler
+
+The tree, the tab strip, a close and a restore change the selection through the
+tab store, and only the tree's handler clears the old content. Checking the
+loaded path where the viewer picks what to show covers every entry point at
+once; clearing the content in each handler would miss the next one added.
 
 ### Why render functions preserve the element tree
 

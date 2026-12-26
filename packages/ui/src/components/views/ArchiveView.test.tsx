@@ -3,7 +3,6 @@ import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import type { Session } from '@/lib/opencode/model';
-import type { DesktopSettings } from '@/lib/settings/registry';
 import type { SpaceArchive } from '@/lib/spaces/spaces-api';
 import { createProjectIdFromPath } from '@/lib/projectId';
 const browser = new Window({ url: 'http://localhost' });
@@ -12,15 +11,12 @@ const descriptors = new Map<string, PropertyDescriptor | undefined>();
 // React DOM detects input-event support when imported, so install the DOM first.
 for (const [key, value] of Object.entries({ window: browser, document: browser.document, Event: browser.Event, CustomEvent: browser.CustomEvent, navigator: browser.navigator, localStorage: browser.localStorage, Element: browser.Element, HTMLElement: browser.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true,
   // The row's context menu orders its items and animates its popup.
-  Node: browser.Node, MouseEvent: browser.MouseEvent, DOMRect: browser.DOMRect, getComputedStyle: browser.getComputedStyle.bind(browser), requestAnimationFrame: (callback: FrameRequestCallback) => { callback(0); return 1; }, cancelAnimationFrame: () => undefined })) {
+  Node: browser.Node, MouseEvent: browser.MouseEvent, DOMRect: browser.DOMRect, MutationObserver: browser.MutationObserver, getComputedStyle: browser.getComputedStyle.bind(browser), requestAnimationFrame: (callback: FrameRequestCallback) => { callback(0); return 1; }, cancelAnimationFrame: () => undefined })) {
   descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
   Object.defineProperty(globalThis, key, { value, configurable: true });
 }
 const PROJECT = { id: createProjectIdFromPath('/workspace'), path: '/workspace' };
 let spaceArchives: SpaceArchive[] = [];
-// A settings save made while the stores load lands on a real timer, possibly mid-test. Its reply must
-// carry the projects the test registered, as a real server's would, or it replaces them with the fixture's.
-let registeredSettings = (): DesktopSettings => ({ projects: [PROJECT], messageSearchEnabled: true });
 let messageSearchRequests: URL[] = [];
 let messageSearchResponse: ((url: URL) => object) | null = null;
 let expandedRequests: URL[] = [];
@@ -40,7 +36,8 @@ const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => 
     expandedRequests.push(url);
     if (expandedResponse) return expandedResponse(url);
   }
-  if (path === '/api/config/settings') return Response.json(registeredSettings());
+  // A settings save's answer can land mid-test, and the client applies it to the stores; a 204 applies nothing.
+  if (path === '/api/config/settings') return new Response(null, { status: 204 });
   if (path.endsWith('/fs/home')) return Response.json({ home: '/home/test' });
   if (path.endsWith('/fs/directory-stats')) return Response.json({ results: [{ path: '/gone/worktree', reason: 'not-found' }, { path: '/untrusted/clone', isDirectory: true }] });
   if (path === '/api/openchamber/spaces/archives') return Response.json({ archives: spaceArchives });
@@ -56,7 +53,6 @@ const { I18nProvider } = await import('@/lib/i18n');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
-registeredSettings = () => ({ projects: useProjectsStore.getState().projects, messageSearchEnabled: true });
 const { useGlobalSyncStore } = await import('@/sync/global-sync-store');
 const { ArchiveSessionsView, ArchiveView } = await import('./ArchiveView');
 const { refreshSpaceArchives, useSpaceArchivesStore } = await import('@/lib/spaces/space-archives');
@@ -283,6 +279,27 @@ test('a session of a worktree that is gone is listed, one in an existing folder 
   await act(async () => { jest.advanceTimersByTime(15); });
   expect(document.body.textContent).toContain('Gone worktree');
   expect(document.body.textContent).not.toContain('Untrusted clone');
+});
+
+test('an archived linked child in a gone folder is listed under its active parent', async () => {
+  const syncProjects = useGlobalSyncStore.getState().projects;
+  jest.useFakeTimers();
+  testRestorers.push(() => {
+    jest.useRealTimers();
+    useGlobalSyncStore.setState({ projects: syncProjects });
+  });
+  useGlobalSyncStore.setState({ projects: [{ id: 'project', worktree: '/workspace', time: { created: 1, updated: 1 }, sandboxes: [] }] });
+  const parent = session('ses_parent', 'Parent session', 0);
+  const child = { ...session('ses_child', 'Archived linked child', 5), parentID: 'ses_parent', directory: '/gone/worktree' };
+  useGlobalSessionsStore.getState().applySnapshot([parent], [child], 'ready');
+  await act(async () => root.render(<I18nProvider><ArchiveView /></I18nProvider>));
+  await act(async () => { jest.advanceTimersByTime(15); });
+  expect(document.body.textContent).toContain('Archived linked child');
+  // Grouped under its active parent's title, with its own restore action: the
+  // child is restorable on its own while the parent stays active.
+  const caption = [...document.querySelectorAll('p')].find((element) => element.textContent === 'Parent session');
+  expect(caption).toBeDefined();
+  expect(document.querySelector('[aria-label="Restore Archived linked child"]')).not.toBeNull();
 });
 
 test('the chats of a deleted space are grouped under its name and cannot be restored', async () => {
@@ -513,6 +530,20 @@ test('live archive content search debounces without Enter and renders the next c
   expect(document.querySelector('[data-conversation-result="ses_second"]')).toBeNull();
   await act(async () => { resolveNext?.(Response.json(contentPage(['ses_second']))); });
   expect([...document.querySelectorAll('[data-conversation-title]')].map((title) => title.textContent)).toEqual(['Conversation ses_content', 'Conversation ses_second']);
+});
+
+test('a matching title shows 100 ms after typing, before the message request at 250 ms', async () => {
+  const advance = searchClock();
+  await renderSearch();
+  await typeSearch('ordinary');
+  await advance(99);
+  expect(resultIds()).toEqual([]);
+  await advance(1);
+  expect(resultIds()).toEqual(['ses_content']);
+  await advance(149);
+  expect(messageSearchRequests).toHaveLength(0);
+  await advance(1);
+  expect(messageSearchRequests).toHaveLength(1);
 });
 
 test('excerpt and expanded message activation focus their message and leave without restoring', async () => {

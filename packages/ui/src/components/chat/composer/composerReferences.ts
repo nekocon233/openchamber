@@ -1,5 +1,6 @@
 
-import type { JsonValue } from '@openchamber/sdk';
+import type { AttachIssueRequest, JsonValue } from '@openchamber/sdk';
+import { guestAttachContextText } from '@/lib/guests/attach-text';
 
 import type { SourceControlProvider } from '@/lib/api/types';
 
@@ -9,9 +10,16 @@ import type { ComposerContextReference } from './submit/buildOutgoingMessage';
 
 export type ComposerReferenceAuthor = { login: string; avatarUrl?: string };
 
+export const guestComposerReference = (issue: AttachIssueRequest, providerId = issue.providerId): ComposerReference => ({
+    kind: 'guest', providerId, id: issue.id, title: issue.title, url: issue.url, contextText: guestAttachContextText(issue),
+    thread: issue.kind === 'pull' ? 'pull' : 'issue', author: issue.author, head: issue.branches?.head,
+    base: issue.branches?.base, data: issue.data,
+});
+
 export type ComposerReference =
     | {
         kind: 'shared-page';
+        marker?: string;
         shareKey: string;
         receivedId: string | null;
         host: string;
@@ -185,6 +193,7 @@ export const toContextReference = (reference: ComposerReference): ComposerContex
         case 'shared-page':
             return {
                 kind: 'shared-page',
+                marker: reference.marker,
                 receivedId: reference.receivedId,
                 host: reference.host,
                 title: reference.title ?? '',

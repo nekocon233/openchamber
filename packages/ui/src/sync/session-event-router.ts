@@ -20,7 +20,7 @@ import { noteLiveSessionCosts } from "./session-cost-alerts"
 import { readDirectorySession, withDirectorySessions } from "./session-cost-tree"
 import { getSyncSessionSlices } from "./sync-refs"
 import type { SessionTree } from "@/components/chat/work-status/subagentCost"
-import type { GlobalSessionStructure } from "@/stores/globalSessionStructure"
+import { viewedChildIdsOf, type GlobalSessionStructure } from "@/stores/globalSessionStructure"
 
 type DeferredGlobalSessionUpdate = {
   runtimeKey: string
@@ -57,7 +57,7 @@ export const readGlobalSessionTree = (
     const session = state.entityById.get(sessionId)
     return session && withDeferredGlobalUpdate(session, deferred.get(sessionId))
   },
-  childIdsOf: (sessionId) => state.structure.activeChildrenByParentId.get(sessionId),
+  childIdsOf: (sessionId) => viewedChildIdsOf(state, sessionId),
 })
 
 export const readSessionCostTree = (
@@ -184,6 +184,7 @@ export const applySessionEventsToGlobalSessions = (payloads: readonly SyncEvent[
       const { sessionID, patch } = payload.properties
       const currentSession = read(sessionID) ?? null
       if (!currentSession) {
+        if (patch.time?.archived) mutations.push({ type: "remove", sessionId: sessionID })
         if (patch.cost === undefined) continue
         const directorySession = readDirectorySession(sessionID, directorySlices ??= getSyncSessionSlices())
         if (!directorySession) continue

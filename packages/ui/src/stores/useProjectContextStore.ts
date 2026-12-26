@@ -25,6 +25,7 @@ interface ProjectContextEntry {
   todos: ProjectTodoItem[];
   plans: ProjectPlanLink[];
   loaded: boolean;
+  plansLoaded: boolean;
   loading: boolean;
   error: string | null;
 }
@@ -65,6 +66,7 @@ export const EMPTY_PROJECT_CONTEXT_ENTRY: ProjectContextEntry = {
   todos: [],
   plans: [],
   loaded: false,
+  plansLoaded: false,
   loading: false,
   error: null,
 };
@@ -145,8 +147,9 @@ export const useProjectContextStore = create<ProjectContextStore>((set, get) => 
             patchEntry({
               notes: flags.notes || flags.revisions.notes !== revisions.notes ? committed.notes : data.notes,
               todos: flags.todos || flags.revisions.todos !== revisions.todos ? committed.todos : data.todos,
-              plans: flags.plans || flags.revisions.plans !== revisions.plans ? committed.plans : data.plans,
+              plans: data.sharedPlansError || flags.plans || flags.revisions.plans !== revisions.plans ? committed.plans : data.plans,
               loaded: true,
+              plansLoaded: committed.plansLoaded || (!data.sharedPlansError && !flags.plans && flags.revisions.plans === revisions.plans),
               error: null,
             });
           } catch (error) {

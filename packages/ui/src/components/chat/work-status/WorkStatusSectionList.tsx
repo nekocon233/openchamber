@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { WorkStatusGoalRow } from './WorkStatusGoalRow';
+import { WorkStatusSettleKeyContext } from './settleContext';
 import { WorkStatusPrimaryGroup } from './WorkStatusPrimaryGroup';
 import { WorkStatusUsageSection } from './WorkStatusUsageSection';
 import { WorkStatusTelemetrySection } from './WorkStatusTelemetrySection';
@@ -12,6 +13,8 @@ import { WorkStatusPinnedSection } from './WorkStatusPinnedSection';
 import { WorkStatusContextSection } from './WorkStatusContextSection';
 import { WorkStatusExtensionSection } from './WorkStatusExtensionSection';
 import { useSessionRecordDemand } from '@/sync/use-sync';
+import { GuestMachine } from '@/lib/guests/GuestMachine';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { isExtensionSectionId, isWorkStatusSectionVisible, type WorkStatusSectionId } from './sections';
 import type { WorkStatusSectionLayout } from './useWorkStatusSectionLayout';
 
@@ -40,7 +43,7 @@ export const WorkStatusSectionList: React.FC<{
   useSessionRecordDemand(sessionId, !isNative && visible && sectionVisible('contextSources'));
 
   const secondarySections = {
-    usage: <WorkStatusUsageSection visible={visible} directory={directory} />,
+    usage: <GuestMachine nodeId={nodeIdOfLocation(directory)}><WorkStatusUsageSection visible={visible} directory={directory} /></GuestMachine>,
     telemetry: <WorkStatusTelemetrySection sessionId={sessionId} directory={directory} />,
     subagents: <WorkStatusSubagentsSection sessionId={sessionId} directory={directory} />,
     tasks: <WorkStatusTasksSection sessionId={sessionId} />,
@@ -55,12 +58,14 @@ export const WorkStatusSectionList: React.FC<{
     contextSources: <WorkStatusContextSection sessionId={sessionId} directory={directory} />,
   } satisfies Record<Exclude<WorkStatusSectionId, 'session' | 'repository'>, React.ReactNode>;
 
+  const showRepository = repositoryEnabled && sectionVisible('repository');
   return (
+    <WorkStatusSettleKeyContext.Provider value={visible ? sessionId ?? '' : ''}>
     <WorkStatusPrimaryGroup
       sessionId={sessionId}
       directory={directory}
       showSession={sectionVisible('session')}
-      showRepository={repositoryEnabled && sectionVisible('repository')}
+      showRepository={showRepository}
       showContextTokens={showContextTokens}
       prewarmPrStatus={prewarmPrStatus}
       goalRow={<WorkStatusGoalRow sessionId={sessionId} directory={directory} />}
@@ -76,5 +81,6 @@ export const WorkStatusSectionList: React.FC<{
         return <React.Fragment key={id}>{id === 'session' || id === 'repository' ? primary[id] : secondarySections[id]}</React.Fragment>;
       })}
     </WorkStatusPrimaryGroup>
+    </WorkStatusSettleKeyContext.Provider>
   );
 };

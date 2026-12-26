@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
-import type { Metadata, ToolInput, ToolState } from "./model"
+import type { ToolPart, Metadata, ToolInput, ToolState } from "./model"
 
 import { askedQuestions } from "./questionInput"
+import { scriptCards } from "./script-cards"
 import {
   patchInputFiles,
   isQuestionTool,
@@ -426,7 +427,7 @@ describe("file changes a command's CLI recorded", () => {
 describe("renderedPage", () => {
   const accepted = { openchamber: { ok: true } }
   const completed = (input: ToolInput, metadata?: Metadata): ToolState => ({ status: "completed", input, output: "", metadata, time: { start: 1, end: 2 } })
-  const running = (input: ToolInput): ToolState => ({ status: "running", input, time: { start: 1 } })
+  const running = (input: ToolInput, metadata?: Metadata): ToolState => ({ status: "running", input, metadata, time: { start: 1 } })
 
   test("reads the page from parameters, or beside the action, once OpenChamber accepted it", () => {
     expect(renderedPage("openchamber_render", completed({ action: "render.page", parameters: { html: "<p>a</p>", title: "Chart" } }, accepted)))
@@ -466,6 +467,31 @@ describe("renderedPage", () => {
       .toEqual({ kind: "declined" })
     const stopped: ToolState = { status: "error", input, error: "aborted", time: { start: 1, end: 2 } }
     expect(renderedPage("openchamber_render", stopped)?.ask).toEqual({ kind: "unanswered" })
+  })
+
+  test("draws a running ui page that does not wait only once the server accepted its call", () => {
+    const input = { action: "render.page", parameters: { ui: "root = Stack([])", title: "Probe" } }
+    const progress = (extra: Metadata) => running(input, { openchamber_render: { schemaVersion: 1, action: "render.page", ...extra } })
+    expect(renderedPage("openchamber_render", running(input))).toBe(null)
+    expect(renderedPage("openchamber_render", progress({}))).toBe(null)
+    expect(renderedPage("openchamber_render", progress({ ok: false }))).toBe(null)
+    const drawing = { html: "", ui: "root = Stack([])", title: "Probe", ask: { kind: "drawing" as const } }
+    expect(renderedPage("openchamber_render", progress({ accepted: true }))).toEqual(drawing)
+    // The last progress before the result keeps the page in place.
+    expect(renderedPage("openchamber_render", progress({ ok: true, accepted: true }))).toEqual(drawing)
+  })
+
+  test("draws a script's page from its card once the server accepted it, and keeps the script's row before", () => {
+    const script = (extra: Metadata): ToolPart => ({
+      id: "part", sessionID: "ses", messageID: "msg", type: "tool", tool: "execute", callID: "call",
+      state: running({ code: "" }, { toolCalls: [{
+        tool: "openchamber_render", status: "running",
+        input: { action: "render.page", parameters: { ui: "root = Stack([])", title: "Probe" } },
+        metadata: { openchamberCallID: "call_card", openchamber_render: extra },
+      }] }),
+    })
+    expect(scriptCards(script({}))).toEqual([])
+    expect(scriptCards(script({ accepted: true })).map((card) => card.callID)).toEqual(["call_card"])
   })
 
   test("marks a page shown with answerLater once its call completed, whatever the call stored", () => {
@@ -606,6 +632,20 @@ describe("requestedSecret", () => {
     expect(openChamberToolCall("openchamber_secret", { action: "secret.forget" })?.awaitsAnswer).toBe(false)
     // Forgetting the project's saved secrets waits for the user's confirmation.
     expect(openChamberToolCall("openchamber_secret", { action: "secret.forget", parameters: { saved: "true" } })?.awaitsAnswer).toBe(true)
+  })
+
+  test("leaves secret.list to its tool row: it shows no card and waits for nobody", () => {
+    expect(requestedSecret("openchamber_secret", running({ action: "secret.list", label: "Key", reason: "Why" }))).toBeNull()
+    expect(isShownInPlace("openchamber_secret", running({ action: "list" }))).toBe(false)
+    expect(openChamberToolCall("openchamber_secret", { action: "secret.list" })?.awaitsAnswer).toBe(false)
+    expect(openChamberToolCall("openchamber_secret", { action: "list" })?.awaitsAnswer).toBe(false)
+  })
+
+  test("reads a padded action as the action the server runs", () => {
+    expect(requestedSecret("openchamber_secret", running({ action: " secret.list ", label: "Key", reason: "Why" }))).toBeNull()
+    expect(requestedSecret("openchamber_secret", running({ action: " list ", label: "Key", reason: "Why" }))).toBeNull()
+    expect(requestedSecretRun("openchamber_secret", running({ action: " run ", program: "wrangler", reason: "To deploy.", inputs: [{ env: "CF_TOKEN", label: "Token" }] })))
+      .toMatchObject({ program: "wrangler", fields: [{ env: "CF_TOKEN" }] })
   })
 })
 

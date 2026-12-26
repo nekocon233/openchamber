@@ -6,7 +6,10 @@ const browser = new Window({ url: 'http://runtime.test' });
 const descriptors = new Map<string, PropertyDescriptor | undefined>();
 for (const [name, value] of Object.entries({
   window: browser,
+  Event: browser.Event,
+  CustomEvent: browser.CustomEvent,
   document: browser.document,
+  localStorage: browser.localStorage,
   navigator: browser.navigator,
   HTMLElement: browser.HTMLElement,
   Element: browser.Element,
@@ -41,6 +44,11 @@ mock.module('@/lib/sessionKnowledgeApi', () => ({
   },
 }));
 
+mock.module('@/sync/sync-context', () => ({
+  useSyncRuntime: () => ({ runtimeKey: 'runtime' }),
+  useSessionSelector: () => null,
+}));
+
 const session = { id: 'A', directory: '/project' };
 const listeners = new Set<() => void>();
 const sessionState = () => ({
@@ -50,14 +58,14 @@ const sessionState = () => ({
   setDraftProjectContextPin: () => {},
 });
 mock.module('@/sync/session-ui-store', () => ({
-  useSessionUIStore: <T,>(select: (state: ReturnType<typeof sessionState>) => T): T => {
+  useSessionUIStore: Object.assign(<T,>(select: (state: ReturnType<typeof sessionState>) => T): T => {
     const [, force] = React.useReducer((count: number) => count + 1, 0);
     React.useEffect(() => {
       listeners.add(force);
       return () => { listeners.delete(force); };
     }, []);
     return select(sessionState());
-  },
+  }, { getState: sessionState }),
 }));
 
 const { createRoot } = await import('react-dom/client');

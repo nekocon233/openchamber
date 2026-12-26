@@ -1,5 +1,5 @@
 import React from 'react';
-import { ThemeBackdrop } from './ThemeBackdrop';
+import { WorkspaceFrame } from './WorkspaceFrame';
 import { ContextPanel } from './ContextPanel';
 import { ContextPanelRail } from './ContextPanelRail';
 import { ContextSurfacePanes } from './ContextSurfacePanes';
@@ -12,6 +12,7 @@ import { useSessionListSync } from '@/components/session/sidebar/list/useSession
 import { DiffWorkerProvider } from '@/contexts/DiffWorkerProvider';
 import { DiagnosticDialogAvailableContext } from '@/lib/diagnostics/dialog-availability';
 import { useDesktopWindowControlsLayout } from '@/hooks/useDesktopWindowControlsLayout';
+import { useTrafficLightHeaderHeight } from '@/hooks/useTrafficLightHeaderHeight';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useTerminalSessionKeepalive } from '@/hooks/useTerminalSessionKeepalive';
 import { useContextWindowPanel } from '@/hooks/useContextWindowPanel';
@@ -21,29 +22,32 @@ import { cn } from '@/lib/utils';
 import { isZoneShown } from '@/lib/workspace/zones';
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { useSessions } from '@/sync/sync-context';
+import { useSession } from '@/sync/sync-context';
 
 const folderName = (path: string | undefined): string => path?.replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop() ?? '';
 
 const useFollowedLabel = (): string => {
   const sessionId = useSessionUIStore((state) => state.currentSessionId);
-  const sessions = useSessions();
+  const session = useSession(sessionId);
   const directory = useEffectiveDirectory();
-  const title = sessionId ? sessions.find((session) => session.id === sessionId)?.title?.trim() : '';
+  const title = session?.title?.trim() ?? '';
   return title || folderName(directory);
 };
 
 const ContextWindowHeader: React.FC = () => {
   const { direction } = useI18n();
   const label = useFollowedLabel();
+  const headerRef = React.useRef<HTMLElement | null>(null);
+  useTrafficLightHeaderHeight(headerRef);
   const macosMajor = globalThis.window?.__OPENCHAMBER_MACOS_MAJOR__ ?? 0;
   const hasMacTrafficLights = Number.isFinite(macosMajor) && macosMajor > 0;
   const { usesFramelessChrome, side } = useDesktopWindowControlsLayout();
   const controlsAtStart = usesFramelessChrome && side === getInlineStartSide(direction);
   const controlsAtEnd = usesFramelessChrome && !controlsAtStart;
-  const macosHeight = hasMacTrafficLights ? (macosMajor >= 26 ? 'h-11' : macosMajor <= 15 ? 'h-14' : 'h-12') : 'h-12';
+  const macosHeight = hasMacTrafficLights ? (macosMajor >= 26 ? 'h-10 min-h-[40px]' : macosMajor <= 15 ? 'h-14' : 'h-12') : 'h-12';
   return (
     <header
+      ref={headerRef}
       data-theme-part="header"
       className={cn(
         'app-region-drag relative flex shrink-0 select-none items-center gap-3',
@@ -89,8 +93,7 @@ export const ContextWindowLayout: React.FC = () => {
   return (
     <DiagnosticDialogAvailableContext.Provider value><DiffWorkerProvider>
       <ProjectActionsProvider>
-        <div data-page-scroll-lock="true" className="main-content-safe-area relative flex h-[100dvh] flex-col bg-background">
-          <ThemeBackdrop />
+        <WorkspaceFrame panelWindow>
           {hasHeader ? <ContextWindowHeader /> : null}
           <div className={cn('relative flex min-h-0 flex-1 overflow-hidden', !hasHeader && 'pt-2')} data-page-scroll-lock="true">
             <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden" data-page-scroll-lock="true" data-workspace-row="true">
@@ -110,7 +113,7 @@ export const ContextWindowLayout: React.FC = () => {
             </div>
             <ErrorBoundary><GuestHosts /></ErrorBoundary>
           </div>
-        </div>
+        </WorkspaceFrame>
       </ProjectActionsProvider>
     </DiffWorkerProvider></DiagnosticDialogAvailableContext.Provider>
   );

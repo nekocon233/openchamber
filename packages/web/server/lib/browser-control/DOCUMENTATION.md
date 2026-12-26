@@ -19,7 +19,9 @@ itself; it can only ask and wait.
   (`GET /api/browser-control/uploads/:token/:index`).
 - `client-events.js` supplies `emitRequest`, which writes the request to the
   OpenChamber SSE clients `../../runtime.js` hands it and returns how many were
-  reached. The event carries
+  reached. It exposes `connectedClientCount` so the broker can tell "no client
+  is connected at all" from "only clients that cannot drive a page are
+  connected". The event carries
   the same `context` (`directory`, `sessionId`, each `null` when unknown) the
   extension provider receives, so the in-app browser knows which session asked.
 - `provider.js` sits between the control service and the broker. It reads
@@ -125,6 +127,9 @@ itself; it can only ask and wait.
   pane. `browser.capture` never opens the panel or switches its tab: a hidden
   pane is drawn at zero opacity inside the window for the screenshot, because
   Chromium composites a transparent webview but not a hidden or clipped one.
+  For the same reason a closed zone that holds a loaded page keeps rendering:
+  under `content-visibility: hidden` a capture never returns, and a tab created
+  there has no size either, so no text.
   A Wayland compositor sends no frame callbacks to a window it is not showing
   (minimized, on a hidden workspace or tab, the screen locked or off). Such a
   window has no frame to put the stage in and no surface to copy, so the
@@ -382,7 +387,12 @@ who served it: the script's own data, or `drivable: false` from the web tab.
 - The result route parses its own body. This server has no global body parser,
   and a missing one silently turns every answer into an agent-visible timeout.
 - Request payload limits are sized for a page snapshot (visible text plus every
-  interactive element), not for a control message.
+  interactive element). Screenshots use `/api/browser-control/capture-result`
+  with a 48 MiB JSON limit, below the machine dispatcher's 50 MiB limit, so a
+  full-resolution JPEG can travel without downscaling. If delivery is refused,
+  the renderer answers the same request with a small error over `/result`.
+  A paired machine accepts this fallback only as a failure without image data
+  for the matching browser session. Its remote-file policy still gates images.
 - The provider path never trusts the setting alone: the extension is
   re-checked against the catalog on every action, and the grant list handed to
   the service proxy is the catalog's effective list, so a version that widened

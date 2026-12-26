@@ -58,6 +58,16 @@ const serverItemBaseSchema = z.object({
     sendConfig: serverSendConfigSchema,
     goal: serverGoalSchema.optional(),
 });
+const serverCompactCurrentItemSchema = serverItemBaseSchema.extend({
+    action: z.literal('compact'),
+    actionSelection: z.never().optional(),
+    sendConfig: serverSendConfigSchema.partial(),
+});
+const serverCompactCapturedItemSchema = serverItemBaseSchema.extend({
+    action: z.literal('compact'),
+    actionSelection: z.literal('captured'),
+    sendConfig: serverSendConfigSchema,
+});
 
 const scheduledTaskSchema = z.object({
     projectId: z.string().min(1),
@@ -65,6 +75,8 @@ const scheduledTaskSchema = z.object({
 });
 
 const serverItemSchema = z.union([
+    serverCompactCapturedItemSchema,
+    serverCompactCurrentItemSchema,
     serverItemBaseSchema.extend({ scheduledTask: scheduledTaskSchema, sendConfig: serverSendConfigSchema.partial() }),
     serverItemBaseSchema,
 ]);
@@ -112,6 +124,10 @@ const toQueuedMessage = (item: ServerQueueItem): QueuedMessage => {
     const selection = serverSendConfigSchema.safeParse(item.sendConfig);
     if (selection.success) message.sendConfig = selection.data;
     if (item.goal) message.goal = item.goal;
+    if ('action' in item) {
+        message.action = item.action;
+        if (item.actionSelection) message.actionSelection = item.actionSelection;
+    }
     if ('scheduledTask' in item) message.scheduledTask = item.scheduledTask;
     copyQueuedMentions(item, message);
     if (item.attachments.length > 0) message.attachments = item.attachments.map(toAttachedFile);
@@ -126,7 +142,9 @@ type ServerQueueItemInput = QueuedMentions & {
     attachments: ServerQueueAttachmentInput[];
     context: QueuedContextPart[];
     contextPreview?: string;
-    sendConfig: z.infer<typeof serverSendConfigSchema>;
+    action?: 'compact';
+    actionSelection?: 'captured';
+    sendConfig?: z.infer<typeof serverSendConfigSchema>;
     goal?: QueuedMessageGoal;
 };
 
@@ -153,13 +171,15 @@ const withOriginalsWithinBudget = (item: ServerQueueItemInput): ServerQueueItemI
     return { ...item, attachments: kept };
 };
 
-const toServerItemInput = (message: NewQueuedMessage, sendConfig: QueuedMessageSendConfig): ServerQueueItemInput => {
+const toServerItemInput = (message: NewQueuedMessage, sendConfig?: QueuedMessageSendConfig): ServerQueueItemInput => {
     const item: ServerQueueItemInput = {
         content: message.content,
         text: message.text ?? message.content,
         attachments: (message.attachments ?? []).filter((file) => Boolean(file.dataUrl)).map(toServerAttachment),
         context: message.context ?? [],
-        sendConfig: serverSendConfigSchema.parse(sendConfig),
+        ...(sendConfig && { sendConfig: serverSendConfigSchema.parse(sendConfig) }),
+        ...(message.action && { action: message.action }),
+        ...(message.actionSelection && { actionSelection: message.actionSelection }),
     };
     copyQueuedMentions(message, item);
     if (message.goal) item.goal = message.goal;
@@ -472,7 +492,7 @@ export function createMessageQueueServer({
 
     const add = async (target: MessageQueueTarget, message: NewQueuedMessage): Promise<QueuedMessage> => {
         if (target.runtimeKey !== runtimeKey()) throw new RuntimeContextChangedError();
-        if (!message.sendConfig) throw new Error('A queued message needs a provider and model to be delivered later.');
+        if (!message.sendConfig && message.action !== 'compact') throw new Error('A queued message needs a provider and model to be delivered later.');
         const context = capture();
         const key = getMessageQueueKey(target);
         const optimistic: QueuedMessage = {
@@ -508,7 +528,7 @@ export function createMessageQueueServer({
                 if (context.valid() && newestSessionRevision(target.runtimeKey, owner, target.sessionId) < result.revision) {
                     applySession(result.session, result.revision, target.runtimeKey, owner);
                 }
-                if (historyIdentity) useInputHistoryStore.getState().appendSubmissions(historyIdentity, [history]);
+                if (historyIdentity && !message.action) useInputHistoryStore.getState().appendSubmissions(historyIdentity, [history]);
                 const accepted = result.itemId ? result.session.items.find((item) => item.id === result.itemId) : undefined;
                 if (accepted) settledItem = toQueuedMessage(accepted);
                 return result.itemId;

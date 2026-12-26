@@ -1,3 +1,4 @@
+import { LeaveWorkStatusContext } from './leaveWorkStatus';
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -42,10 +43,12 @@ describe('pinned messages stay scoped to the displayed session', () => {
   let fetchSpy: ReturnType<typeof spyOn>;
   const sdk = OpenCode.make({ baseUrl: 'http://pinned.test', fetch: () => new Promise<Response>(() => undefined) });
 
-  const render = async (sessionId: string) => {
+  const render = async (sessionId: string, onLeave: (() => void) | null = null) => {
     await act(async () => root.render(
       <SyncProvider sdk={sdk} directory={directory}>
-        <I18nProvider><WorkStatusPinnedSection sessionId={sessionId} directory={directory} /></I18nProvider>
+        <I18nProvider><LeaveWorkStatusContext.Provider value={onLeave}>
+          <WorkStatusPinnedSection sessionId={sessionId} directory={directory} />
+        </LeaveWorkStatusContext.Provider></I18nProvider>
       </SyncProvider>,
     ));
   };
@@ -96,7 +99,8 @@ describe('pinned messages stay scoped to the displayed session', () => {
 
   test('a child renders only its own loaded pin and count', async () => {
     const child = sessionWith('ses_child', 100, [{ id: 'msg_parent', createdAt: 10 }, { id: 'msg_child', createdAt: 110 }], 'ses_parent');
-    await render(child.id);
+    let left = 0;
+    await render(child.id, () => { left += 1; });
     await publish({
       session: [child],
       part: { msg_parent: textPart('ses_parent', 'msg_parent', 'Parent pin'), msg_child: textPart(child.id, 'msg_child', 'Child pin') },
@@ -104,7 +108,10 @@ describe('pinned messages stay scoped to the displayed session', () => {
 
     expect(container.textContent).toContain('Child pin');
     expect(container.textContent).not.toContain('Parent pin');
-    expect(container.querySelectorAll('button[aria-label="Go to message"]').length).toBe(1);
+    const buttons = container.querySelectorAll<HTMLButtonElement>('button[aria-label="Go to message"]');
+    expect(buttons.length).toBe(1);
+    await act(async () => buttons[0].click());
+    expect(left).toBe(1);
   });
 
   test('an unresolved own pin shows a neutral label, then its loaded text', async () => {
@@ -158,6 +165,20 @@ describe('pinned messages stay scoped to the displayed session', () => {
     });
 
     expect(container.textContent).toContain(`${session.id} also done. this is crazy`);
+  });
+
+  test('a pinned decision card shows its question, and the words around it when there are some', async () => {
+    const card = '```openui-lang\nroot = Stack([q])\nq = Card("Which rules win?", [Button("New")])\n```';
+    const session = sessionWith('ses_top', 1, [{ id: 'msg_card', createdAt: 10 }, { id: 'msg_words', createdAt: 11 }]);
+    await render(session.id);
+    await publish({
+      session: [session],
+      part: { msg_card: textPart(session.id, 'msg_card', card), msg_words: textPart(session.id, 'msg_words', `Two ways out.\n\n${card}`) },
+    });
+
+    expect(container.textContent?.match(/Which rules win\?/g)).toHaveLength(1);
+    expect(container.textContent).toContain('Two ways out.');
+    expect(container.textContent).not.toContain('Stack');
   });
 
   test('the global session record covers a directory snapshot that has not arrived', async () => {

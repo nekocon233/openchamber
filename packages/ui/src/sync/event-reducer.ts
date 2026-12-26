@@ -1,3 +1,4 @@
+import { appendNonOverlappingDelta, getUpdatedDeltaFields } from "./streamed-delta"
 import type { MessagePatch, SessionPatch, SyncEvent, ToolTransition } from "@/lib/opencode/events"
 import {
   compact,
@@ -9,6 +10,8 @@ import {
   type ToolPart,
 } from "@/lib/opencode/model"
 import { Binary } from "./binary"
+import { markPartAppend } from "./part-appends"
+import { carryMessageFold } from "./message-fold"
 import { withSessionMetadata } from "@/lib/opencode/projection"
 import { withoutUnshownResult } from "@/lib/opencode/toolContentShells"
 import type { State } from "./types"
@@ -32,33 +35,6 @@ const metadataFields = z.record(z.string(), z.json()).catch({})
 
 type DedupeMetadata = {
   __dedupeNextDeltaFields?: string[]
-}
-
-function appendNonOverlappingDelta(existingValue: string | undefined, delta: string) {
-  if (!existingValue || delta.length === 0) return (existingValue ?? "") + delta
-  if (existingValue.endsWith(delta)) return existingValue
-
-  const maxOverlap = Math.min(existingValue.length, delta.length)
-  for (let overlap = maxOverlap; overlap > 0; overlap--) {
-    if (existingValue.endsWith(delta.slice(0, overlap))) {
-      return existingValue + delta.slice(overlap)
-    }
-  }
-
-  return existingValue + delta
-}
-
-function getUpdatedDeltaFields(previous: Part, next: Part): string[] {
-  if (previous.type !== next.type) return []
-  if (next.type !== "text" && next.type !== "reasoning") return []
-  if (previous.type !== "text" && previous.type !== "reasoning") return []
-  const previousValue = previous.text
-  const nextValue = next.text
-  if (previousValue.length === 0 || nextValue.length === 0) return []
-  if (nextValue === previousValue || nextValue.startsWith(previousValue) || previousValue.startsWith(nextValue)) {
-    return ["text"]
-  }
-  return []
 }
 
 function withStreamedStart(previous: Part, next: Part): Part {
@@ -511,6 +487,7 @@ export function applyDirectoryEvent(
       } else {
         const next = [...messages]
         insertMessageInEventOrder(next, info)
+        if (next.at(-1) === info) carryMessageFold(messages, next, info)
         draft.message[info.sessionID] = next
       }
       return true
@@ -540,6 +517,7 @@ export function applyDirectoryEvent(
       if (updated === existing || areJsonEquivalent(existing, updated)) return false
       const next = [...messages]
       replaceMessageInEventOrder(next, messageIndex, updated)
+      if (existing.role !== "user" && existing.role !== "synthetic" && existing.role === updated.role) carryMessageFold(messages, next)
       draft.message[sessionID] = next
       return true
     }
@@ -554,6 +532,7 @@ export function applyDirectoryEvent(
       if (running.role !== "compaction") return false
       const next = [...messages]
       next[index] = { ...running, summary: running.summary + delta }
+      carryMessageFold(messages, next)
       draft.message[sessionID] = next
       return true
     }
@@ -653,6 +632,7 @@ export function applyDirectoryEvent(
       if (field === "raw") {
         if (existing.type !== "tool" || existing.state.status !== "pending") return false
         next[partIndex] = { ...existing, state: { ...existing.state, raw: existing.state.raw + delta } }
+        markPartAppend(parts, next, partIndex)
         draft.part[messageID] = next
         return true
       }
@@ -666,6 +646,7 @@ export function applyDirectoryEvent(
         text: shouldDedupe ? appendNonOverlappingDelta(existing.text, delta) : existing.text + delta,
         __dedupeNextDeltaFields: dedupeFields.filter((candidate) => candidate !== field),
       } as Part & DedupeMetadata
+      markPartAppend(parts, next, partIndex)
       draft.part[messageID] = next
       return true
     }

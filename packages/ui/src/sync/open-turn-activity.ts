@@ -37,7 +37,7 @@ export const resolveSessionTurnActivity = (
   workflowRunning: boolean,
   waitingOnShell: boolean,
   waitingOnPullRequest = false,
-  waitingOnImage = false,
+  waitingOnImage: boolean | 'video' = false,
   waitingOnExtension = false,
   waitingOnTasks = false,
 ): SessionTurnActivity | null => {
@@ -46,71 +46,184 @@ export const resolveSessionTurnActivity = (
   if (status) return status;
   if (waitingOnShell) return 'shell';
   if (waitingOnTasks) return 'tasks';
-  if (waitingOnImage) return 'image';
+  if (waitingOnImage) return waitingOnImage === 'video' ? 'video' : 'image';
   if (waitingOnPullRequest) return 'pullRequest';
   return waitingOnExtension ? 'extensionWait' : null;
 };
-export const useSessionTurnActivity = (sessionId: string): SessionTurnActivity | null => {
-  const status = useGlobalSessionStatusStore((state): 'running' | 'subagent' | null => {
-    if (state.activeSessionIds.has(sessionId)) return 'running';
-    return hasActiveSubagent(sessionId, state.activeSessionIds) ? 'subagent' : null;
-  });
-  const workflowRunning = useWorkflowActivityStore((state) => (
-    status === 'running' ? false : hasSelfOrDescendant(sessionId, state.runningSessionIds)
+type SessionStatusActivity = 'running' | 'subagent' | null;
+type SessionStatusSnapshot = '' | `running:${string}` | `subagent:${string}`;
+type SessionTurnActivityDetails = {
+  activity: SessionTurnActivity | null;
+  sourceSessionId: string | null;
+};
+
+const relatedStatusSnapshot = (
+  sessionId: string,
+  relatedSessionId: string | null,
+  activeSessionIds: ReadonlySet<string>,
+): SessionStatusSnapshot => {
+  if (activeSessionIds.has(sessionId)) return `running:${sessionId}`;
+  if (relatedSessionId && activeSessionIds.has(relatedSessionId)) return `running:${relatedSessionId}`;
+  if (hasActiveSubagent(sessionId, activeSessionIds)) return 'subagent:';
+  if (relatedSessionId && hasActiveSubagent(relatedSessionId, activeSessionIds)) {
+    return `subagent:${relatedSessionId}`;
+  }
+  return '';
+};
+
+const WAITING_OWN_SOURCE = '\0own';
+
+const relatedWaitingSource = (
+  sessionId: string,
+  relatedSessionId: string | null,
+  candidates: ReadonlySet<string> | ReadonlyMap<string, unknown>,
+): string => {
+  if (hasSelfOrDescendant(sessionId, candidates)) return WAITING_OWN_SOURCE;
+  if (relatedSessionId && hasSelfOrDescendant(relatedSessionId, candidates)) return relatedSessionId;
+  return '';
+};
+
+const waitingSourceSessionId = (source: string): string | null => (
+  source && source !== WAITING_OWN_SOURCE ? source : null
+);
+
+export const useSessionTurnActivityDetails = (
+  sessionId: string,
+  relatedSessionId?: string | null,
+): SessionTurnActivityDetails => {
+  const relatedId = relatedSessionId && relatedSessionId !== sessionId ? relatedSessionId : null;
+  const statusSnapshot = useGlobalSessionStatusStore((state) => relatedStatusSnapshot(sessionId, relatedId, state.activeSessionIds));
+  const status: SessionStatusActivity = statusSnapshot.startsWith('running:')
+    ? 'running'
+    : statusSnapshot.startsWith('subagent:')
+      ? 'subagent'
+      : null;
+  const statusSourceId = status ? statusSnapshot.slice(status.length + 1) : '';
+  const workflowSource = useWorkflowActivityStore((state) => (
+    status === 'running' ? '' : relatedWaitingSource(sessionId, relatedId, state.runningSessionIds)
   ));
+  const workflowRunning = workflowSource !== '';
   const skipLower = status !== null || workflowRunning;
-  const waitingOnShell = useBackgroundShellsStore((state) => (
-    skipLower ? false : hasSelfOrDescendant(sessionId, state.sessionIds)
+  const shellSource = useBackgroundShellsStore((state) => (
+    skipLower ? '' : relatedWaitingSource(sessionId, relatedId, state.sessionIds)
   ));
-  const waitingOnTasks = useSessionBackgroundTasksStore((state) => (
-    skipLower || waitingOnShell ? false : hasSelfOrDescendant(sessionId, state.tasksBySession)
+  const waitingOnShell = shellSource !== '';
+  const taskSource = useSessionBackgroundTasksStore((state) => (
+    skipLower || waitingOnShell ? '' : relatedWaitingSource(sessionId, relatedId, state.tasksBySession)
   ));
-  const waitingOnImage = useBackgroundImagesStore((state) => (
-    skipLower || waitingOnShell || waitingOnTasks ? false : hasSelfOrDescendant(sessionId, state.sessionIds)
+  const mediaSource = useBackgroundImagesStore((state) => (
+    skipLower || waitingOnShell ? '' : relatedWaitingSource(sessionId, relatedId, state.sessionIds)
   ));
-  const waitingOnPullRequest = usePrWatchStore((state) => (
-    skipLower || waitingOnShell || waitingOnTasks || waitingOnImage ? false : hasSelfOrDescendant(sessionId, state.bySession)
+  const waitingOnMedia = mediaSource !== '';
+  const waitingOnVideo = useBackgroundImagesStore((state) => (
+    waitingOnMedia && hasSelfOrDescendant(waitingSourceSessionId(mediaSource) ?? sessionId, state.videoSessionIds)
   ));
-  const waitingOnExtension = useExtensionWaitsStore((state) => (
-    skipLower || waitingOnShell || waitingOnTasks || waitingOnImage || waitingOnPullRequest
-      ? false
-      : hasSelfOrDescendant(sessionId, state.bySession)
+  const pullRequestSource = usePrWatchStore((state) => (
+    skipLower || waitingOnShell || waitingOnMedia
+      ? ''
+      : relatedWaitingSource(sessionId, relatedId, state.bySession)
   ));
-  return resolveSessionTurnActivity(
+  const waitingOnPullRequest = pullRequestSource !== '';
+  const extensionSource = useExtensionWaitsStore((state) => (
+    skipLower || waitingOnShell || waitingOnMedia || waitingOnPullRequest
+      ? ''
+      : relatedWaitingSource(sessionId, relatedId, state.bySession)
+  ));
+  const waitingOnExtension = extensionSource !== '';
+  const activity = resolveSessionTurnActivity(
     status,
     workflowRunning,
     waitingOnShell,
     waitingOnPullRequest,
-    waitingOnImage,
-    waitingOnExtension,
-    waitingOnTasks,
+    waitingOnVideo ? 'video' : waitingOnMedia,
+    waitingOnExtension, taskSource !== '',
   );
+  const waitingSource = activity === 'tasks' ? taskSource : activity === 'workflow'
+    ? workflowSource
+    : activity === 'shell'
+      ? shellSource
+      : activity === 'image' || activity === 'video'
+        ? mediaSource
+        : activity === 'pullRequest'
+          ? pullRequestSource
+          : activity === 'extensionWait'
+            ? extensionSource
+            : '';
+  const sourceSessionId = activity === 'running' || activity === 'subagent'
+    ? statusSourceId || null
+    : waitingSourceSessionId(waitingSource);
+  return {
+    activity,
+    sourceSessionId,
+  };
 };
 
-/** The first of the sessions `useSessionTurnActivity` reads as working, or null. */
-export const useFirstSessionWithOpenTurn = (sessionIds: readonly string[]): string | null => {
-  const inTurn = useGlobalSessionStatusStore((state) => (
-    sessionIds.find((id) => state.activeSessionIds.has(id) || hasActiveSubagent(id, state.activeSessionIds)) ?? null
-  ));
+export const useSessionTurnActivity = (sessionId: string, relatedSessionId?: string | null): SessionTurnActivity | null => (
+  useSessionTurnActivityDetails(sessionId, relatedSessionId).activity
+);
+
+type LinkedSessionIds = ReadonlyMap<string, readonly string[]>;
+
+const NO_SESSION_IDS: readonly string[] = [];
+
+const useStandInForks = (linkedSessionIds: LinkedSessionIds | undefined): LinkedSessionIds | undefined => {
+  const ownerIds = useMemo(() => (linkedSessionIds ? [...linkedSessionIds.keys()] : NO_SESSION_IDS), [linkedSessionIds]);
   const inWorkflow = useWorkflowActivityStore((state) => (
-    inTurn ? null : sessionIds.find((id) => hasSelfOrDescendant(id, state.runningSessionIds)) ?? null
+    joinMatching(ownerIds, (id) => hasSelfOrDescendant(id, state.runningSessionIds))
   ));
   const onShell = useBackgroundShellsStore((state) => (
-    inTurn || inWorkflow ? null : sessionIds.find((id) => hasSelfOrDescendant(id, state.sessionIds)) ?? null
-  ));
-  const onTasks = useSessionBackgroundTasksStore((state) => (
-    inTurn || inWorkflow || onShell ? null : sessionIds.find((id) => hasSelfOrDescendant(id, state.tasksBySession)) ?? null
+    joinMatching(ownerIds, (id) => hasSelfOrDescendant(id, state.sessionIds))
   ));
   const onImage = useBackgroundImagesStore((state) => (
-    inTurn || inWorkflow || onShell || onTasks ? null : sessionIds.find((id) => hasSelfOrDescendant(id, state.sessionIds)) ?? null
+    joinMatching(ownerIds, (id) => hasSelfOrDescendant(id, state.sessionIds))
+  ));
+  return useMemo(() => {
+    if (!linkedSessionIds || (!inWorkflow && !onShell && !onImage)) return linkedSessionIds;
+    const held = new Set([inWorkflow, onShell, onImage].flatMap((joined) => joined.split('\n')));
+    return new Map([...linkedSessionIds].filter(([ownerId]) => !held.has(ownerId)));
+  }, [inWorkflow, linkedSessionIds, onImage, onShell]);
+};
+
+const findOpenTurn = (
+  sessionIds: readonly string[],
+  linkedSessionIds: LinkedSessionIds | undefined,
+  candidates: ReadonlySet<string> | ReadonlyMap<string, unknown>,
+): string | null => {
+  for (const sessionId of sessionIds) {
+    if (hasSelfOrDescendant(sessionId, candidates)) return sessionId;
+    const forkId = linkedSessionIds?.get(sessionId)?.find((id) => hasSelfOrDescendant(id, candidates));
+    if (forkId) return forkId;
+  }
+  return null;
+};
+
+export const useFirstSessionWithOpenTurn = (
+  sessionIds: readonly string[],
+  linkedSessionIds?: LinkedSessionIds,
+): string | null => {
+  const forks = useStandInForks(linkedSessionIds);
+  const inTurn = useGlobalSessionStatusStore((state) => (
+    findOpenTurn(sessionIds, forks, state.activeSessionIds)
+  ));
+  const inWorkflow = useWorkflowActivityStore((state) => (
+    inTurn ? null : findOpenTurn(sessionIds, forks, state.runningSessionIds)
+  ));
+  const onShell = useBackgroundShellsStore((state) => (
+    inTurn || inWorkflow ? null : findOpenTurn(sessionIds, forks, state.sessionIds)
+  ));
+  const onTasks = useSessionBackgroundTasksStore((state) => (
+    inTurn || inWorkflow || onShell ? null : findOpenTurn(sessionIds, forks, state.tasksBySession)
+  ));
+  const onImage = useBackgroundImagesStore((state) => (
+    inTurn || inWorkflow || onShell ? null : findOpenTurn(sessionIds, forks, state.sessionIds)
   ));
   const onPullRequest = usePrWatchStore((state) => (
-    inTurn || inWorkflow || onShell || onTasks || onImage ? null : sessionIds.find((id) => hasSelfOrDescendant(id, state.bySession)) ?? null
+    inTurn || inWorkflow || onShell || onImage ? null : findOpenTurn(sessionIds, forks, state.bySession)
   ));
   const onExtension = useExtensionWaitsStore((state) => (
-    inTurn || inWorkflow || onShell || onTasks || onImage || onPullRequest
+    inTurn || inWorkflow || onShell || onImage || onPullRequest
       ? null
-      : sessionIds.find((id) => hasSelfOrDescendant(id, state.bySession)) ?? null
+      : findOpenTurn(sessionIds, forks, state.bySession)
   ));
   return inTurn ?? inWorkflow ?? onShell ?? onTasks ?? onImage ?? onPullRequest ?? onExtension;
 };

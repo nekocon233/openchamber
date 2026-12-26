@@ -1,3 +1,4 @@
+import { createSessionStatusHandler } from '../ui-auth/session-status-response.js';
 import { createTunnelSessionNotificationAuth } from '../notifications/auth-runtime.js';
 import { isCallable } from '../shared/object-guards.js';
 import type { Application, ExpressFactory } from '../shared/http-contracts.js';
@@ -13,21 +14,7 @@ export interface BrowserAuthRoutesDependencies {
 export const registerBrowserAuthRoutes = (app: Application, dependencies: BrowserAuthRoutesDependencies) => {
   const { express, tunnelAuthController, uiAuthController } = dependencies;
 
-  app.get('/auth/session', async (req, res) => {
-    const requestScope = tunnelAuthController.classifyRequestScope(req);
-    if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-      const tunnelSession = tunnelAuthController.getTunnelSessionFromRequest(req);
-      if (tunnelSession) {
-        return res.json({ authenticated: true, scope: 'tunnel' });
-      }
-    }
-
-    try {
-      await uiAuthController.handleSessionStatus(req, res);
-    } catch {
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  });
+  app.get('/auth/session', createSessionStatusHandler(tunnelAuthController, uiAuthController));
 
   app.post('/auth/session', (req, res) => {
     return uiAuthController.handleSessionCreate(req, res);

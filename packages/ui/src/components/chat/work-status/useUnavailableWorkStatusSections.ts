@@ -11,6 +11,7 @@ export const useUnavailableWorkStatusSections = (): readonly WorkStatusSectionId
   const sessionId = useSessionUIStore((state) => state.currentSessionId);
   const tasks = useSessionTodosStore(selectSessionTodosOn(sessionId));
   return React.useMemo(() => [
+    'mcp' as const,
     ...(workflows ? [] : ['workflows' as const]),
     ...(tasks ? [] : ['tasks' as const]),
   ], [tasks, workflows]);

@@ -104,6 +104,7 @@ test('web route preserves a cold-start session directory hint', () => {
   expect(parseRoute(new URLSearchParams('session=ses_cold&directory=%2Fworkspace'))).toEqual({
     sessionId: 'ses_cold',
     sessionDirectory: '/workspace',
+    extensionId: null,
     messageId: null,
     tab: null,
     settingsPath: null,

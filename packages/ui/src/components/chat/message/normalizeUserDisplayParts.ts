@@ -10,7 +10,7 @@ import { readSourceControlProvider, type SourceControlDescriptorOf } from '@/lib
 import { sourceControlProviderIdSchema } from '@/lib/source-control/providers/descriptor';
 import { decodeDataUrlText, repositoryIssueLinkMime, trackerItemLinkMime } from '@/lib/messages/attachmentPreview';
 import { attachmentBasename } from '@/lib/attachmentIdentity';
-import { hasSavedFileNoteOpening, savedCopyNoteName, savedFileNoteName } from '@/sync/attachment-files';
+import { isPathNoteDataUrl, withRestoredPathNoteMarker, hasSavedFileNoteOpening, savedCopyNoteName, savedFileNoteName } from '@/sync/attachment-files';
 import { findWebLinks } from '../composer/referenceLinks';
 
 const LEGACY_ISSUE_PROVIDER = 'github';
@@ -118,7 +118,8 @@ const repeatsCodeComment = (url: string, comments: readonly CodeComment[]): bool
 const UNNAMED_NATIVE_IMAGE = /^image(?:-\d+)?$/;
 
 const isNote = (part: Part): boolean => {
-    return part.type === 'file' && Boolean(part.filename) && (part.mime?.startsWith('text/plain') ?? false) && part.url.startsWith('data:')
+    return part.type === 'file' && Boolean(part.filename) && (part.mime?.startsWith('text/plain') ?? false)
+        && isPathNoteDataUrl(withRestoredPathNoteMarker(part.url));
 };
 
 const isUnnamedNativeImage = (part: FilePart): boolean => (

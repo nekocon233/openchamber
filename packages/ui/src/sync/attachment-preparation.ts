@@ -1,7 +1,6 @@
 import type { AttachedFile } from "@/stores/types/sessionTypes"
 import { fileReferenceNoteText, PATH_NOTE_MEDIA_TYPE, savedFileNoteText } from "./attachment-files"
 import { formatFileSize } from "@/lib/fileSize"
-import { opencodeClient } from "@/lib/opencode/client"
 
 export const readFileAsDataUrl = (file: File, mime: string): Promise<string> => new Promise((resolve, reject) => {
   const reader = new FileReader()
@@ -15,12 +14,12 @@ export const readFileAsDataUrl = (file: File, mime: string): Promise<string> => 
   reader.readAsDataURL(file)
 })
 
-export const prepareBinaryAttachment = async (file: File): Promise<AttachedFile> => {
+export const prepareBinaryAttachment = async (file: File, inline = true): Promise<AttachedFile> => {
   const mimeType = file.type.split(";", 1)[0]?.trim() || "application/octet-stream"
   return {
     id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
     file,
-    dataUrl: await readFileAsDataUrl(file, mimeType),
+    dataUrl: inline ? await readFileAsDataUrl(file, mimeType) : "",
     mimeType,
     filename: file.name,
     size: file.size,
@@ -62,19 +61,18 @@ export const prepareSavedCopyNote = async (attached: AttachedFile, path: string)
   }
 }
 
-export const saveWhereOpenCodeRuns = async (
-  file: File,
-  directory: string | undefined,
-  isCurrentRuntime: () => boolean,
-): Promise<string | null> => {
-  try {
-    const [result] = await opencodeClient.writeOpenCodeTempFiles(directory, [
-      { filename: file.name, bytes: new Uint8Array(await file.arrayBuffer()) },
-    ], { isCurrentRuntime })
-    if (result && "path" in result) return result.path
-    if (result) console.warn("[chat] Saving an attachment failed", result.error.name)
-  } catch (error) {
-    console.warn("[chat] Saving an attachment failed", error instanceof Error ? error.name : "unknown")
+export const getDataUrlByteSize = (url: string): number => {
+  if (!url.startsWith("data:")) return 0
+  const commaIndex = url.indexOf(",")
+  if (commaIndex < 0) return 0
+  const metadata = url.slice(0, commaIndex).toLowerCase()
+  const payload = url.slice(commaIndex + 1)
+  if (!metadata.endsWith(";base64")) return 0
+  let padding = 0
+  if (payload.endsWith("==")) {
+    padding = 2
+  } else if (payload.endsWith("=")) {
+    padding = 1
   }
-  return null
+  return Math.max(0, Math.floor((payload.length * 3) / 4) - padding)
 }

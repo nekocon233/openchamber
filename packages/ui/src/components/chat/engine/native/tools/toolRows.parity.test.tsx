@@ -7,7 +7,8 @@ import { OpenCode } from '@opencode/client';
 import { I18nProvider, useI18n } from '@/lib/i18n';
 import { SyncProvider } from '@/sync/sync-context';
 import { useBackgroundShellsStore } from '@/sync/background-shells';
-import type { ToolPart as ToolPartData, ToolInput, Metadata } from '@/lib/opencode/model';
+import type { Agent, ToolPart as ToolPartData, ToolInput, Metadata } from '@/lib/opencode/model';
+import { selectConfigAgentsForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { useGuestsStore } from '@/lib/guests/store';
 import { resolveGuestToolPresentation } from '@/lib/guests/tool-presentation';
 import type { InstalledGuest } from '@/lib/guests/types';
@@ -17,10 +18,12 @@ import { useUIStore } from '@/stores/useUIStore';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { ThemeSystemContext, type ThemeContextValue } from '@/contexts/theme-system-context';
+import { contrastRatio } from '@/lib/theme/color';
 import { getDefaultTheme } from '@/lib/theme/themes';
+import type { Theme } from '@/types/theme';
 import type { RuntimeAPIs } from '@/lib/api/types';
 import { onRowExpand } from '../../../lib/scroll/timelineScrollIntent';
-import { ChatColumnActionsContext } from '../../../chatColumnSession';
+import { ChatColumnActionsContext, ChatTranscriptDirectoryContext } from '../../../chatColumnSession';
 import type { TurnActivityRecord } from '../../../lib/turns/types';
 import { StaticToolRow } from '../../../message/parts/ProgressiveGroup';
 import ToolPart from '../../../message/parts/ToolPart';
@@ -36,6 +39,14 @@ const guest: InstalledGuest = {
     icon: 'task',
     entry: 'panel/index.html',
     capabilities: { requested: [], granted: [] },
+    toolAccents: [
+        { match: 'subagent', agent: 'input.agent' },
+        { match: 'deploy_check', value: 'input.env', tones: { staging: 'info' } },
+        { match: 'execute', value: 'input.code', tones: { 'deploy.check()': 'success' } },
+        { match: 'parity_catalog_*', value: 'input.project', tones: { Demo: 'info' } },
+        { match: 'shell', value: 'input.command', tones: { 'exit 1': 'success' } },
+        { match: 'glob', value: 'input.pattern', tones: { '**/*.ts': 'warning' } },
+    ],
     tools: [{
         match: 'parity_catalog_list',
         name: 'Catalog',
@@ -104,6 +115,7 @@ test('native tool rows match React markup and keep tool interactions on their or
     const restore = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
     for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
     const oldGuests = useGuestsStore.getState();
+    const oldConfig = useConfigStore.getState();
     const oldFileIcons = useUIStore.getState().showToolFileIcons;
     const oldMobile = useUIStore.getState().isMobile;
     const oldDirectory = useDirectoryStore.getState().currentDirectory;
@@ -129,7 +141,7 @@ test('native tool rows match React markup and keep tool interactions on their or
     let collected: NativeContext | undefined;
     const unavailable = (): never => { throw new Error('Unexpected runtime API call'); };
     const theme = getDefaultTheme(true);
-    const themeContext: ThemeContextValue = {
+    let themeContext: ThemeContextValue = {
         currentTheme: theme, availableThemes: [theme], customThemeIds: [], customThemesLoading: false,
         setTheme: unavailable, reloadCustomThemes: unavailable, importTheme: unavailable,
         deleteImportedTheme: unavailable, isSystemPreference: false, setSystemPreference: unavailable,
@@ -164,12 +176,14 @@ test('native tool rows match React markup and keep tool interactions on their or
     function Capture({ children }: React.PropsWithChildren) {
         const i18n = useI18n();
         const directory = useEffectiveDirectory();
+        const agents = useConfigStore((state) => selectConfigAgentsForDirectory(state, directory));
         const device = useDeviceInfo();
         const runtime = React.useContext(RuntimeAPIContext);
-        const toolRows = useNativeToolRowsEnvironment(directory);
+        const toolRows = useNativeToolRowsEnvironment('session-parity', directory);
         const showToolFileIcons = useUIStore((state) => state.showToolFileIcons);
         collected = {
             islands: hub, i18n, directory, device, sessionId: 'session-parity',
+            agents,
             settings: { showToolFileIcons },
             toolRows: {
                 ...toolRows, runtime, mobileActions: null, openChatLink: () => {}, themeVariant: 'dark',
@@ -184,7 +198,9 @@ test('native tool rows match React markup and keep tool interactions on their or
                 <RuntimeAPIContext.Provider value={runtime}>
                     <ThemeSystemContext.Provider value={themeContext}>
                         <SyncProvider sdk={sdk} directory="/repo"><I18nProvider>
-                            <ChatColumnActionsContext.Provider value={column}><Capture>{children}</Capture></ChatColumnActionsContext.Provider>
+                            <ChatTranscriptDirectoryContext.Provider value="/repo">
+                                <ChatColumnActionsContext.Provider value={column}><Capture>{children}</Capture></ChatColumnActionsContext.Provider>
+                            </ChatTranscriptDirectoryContext.Provider>
                         </I18nProvider></SyncProvider>
                     </ThemeSystemContext.Provider>
                 </RuntimeAPIContext.Provider>,
@@ -212,6 +228,79 @@ test('native tool rows match React markup and keep tool interactions on their or
     try {
         useGuestsStore.setState({ status: 'ready', guests: [guest], runtimeKey: 'test-parity' });
         useDirectoryStore.setState({ currentDirectory: '/repo' });
+        const explore = (color: string): Agent => ({
+            id: 'explore', name: 'explore', displayName: 'Explore', mode: 'subagent', hidden: false, color,
+            request: { settings: {}, headers: {}, body: {} }, permissions: [],
+        });
+        const scoped = (color: string) => ({ '/repo': {
+            providers: [], agents: [explore(color), { ...explore('#fab285'), id: 'auditor', name: 'auditor', hidden: true }], currentProviderId: '', currentModelId: '',
+            currentAgentName: undefined, selectedProviderId: '', agentModelSelections: {}, defaultProviders: {},
+        } });
+        useConfigStore.setState({ activeDirectoryKey: '/other', agents: [explore('#fab285')], directoryScoped: scoped('#b285fa') });
+        const agentCall = toolPart('subagent', { agent: 'explore' });
+        const deploy = { tool: 'deploy.check', status: 'completed', input: { env: 'staging' } };
+        const script = (metadata: Metadata) => toolPart('execute', { code: 'deploy.check()' }, 'completed', metadata);
+        const titleColor = (row: HTMLElement) => row.querySelector<HTMLElement>('.typography-meta[title]')?.style.color;
+        const colors = [];
+        for (const part of [agentCall, toolPart('subagent', { agent: 'auditor' }), script({ toolCalls: [deploy] }), script({ toolCalls: [deploy], error: true }), script({ toolCalls: [deploy, deploy] })]) {
+            const context = await render(<ToolPart part={part} isExpanded={false} onToggle={() => {}} isMobile={false} />);
+            const view = createExpandableToolRow({ part }, context);
+            try {
+                await attach(view.element);
+                expect(titleColor(view.element)).toBe(titleColor(reactHost));
+                colors.push(titleColor(view.element));
+            } finally {
+                await unmount(view);
+            }
+        }
+        expect(colors).toEqual(['#b285fa', '#fab285', theme.colors.status.info, 'var(--tools-description)', 'var(--tools-description)']);
+        const defaultContext = themeContext;
+        const whiteChat: Theme = {
+            ...theme,
+            parts: { chat: { background: '#ffffff' } },
+            states: { activity: { busy: { parts: { chat: { background: '#101010' } } }, waiting: { parts: { chat: { background: 'oklch(1 0 0)' } } } } },
+        };
+        themeContext = { ...themeContext, currentTheme: whiteChat };
+        await act(async () => useConfigStore.setState({ directoryScoped: scoped('#fafafa') }));
+        const staticCall = { toolName: 'glob', activities: [activity(toolPart('glob', { pattern: '**/*.ts' }))], animateTailText: false };
+        const failedCall = toolPart('subagent', { agent: 'explore' }, 'error');
+        const rows = [
+            { react: <ToolPart part={agentCall} isExpanded={false} onToggle={() => {}} isMobile={false} />, native: (context: NativeContext) => createExpandableToolRow({ part: agentCall }, context), seed: '#fafafa' },
+            { react: <ToolPart part={toolPart('subagent', { agent: 'build' })} isExpanded={false} onToggle={() => {}} isMobile={false} />, native: (context: NativeContext) => createExpandableToolRow({ part: toolPart('subagent', { agent: 'build' }) }, context), seed: theme.colors.status.success },
+            { react: <StaticToolRow {...staticCall} />, native: (context: NativeContext) => createStaticToolRow(staticCall, context), seed: theme.colors.status.warning },
+            { react: <ToolPart part={failedCall} isExpanded={false} onToggle={() => {}} isMobile={false} />, native: (context: NativeContext) => createExpandableToolRow({ part: failedCall }, context), seed: null },
+        ];
+        for (const { react, native, seed } of rows) {
+            const context = await render(react);
+            const readColors = async (activityState: string | null) => {
+                await act(async () => {
+                    if (activityState) document.documentElement.setAttribute('data-oc-activity', activityState);
+                    else document.documentElement.removeAttribute('data-oc-activity');
+                    await happyWindow.happyDOM.waitUntilComplete();
+                });
+                const view = native(collected ?? context);
+                try {
+                    await attach(view.element);
+                    expect(titleColor(view.element)).toBe(titleColor(reactHost));
+                    return titleColor(view.element) ?? '';
+                } finally {
+                    await unmount(view);
+                }
+            };
+            const onWhite = await readColors(null);
+            if (seed === null) {
+                expect(onWhite).toBe('var(--tools-description)');
+                expect(await readColors('busy')).toBe('var(--tools-description)');
+                continue;
+            }
+            expect(contrastRatio(seed, '#ffffff')).toBeLessThan(4.5);
+            expect(contrastRatio(onWhite, '#ffffff')).toBeGreaterThanOrEqual(4.5);
+            expect(await readColors('busy')).toBe(seed);
+            expect(await readColors('waiting')).toBe('var(--tools-description)');
+            expect(await readColors(null)).toBe(onWhite);
+        }
+        themeContext = defaultContext;
+        await act(async () => useConfigStore.setState({ directoryScoped: scoped('#85fabc') }));
         const patch: { files: Metadata[] } = { files: [{ file: 'src/a.ts', additions: 7, deletions: 3 }, { file: 'src/b.ts', additions: 0, deletions: 2, status: 'deleted' }] };
         const editDiff = ['--- a/src/a.ts', '+++ b/src/a.ts', '@@ -1,2101 +1,2101 @@', '-old', '+new', ...Array<string>(2100).fill(' context')].join('\n');
         const expandable = [
@@ -229,7 +318,11 @@ test('native tool rows match React markup and keep tool interactions on their or
             toolPart('shell', { command: 'pwd' }, 'running', { shellID: 'sh_foreground_parity', output: 'live output' }),
             toolPart('shell', { command: 'pwd' }, 'completed', { status: 'running', shellID: 'sh_parity' }, 'Background'),
             toolPart('shell', { command: 'pwd' }, 'error', { interrupted: true }),
+            toolPart('shell', { command: 'bun test packages/web', description: 'Run the web package tests' }, 'completed', {}, 'ok'),
+            toolPart('shell', { command: 'bun run dev', description: 'Start the dev server' }, 'completed', { status: 'running', shellID: 'sh_described_parity' }, 'Background'),
+            toolPart('shell', { command: 'exit 1', description: 'Fail on purpose' }, 'error'),
             toolPart('subagent', { agent: 'explore', description: 'Find references', prompt: 'Find usage examples.' }, 'completed', { sessionID: 'ses_child_parity' }, 'Found two references.'),
+            toolPart('subagent', { sessionID: 'ses_child_parity', agent: 'explore', description: 'Check changes', prompt: 'Check again.' }, 'completed', { sessionID: 'ses_child_parity', status: 'running' }, 'Launch notice'),
             toolPart('task', { subagent_type: 'explore', description: 'Find references' }),
             toolPart('todowrite', { todos: [{ content: 'Write tests', status: 'in_progress' }] }),
             toolPart('question', { questions: [{ header: 'Theme', question: 'Which theme?' }] }),
@@ -242,7 +335,7 @@ test('native tool rows match React markup and keep tool interactions on their or
             toolPart('glob', { pattern: '**/*.ts' }, 'running'),
             toolPart('grep', { pattern: 'function' }),
             toolPart('list', { path: 'src' }),
-            toolPart('webfetch', { url: 'https://example.org/guide' }),
+            toolPart('webfetch', { url: 'https://github.com/example/guide' }),
             toolPart('skill', { id: 'review' }, 'completed', { name: 'review', directory: '/repo/.agents/skills/review' }),
         ];
         let now = startedAt + 10_000;
@@ -269,6 +362,19 @@ test('native tool rows match React markup and keep tool interactions on their or
                                 await attach(view.element);
                                 const label = `${part.tool}/${part.state.status} (${part.id}), mobile=${isMobile}, expanded=${isExpanded}, fileIcons=${showToolFileIcons}`;
                                 expectParity(view.element, label);
+                                if (part.tool === 'parity_catalog_list') {
+                                    expect(view.element.querySelector<HTMLElement>('[title="Catalog for Demo"]')?.style.color).toBe(theme.colors.status.info);
+                                }
+                                if (part.tool === 'shell' && part.state.input.command === 'exit 1') {
+                                    expect(view.element.querySelector<HTMLElement>('.typography-meta[title]')?.style.color).toBe('var(--status-error)');
+                                }
+                                if (part.tool === 'subagent' && part.state.input.sessionID) {
+                                    expect(view.element.querySelector<HTMLElement>('.typography-meta[title]')?.style.color).toBe('#85fabc');
+                                    expect(view.element.textContent).toContain('Agent Task');
+                                    expect(view.element.textContent).not.toContain('Launch notice');
+                                    expect(view.element.textContent).not.toContain('No output produced');
+                                    if (isExpanded) expect(view.element.textContent).toContain('Check again.');
+                                }
                                 if (part.tool === 'parity_catalog_list' && isExpanded) {
                                     expect(view.element.querySelector('.tool-input-surface code')?.textContent).toBe(catalogQuery);
                                     expect(view.element.querySelector('.tool-input-text')).toBeNull();
@@ -306,10 +412,7 @@ test('native tool rows match React markup and keep tool interactions on their or
                                 expect(hub.getSnapshot()).toHaveLength(0);
                             }
                             if (part.tool === 'webfetch') {
-                                await act(async () => {
-                                    reactHost.querySelector('img')?.dispatchEvent(new Event('error'));
-                                    view.element.querySelector('img')?.dispatchEvent(new Event('error'));
-                                });
+                                expect(view.element.querySelector('a use')?.getAttribute('href')).toBe('#oc-github-fill');
                                 view.update(input, context);
                                 expect(normalized(view.element)).toBe(normalized(reactHost.firstElementChild));
                                 expect(hub.getSnapshot()).toHaveLength(0);
@@ -451,6 +554,7 @@ test('native tool rows match React markup and keep tool interactions on their or
     } finally {
         await act(async () => root.unmount());
         useGuestsStore.setState(oldGuests);
+        useConfigStore.setState(oldConfig);
         useUIStore.setState({ showToolFileIcons: oldFileIcons, isMobile: oldMobile });
         useBackgroundShellsStore.setState(oldShells);
         useDirectoryStore.setState({ currentDirectory: oldDirectory });

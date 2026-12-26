@@ -6,6 +6,7 @@ import { getInlineStartSide, useI18n } from '@/lib/i18n';
 import { WindowsWindowControls } from '@/components/desktop/WindowsWindowControls';
 import { invokeDesktop } from '@/lib/desktop';
 import { useDesktopWindowControlsLayout } from '@/hooks/useDesktopWindowControlsLayout';
+import { useTrafficLightHeaderHeight } from '@/hooks/useTrafficLightHeaderHeight';
 import { publishTitlebarControlsWidth } from './titlebarControlsWidth';
 import { useTitlebarControlsOverSidebar } from './workspaceLayout';
 
@@ -24,10 +25,14 @@ const ICON_BUTTON_CLASS =
  * onto the elements that reserve room for it (`titlebarControlsWidth.ts`), so
  * the header can reserve matching space when the sidebar is collapsed.
  */
+const hasHeaderPublishedHeight = () => document.documentElement.style.getPropertyValue('--oc-header-height') !== '';
+
 export const TitlebarLeftControls: React.FC = () => {
   const { t, locale, direction } = useI18n();
   const titlebarControlsOverSidebar = useTitlebarControlsOverSidebar();
+  const rootRef = React.useRef<HTMLDivElement | null>(null);
   const clusterRef = React.useRef<HTMLDivElement | null>(null);
+  useTrafficLightHeaderHeight(rootRef, hasHeaderPublishedHeight);
 
   const { usesFramelessChrome, side: windowControlsSide } = useDesktopWindowControlsLayout();
 
@@ -70,6 +75,8 @@ export const TitlebarLeftControls: React.FC = () => {
 
   return (
     <div
+      ref={rootRef}
+      data-titlebar-left-controls=""
       className={cn(
         'app-region-no-drag absolute inset-s-0 top-0 z-30 flex select-none items-center pe-2',
       )}

@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { createSettingsRuntime } from '../../../web/server/lib/settings/settings-runtime.js';
+import { createSettingsHelpers } from '../../../web/server/lib/settings/settings-helpers.js';
 import { createProjectIdFromPath } from '@/lib/projectId';
 import { useProjectsStore } from './useProjectsStore';
 import { useDirectoryStore } from './useDirectoryStore';
@@ -191,4 +192,108 @@ describe('manual and automatic project registration', () => {
       expect(persisted.projects.map((entry) => entry.path).sort()).toEqual([automatic.path, manual].sort());
     });
   }
+});
+
+describe('stale client project registry writes', () => {
+  test('sidebar changes and legacy settings updates preserve projects added by another client', async () => {
+    const thirdPath = path.join(root, 'C');
+    await fs.mkdir(thirdPath);
+    const first = { id: automatic.id, path: automatic.path, label: 'A' };
+    const second = { id: createProjectIdFromPath(manual), path: manual, label: 'B' };
+    const third = { id: createProjectIdFromPath(thirdPath), path: thirdPath, label: 'C' };
+
+    const helpers = createSettingsHelpers({
+      normalizePathForPersistence: (value) => value,
+      normalizeDirectoryPath: (value) => value,
+      normalizeTunnelBootstrapTtlMs: (value) => value,
+      normalizeTunnelSessionTtlMs: (value) => value,
+      normalizeTunnelProvider: (value) => value,
+      normalizeTunnelMode: (value) => value,
+      normalizeOptionalPath: (value) => value,
+      normalizeManagedRemoteTunnelHostname: (value) => value,
+      normalizeManagedRemoteTunnelPresets: () => undefined,
+      normalizeManagedRemoteTunnelPresetTokens: () => undefined,
+      normalizeStringArray: (input) => (Array.isArray(input) ? input : []),
+      sanitizeModelRefs: () => undefined,
+      sanitizeSkillCatalogs: () => undefined,
+      sanitizeProjects: (projects) => (Array.isArray(projects) ? projects : undefined),
+    });
+    const realRuntime = createSettingsRuntime({
+      fsPromises: fs, path, crypto, SETTINGS_FILE_PATH: settingsFilePath,
+      sanitizeProjects: (projects) => (Array.isArray(projects) ? projects : undefined),
+      sanitizeSettingsUpdate: helpers.sanitizeSettingsUpdate,
+      mergePersistedSettings: helpers.mergePersistedSettings,
+      normalizeSettingsPaths: (settings) => ({ settings, changed: false }),
+      normalizeStringArray: (values) => (Array.isArray(values) ? values : []),
+      formatSettingsResponse: helpers.formatSettingsResponse,
+      resolveDirectoryCandidate: (value) => value,
+      normalizeManagedRemoteTunnelHostname: (value) => value,
+      normalizeManagedRemoteTunnelPresets: (value) => value,
+      normalizeManagedRemoteTunnelPresetTokens: (value) => value,
+      syncManagedRemoteTunnelConfigWithPresets: async () => {},
+      upsertManagedRemoteTunnelToken: async () => {},
+    });
+
+    const sentBodies = [];
+    const synced = [];
+    const onSynced = (event) => {
+      const detail = event.detail;
+      if (detail?.settings) {
+        synced.push(detail.settings);
+        useProjectsStore.getState().synchronizeFromSettings(detail.settings, { adoptActiveProject: detail.bootstrap });
+      }
+    };
+    window.addEventListener('openchamber:settings-synced', onSynced);
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.pathname === '/api/config/settings' && init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body));
+        sentBodies.push(body);
+        return Response.json(await realRuntime.persistSettings(body));
+      }
+      if (url.pathname === '/api/config/settings' && init?.method === 'GET') {
+        return Response.json(await realRuntime.persistSettings({}));
+      }
+      return new Response(null, { status: 503 });
+    };
+
+    try {
+      // Another client added `third` on the server while this client still holds only [first, second].
+      await realRuntime.persistSettings({ projects: [first, second, third], activeProjectId: first.id });
+      useProjectsStore.setState({ projects: [first, second], activeProjectId: first.id, manualProjectOrder: [first.id, second.id] });
+
+      // Ordinary write from the stale client sends no removedProjectIds and keeps `third`.
+      useProjectsStore.getState().renameProject(first.id, 'Alpha');
+      useProjectsStore.getState().reorderProjects(0, 1);
+      const renameFlush = updateDesktopSettings({ lightThemeId: 'flush-1' });
+      jest.advanceTimersByTime(200);
+      expect(await renameFlush).toEqual({ ok: true });
+
+      expect(sentBodies.at(-1)).toEqual({ lightThemeId: 'flush-1' });
+      const diskAfterReorder = JSON.parse(await fs.readFile(settingsFilePath, 'utf8'));
+      expect(diskAfterReorder.projects.map((entry) => entry.id)).toEqual([first.id, second.id, third.id]);
+      expect(diskAfterReorder.projects.find((entry) => entry.id === first.id)?.label).toBe('A');
+      expect(synced.at(-1)?.projects?.map((entry) => entry.id)).toEqual([first.id, second.id, third.id]);
+
+      // Legacy clients can still send membership operations to the server directly.
+      const rename = await realRuntime.persistSettings({ projects: [second, { ...first, label: 'Alpha' }] });
+      expect(rename.projects.map((entry) => entry.id)).toEqual([second.id, first.id, third.id]);
+      expect(rename.projects.find((entry) => entry.id === first.id)?.label).toBe('Alpha');
+      const delayedRemoval = { projects: [second], removedProjectIds: [first.id], projectRemovals: { [first.id]: 0 } };
+      const closed = await realRuntime.persistSettings(delayedRemoval);
+      expect(closed.projects.map((entry) => entry.id)).toEqual([second.id, third.id]);
+      const reopened = await realRuntime.persistSettings({ projects: [second, third, first], projectAdditions: { [first.id]: closed.projectMembershipRevision } });
+      const version = reopened.projects.find((project) => project.id === first.id).membershipVersion;
+      expect(version).toBeGreaterThan(0);
+      const stale = await realRuntime.persistSettings(delayedRemoval);
+      expect(stale.projects.find((project) => project.id === first.id)?.membershipVersion).toBe(version);
+      const removed = await realRuntime.persistSettings({ ...delayedRemoval, projectRemovals: { [first.id]: version } });
+      expect(removed.projects.map((entry) => entry.id)).toEqual([second.id, third.id]);
+      const disk = JSON.parse(await fs.readFile(settingsFilePath, 'utf8'));
+      expect(disk.projects.map((entry) => entry.id)).toEqual([second.id, third.id]);
+      expect(disk).not.toHaveProperty('removedProjectIds');
+    } finally {
+      window.removeEventListener('openchamber:settings-synced', onSynced);
+    }
+  });
 });

@@ -1,12 +1,15 @@
 import { describe, expect, spyOn, test } from 'bun:test';
+import { Window } from 'happy-dom';
 import { ensureChatsRootDirectory } from '@/lib/chatDirectories';
 import { opencodeClient } from '@/lib/opencode/client';
 import type { I18nKey, I18nParams } from '@/lib/i18n/store';
 import { acmeTrackerDescriptor, linearLikeTrackerDescriptor } from '@/lib/trackers/descriptor.fixture';
 import { acmeDescriptor, githubLikeDescriptor, gitlabLikeDescriptor } from '@/lib/source-control/providers/descriptor.fixture';
 import { buildSettingsSearchResults, SETTINGS_ANCHOR_PAGES } from './search';
+import { findSettingsSearchAnchor } from './search-notifications';
 import { getSettingsPageMeta, type SettingsRuntimeContext } from './metadata';
 import { useConfigStore } from '@/stores/useConfigStore';
+import { dict as enDict } from '@/lib/i18n/messages/en';
 import { dict as ukDict } from '@/lib/i18n/messages/uk';
 
 const trackers = [linearLikeTrackerDescriptor()];
@@ -33,6 +36,56 @@ describe('settings search', () => {
     for (const context of [runtimeCtx, { ...runtimeCtx, isDesktop: true }, { ...runtimeCtx, isMobile: true }, { ...runtimeCtx, isVSCode: true }]) {
       const results = buildSettingsSearchResults({ query: 'all projects', runtimeCtx: context, t, getPageTitle: (page) => page });
       expect(results.find((item) => item.id === 'layout.all-workspace-projects')?.page).toBe(context.isVSCode ? undefined : 'general');
+    }
+  });
+
+  test('finds the desktop activity switch on every Notifications page that has it', () => {
+    for (const [context, expected] of [
+      [runtimeCtx, true],
+      [{ ...runtimeCtx, isDesktop: true }, true],
+      [{ ...runtimeCtx, isMobile: true }, true],
+      [{ ...runtimeCtx, isVSCode: true, isWeb: false }, false],
+    ] as const) {
+      const results = buildSettingsSearchResults({ query: 'desktop idle', runtimeCtx: context, t, getPageTitle: (page) => page });
+      expect(results.some((result) => result.id === 'notifications.desktop-active' && result.page === 'notifications')).toBe(expected);
+    }
+  });
+
+  test('finds line blame only where the Git page shows it', () => {
+    for (const [context, expected] of [
+      [runtimeCtx, true],
+      [{ ...runtimeCtx, isDesktop: true }, true],
+      [{ ...runtimeCtx, isTablet: true }, false],
+      [{ ...runtimeCtx, isMobile: true }, false],
+      [{ ...runtimeCtx, isVSCode: true, isWeb: false }, false],
+    ] as const) {
+      const results = buildSettingsSearchResults({ query: 'blame', runtimeCtx: context, t, getPageTitle: (page) => page });
+      expect(results.some((result) => result.id === 'git.line-blame')).toBe(expected);
+    }
+  });
+
+  test('finds subagent error notifications on every Settings surface', () => {
+    for (const context of [runtimeCtx, { ...runtimeCtx, isDesktop: true }, { ...runtimeCtx, isVSCode: true, isWeb: false }, { ...runtimeCtx, isMobile: true }]) {
+      const results = buildSettingsSearchResults({ query: 'subagent errors', runtimeCtx: context, t, getPageTitle: (page) => page });
+      expect(results.find((result) => result.id === 'notifications.subagentErrors')?.page).toBe('notifications');
+    }
+  });
+
+  test('a subagent errors result highlights its row, or Notification delivery while the row is hidden', () => {
+    const dom = new Window();
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    Object.defineProperty(globalThis, 'document', { configurable: true, writable: true, value: dom.document });
+    try {
+      const container = document.createElement('div');
+      container.innerHTML = '<div data-settings-item="notifications.delivery"></div><div data-settings-item="notifications.subagentErrors"></div>';
+      const highlighted = () => findSettingsSearchAnchor(container, 'notifications.subagentErrors')?.dataset.settingsItem;
+      expect(highlighted()).toBe('notifications.subagentErrors');
+      container.lastElementChild?.remove();
+      expect(highlighted()).toBe('notifications.delivery');
+    } finally {
+      if (original) Object.defineProperty(globalThis, 'document', original);
+      else Reflect.deleteProperty(globalThis, 'document');
+      dom.close();
     }
   });
 
@@ -101,6 +154,16 @@ describe('settings search', () => {
     expect(found({ ...runtimeCtx, routingAvailable: true, isVSCode: true })).toBe(false);
   });
 
+  test('indexes the Gemini model picker only on servers that offer it', () => {
+    const ctx = { ...runtimeCtx, geminiModelAvailable: true };
+    const found = (runtimeCtx: typeof ctx) => buildSettingsSearchResults({
+      query: 'gemini decision 2', runtimeCtx, t: (key) => ukDict[key], getPageTitle: (page) => page,
+    }).some((result) => result.id === 'providers.classification.geminiModel');
+    expect(found(ctx)).toBe(true);
+    expect(found({ ...ctx, geminiModelAvailable: false })).toBe(false);
+    expect(found({ ...ctx, enterpriseMode: true })).toBe(false);
+  });
+
   test('uses the subscribed voice settings snapshot when one is supplied', () => {
     const voiceSettings = {
       showMessageTTSButtons: true,
@@ -119,8 +182,16 @@ describe('settings search', () => {
     }).map((result) => result.id);
     expect(endpointIds(true)).toContain('voice.tts-endpoint-path');
     expect(endpointIds(true)).toContain('voice.stt-endpoint-path');
-    expect(endpointIds(false)).not.toContain('voice.tts-endpoint-path');
-    expect(endpointIds(false)).not.toContain('voice.stt-endpoint-path');
+    expect(endpointIds(false)).toContain('voice.tts-endpoint-path');
+    expect(endpointIds(false)).toContain('voice.stt-endpoint-path');
+    for (const voiceProvider of ['local', 'say', 'browser'] as const) {
+      const results = buildSettingsSearchResults({
+        query: 'add language', runtimeCtx: { ...runtimeCtx, voiceSettings: { ...voiceSettings, voiceProvider } },
+        t, getPageTitle: (page) => page,
+      });
+      expect(results.some(item => item.id === 'voice.languages')).toBe(voiceProvider !== 'browser');
+      expect(results.some(item => item.id === 'voice.preferences')).toBe(false);
+    }
   });
 
   test('indexes the retention target under its current label and existing anchor', () => {
@@ -147,8 +218,8 @@ describe('settings search', () => {
             for (const query of ['endpoint path', 'custom endpoint', 'resource path', ukDict['settings.voice.page.field.endpointPath']]) {
               const results = buildSettingsSearchResults({ query, runtimeCtx: context, t: (key) => ukDict[key], getPageTitle: (page) => page });
               const ids = results.map((result) => result.id);
-              expect(ids.includes('voice.tts-endpoint-path')).toBe(enabled && custom && !context.isVSCode);
-              expect(ids.includes('voice.stt-endpoint-path')).toBe(enabled && custom && !context.isVSCode);
+              expect(ids.includes('voice.tts-endpoint-path')).toBe(custom && !context.isVSCode);
+              expect(ids.includes('voice.stt-endpoint-path')).toBe(custom && !context.isVSCode);
             }
           }
         }
@@ -306,6 +377,18 @@ describe('settings search', () => {
     expect(results.filter((result) => result.id.startsWith('integrations.linear')).map((result) => result.id)).toEqual(['integrations.linear']);
     const acme = buildSettingsSearchResults({ query: 'acme', runtimeCtx, t, getPageTitle: (page) => page, trackers: [acmeTrackerDescriptor()] });
     expect(acme.some((result) => result.id.startsWith('integrations.acme'))).toBe(false);
+  });
+
+  test('finds the session title model setting by title and naming keywords', () => {
+    for (const query of ['session title model', 'title agent', 'rename model']) {
+      const results = buildSettingsSearchResults({
+        query,
+        runtimeCtx,
+        t,
+        getPageTitle: (page) => page,
+      });
+      expect(results.some((result) => result.id === 'sessions.title-model')).toBe(true);
+    }
   });
 
   test('finds the small model effort setting by thinking and reasoning keywords', () => {
@@ -540,6 +623,48 @@ describe('settings search', () => {
         expect(fileOps.find((result) => result.id === 'chat.transcript-hide-file-operations')?.page).toBe(style === 'claude-code' ? 'chat' : undefined);
         const fileChanges = buildSettingsSearchResults({ query: 'hide tools', runtimeCtx: context, t, getPageTitle: (page) => page });
         expect(fileChanges.find((result) => result.id === 'chat.transcript-file-changes-only')?.page).toBe(style === 'claude-code' ? 'chat' : undefined);
+      }
+    }
+  });
+
+  test('finds session recap and next-message suggestion outside VS Code while keeping new-session starters on every surface', () => {
+    for (const [context, assistAvailable] of [
+      [runtimeCtx, true],
+      [{ ...runtimeCtx, isDesktop: true }, true],
+      [{ ...runtimeCtx, isMobile: true }, true],
+      [{ ...runtimeCtx, isVSCode: true, isWeb: false }, false],
+    ] as const) {
+      const recapIds = buildSettingsSearchResults({ query: 'recap', runtimeCtx: context, t, getPageTitle: (page) => page })
+        .filter((result) => result.page === 'chat')
+        .map((result) => result.id);
+      const suggestionIds = buildSettingsSearchResults({ query: 'follow up', runtimeCtx: context, t, getPageTitle: (page) => page })
+        .filter((result) => result.page === 'chat')
+        .map((result) => result.id);
+      const starterIds = buildSettingsSearchResults({ query: 'starters', runtimeCtx: context, t, getPageTitle: (page) => page })
+        .map((result) => result.id);
+
+      expect(recapIds.includes('chat.session-recap')).toBe(assistAvailable);
+      expect(suggestionIds.includes('chat.session-suggestion')).toBe(assistAvailable);
+      expect(starterIds.includes('chat.draft-starters-visible')).toBe(true);
+    }
+  });
+
+  test('finds the Session assistance section by recap and suggestion only where those controls exist', () => {
+    for (const [context, assistAvailable] of [
+      [runtimeCtx, true],
+      [{ ...runtimeCtx, isDesktop: true }, true],
+      [{ ...runtimeCtx, isMobile: true }, true],
+      [{ ...runtimeCtx, isVSCode: true, isWeb: false }, false],
+    ] as const) {
+      const ids = (query: string) => buildSettingsSearchResults({ query, runtimeCtx: context, t: (key) => enDict[key], getPageTitle: (page) => page })
+        .map((result) => result.id);
+
+      expect(ids('assistance')).toContain('chat.session-assistance');
+      for (const query of ['assistance recap', 'assistance suggestion']) {
+        expect(ids(query).includes('chat.session-assistance')).toBe(assistAvailable);
+      }
+      for (const id of ['chat.session-recap', 'chat.session-suggestion']) {
+        expect([...ids('recap'), ...ids('suggestion')].includes(id)).toBe(assistAvailable);
       }
     }
   });

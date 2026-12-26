@@ -11,9 +11,10 @@ import { useConversationProject } from './useConversationProject';
 type ProjectContextPanelProps = {
   visible?: boolean;
   onActionComplete?: () => void;
+  onNavigatedToChat?: () => void;
 };
 
-export const ProjectContextPanel: React.FC<ProjectContextPanelProps> = ({ visible = true, onActionComplete }) => {
+export const ProjectContextPanel: React.FC<ProjectContextPanelProps> = ({ visible = true, onActionComplete, onNavigatedToChat }) => {
   const chatSessionDirectory = useSessionUIStore((state) => state.currentSessionDirectory);
   const sessionId = useSessionUIStore((state) => state.currentSessionId);
   const plan = useViewedNodePlan((state) => state.plan);
@@ -33,6 +34,7 @@ export const ProjectContextPanel: React.FC<ProjectContextPanelProps> = ({ visibl
         visible={visible}
         canCreateWorktree={projectRepository !== null && rootIsGitRepo === true}
         onActionComplete={onActionComplete}
+        onNavigatedToChat={onNavigatedToChat}
       />
     </div>
   );

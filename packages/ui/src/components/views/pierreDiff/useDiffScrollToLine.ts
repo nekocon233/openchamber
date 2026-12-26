@@ -7,7 +7,7 @@ import {
 } from '@pierre/diffs';
 import type { DiffFindSide } from '@/lib/diff/diffFind';
 import { getDiffShadowRoot } from './diffDom';
-import { deletionGapToAdditionLine, FIND_CURRENT_ATTR, isWithinHunk, rowMatchesSide } from './findHighlights';
+import { FIND_CURRENT_ATTR, isWithinHunk, rowMatchesSide } from './findHighlights';
 import type { SharedVirtualizer } from './sharedVirtualizer';
 import type { DiffAnnotation } from './types';
 
@@ -34,16 +34,6 @@ export const useDiffScrollToLine = ({
     if (!instance || lineNumber < 1) return false;
 
     const resolvedDiff = fileDiff ?? instance.fileDiff;
-    const oracleLine = side === 'additions'
-      ? lineNumber
-      : deletionGapToAdditionLine(resolvedDiff?.hunks ?? [], lineNumber);
-
-    const isRenderable = (): boolean => {
-      if (isWithinHunk(resolvedDiff, lineNumber, side)) return true;
-      if (resolvedDiff?.isPartial) return false;
-      return oracleLine !== undefined && instance.isLineRenderable(oracleLine);
-    };
-
     const scrollNow = (): boolean => {
       const root = getDiffShadowRoot(diffContainerRef.current);
       for (const row of root?.querySelectorAll(`[data-line="${lineNumber}"]`) ?? []) {
@@ -74,11 +64,15 @@ export const useDiffScrollToLine = ({
       virtualizer.markDOMDirty();
       virtualizer.scrollTo({ top: base - Math.max(0, (viewportHeight - position.height) / 2), behavior: 'auto' });
       return false;
-    };
+    }
 
-    if (isRenderable()) return scrollNow();
-    if (!resolvedDiff?.isPartial && oracleLine !== undefined) instance.revealLine(oracleLine);
-    return false;
+    if (resolvedDiff?.isPartial) {
+      if (!isWithinHunk(resolvedDiff, lineNumber, side)) return false;
+    } else if (instance.isLineInCollapsedContext(lineNumber, side)) {
+      instance.revealLine(lineNumber, side);
+      return false;
+    }
+    return scrollNow();
   }, [diffContainerRef, diffInstanceRef, fileDiff, instanceVirtualizerRef, pendingCodeScrollRef, sharedVirtualizerRef]);
 
   return scrollToLine;

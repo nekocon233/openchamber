@@ -1,3 +1,6 @@
+import { useGitConflict } from '@/hooks/useGitConflict';
+import { matchGitmojiFromSubject } from './git/commitGitmoji';
+import { captureGitActionRuntime } from './git/gitActionRuntime';
 import React from 'react';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useConfigStore } from '@/stores/useConfigStore';
@@ -126,79 +129,10 @@ type GitViewSnapshot = {
   generatedHighlights: string[];
 };
 
-type GitmojiEntry = {
-  emoji: string;
-  code: string;
-  description: string;
-};
-
 const GIT_DIFF_PRIORITY_PREFETCH_LIMIT = 40;
 const GIT_DIFF_PRIORITY_BASELINE_LIMIT = 20;
 
 const REVERT_PATHS_CONCURRENCY = 2;
-
-const KEYWORD_MAP: Record<string, string> = {
-  'feat': ':sparkles:',
-  'feature': ':sparkles:',
-  'fix': ':bug:',
-  'bug': ':bug:',
-  'hotfix': ':ambulance:',
-  'docs': ':memo:',
-  'documentation': ':memo:',
-  'style': ':lipstick:',
-  'refactor': ':recycle:',
-  'perf': ':zap:',
-  'performance': ':zap:',
-  'test': ':white_check_mark:',
-  'tests': ':white_check_mark:',
-  'build': ':construction_worker:',
-  'ci': ':green_heart:',
-  'chore': ':wrench:',
-  'revert': ':rewind:',
-  'wip': ':construction:',
-  'security': ':lock:',
-  'release': ':bookmark:',
-  'merge': ':twisted_rightwards_arrows:',
-  'mv': ':truck:',
-  'move': ':truck:',
-  'rename': ':truck:',
-  'remove': ':fire:',
-  'delete': ':fire:',
-  'add': ':sparkles:',
-  'create': ':sparkles:',
-  'implement': ':sparkles:',
-  'update': ':recycle:',
-  'improve': ':zap:',
-  'optimize': ':zap:',
-  'upgrade': ':arrow_up:',
-  'downgrade': ':arrow_down:',
-  'deploy': ':rocket:',
-  'init': ':tada:',
-  'initial': ':tada:',
-};
-
-const matchGitmojiFromSubject = (subject: string, gitmojis: GitmojiEntry[]): GitmojiEntry | null => {
-  const lowerSubject = subject.toLowerCase();
-
-  const conventionalRegex = /^([a-z]+)(?:\(.*\))?!?:/;
-  const match = lowerSubject.match(conventionalRegex);
-
-  if (match) {
-    const type = match[1];
-    const mappedCode = KEYWORD_MAP[type];
-    if (mappedCode) {
-      return gitmojis.find((g) => g.code === mappedCode) || null;
-    }
-  }
-
-  const firstWord = lowerSubject.split(' ')[0];
-  const mappedCode = KEYWORD_MAP[firstWord];
-  if (mappedCode) {
-    return gitmojis.find((g) => g.code === mappedCode) || null;
-  }
-
-  return null;
-};
 
 const GIT_VIEW_SNAPSHOTS_CAP = 20;
 
@@ -760,68 +694,15 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
   const [removingRemoteName, setRemovingRemoteName] = React.useState<string | null>(null);
   const [branchOperation, setBranchOperation] = React.useState<BranchOperation>(null);
   const [operationLogs, setOperationLogs] = React.useState<OperationLogEntry[]>([]);
-  const [conflictDialogOpen, setConflictDialogOpen] = React.useState(false);
-  const [conflictFiles, setConflictFiles] = React.useState<string[]>([]);
-  const [conflictOperation, setConflictOperation] = React.useState<'merge' | 'rebase'>('merge');
+  const {
+    conflict, conflictDialogOpen, setConflictDialogOpen, showConflict, openConflictDialog, keepConflictRecord, clearConflictState,
+  } = useGitConflict({ directory: gitDirectory, sessionId: currentSessionId, status });
+  const { files: conflictFiles, operation: conflictOperation } = conflict;
   const [graphLog, setGraphLog] = React.useState<import('@/lib/api/types').GitLogResponse | null>(null);
   const [graphLogLoading, setGraphLogLoading] = React.useState(false);
   const [graphLogMaxCount, setGraphLogMaxCount] = React.useState(100);
   const [graphLogRefreshToken, setGraphLogRefreshToken] = React.useState(0);
 
-  const conflictStorageKey = React.useMemo(() => {
-    if (!currentSessionId) return null;
-    return `openchamber.conflict:${currentSessionId}`;
-  }, [currentSessionId]);
-
-  const persistConflictState = React.useCallback((
-    directory: string,
-    files: string[],
-    operation: 'merge' | 'rebase'
-  ) => {
-    if (!conflictStorageKey || typeof window === 'undefined') return;
-    const payload = { directory, conflictFiles: files, operation };
-    window.localStorage.setItem(conflictStorageKey, JSON.stringify(payload));
-  }, [conflictStorageKey]);
-
-  const clearConflictState = React.useCallback(() => {
-    if (!conflictStorageKey || typeof window === 'undefined') return;
-    window.localStorage.removeItem(conflictStorageKey);
-  }, [conflictStorageKey]);
-
-  const openConflictDialog = React.useCallback((files: string[], operation: 'merge' | 'rebase') => {
-    setConflictFiles(files);
-    setConflictOperation(operation);
-    setConflictDialogOpen(true);
-    if (gitDirectory) {
-      persistConflictState(gitDirectory, files, operation);
-    }
-  }, [gitDirectory, persistConflictState]);
-
-  React.useEffect(() => {
-    if (!conflictStorageKey || typeof window === 'undefined' || !gitDirectory) return;
-
-    const raw = window.localStorage.getItem(conflictStorageKey);
-    if (!raw) return;
-
-    try {
-      const parsed = JSON.parse(raw) as {
-        directory: string;
-        conflictFiles: string[];
-        operation: 'merge' | 'rebase';
-      };
-
-      if (parsed.directory !== gitDirectory) {
-        window.localStorage.removeItem(conflictStorageKey);
-        return;
-      }
-
-      setConflictFiles(parsed.conflictFiles ?? []);
-      setConflictOperation(parsed.operation ?? 'merge');
-      setConflictDialogOpen(true);
-    } catch {
-      window.localStorage.removeItem(conflictStorageKey);
-    }
-  }, [conflictStorageKey, gitDirectory]);
   const [stashDialogOpen, setStashDialogOpen] = React.useState(false);
   const [pendingDirtySwitchBranch, setPendingDirtySwitchBranch] = React.useState<string | null>(null);
   const [stashDialogOperation, setStashDialogOperation] = React.useState<'merge' | 'rebase'>('merge');
@@ -1952,14 +1833,14 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
         if (operation === 'merge') {
           addOperationLog(`Merging ${target.label} into ${currentBranch}...`, 'running');
           if (!git.merge) throw new Error('Git merge is unavailable on this runtime');
-          const result = await git.merge(gitDirectory, { branch: integrationRef });
+          const result = await git.merge(gitDirectory, { branch: integrationRef }).then(keepConflictRecord(gitDirectory, 'merge'));
 
           if (result.conflict) {
             updateLastLog('error', 'Merge conflicts detected');
             openConflictDialog(result.conflictFiles ?? [], 'merge');
           } else {
             updateLastLog('done', `Merged ${target.label} into ${currentBranch}`);
-            clearConflictState();
+            clearConflictState(gitDirectory);
             addOperationLog('Refreshing repository status...', 'running');
             await refreshStatusAndBranches();
             await refreshLog();
@@ -1968,14 +1849,14 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
         } else {
           addOperationLog(`Rebasing ${currentBranch} onto ${target.label}...`, 'running');
           if (!git.rebase) throw new Error('Git rebase is unavailable on this runtime');
-          const result = await git.rebase(gitDirectory, { onto: integrationRef });
+          const result = await git.rebase(gitDirectory, { onto: integrationRef }).then(keepConflictRecord(gitDirectory, 'rebase'));
 
           if (result.conflict) {
             updateLastLog('error', 'Rebase conflicts detected');
             openConflictDialog(result.conflictFiles ?? [], 'rebase');
           } else {
             updateLastLog('done', `Rebased ${currentBranch} onto ${target.label}`);
-            clearConflictState();
+            clearConflictState(gitDirectory);
             addOperationLog('Refreshing repository status...', 'running');
             await refreshStatusAndBranches();
             await refreshLog();
@@ -2003,7 +1884,7 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
         recovery?.finish();
       }
     },
-    [gitDirectory, git, sourceControl, status, operationRecovery, refreshStatusAndBranches, refreshLog, isUncommittedChangesError, openConflictDialog, clearConflictState, addOperationLog, updateLastLog, resetOperationLogs, t]
+    [gitDirectory, git, sourceControl, status, operationRecovery, refreshStatusAndBranches, refreshLog, isUncommittedChangesError, openConflictDialog, keepConflictRecord, clearConflictState, addOperationLog, updateLastLog, resetOperationLogs, t]
   );
 
   const handleMerge = React.useCallback(
@@ -2033,7 +1914,7 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
         await git.abortRebase(gitDirectory);
         toast.success(t('gitView.toast.rebaseAborted'));
       }
-      clearConflictState();
+      clearConflictState(gitDirectory);
       await refreshStatusAndBranches();
       await refreshLog();
     } catch (err) {
@@ -2056,26 +1937,26 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
 
       if (isMerge) {
         const result = git.continueMerge
-          ? await git.continueMerge(gitDirectory)
+          ? await git.continueMerge(gitDirectory).then(keepConflictRecord(gitDirectory, 'merge'))
           : null;
         if (result?.conflict) {
           openConflictDialog(result.conflictFiles ?? [], 'merge');
           toast.error(t('gitView.toast.mergeConflictsDetected'));
         } else if (result) {
-          clearConflictState();
+          clearConflictState(gitDirectory);
           toast.success(t('gitView.toast.mergeCompleted'));
           await refreshStatusAndBranches();
           await refreshLog();
         }
       } else if (isRebase) {
         const result = git.continueRebase
-          ? await git.continueRebase(gitDirectory)
+          ? await git.continueRebase(gitDirectory).then(keepConflictRecord(gitDirectory, 'rebase'))
           : null;
         if (result?.conflict) {
           openConflictDialog(result.conflictFiles ?? [], 'rebase');
           toast.error(t('gitView.toast.rebaseConflictsDetected'));
         } else if (result) {
-          clearConflictState();
+          clearConflictState(gitDirectory);
           toast.success(t('gitView.toast.rebaseStepCompleted'));
           await refreshStatusAndBranches();
           await refreshLog();
@@ -2085,7 +1966,7 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
       const message = err instanceof Error ? err.message : t('gitView.toast.continueOperationFailed');
       toast.error(message);
     }
-  }, [gitDirectory, git, status, refreshStatusAndBranches, refreshLog, openConflictDialog, clearConflictState, t]);
+  }, [gitDirectory, git, status, refreshStatusAndBranches, refreshLog, openConflictDialog, keepConflictRecord, clearConflictState, t]);
 
   const handleAbortOperation = React.useCallback(async () => {
     if (!gitDirectory) return;
@@ -2101,7 +1982,7 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
         await git.abortRebase(gitDirectory);
         toast.success(t('gitView.toast.rebaseAborted'));
       }
-      clearConflictState();
+      clearConflictState(gitDirectory);
       await refreshStatusAndBranches();
       await refreshLog();
     } catch (err) {
@@ -2118,12 +1999,8 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
 
     const filesWithConflicts = (status?.files ?? []).filter(isConflictedStatusFile).map((f) => f.path);
 
-    if (filesWithConflicts.length > 0) {
-      setConflictFiles(filesWithConflicts);
-    }
-    setConflictOperation(operation);
-    setConflictDialogOpen(true);
-  }, [gitDirectory, status]);
+    showConflict((held) => ({ directory: gitDirectory, files: filesWithConflicts.length > 0 || held.directory !== gitDirectory ? filesWithConflicts : held.files, operation }));
+  }, [gitDirectory, status, showConflict]);
 
   const handleStashAndRetry = React.useCallback(
     async (restoreAfter: boolean) => {
@@ -2135,7 +2012,7 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
       const branchLabel = stashDialogBranchLabel || branch;
       const hadStagedChanges = (status?.files ?? []).some(isStagedStatusFile);
 
-      const retry = createRetryStash(git, gitDirectory, operation, branchLabel);
+      const retry = createRetryStash(git, gitDirectory, operation, branchLabel, captureGitActionRuntime(gitDirectory, git).inVisit);
       let stash: RetryStash;
       try {
         stash = await retry.push(restoreAfter);
@@ -2156,9 +2033,7 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
           if (!git.merge) throw new Error('Git merge is unavailable on this runtime');
           const result = await git.merge(gitDirectory, { branch });
           if (result.conflict) {
-            setConflictFiles(result.conflictFiles ?? []);
-            setConflictOperation('merge');
-            setConflictDialogOpen(true);
+            openConflictDialog(result.conflictFiles ?? [], 'merge');
           } else {
             operationSucceeded = true;
             toast.success(t('gitView.toast.mergedIntoBranch', { branch: branchLabel, currentBranch: currentBranch || '' }));
@@ -2167,9 +2042,7 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
           if (!git.rebase) throw new Error('Git rebase is unavailable on this runtime');
           const result = await git.rebase(gitDirectory, { onto: branch });
           if (result.conflict) {
-            setConflictFiles(result.conflictFiles ?? []);
-            setConflictOperation('rebase');
-            setConflictDialogOpen(true);
+            openConflictDialog(result.conflictFiles ?? [], 'rebase');
           } else {
             operationSucceeded = true;
             toast.success(t('gitView.toast.rebasedOntoBranch', { currentBranch: currentBranch || '', branch: branchLabel }));
@@ -2205,7 +2078,7 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
         if (restoreAfter && stash.pending) toast.info(t('gitView.toast.restoreStashManually'));
       }
     },
-    [bumpIndexRevision, gitDirectory, git, status, stashDialogOperation, stashDialogBranch, stashDialogBranchLabel, refreshStatusAndBranches, refreshLog, t]
+    [bumpIndexRevision, gitDirectory, git, status, stashDialogOperation, stashDialogBranch, stashDialogBranchLabel, refreshStatusAndBranches, refreshLog, openConflictDialog, t]
   );
 
   const handleLogMaxCountChange = React.useCallback(
@@ -2645,13 +2518,13 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
 
       {gitDirectory && (
         <ConflictDialog
-          open={conflictDialogOpen}
+          open={conflictDialogOpen && conflict.directory === gitDirectory}
           onOpenChange={setConflictDialogOpen}
           conflictFiles={conflictFiles}
           directory={gitDirectory}
           operation={conflictOperation}
           onAbort={handleAbortConflict}
-          onClearState={clearConflictState}
+          onClearState={() => clearConflictState(gitDirectory)}
         />
       )}
 

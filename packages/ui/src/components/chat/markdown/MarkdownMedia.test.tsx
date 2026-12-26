@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { configureRuntimeUrlResolver } from '@/lib/runtime-url';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { MarkdownMediaProvider } from './MarkdownMediaContext';
-import { MarkdownMediaLinkContext } from './markdown-media-context';
+import { MarkdownMediaLinkContext, MarkdownMediaOwner } from './markdown-media-context';
 import { MarkdownImage, MarkdownParagraph, MarkdownPicture, MarkdownSource, MarkdownVideo } from './MarkdownMedia';
 import { Streamdown } from 'streamdown';
 import { getMarkdownProcessingOptions } from './streamdownPlugins';
@@ -130,6 +130,50 @@ describe('React-owned Markdown media', () => {
     await act(async () => host.querySelector('video')?.dispatchEvent(new window.Event('error')));
     expect(host.querySelector('a')?.getAttribute('href')).toBe('https://remote.test/clip.mp4');
     expect(host.textContent).toBe('clip');
+    expect(host.querySelector('[data-oc-media-state="failed"] use')?.getAttribute('href')).toBe('#oc-file-video');
+  });
+  test('video tries matching sanitized child sources in order and prefers an explicit src', async () => {
+    const render = (html: string) => root.render(<Document>
+      <Streamdown mode="static" {...getMarkdownProcessingOptions(true, false)} components={{ video: MarkdownVideo, source: MarkdownSource }}>
+        {html}
+      </Streamdown>
+    </Document>);
+    const children = [
+      '<source src="javascript:alert(1)">',
+      '<source media="(min-width: 8000px)" src="./wide.mp4">',
+      '<source media="(min-width: 1px)" src="https://example.com/clip.webm">',
+      '<source src="./working.mp4" type="video/mp4">',
+    ].join('');
+    await act(async () => render(`<video>${children}</video>`));
+    const first = host.querySelector('video');
+    expect(first?.src).toBe('https://example.com/clip.webm');
+    await act(async () => first?.dispatchEvent(new window.Event('error')));
+    const second = host.querySelector('video');
+    expect(second?.src).toContain('path=%2Frepo%2Fdocs%2Fworking.mp4');
+    expect(second?.controls).toBe(true);
+    expect(second?.hasAttribute('playsinline')).toBe(true);
+    expect(second?.preload).toBe('metadata');
+    await act(async () => render(`<video src="./direct.mp4">${children}</video>`));
+    expect(host.querySelector('video')?.src).toContain('path=%2Frepo%2Fdocs%2Fdirect.mp4');
+  });
+  test('assistant text plays a clip from image syntax and asks for no file named only in an HTML video', async () => {
+    const source = [
+      '![clip](clip.mp4)',
+      '<video src="direct.mp4"></video>',
+      `<video>\n${Array.from({ length: 12 }, (_, i) => `<source src="fallback-${i}.mp4">`).join('\n')}\n</video>`,
+      '![shot](shot.png)',
+    ].join('\n\n');
+    await act(async () => root.render(<Chat id="assistant-video">
+      <Streamdown mode="static" {...getMarkdownProcessingOptions(false, false)} components={{ img: MarkdownImage, video: MarkdownVideo, source: MarkdownSource }}>
+        {source}
+      </Streamdown>
+    </Chat>));
+    await flush(); await flush();
+    expect(batches).toEqual([['clip.mp4', 'shot.png']]);
+    expect(host.querySelectorAll('video')).toHaveLength(1);
+    expect(host.querySelector('video')?.src).toContain('path=%2Frepo%2Fclip.mp4');
+    expect(host.querySelector('img')?.src).toContain('path=%2Frepo%2Fshot.png');
+    expect(host.textContent).toContain('<video src="direct.mp4"></video>');
   });
   test('reconnects loaded media and gallery after a real hidden interval', async () => {
     const popups: import('../message/types').ToolPopupContent[] = [];
@@ -167,6 +211,7 @@ describe('React-owned Markdown media', () => {
     expect(batches.length).toBeGreaterThan(hiddenBatches);
     expect(popups).toHaveLength(1);
     expect(popups[0]?.image?.gallery).toHaveLength(1);
+    expect(popups[0]?.image?.gallery?.[0]?.protected).toBe(true);
   });
   test('replaces revoked document URLs and rejects a pre-hide body completion after reconnect', async () => {
     const reads: Array<{ signal: AbortSignal | null | undefined; complete: (response: Response) => void }> = [];
@@ -444,8 +489,11 @@ describe('React-owned Markdown media', () => {
     expect(host.querySelector('img')?.getAttribute('src')).toContain('/api/fs/raw');
   });
   test('local video keeps its label until metadata loads and never bridges a whole video in VS Code', async () => {
+    await act(async () => root.render(<Chat settled={false} id="local-video"><MarkdownVideo src="clip.mp4" /></Chat>));
+    expect(host.querySelector('[data-oc-media-label] use')?.getAttribute('href')).toBe('#oc-file-video');
     await act(async () => root.render(<Chat id="local-video"><MarkdownVideo src="clip.mp4" /></Chat>)); await flush();
     expect(host.textContent).toContain('clip.mp4');
+    expect(host.querySelector('[data-oc-media-state="loading"]')).not.toBeNull();
     const video = host.querySelector('video');
     expect(video?.hidden).toBe(true);
     await act(async () => video?.dispatchEvent(new window.Event('loadedmetadata')));
@@ -454,6 +502,7 @@ describe('React-owned Markdown media', () => {
     requests.length = 0;
     await act(async () => root.render(<Chat id="bridge-video"><MarkdownVideo src="clip.mp4" /></Chat>)); await flush();
     expect(host.querySelector('video')).toBeNull(); expect(requests).toEqual([]);
+    expect(host.querySelector('[data-oc-media-state="failed"]')?.getAttribute('title')).toBe('Preview unavailable');
   });
   test('uses original safe source metadata when sanitation removed src and isolates failed media', async () => {
     globalThis.fetch = async (input, init) => {
@@ -587,7 +636,7 @@ describe('React-owned Markdown media', () => {
   });
   test('signed active-runtime video errors refresh URL auth and retain the bounded player', async () => {
     setRuntimeUrlAuthToken('expired', 1);
-    await act(async () => root.render(<Chat><MarkdownVideo src="https://runtime.test/api/fs/raw?path=%2Frepo%2Fclip.mp4&directory=%2Frepo&oc_url_token=expired" title="clip.mp4" /></Chat>));
+    await act(async () => root.render(<Chat><MarkdownVideo title="clip.mp4"><source src="https://runtime.test/api/fs/raw?path=%2Frepo%2Fclip.mp4&directory=%2Frepo&oc_url_token=expired" /></MarkdownVideo></Chat>));
     const video = host.querySelector('video');
     if (!video) throw new Error('Missing player');
     video.currentTime = 12;
@@ -640,5 +689,62 @@ describe('React-owned Markdown media', () => {
     await act(async () => root.render(<I18nProvider><MarkdownContent content={'<picture><source srcset="./hero.png"><img alt="Hero"></picture>'} directory="/repo" allowRawHtml enableFileReferences={false} documentAssets={{ filePath: '/repo/docs/readme.md', workspaceRoot: '/repo', onOpenFile: () => {}, colorScheme: 'dark' }} /></I18nProvider>)); await flush();
     expect(host.querySelector('picture > img')?.getAttribute('alt')).toBe('Hero');
     expect(host.querySelector('picture > source')?.getAttribute('srcset')).toBe('blob:document-image');
+  });
+
+  test('document images and saved copies work without AbortSignal.any or AbortSignal.timeout and release their listeners', async () => {
+    const anyDescriptor = Object.getOwnPropertyDescriptor(AbortSignal, 'any');
+    const timeoutDescriptor = Object.getOwnPropertyDescriptor(AbortSignal, 'timeout');
+    if (anyDescriptor) Reflect.deleteProperty(AbortSignal, 'any');
+    if (timeoutDescriptor) Reflect.deleteProperty(AbortSignal, 'timeout');
+    const original = globalThis.fetch;
+    const signals: AbortSignal[] = [];
+    let behavior: 'answer' | 'pending' = 'answer';
+    globalThis.fetch = (_input, init) => {
+      if (init?.signal) signals.push(init.signal);
+      if (init?.signal?.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
+      if (behavior === 'pending') return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+      });
+      return Promise.resolve(new Response(new Blob([png], { type: 'image/png' }), { headers: { 'content-type': 'image/png' } }));
+    };
+    try {
+      const documentOwner = new MarkdownMediaOwner({ mode: 'document', directory: '/repo', documentAssets: { filePath: '/repo/readme.md', workspaceRoot: '/repo' } });
+      expect(await documentOwner.resolve('./photo.png')).toBe('blob:document-image');
+      const documentSignal = signals.at(-1);
+      expect(documentSignal?.aborted).toBe(false);
+      documentOwner.dispose();
+      expect(documentSignal?.aborted).toBe(false);
+
+      const data = `data:image/png;base64,${Buffer.from(png).toString('base64')}`;
+      const localOwner = new MarkdownMediaOwner({ mode: 'local', directory: '/repo' });
+      const abort = new AbortController();
+      expect((await localOwner.load(data, abort.signal)).size).toBeGreaterThan(0);
+      const loadedSignal = signals.at(-1);
+      abort.abort();
+      expect(loadedSignal?.aborted).toBe(false);
+
+      const blocked = new AbortController();
+      blocked.abort();
+      await expect(localOwner.load(data, blocked.signal)).rejects.toThrow();
+
+      const pendingAbort = new AbortController();
+      behavior = 'pending';
+      const pendingLoad = localOwner.load(data, pendingAbort.signal);
+      const pendingSignal = signals.at(-1);
+      pendingAbort.abort();
+      await expect(pendingLoad).rejects.toThrow();
+      expect(pendingSignal?.aborted).toBe(true);
+
+      const pendingOwner = new MarkdownMediaOwner({ mode: 'document', directory: '/repo', documentAssets: { filePath: '/repo/readme.md', workspaceRoot: '/repo' } });
+      const pendingResolve = pendingOwner.resolve('./other.png');
+      const readSignal = signals.at(-1);
+      pendingOwner.disconnect();
+      await expect(pendingResolve).rejects.toThrow();
+      expect(readSignal?.aborted).toBe(true);
+    } finally {
+      globalThis.fetch = original;
+      if (anyDescriptor) Object.defineProperty(AbortSignal, 'any', anyDescriptor);
+      if (timeoutDescriptor) Object.defineProperty(AbortSignal, 'timeout', timeoutDescriptor);
+    }
   });
 });

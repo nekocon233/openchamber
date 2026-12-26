@@ -1,10 +1,12 @@
+import crypto from 'node:crypto';
 import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { z } from 'zod';
 
-import { createWorktree, getWorktreeBootstrapStatus, getWorktrees, removeWorktree, runGitCommand, waitForActiveWorktreeBootstrap } from '../git/service.js';
+import { cleanBranchName } from '../git/existing-branch-refs.js';
+import { createWorktree, getWorktreeBootstrapStatus, getWorktrees, isBranchKeptOnWorktreeRemoval, removeWorktree, runGitCommand, waitForActiveWorktreeBootstrap } from '../git/service.js';
 import { createProjectIdFromPath } from '../projects/project-id.js';
 import { normalizeRepositoryUrl } from '../projects/repository-identity.js';
 import type { SessionProject } from '../projects/contracts.js';
@@ -13,17 +15,33 @@ import type { Application, ExpressFactory, Request, Response } from '../shared/h
 export const INTAKE_ROUTE = '/api/openchamber/node';
 export const MAX_CARRIED_FILE_BYTES = 1024 * 1024;
 export const MAX_CARRIED_TOTAL_BYTES = 8 * 1024 * 1024;
+const MAX_BRANCH_PREFIX_LENGTH = 200;
+const MAX_BRANCH_ALLOCATION_ATTEMPTS = 64;
 
 const registerSchema = z.object({ directory: z.string().min(1).max(4096), label: z.string().trim().max(200).optional() });
 const fileSchema = z.object({ path: z.string().min(1).max(1024), content: z.string(), mode: z.number().int().min(0).max(0o777).optional() });
 export const moveFilesSchema = z.array(fileSchema).max(500);
-const filesSchema = z.object({ directory: z.string().min(1).max(4096), files: z.array(fileSchema).max(500) });
+export const moveDestinationSchema = z.enum(['existing', 'worktree']);
+export type MoveDestination = z.infer<typeof moveDestinationSchema>;
+export const moveCheckoutHolderSchema = z.object({
+  directory: z.string(),
+  dirty: z.boolean(),
+  headMatchesCommit: z.boolean(),
+  diverged: z.boolean(),
+});
+const moveCheckoutInspectionSchema = z.object({
+  holder: moveCheckoutHolderSchema.nullable(),
+  branchDiverged: z.boolean(),
+  branchClash: z.boolean(),
+});
+type MoveCheckoutInspection = z.infer<typeof moveCheckoutInspectionSchema>;
 export const prepareSchema = z.object({
   directory: z.string().min(1).max(4096),
   branch: z.string().trim().min(1).max(250).nullable(),
   commit: z.string().regex(/^[0-9a-f]{40}$/),
   patch: z.string().nullable(),
   untracked: moveFilesSchema,
+  destination: moveDestinationSchema.optional(),
 });
 
 export class IntakeError extends Error {
@@ -75,35 +93,6 @@ const isGitRoot = async (directory: string) => {
   return top.success && path.resolve(top.stdout.trim()) === path.resolve(directory);
 };
 
-export const writeCarriedFiles = async (root: string, files: z.infer<typeof fileSchema>[]) => {
-  let total = 0;
-  const decoded = files.map((file) => {
-    const bytes = Buffer.from(file.content, 'base64');
-    if (bytes.length > MAX_CARRIED_FILE_BYTES) throw new IntakeError('file_too_large', `${file.path} is larger than 1 MB`, 413);
-    total += bytes.length;
-    return { target: insideRoot(root, file.path), relative: file.path.replace(/\\/g, '/'), bytes, mode: file.mode ?? 0o600 };
-  });
-  if (total > MAX_CARRIED_TOTAL_BYTES) throw new IntakeError('files_too_large', 'The files add up to more than 8 MB', 413);
-  for (const file of decoded) {
-    const tracked = await git(root, ['ls-files', '--error-unmatch', '--', file.relative]);
-    if (tracked.success) throw new IntakeError('file_tracked', `${file.relative} is part of the repository there; it is not replaced`);
-    const ignored = await git(root, ['check-ignore', '-q', '--no-index', '--', file.relative]);
-    if (!ignored.success) throw new IntakeError('file_not_ignored', `${file.relative} is not ignored by git there, so it would show up as a change`);
-  }
-  for (const file of decoded) {
-    await assertRealPathInside(root, file.target, file.relative);
-    await fs.mkdir(path.dirname(file.target), { recursive: true });
-    await assertRealPathInside(root, file.target, file.relative);
-    const existing = await fs.lstat(file.target).catch(() => null);
-    if (existing?.isSymbolicLink()) throw new IntakeError('invalid_path', `${file.relative} is a link there; it is not replaced`);
-    const temporary = `${file.target}.openchamber-${process.pid}-${Date.now()}.tmp`;
-    await fs.writeFile(temporary, file.bytes, { mode: file.mode });
-    await fs.chmod(temporary, file.mode);
-    await fs.rename(temporary, file.target);
-  }
-  return decoded.length;
-};
-
 const headOf = async (directory: string) => {
   const head = await git(directory, ['rev-parse', 'HEAD']);
   return head.success ? head.stdout.trim() : null;
@@ -117,6 +106,89 @@ const isClean = async (directory: string) => {
 const isAncestor = async (directory: string, ancestor: string, descendant: string) => (
   (await git(directory, ['merge-base', '--is-ancestor', ancestor, descendant])).success
 );
+
+const worktreeHolderOf = async (project: string, branch: string) => (
+  (await getWorktrees(project)).find((entry) => entry.branch === branch || entry.branch === `refs/heads/${branch}`) ?? null
+);
+
+export const inspectMoveCheckout = async (directory: string, branch: string | null, commit: string): Promise<MoveCheckoutInspection> => {
+  if (!branch) return { holder: null, branchDiverged: false, branchClash: false };
+  const project = path.resolve(directory);
+  const [holder, hasCommit] = await Promise.all([
+    worktreeHolderOf(project, branch).catch(() => null),
+    git(project, ['cat-file', '-e', `${commit}^{commit}`]).then((result) => result.success).catch(() => false),
+  ]);
+  if (holder?.path) {
+    const [head, clean] = await Promise.all([headOf(holder.path), isClean(holder.path)]);
+    const headMatchesCommit = head === commit;
+    const diverged = !headMatchesCommit && hasCommit && (!head || !await isAncestor(holder.path, head, commit));
+    return {
+      holder: {
+        directory: holder.path.replace(/\\/g, '/'),
+        dirty: !clean,
+        headMatchesCommit,
+        diverged,
+      },
+      branchDiverged: false,
+      branchClash: false,
+    };
+  }
+  const local = await git(project, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]);
+  const branchDiverged = local.success && hasCommit && !await isAncestor(project, local.stdout.trim(), commit);
+  const branchClash = !local.success && await branchRefClashes(project, branch, new Set());
+  return { holder: null, branchDiverged, branchClash };
+};
+
+const branchRefClashes = async (project: string, candidate: string, activeBranches: ReadonlySet<string>) => {
+  if (activeBranches.has(candidate)) return true;
+  if (!(await git(project, ['check-ref-format', '--branch', candidate])).success) return true;
+  const segments = candidate.split('/').filter(Boolean);
+  if (segments.length === 0) return true;
+  const refs = segments.map((_, index) => `refs/heads/${segments.slice(0, index + 1).join('/')}`);
+  const target = refs[refs.length - 1];
+  const listed = await git(project, ['for-each-ref', '--format=%(refname)', ...refs]);
+  if (!listed.success) throw new IntakeError('worktree_failed', 'Could not inspect destination branches');
+  const existing = listed.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  return existing.some((ref) => refs.includes(ref) || ref.startsWith(`${target}/`));
+};
+
+const sanitizeBranchPrefix = (branch: string, flattenSlashes: boolean) => {
+  let cleaned = branch.trim().replace(/^\/+|\/+$/g, '');
+  while (cleaned) {
+    const next = cleanBranchName(cleaned).replace(/^\/+|\/+$/g, '');
+    if (next === cleaned) break;
+    cleaned = next;
+  }
+  const normalized = flattenSlashes ? cleaned.replace(/\/+/g, '-') : cleaned;
+  return normalized.slice(0, MAX_BRANCH_PREFIX_LENGTH).replace(/[/. -]+$/g, '');
+};
+
+const allocateMovedBranch = async (project: string, branch: string | null, commit: string) => {
+  const shortCommit = commit.slice(0, 8);
+  const worktrees = await getWorktrees(project);
+  const activeBranches = new Set(worktrees.flatMap((entry) => {
+    const name = (entry.branch || '').replace(/^refs\/heads\//, '').trim();
+    return name ? [name] : [];
+  }));
+  const bases: string[] = [];
+  if (branch) {
+    const direct = sanitizeBranchPrefix(branch, false);
+    if (direct) bases.push(`${direct}-moved-${shortCommit}`);
+    const flattened = sanitizeBranchPrefix(branch, true);
+    if (flattened && flattened !== direct) bases.push(`${flattened}-moved-${shortCommit}`);
+  }
+  bases.push(`moved-${shortCommit}`);
+
+  for (const base of bases) {
+    for (let attempt = 0; attempt < MAX_BRANCH_ALLOCATION_ATTEMPTS; attempt += 1) {
+      const candidate = attempt === 0 ? base : `${base}-${attempt + 1}`;
+      if (!await branchRefClashes(project, candidate, activeBranches)) return candidate;
+    }
+  }
+  const fallback = `moved-${shortCommit}-${crypto.randomBytes(4).toString('hex')}`;
+  if (!await branchRefClashes(project, fallback, activeBranches)) return fallback;
+  throw new IntakeError('worktree_failed', 'Could not allocate a unique branch name for the new worktree');
+};
 
 const bringTo = async (directory: string, commit: string, branch: string, beforeMerge: (head: string) => void) => {
   const head = await headOf(directory);
@@ -147,7 +219,7 @@ const checkoutNotDurable = () => new IntakeError('import_failed', 'The destinati
 
 export const checkoutRollbackSchema = z.discriminatedUnion('kind', [
   z.object({
-    kind: z.literal('worktree'), project: z.string(), directory: z.string(), createdBranch: z.string().optional(),
+    kind: z.literal('worktree'), project: z.string(), directory: z.string(), createdBranch: z.string().optional(), createdTip: z.string().optional(),
     rewind: z.object({ branch: z.string(), head: z.string(), appliedHead: z.string() }).optional(),
   }),
   z.object({
@@ -158,15 +230,36 @@ export const checkoutRollbackSchema = z.discriminatedUnion('kind', [
 export type CheckoutRollback = z.infer<typeof checkoutRollbackSchema>;
 type ExistingCheckoutRollback = Extract<CheckoutRollback, { kind: 'checkout' }>;
 
+const deleteCreatedBranch = async (project: string, branch: string, createdTip: string | undefined) => {
+  const ref = `refs/heads/${branch}`;
+  const tip = async () => {
+    const found = await git(project, ['for-each-ref', '--format=%(refname) %(objectname)', ref]);
+    if (!found.success) throw checkoutNotDurable();
+    return found.stdout.split('\n').find((line) => line.startsWith(`${ref} `))?.slice(ref.length + 1).trim();
+  };
+  const current = await tip();
+  if (!createdTip || (current && current !== createdTip)) return;
+  if (current) {
+    if (await isBranchKeptOnWorktreeRemoval(project, branch)) return;
+    const deleted = await git(project, ['update-ref', '--no-deref', '-d', ref, createdTip]);
+    if (!deleted.success) {
+      if (await tip() === createdTip) throw checkoutNotDurable();
+      return;
+    }
+  }
+  if (await worktreeHolderOf(project, branch)) {
+    const restored = await git(project, ['update-ref', '--no-deref', ref, createdTip, '0'.repeat(createdTip.length)]);
+    if (!restored.success && !await tip()) throw checkoutNotDurable();
+    return;
+  }
+  await git(project, ['config', '--remove-section', `branch.${branch}`]);
+};
+
 export async function restoreMoveCheckout(rollback: CheckoutRollback) {
   const { directory } = rollback;
   if (rollback.kind === 'worktree') {
-    const removal: Parameters<typeof removeWorktree>[1] = { directory };
-    if (rollback.createdBranch !== undefined) {
-      removal.deleteLocalBranch = true;
-      removal.createdBranch = rollback.createdBranch;
-    }
-    await removeWorktree(rollback.project, removal);
+    await removeWorktree(rollback.project, { directory });
+    if (rollback.createdBranch !== undefined) await deleteCreatedBranch(rollback.project, rollback.createdBranch, rollback.createdTip);
     if (rollback.rewind) {
       const { branch, head, appliedHead } = rollback.rewind;
       const ref = `refs/heads/${branch}`;
@@ -297,10 +390,17 @@ type CarryFile = z.infer<typeof fileSchema> & { bytes: Buffer };
 
 async function prepareMoveCheckout(input: z.infer<typeof prepareSchema>, project: string, patch: Buffer | null, files: CarryFile[],
   remember: (rollback: CheckoutRollback) => void, getRollback: () => CheckoutRollback | undefined) {
+  const destination = input.destination ?? 'existing';
   const branch = input.branch;
+  const createDerivedWorktree = async (sourceBranch: string | null) => {
+    const branchName = await allocateMovedBranch(project, sourceBranch, input.commit);
+    const created = await createWorktree(project, { mode: 'new', branchName, worktreeName: branchName, startRef: input.commit, setUpstream: false });
+    remember({ kind: 'worktree', project, directory: created.path, createdBranch: created.branch || branchName, createdTip: input.commit });
+    return createdCheckout(created);
+  };
   let directory: string | null = null;
-  if (branch) {
-    const holder = (await getWorktrees(project)).find((entry) => entry.branch === branch || entry.branch === `refs/heads/${branch}`);
+  if (branch && destination === 'existing') {
+    const holder = await worktreeHolderOf(project, branch);
     if (holder?.path) {
       directory = holder.path;
       await bringTo(directory, input.commit, branch, (head) =>
@@ -310,21 +410,24 @@ async function prepareMoveCheckout(input: z.infer<typeof prepareSchema>, project
       if (local.success && !await isAncestor(project, local.stdout.trim(), input.commit)) {
         throw new IntakeError('branch_diverged', `${branch} there went another way than this commit; it is left as it is`);
       }
+      if (!local.success && await branchRefClashes(project, branch, new Set())) {
+        throw new IntakeError('branch_name_conflict', `${branch} conflicts with another branch name there`);
+      }
       const created = local.success
         ? await createWorktree(project, { mode: 'existing', existingBranch: branch, branchName: branch, worktreeName: branch })
         : await createWorktree(project, { mode: 'new', branchName: branch, worktreeName: branch, startRef: input.commit });
       const createdRollback: CheckoutRollback = { kind: 'worktree', project, directory: created.path };
-      if (!local.success) createdRollback.createdBranch = branch;
+      if (!local.success) {
+        createdRollback.createdBranch = created.branch || branch;
+        createdRollback.createdTip = input.commit;
+      }
       remember(createdRollback);
       directory = await createdCheckout(created);
       await bringTo(directory, input.commit, branch, (head) =>
         remember({ kind: 'worktree', project, directory: created.path, rewind: { branch, head, appliedHead: input.commit } }));
     }
   } else {
-    const branchName = `moved-${input.commit.slice(0, 8)}`;
-    const created = await createWorktree(project, { mode: 'new', branchName, worktreeName: branchName, startRef: input.commit });
-    remember({ kind: 'worktree', project, directory: created.path, createdBranch: branchName });
-    directory = await createdCheckout(created);
+    directory = await createDerivedWorktree(branch);
   }
   const carriesWork = Boolean(input.patch) || input.untracked.length > 0;
   const changedPaths = files.map(({ path }) => path);
@@ -413,24 +516,11 @@ const intakeRoute = <Input,>(schema: z.ZodType<Input>, invalid: string, run: (in
   }
 };
 
-export function registerMachineIntakeRoutes(app: Application, { express, registerProject, readProjects }: {
+export function registerMachineIntakeRoutes(app: Application, { express, registerProject }: {
   express: ExpressFactory;
   registerProject: (resolve: (projects: SessionProject[]) => Promise<SessionProject>) => Promise<SessionProject>;
-  readProjects: () => Promise<{ path: string }[]>;
 }) {
-  const json = express.json({ limit: '16mb' });
-  const projectOf = async (directory: string) => {
-    const resolved = path.resolve(directory);
-    const projects = await readProjects();
-    const owner = projects.find((project) => {
-      const relative = path.relative(path.resolve(project.path), resolved);
-      return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
-    });
-    if (!owner) throw new IntakeError('not_a_project', `${directory} is not inside a project there`, 404);
-    return resolved;
-  };
-
-  app.post(`${INTAKE_ROUTE}/projects/register`, json, intakeRoute(registerSchema, 'Name the folder to add', async (input) => {
+  app.post(`${INTAKE_ROUTE}/projects/register`, express.json({ limit: '16mb' }), intakeRoute(registerSchema, 'Name the folder to add', async (input) => {
     const directory = path.resolve(input.directory);
     if (!await isGitRoot(directory)) throw new IntakeError('not_a_repository', `${directory} is not a repository root there`, 400);
     const now = Date.now();
@@ -441,10 +531,4 @@ export function registerMachineIntakeRoutes(app: Application, { express, registe
     const project = await registerProject(async (projects) => projects.find((candidate) => path.resolve(candidate.path) === directory) ?? entry);
     return { project: { id: project.id, path: project.path } };
   }));
-
-  app.post(`${INTAKE_ROUTE}/projects/files`, json, intakeRoute(filesSchema, 'Name the project and the files', async (input) => {
-    const root = await projectOf(input.directory);
-    return { written: await writeCarriedFiles(root, input.files) };
-  }));
-
 }

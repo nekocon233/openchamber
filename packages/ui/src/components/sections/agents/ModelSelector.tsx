@@ -20,7 +20,7 @@ import { dropdownTriggerVariants, INLINE_DROPDOWN_TRIGGER_CLASS } from '@/compon
 import { selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { ModelPickerList, type ModelPickerEntry, type ModelPickerProvider } from '@/components/model-picker/ModelPickerList';
-import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
+import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
 import { orderPickerItems } from '@/lib/modelPickerOrder';
 import { isNativeProviderId, NATIVE_PROVIDER_CODEX } from '@/lib/native-agents/ids';
@@ -53,6 +53,7 @@ interface ModelSelectorProps {
     tooltipsEnabled?: boolean;
     dropdownPortalToBody?: boolean;
     directory?: string | null;
+    loadFailed?: boolean;
     spaceDirectory?: string | null;
     compact?: boolean;
     offerAuto?: boolean;
@@ -77,22 +78,24 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
     dropdownPortalToBody = false,
     compact = false,
     directory,
+    loadFailed = false,
     spaceDirectory,
     offerAuto = false,
     agentCombination,
     triggerTooltip,
 }) => {
     const { t } = useI18n();
-    const { nativeAgents } = useRuntimeAPIs();
+    const runtime = React.useContext(RuntimeAPIContext);
+    const nativeAgents = agentCombination && allowNativeModels ? runtime?.nativeAgents : undefined;
     const enterprise = useEnterpriseMode();
     const combinations = useConfigStore((state) => state.nativeAgentCombinations);
     const combinationOrder = useUIStore((state) => state.agentCombinationOrder);
     const [combinationsReady, setCombinationsReady] = React.useState(false);
-    const offerCombinations = Boolean(agentCombination && allowNativeModels && nativeAgents.supported && !enterprise);
+    const offerCombinations = Boolean(agentCombination && allowNativeModels && nativeAgents?.supported && !enterprise);
     React.useEffect(() => {
         let active = true;
         setCombinationsReady(false);
-        if (offerCombinations) void nativeAgents.capabilities().then((value) => { if (active) setCombinationsReady(value.agentCombinations === true); }).catch(() => {});
+        if (offerCombinations && nativeAgents) void nativeAgents.capabilities().then((value) => { if (active) setCombinationsReady(value.agentCombinations === true); }).catch(() => {});
         return () => { active = false; };
     }, [nativeAgents, offerCombinations]);
     const selectedCombination = combinations.find((entry) => entry.id === agentCombination?.id);
@@ -107,12 +110,13 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
         ? { kind: 'auto', providerID: AUTO_PROVIDER_ID, modelID: AUTO_MODEL_ID, model: { id: AUTO_MODEL_ID, name: t('chat.modelControls.autoModel') } }
         : null), [autoReady, offerAuto, t]);
     const isAutoSelected = isAutoModel(providerId, modelId);
-    const { isReady: openCodeReady, isUnavailable } = useOpenCodeReadiness('models', directory, true);
+    const { isReady: openCodeReady, isUnavailable: catalogUnavailable } = useOpenCodeReadiness('models', directory, true);
     const spaceCatalog = useRemoteCatalogDirectory(spaceDirectory);
     const providers: ModelPickerProvider[] = useConfigStore((state) => directory === undefined
         ? selectProvidersForDirectory(state, spaceCatalog) : selectProvidersForDirectory(state, directory));
     const nativeReady = allowNativeModels && Boolean(allowedProviderIds?.length)
         && providers.some((provider) => isNativeProviderId(provider.id) && allowedProviderIds?.includes(provider.id) && (provider.models?.length ?? 0) > 0);
+    const isUnavailable = catalogUnavailable || loadFailed;
     const isReady = openCodeReady || nativeReady || combinationsReady;
     const canOpen = isReady && !disabled;
     const loadProviders = useConfigStore((state) => state.loadProviders);

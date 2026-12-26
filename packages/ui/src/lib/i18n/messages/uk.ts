@@ -1,5 +1,6 @@
 import { ciRunsI18n } from './ci-runs.i18n';
 import { diffFileFilterI18n } from './diff-file-filter.i18n';
+import { tourI18n } from './tour.i18n';
 import type { I18nKey } from './en';
 import { settingsDict } from './uk.settings';
 import { unifiedConversationsI18n } from './unified-conversations.i18n';
@@ -14,6 +15,7 @@ import { routingI18n } from './routing.i18n';
 import { pluginPanelI18n } from './plugin-panel.i18n';
 import { surfacePanelI18n } from './surface-panel.i18n';
 import { fileArtifactsI18n } from './file-artifacts.i18n';
+import { imageViewerI18n } from './image-viewer.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileDownloadsI18n } from './file-downloads.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
@@ -31,6 +33,7 @@ import { partLoadFailedI18n } from './part-load-failed.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { folderGoneI18n } from './folder-gone.i18n';
+import { windowTransparencyFailureI18n } from './window-transparency-failure.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
 import { sessionNoticesI18n } from './session-notices.i18n';
 import { settingsHintsI18n } from './settings-hints.i18n';
@@ -40,14 +43,17 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
+import { workStatusLayoutI18n } from './work-status-layout.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -75,6 +81,7 @@ import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
 import { nativeRelayI18n } from './native-relay.i18n';
+import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
 import { overviewI18n } from './overview.i18n';
@@ -102,6 +109,7 @@ import { fileSymbolsI18n } from './file-symbols.i18n';
 import { markdownGithubI18n } from './markdown-github.i18n';
 import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
+import { pinnedRowI18n } from './pinned-row.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
 import { workflowsPanelI18n } from './workflows-panel.i18n';
@@ -433,6 +441,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.publish.cancelled': 'Push скасовано. Нічого не надіслано.',
   'gitView.publish.succeeded': 'Запушено',
   ...linearIssuePickerI18n.uk,
+  ...tourI18n.uk,
   ...machineWorkI18n.uk,
   ...referencePickerI18n.uk,
   ...repositoryDiscussionsI18n.uk,
@@ -443,6 +452,7 @@ export const dict: Record<I18nKey, string> = {
   ...pluginPanelI18n.uk,
   ...surfacePanelI18n.uk,
   ...fileArtifactsI18n.uk,
+  ...imageViewerI18n.uk,
   ...fileContentSearchI18n.uk,
   ...fileDownloadsI18n.uk,
   ...fileEditorAidsI18n.uk,
@@ -460,6 +470,7 @@ export const dict: Record<I18nKey, string> = {
   ...updateCheckErrorsI18n.uk,
   ...secretRequestI18n.uk,
   ...folderGoneI18n.uk,
+  ...windowTransparencyFailureI18n.uk,
   ...questionsInChatI18n.uk,
   ...sessionNoticesI18n.uk,
   ...settingsHintsI18n.uk,
@@ -469,14 +480,17 @@ export const dict: Record<I18nKey, string> = {
   ...sessionWarmingI18n.uk,
   ...sessionCostI18n.uk,
   ...connectionHeartbeatI18n.uk,
+  ...scheduledTaskProjectsI18n.uk,
   ...machineUsageI18n.uk,
   ...openCodeProxyI18n.uk,
   ...workStatusAccountsI18n.uk,
+  ...workStatusLayoutI18n.uk,
   ...compactionSettingsI18n.uk,
   ...usageAccountSourceI18n.uk,
   ...heapSnapshotI18n.uk,
   ...consoleBudgetsI18n.uk,
   ...imageToolI18n.uk,
+  ...openCodeVoiceI18n.uk,
   ...sharePagesI18n.uk,
   ...receivedPagesI18n.uk,
   ...accountPagesI18n.uk,
@@ -502,6 +516,7 @@ export const dict: Record<I18nKey, string> = {
   ...operatorChildrenI18n.uk,
   ...leadI18n.uk,
   ...nativeRelayI18n.uk,
+  ...squadI18n.uk,
   ...syncedItemsI18n.uk,
   ...omniSearchI18n.uk,
   ...overviewI18n.uk,
@@ -530,6 +545,7 @@ export const dict: Record<I18nKey, string> = {
   ...markdownGithubI18n['uk'],
   ...autocompleteScopeI18n['uk'],
   ...chatExchangeI18n['uk'],
+  ...pinnedRowI18n['uk'],
   ...integrateConflictI18n['uk'],
   ...workflowsI18n['uk'],
   ...workflowsPanelI18n['uk'],
@@ -561,6 +577,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.message.context.codeCommentFile": "Коментар до {file}",
   'chat.message.context.chatQuote': 'Цитата з попереднього повідомлення',
   'chat.message.context.showQuoteSource': 'Показати в оригінальному повідомленні',
+  'chat.message.context.jumpToUserMessage': 'Перейти до повідомлення користувача',
   'chat.message.context.fileQuote': 'Виділене з {file}',
   'chat.chatInput.chatQuoteContextRemove': 'Прибрати цитати з чату',
   'chat.chatInput.contextPreview.edit': 'Редагувати коментар',
@@ -881,6 +898,8 @@ export const dict: Record<I18nKey, string> = {
   "sessions.scheduledTasks.editor.targetHint": "Очікує в черзі повідомлень, доки сесія стане неактивною. Типові налаштування зберігають вибір цільової сесії.",
   "sessions.scheduledTasks.editor.targetLoadFailed": "Не вдалося завантажити сесії цього проєкту.",
   "sessions.scheduledTasks.editor.targetRetry": "Спробувати ще раз",
+  "sessions.scheduledTasks.editor.chatsCatalogFailed": "Не вдалося завантажити моделі й агентів для Чатів.",
+  "sessions.scheduledTasks.editor.projectRemoved": "Цей проєкт видалено, тому його моделі й агентів не можна завантажити.",
   "sessions.scheduledTasks.editor.targetRequired": "Виберіть цільову сесію.",
   "sessions.scheduledTasks.editor.target.search": "Пошук сесій",
   "sessions.scheduledTasks.editor.target.empty": "У цьому проєкті немає сесій.",
@@ -1015,6 +1034,7 @@ export const dict: Record<I18nKey, string> = {
   "sessions.sidebar.activity.chatsEmpty": "Чатів ще немає.",
   "sessions.sidebar.timeline.noSessionsYet": "Сесій ще немає",
   "chat.chatInput.chooseProject": "Вибрати проєкт",
+  "chat.chatInput.noProject": "Без проєкту",
   "sessions.sidebar.header.projectDisplay.label": "Показувати проєкти",
   "sessions.sidebar.header.projectDisplay.all": "Усі проєкти",
   "sessions.sidebar.header.listGrouping.label": "Сесії",
@@ -1192,8 +1212,6 @@ export const dict: Record<I18nKey, string> = {
   "sessions.sidebar.dialogs.deleteFolder.withManySubfolders": "\"{folderName}\" буде видалено разом із підпапками {count}. Сесії всередині не будуть видалені.",
   "sessions.sidebar.dialogs.deleteFolder.withContentsNoSubfolders": "\"{folderName}\" буде видалено. Сесії всередині не будуть видалені.",
   "sessions.sidebar.dialogs.deleteFolder.single": "\"{folderName}\" буде остаточно видалено.",
-  "sessions.sidebar.dialogs.deleteResult.singleFailedToDelete": "Не вдалося видалити сесію: {count}.",
-  "sessions.sidebar.dialogs.deleteResult.manyFailedToDelete": "Не вдалося видалити сесій: {count}.",
   "sessions.sidebar.dialogs.deleteResult.removedFromDate": "Видалено всі сесії з {dateLabel}.",
   "sessions.sidebar.dialogs.deleteResult.tryAgain": "Спробуйте ще раз за мить.",
   "sessions.sidebar.dialogs.worktreeDelete.descriptionNoLinked": "Це видаляє вибране worktree.",
@@ -1220,6 +1238,7 @@ export const dict: Record<I18nKey, string> = {
   "sessions.sidebar.session.unshare.error": "Не вдалося скасувати спільний доступ до сесії",
   "sessions.sidebar.session.delete.success": "Сесію видалено",
   "sessions.sidebar.session.delete.error": "Не вдалося видалити сесію",
+  "sessions.sidebar.session.delete.undo": "Скасувати",
   "sessions.sidebar.session.archive.success": "Сесію заархівовано",
   "sessions.sidebar.session.archive.undo": "Скасувати",
   "sessions.sidebar.session.archive.error": "Не вдалося заархівувати сесію",
@@ -1232,19 +1251,19 @@ export const dict: Record<I18nKey, string> = {
   "sessions.sidebar.group.pr.mergeable": "Можна злити",
   "sessions.sidebar.group.pr.mergeState": "Стан злиття: {state}",
   "sessions.sidebar.group.pr.status.merged": "Злито",
-  "sessions.sidebar.group.pr.status.readyToMerge": "Готовий до злиття",
-  "sessions.sidebar.group.pr.status.open": "PR відкрито",
-  "sessions.sidebar.group.mr.status.open": "MR відкрито",
-  "sessions.sidebar.group.pr.status.mergeConflicts": "Конфлікти злиття",
-  "sessions.sidebar.group.pr.status.mergeBlocked": "Злиття заблоковано",
-  "sessions.sidebar.group.pr.status.checksFailing": "Перевірки не пройшли",
-  "sessions.sidebar.group.pr.status.checksRunning": "Перевірки тривають",
-  "sessions.sidebar.group.issue.status.open": "Issue відкрито",
+  "sessions.sidebar.group.pr.status.readyToMerge": "Готово",
+  "sessions.sidebar.group.pr.status.open": "Відкрито",
+  "sessions.sidebar.group.mr.status.open": "Відкрито",
+  "sessions.sidebar.group.pr.status.mergeConflicts": "Конфлікти",
+  "sessions.sidebar.group.pr.status.mergeBlocked": "Заблоковано",
+  "sessions.sidebar.group.pr.status.checksFailing": "Провалено",
+  "sessions.sidebar.group.pr.status.checksRunning": "Тривають",
+  "sessions.sidebar.group.issue.status.open": "Відкрито",
   "sessions.sidebar.group.issue.status.completed": "Виконано",
-  "sessions.sidebar.group.issue.status.notPlanned": "Не заплановано",
+  "sessions.sidebar.group.issue.status.notPlanned": "Незаплановано",
   "sessions.sidebar.group.issue.status.duplicate": "Дублікат",
-  "sessions.sidebar.group.pr.status.draft": "Чернетка PR",
-  "sessions.sidebar.group.mr.status.draft": "Чернетка MR",
+  "sessions.sidebar.group.pr.status.draft": "Чернетка",
+  "sessions.sidebar.group.mr.status.draft": "Чернетка",
   "sessions.sidebar.group.pr.status.closed": "Закрито",
   "sessions.sidebar.group.empty.noArchivedSessions": "Заархівованих сесій ще немає.",
   "sessions.sidebar.group.empty.noSessionsInWorkspace": "У цій гілці ще немає сесій.",
@@ -1275,7 +1294,6 @@ export const dict: Record<I18nKey, string> = {
   "sessions.sidebar.folderItem.deleteArchivedInFolderAria": "Видалити заархівовані сесії в папці {folderName}",
   "sessions.sidebar.folderItem.deleteFolderAria": "Видалити папку {folderName}",
   "sessions.sidebar.folderItem.emptyFolder": "Порожня папка",
-  "sessions.sidebar.sessionDialogs.ok": "OK",
   "sessions.sidebar.sessionDialogs.linkedSessionSingle": "Пов’язана сесія",
   "sessions.sidebar.sessionDialogs.linkedSessionPlural": "Пов’язані сесії",
   "sessions.sidebar.sessionDialogs.delete.note": "Каталоги worktree залишаються недоторканими. Підсесії, пов’язані з вибраними сесіями, також буде видалено.",
@@ -1307,6 +1325,7 @@ export const dict: Record<I18nKey, string> = {
   "sessions.sidebar.sessionDialogs.worktree.pathUnavailable": "Шлях worktree недоступний.",
   "sessions.sidebar.sessionDialogs.worktree.uncommittedWarning": "Незакомічені зміни буде скасовано.",
   "sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning": "Не вдалося перевірити незакомічені зміни. Їх буде втрачено.",
+  "sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning": "Незапушені коміти в {paths} буде втрачено.",
   "sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch": "Видалити віддалену гілку",
   "sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable": "Інформація про віддалену гілку недоступна",
   "sessions.sidebar.sessionDialogs.actions.deleteLocalBranch": "Видалити локальну гілку",
@@ -1490,6 +1509,7 @@ export const dict: Record<I18nKey, string> = {
   "gitView.history.renderDiffAnyway": "Показати все одно",
   "gitView.history.title": "Історія",
   "gitView.history.refresh": "Оновити",
+  "gitView.list.title": "Список",
   "gitView.graph.title": "Граф",
   "gitView.integrate.checking": "Перевірка…",
   "gitView.integrate.cherryPickAbortedToast": "Cherry-pick перервано",
@@ -1554,6 +1574,9 @@ export const dict: Record<I18nKey, string> = {
   "gitView.stashes.description": "Зберігайте, відновлюйте й очищайте Git stashes для цього репозиторію.",
   "gitView.stashes.empty.list": "Stashes ще немає.",
   "gitView.stashes.empty.search": "Збігів не знайдено.",
+  "gitView.stashes.hashActions.multipleStashes": "Drop і Pop недоступні, доки в списку більше одного stash. Apply відновлює зміни й залишає stash у списку.",
+  "gitView.stashes.hashActions.gitTooOld": "Для Drop і Pop потрібен Git 2.33.1 або новіший; тут Git {version}. Apply відновлює зміни й залишає stash у списку.",
+  "gitView.stashes.hashActions.gitVersionUnknown": "Drop і Pop недоступні, бо не вдалося прочитати версію Git. Потрібен Git 2.33.1 або новіший; Apply відновлює зміни й залишає stash у списку.",
   "gitView.stashes.includeUntrackedHint": "Untracked файли додаються автоматично.",
   "gitView.stashes.fileCount": "Файлів: {count}",
   "gitView.stashes.fileCountLoading": "рахуємо файли...",
@@ -1882,6 +1905,8 @@ export const dict: Record<I18nKey, string> = {
   "walkthrough.export.menuAria": "Експортувати розбір",
   "walkthrough.blocked.noModel.title": "Немає доступної small model",
   "walkthrough.blocked.noModel.description": "Увійдіть до провайдера моделей, щоб створити розбір.",
+  "walkthrough.blocked.trustRequired.title": "Потрібна довіра до папки",
+  "walkthrough.blocked.trustRequired.description": "OpenChamber не може читати моделі в {directory}, доки ви не довірятимете її конфігурації. Довіртеся папці та перевірте ще раз.",
   "walkthrough.blocked.emptyDiff.title": "Немає що оглядати",
   "walkthrough.blocked.emptyDiff.description": "У цій області поки що немає змін.",
   "walkthrough.blocked.contextTooSmall.title": "Цей diff завеликий для поточної моделі",
@@ -2303,6 +2328,19 @@ export const dict: Record<I18nKey, string> = {
   'diffView.reviewDialog.actions.starting': 'Запуск...',
   'diffView.reviewDialog.toast.noSessionDirectory': 'Директорія сесії недоступна',
   'diffView.reviewDialog.toast.startFailed': 'Не вдалося запустити review flow',
+  'voice.chat.mode': 'Розмова',
+  'voice.chat.starting': 'Вмикаю…',
+  'voice.chat.speaking': 'Ти говориш',
+  'voice.chat.reading': 'Агент говорить',
+  'voice.chat.working': 'Агент працює',
+  'voice.chat.failed': 'Збій звуку. Спробуй ще.',
+  'voice.chat.paused': 'Мікрофон вимкнено',
+  'voice.chat.listening': 'Слухаю · Автонадсилання',
+  'voice.chat.stop': 'Зупинити агента',
+  'voice.chat.mute': 'Пауза',
+  'voice.chat.resume': 'Продовжити',
+  'voice.chat.end': 'Завершити',
+  'voice.chat.switchHere': 'Говорити тут',
   'chat.dictation.start': 'Почати диктування',
   'chat.dictation.overlayAria': 'Диктування',
   'chat.dictation.downloadingModel': 'Завантаження мовної моделі...',
@@ -2351,6 +2389,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.extensionWait.title': 'Чекає на {title}',
   'chat.extensionWait.status.waking': 'будить агента',
   'chat.extensionWait.actions.stop': 'Припинити очікування',
+  'chat.extensionWait.actions.stopAll': 'Зупинити всі',
   'chat.extensionWait.toast.stopFailed': 'Не вдалося звʼязатися із сервером, щоб припинити очікування. Спробуйте ще раз.',
   'chat.draftDirtyNotice.tooltip': 'У цій гілці є незакомічені зміни.\nНова сесія може конфліктувати з ними. Можливо, варто спершу закомітити їх або скористатися іншим worktree.',
   'chat.draftDirtyNotice.label': 'Незакомічені зміни',
@@ -2818,12 +2857,10 @@ export const dict: Record<I18nKey, string> = {
   "chat.timeline.empty.session": "У цьому сесії ще немає повідомлень",
   "chat.timeline.noTextContent": "[Немає текстового вмісту]",
   "chat.timeline.actions.title": "Дії",
-  "chat.timeline.actions.revertFromHere": "Повернутися звідси",
   "chat.timeline.actions.forkFromHere": "Відгалузити звідси",
   "chat.timeline.actions.previousTurn": "Попередній крок",
   "chat.timeline.actions.latest": "Останній",
   "chat.timeline.help.clickMessage": "Клацніть повідомлення, щоб перейти до нього в бесіді",
-  "chat.timeline.help.undoToPoint": "Повернутися до цієї точки. Текст повідомлення буде підставлено в поле вводу.",
   "chat.timeline.help.createSessionFromHere": "Створити нову сесію, починаючи звідси",
   "chat.statusRow.todo.status.inProgress": "В роботі",
   "chat.statusRow.todo.status.pending": "В очікуванні",
@@ -2856,6 +2893,11 @@ export const dict: Record<I18nKey, string> = {
   "chat.revert.toast.nativeMidTurn": "Codex працює цілими ходами. Виберіть повідомлення, з якого почався цей хід.",
   "chat.revert.toast.nativeBeforeCompaction": "Це повідомлення з'явилося до останнього стиснення. Claude Code може відкотити або відгалузити розмову лише від повідомлення після нього.",
   "chat.revert.toast.filesUnchanged": "Чат відкочено. Файли не змінено.",
+  "chat.revert.actions.conversationOnly": "Перемотати лише розмову",
+  "chat.revert.actions.conversationAndFiles": "Перемотати розмову й файли",
+  "chat.revert.toast.stagedFiles": "У цій сесії або в субагента вже є активне повернення файлів. Віднови їх або надішли нове повідомлення, перш ніж перемотувати лише розмову.",
+  "chat.revert.toast.cascade": "Це перемотування зачіпає субагентів. OpenCode не може безпечно перемотати кілька розмов разом.",
+  "chat.revert.toast.unsupported": "Цей сервер OpenCode не підтримує перемотування лише розмови.",
   "chat.revert.toast.failed": "Не вдалося повернутися до цього повідомлення",
   "chat.toast.opencodeRestartInterrupted.title": "Чат перервано",
   "chat.toast.opencodeRestartInterrupted.description": "OpenCode перезапустився, поки відповідь ще формувалася. Надішліть повідомлення, щоб продовжити.",
@@ -2891,7 +2933,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.commandAutocomplete.command.scheduleTaskDescription": "Визначити заплановану задачу через керований діалог.",
   "chat.chatInput.toast.craftGoalFailed": "Не вдалося розпочати формування Goal",
   "chat.chatInput.toast.scheduleTaskFailed": "Не вдалося розпочати налаштування запланованої задачі",
-  "chat.commandAutocomplete.command.catchUpDescription": "Повернутись у контекст: над чим працювали і звідки продовжити.",
+  "chat.commandAutocomplete.command.catchUpDescription": "У новому чаті переглянути сесії в роботі. У наявному агент може запушити зміни, закрити PR і задачі та позначити чат завершеним.",
   "chat.commandAutocomplete.command.debugDescription": "Кероване дослідження першопричини бага перед тим, як пропонувати фікс.",
   "chat.commandAutocomplete.command.weighDescription": "Зважити 2-3 підходи з trade-offs і рекомендацією перш ніж братися до роботи.",
   'chat.commandAutocomplete.command.btwDescription': 'Поставте побічне питання в тимчасовій дочірній сесії, не відволікаючи цей чат.',
@@ -2977,7 +3019,9 @@ export const dict: Record<I18nKey, string> = {
   "chat.questionCard.dismissFailed": "Не вдалося відхилити питання",
   "chat.questionCard.noLongerPending": "Це питання більше не очікує відповіді.",
   "chat.questionCard.tryAgain": "Спробуйте ще раз за мить.",
+  "chat.textSelection.toast.remoteNotesUnavailable": "Тут немає відповідного проєкту, щоб зберегти цю нотатку",
   "chat.textSelection.toast.addToNotesFailed": "Не вдалося додати до нотаток",
+  "chat.textSelection.toast.addToNotesTooLong": "Виділення довше за {limit} символів. Виділіть менше тексту.",
   "chat.textSelection.toast.addToNotesSuccess": "Вибраний текст додано до нотаток",
   "chat.textSelection.toast.addToNotesSummaryFailed": "Не вдалося підсумувати виділення, виділений текст додано до нотаток",
   "chat.textSelection.actions.read": "Читати",
@@ -3011,6 +3055,8 @@ export const dict: Record<I18nKey, string> = {
   "chat.messageBody.toast.copied": "Скопійовано в буфер обміну",
   "chat.messageBody.actions.savingImage": "Збереження зображення...",
   "chat.messageBody.actions.saveAsImage": "Зберегти як зображення",
+  "chat.messageBody.actions.copyAsImage": "Скопіювати як зображення",
+  "chat.messageBody.actions.saveAndCopyAsImage": "Зберегти й скопіювати зображення",
   "chat.messageSelection.action": "Вибрати повідомлення",
   "chat.messageSelection.count": "Вибрано: {count}",
   "chat.messageSelection.empty": "Нічого не вибрано",
@@ -3018,6 +3064,8 @@ export const dict: Record<I18nKey, string> = {
   "chat.messageSelection.copyMarkdown": "Копіювати Markdown",
   "chat.messageSelection.copyMarkdownShort": "Markdown",
   "chat.messageSelection.saveImage": "Зберегти зображення",
+  "chat.messageSelection.copyImage": "Скопіювати зображення",
+  "chat.messageSelection.saveAndCopyImage": "Зберегти й скопіювати зображення",
   "chat.messageSelection.saveImageShort": "Зображення",
   "chat.messageSelection.selectPrompt": "Вибрати запит",
   "chat.messageSelection.selectAnswer": "Вибрати відповідь",
@@ -3042,6 +3090,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.messageBody.tts.stopSpeaking": "Зупинити озвучення",
   "chat.messageBody.tts.readAloud": "Прочитати вголос",
   "chat.messageBody.tts.readAloudWithProvider": "Прочитати вголос (голос {provider})",
+  "chat.messageBody.tts.nothingToRead": "Немає що прочитати вголос. Блоки коду й посилання пропускаються.",
   "planView.tts.readAloud": "Прочитати план вголос",
   "planView.tts.stopSpeaking": "Зупинити читання",
   "filesView.tts.readAloud": "Прочитати файл вголос",
@@ -3049,6 +3098,10 @@ export const dict: Record<I18nKey, string> = {
   "chat.messageBody.toast.savePlanFailed": "Не вдалося зберегти план",
   "chat.messageBody.toast.planSaved": "План збережено",
   "chat.messageBody.toast.imageSaved": "Зображення збережено",
+  "chat.messageBody.toast.imageCopied": "Зображення скопійовано",
+  "chat.messageBody.toast.imageSavedAndCopied": "Зображення збережено й скопійовано",
+  "chat.messageBody.toast.imageCopyFailed": "Не вдалося скопіювати зображення в буфер обміну",
+  "chat.messageBody.toast.imageSavedCopyFailed": "Зображення збережено, але скопіювати його в буфер обміну не вдалося",
   "chat.messageBody.toast.generateImageFailed": "Не вдалося створити зображення",
   "chat.chatInput.actions.commands": "Команди",
   "chat.chatInput.actions.attachFiles": "Прикріпити файли",
@@ -3117,6 +3170,9 @@ export const dict: Record<I18nKey, string> = {
   "chat.chatInput.toast.imagesSentAsPathsForTextModel": "{model} не читає зображення. Замість {files} повідомлення передасть шлях до файлу.",
   "chat.chatInput.toast.textModelImageSaveFailed": "Не вдалося зберегти {files} для агента. Повідомлення не надіслано. Спробуйте ще раз або виберіть модель, яка може читати ці файли.",
   "chat.chatInput.toast.imageCopySaveFailed": "Не вдалося зберегти {files}.",
+  "chat.chatInput.uploading": "Вивантаження",
+  "chat.chatInput.toast.fileSaveFailed": "Не вдалося надіслати {files}. Спробуйте ще раз.",
+  "chat.chatInput.toast.uploadLimit": "Сервер відхилив файл (413). Виберіть менший файл або збільште обмеження розміру на сервері чи зворотному проксі.",
   "chat.chatInput.toast.someFilesSkipped": "Деякі файли були пропущені:\n{summary}",
   "chat.chatInput.toast.sharedFileTooLarge": "завеликий",
   "chat.chatInput.toast.sharedFileBatchLimit": "ліміт розміру поширення",
@@ -3273,6 +3329,8 @@ export const dict: Record<I18nKey, string> = {
   "chat.modelControls.customPrompt": "Власний промпт",
   "chat.modelControls.selectModel": "Вибрати модель",
   "chat.modelControls.thinking": "Мислення",
+  "chat.modelControls.copyId": "Скопіювати ID моделі",
+  "chat.modelControls.idCopied": "ID моделі скопійовано",
   "chat.modelControls.inheritedVariantTooltip": "Мислення: {variant}, типовий рівень цієї моделі",
   "chat.modelControls.rememberedVariantTooltip": "Мислення: {variant}, останнє використане з цією моделлю",
   "chat.modelControls.default": "За замовчуванням",
@@ -3846,6 +3904,7 @@ export const dict: Record<I18nKey, string> = {
   "updateDialog.fallback.runAsRoot": "Виконайте на сервері від імені root:",
   "updateDialog.error.npmPermissionDenied": "Немає доступу на запис до {directory}.",
   "updateDialog.desktopHostInstall": "Доступний OpenChamber {version}. Оновіть його на комп’ютері, де він працює.",
+  "updateDialog.containerInstall": "Доступна версія OpenChamber {version}. Цей сервер працює в контейнері, і OpenChamber не може підтвердити, що він запуститься знову після оновлення. Оновіть його з комп’ютера, на якому працює контейнер: завантажте або зберіть образ із новою версією та створіть контейнер заново. Якщо OpenChamber встановлено всередині контейнера через менеджер пакетів, встановіть нову версію тим самим менеджером через docker exec, а потім виконайте docker restart.",
   "updateDialog.openCodeTooOld": "OpenChamber {version} потребує OpenCode {required}. На цьому сервері {current}. Спершу оновіть OpenCode.",
   "updateDialog.actions.copyCommand": "Копіювати команду",
   "updateDialog.actions.copied": "Скопійовано!",
@@ -4028,6 +4087,7 @@ export const dict: Record<I18nKey, string> = {
   "contextFileOpen.failure.tooLargeSize": "Понад {limit} · {size}",
   "contextFileOpen.failure.missing": "{name} не знайдено",
   "contextFileOpen.failure.unreadable": "Не вдалося відкрити {name}",
+  "contextFileOpen.failure.ambiguous": "Більше ніж один файл відповідає {name}",
   "quota.window.5h": "5 годин",
   "quota.reset.inDuration": "через {duration}",
   "quota.reset.lessThanMinute": "менше хвилини",
@@ -4087,14 +4147,11 @@ export const dict: Record<I18nKey, string> = {
   'chat.workStatus.subagent.needsPermission': 'потребує дозволу',
   'chat.workStatus.subagent.askedQuestion': 'поставив питання',
   'chat.workStatus.section.contextBreakdown': 'Джерела контексту',
-  'chat.workStatus.breakdown.skills': 'Скіли',
   'chat.workStatus.breakdown.pinnedNote': 'нотатка',
   'chat.workStatus.breakdown.unpin': 'Відкріпити від контексту',
   'chat.workStatus.breakdown.pinnedPlan': 'план',
-  'chat.workStatus.breakdown.memory': 'Памʼять агента',
   'chat.workStatus.breakdown.pinnedKnowledgeSingle': '{count} закріплено',
   'chat.workStatus.breakdown.pinnedKnowledgePlural': '{count} закріплено',
-  'chat.workStatus.breakdown.mcp': 'Сервери MCP',
   'chat.workStatus.action.openChanges': 'Відкрити зміни',
   'chat.workStatus.action.openGit': 'Відкрити панель Git',
   'chat.workStatus.action.openPr': 'Відкрити pull request',
@@ -4164,6 +4221,9 @@ export const dict: Record<I18nKey, string> = {
   'chat.workStatus.breakdown.skillCountSingle': '{count} скіл',
   'chat.workStatus.breakdown.skillCountPlural': '{count} скілів',
   'chat.workStatus.breakdown.mcpCountSingle': '{count} MCP',
+  'chat.workStatus.breakdown.skills': 'Скіли',
+  'chat.workStatus.breakdown.memory': 'Памʼять агента',
+  'chat.workStatus.breakdown.mcp': 'Сервери MCP',
   'chat.workStatus.breakdown.mcpCountPlural': '{count} MCP',
   'chat.workStatus.breakdown.planCountSingle': '{count} план',
   'chat.workStatus.breakdown.planCountPlural': '{count} плани',
@@ -4263,6 +4323,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.permissionCard.alwaysAllow': 'Дозволяти завжди',
   'chat.permissionCard.alwaysAllowPatterns': 'Завжди: {patterns}',
   'chat.permissionCard.deny': 'Відхилити',
+  'chat.permissionCard.denyReasonPlaceholder': 'Скажіть агенту, що робити натомість (необов’язково)',
   'chat.permissionCard.replaceAll': 'Замінює всі входження',
   'chat.compaction.running': 'Стискаємо розмову',
   'chat.compaction.completed': 'Розмову стиснуто',
@@ -4437,6 +4498,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.worktree.hint': 'Кожен запуск отримує власні worktree й гілку.',
   'sessions.scheduledTasks.editor.check.label': 'Запускати, лише якщо',
   'sessions.scheduledTasks.editor.check.hint': 'Перед кожним запуском виконує цю команду в папці проєкту. Якщо вона нічого не виводить або завершується з кодом 1, запуск пропускається. Інакше її вивід додається до промпту.',
+  'sessions.scheduledTasks.editor.checkOnChange.label': 'Пропускати, якщо вивід не змінився від останнього надісланого промпту',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': 'Вихідна гілка',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': 'Прибирати worktree після запуску',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': 'Worktree та його гілка видаляються після завершення запуску.',

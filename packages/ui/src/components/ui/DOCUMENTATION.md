@@ -65,7 +65,7 @@ This folder owns runtime-independent controls and their Base UI integration, inc
 - A dialog that covers the whole window passes `fullWindow`, which leaves out `pwa-dialog-content` and `oc-window-corners` (an unlayered radius that beats a caller's `rounded-none`). In an installed app window 768 px wide or narrower, `mobile.css` gives that class a max height and padding outside any cascade layer, so it beats the caller's Tailwind classes and would shrink the dialog off the window's edges.
 - Every scroller a user sees draws the app's overlay scrollbar, never the native one: `ScrollableOverlay` for a scroller the caller renders, `AttachedOverlayScrollbar` for one a library creates (CodeMirror's `.cm-scroller`), `PopupOverlayScrollbar` for a popup that scrolls itself (`DialogContent`, `DropdownMenuContent`, `ContextMenuContent`, the framed `Textarea`). A new `overflow-auto` element goes through one of them. Only fallback screens after a crash keep the native bar, so they depend on nothing that may have failed.
 - A scroller whose content is replaced in place passes `memoryKey` (the list's identity) and `memoryReady` (false while what it shows is not yet that key's content) to `ScrollableOverlay`, and the offset comes back before paint. Omit both and the scroller keeps no memory.
-- `OverlayScrollbar` draws a thumb only on an axis whose computed overflow is `auto` or `scroll`: a scroller its owner switched to `hidden`, or a menu left at `visible`, overflows without scrolling and shows none. `dropdownMenuPopupClass` caps a popup at `--available-height` (a caller's own `max-h-*` can replace the cap) and leaves overflow visible, which paints the items past the cap outside the box where the screen edge cuts them off. A popup that is a menu (`DropdownMenuContent`, `DropdownMenuSubContent`, `ContextMenuContent`, `ContextMenuSubContent`) adds `dropdownMenuScrollClass` and a `PopupOverlayScrollbar`, so a menu taller than a short or landscape screen scrolls; the same class caps the menu width at `max-w-[calc(100vw-10px)]`, the widest a menu fits inside Base UI's default 5 px collision padding, so a menu that fits keeps its width and a longer label truncates instead of pushing the scrollbar off a narrow screen (a caller's own `max-w-*` replaces the cap, because `cn` merges with tailwind-merge). A popover that reuses `dropdownMenuPopupClass` does not add it: one can host a dropdown portalled into itself (the walkthrough options), and a scrolling popover clips that dropdown. A menu's `PopupOverlayScrollbar` renders inside its `Positioner`, beside the popup: Base UI dismisses a menu on a press outside the positioner, so a thumb rendered anywhere else closes the menu as soon as it is dragged. A mouse press on any overlay thumb leaves focus where it was, as on a native scrollbar, so a menu keeps keyboard navigation after a drag. A menu popup that takes a caller `ref` attaches it with `usePopupScrollerRef` (`popup-scroller-ref.ts`), which hands the scrollbar and the caller the same node in the same commit.
+- `OverlayScrollbar` draws a thumb only on an axis whose computed overflow is `auto` or `scroll`: a scroller its owner switched to `hidden`, or a menu left at `visible`, overflows without scrolling and shows none. `dropdownMenuPopupClass` caps a popup at `--available-height` (a caller's own `max-h-*` replaces the cap, so a menu with its own limit writes `max-h-[min(20rem,var(--available-height))]`, or it grows past the safe area on a short screen) and leaves overflow visible, which paints the items past the cap outside the box where the screen edge cuts them off. A popup that is a menu (`DropdownMenuContent`, `DropdownMenuSubContent`, `ContextMenuContent`, `ContextMenuSubContent`) adds `dropdownMenuScrollClass` and a `PopupOverlayScrollbar`, so a menu taller than a short or landscape screen scrolls; the same class caps the menu width at the viewport minus 10 px and both horizontal safe-area insets, the widest a menu fits inside `MenuPositioner`'s collision padding, so a menu that fits keeps its width and a longer label truncates instead of pushing the scrollbar off a narrow screen (a caller's own `max-w-*` replaces the cap, because `cn` merges with tailwind-merge). A popover that reuses `dropdownMenuPopupClass` does not add it: one can host a dropdown portalled into itself (the walkthrough options), and a scrolling popover clips that dropdown. A menu's `PopupOverlayScrollbar` renders inside its `Positioner`, beside the popup: Base UI dismisses a menu on a press outside the positioner, so a thumb rendered anywhere else closes the menu as soon as it is dragged. A mouse press on any overlay thumb leaves focus where it was, as on a native scrollbar, so a menu keeps keyboard navigation after a drag. A menu popup that takes a caller `ref` attaches it with `usePopupScrollerRef` (`popup-scroller-ref.ts`), which hands the scrollbar and the caller the same node in the same commit.
 - A one-line label that truncates on a line tighter than its font (a tab label at `leading-[1.2]`, a sidebar row's `leading-tight` description, a Settings field label) uses `oc-truncate` (`index.css`), so fonts taller than the line, such as Noto Sans SC or Segoe UI, keep the tails of g, p and y. The label keeps the size and place plain `truncate` gives it.
 - Tab strips keep their scrollbar hidden. `SortableTabsStrip` maps vertical mouse wheels to horizontal scrolling only when `scrollWithWheel` is enabled and the layout is scrollable. Scrolling never selects a tab. Horizontal gestures, Shift+wheel and Ctrl/Cmd+wheel keep their native behavior. The shared `tab-strip-wheel.ts` handler also serves the header session tabs.
 - `AttachedOverlayScrollbar` needs a positioned ancestor sharing the library-owned scroller's top and right edges. Its track inset stays identical in rendering and drag calculations, and thumb drags notify the owner because the sibling thumb bypasses the scroller's gesture listeners.
@@ -83,6 +83,7 @@ This folder owns runtime-independent controls and their Base UI integration, inc
 - Code, JSON and file paths stay left-to-right in every locale. JSON chevrons follow the tree's local direction; an HTML-level RTL rotation would point them upward. Palette paths retain direction marks so leading dots and trailing slashes survive start truncation.
 - Context usage after compaction is unknown until a response reports tokens. Displayed percentages remain unrounded to agree with work status, while colour thresholds use the store's rounded value.
 - Heap snapshots stay on the OpenCode machine and are never uploaded because they can contain API keys, prompts and file contents.
+- Live status text shimmers through `ShimmerText` in React and `createShimmerSlot` in native rows (`shimmer.ts`), only while animated running indicators are enabled. A node shimmers while its slot holds it and stops when the text settles, unmounts or sits under a paused clock. A transcript hidden by `KeepAlive`, a whole chat that is off screen and the composer status row under `opacity-0` all count as paused. `ShimmerText` takes `still` for text that waits on the reader, such as a permission prompt.
 
 ## Decisions
 
@@ -96,9 +97,19 @@ React wheel events from a tab's portalled context menu bubble through the strip 
 
 ### Which tooltip a control takes
 
-`Tooltip` is the base, for anything that is not a plain button, such as a whole row or a label. `ButtonTooltip` (`action-toolbar.tsx`) is one button that sits alone, disabled or not: its span takes the hover a disabled button refuses, and a menu trigger goes inside it. `HoverTooltip` (`row-tooltip.tsx`) is a button repeated in a list that mounts and unmounts rows, such as the transcript: it mounts a root only while hovered, adds no DOM, and needs no provider. `DelegatedTooltip` (`row-tooltip.tsx`) is the buttons of a list that keeps its rows mounted: controls carry `data-row-tooltip`, and one tooltip listens on the list. A `Tooltip` per row in either list would keep thousands of roots for a label that shows at most once.
+`Tooltip` is the base, for anything that is not a plain button, such as a whole row or a label. `ButtonTooltip` (`action-toolbar.tsx`) is one button that sits alone, disabled or not: its span takes the hover a disabled button refuses, and a menu trigger goes inside it. `HoverTooltip` (`row-tooltip.tsx`) is a button repeated in a list that mounts and unmounts rows, such as the transcript: it mounts a root only while hovered, adds no DOM, and needs no provider. `DeferredTooltip` (`row-tooltip.tsx`) is the action buttons of a list row that must keep `Tooltip`'s full behaviour: the provider's delay and group, hover into the label, long press on touch. `DelegatedTooltip` (`row-tooltip.tsx`) is the buttons of a list that keeps its rows mounted: controls carry `data-row-tooltip`, and one tooltip listens on the list. A `Tooltip` per row in either list would keep thousands of roots for a label that shows at most once.
+
+`TooltipContent` sits above every dialog and menu layer (the picture viewer is at 70, its popover at 120): a tooltip below the surface its button is on never shows.
 
 `HoverTooltip` and `DelegatedTooltip` run their own delay, 300 ms as in the app's `TooltipProvider`, because a tooltip with no trigger of its own never reads the provider.
+
+### Why a deferred tooltip links a real trigger to a button already on screen
+
+A closed `Tooltip` with its trigger runs about 134 hooks, and a sidebar row has several. `DeferredTooltip` runs two until the pointer or focus first reaches its button, then mounts an ordinary `Tooltip` beside it. The button cannot become the trigger's child at that point: React would replace its DOM node under the pointer and drop its focus. So the trigger renders nothing, registers the existing button as its element, and the button passes its events on; the trigger's `data-` attributes (`data-popup-open` keeps a row's actions shown) go onto the button. It mounts with `flushSync` in the capture phase, so the trigger sees the same event that mounted it. Delays, grouping, pen, hover into the label and long press are then `Tooltip`'s own, which a separate state machine such as `HoverTooltip`'s only approximates. An event `Tooltip` starts to listen for goes into `LINKED_EVENTS`.
+
+### A menu in every row of a list
+
+`DropdownMenu deferred` is the menu of a row in a list that mounts and unmounts rows, such as the sidebar. A closed Base UI menu root runs about 200 hooks, a sixth of a sidebar session row, and a list mounts a screenful of rows at every scroll step. So the trigger binds to the menu by handle, which works with no root, and `DropdownMenuContent` mounts the root around itself once the pointer, focus or a press reaches the trigger, which is before Base UI opens on mousedown or a key. A tap brings the pointer and its press in one task, so a press mounts the root at once, in the capture phase: Base UI records how the menu opened (where focus returns, the touch scroll lock) as the press bubbles. A click that nothing came before, such as a screen reader's, mounts the root and opens it through the handle. Until the root mounts, the trigger states `aria-expanded=false` itself, which Base UI does only from the root. A menu opened through `open` keeps its root from then on, so its close still animates and reports `onOpenChangeComplete`. Base UI 1.9 gives a context menu no handle, so a row's `ContextMenu` still mounts its own root.
 
 ### Why a KeepAlive entry owns an overlay container, and its dialogs are not closed on hide
 
@@ -126,6 +137,10 @@ so it cannot provide the same capture guarantee. Same-key updates do not capture
 ### Why hover dismissal follows the opening reason
 
 A menu opened through the controlled `open` prop must not close because the pointer left it: filtering can shrink it away from a stationary pointer while the user types. Base UI 1.9 no longer treats such a menu as hover-dismissible on its own, but two paths still close it: a programmatically opened menu with `openOnHover` reports `trigger-hover` when the pointer leaves the trigger, and a menu opened by hover, closed and reopened through `open` still closes when the pointer leaves the popup. The shared dropdown root cancels that hover close unless a trigger-hover event opened the menu, preserving explicit hover menus without caller-specific workarounds.
+
+### Why replacing a row menu skips its exit animation
+
+The mobile sidebar and the mobile Files list group their row context menus so a new row can take over even while Base UI is still ignoring outside presses from the previous long press. A replacement removes the old popup immediately; letting it play its exit animation would still put two menus on screen. Ordinary dismissal keeps the animation. The popup's ref releases its own open state once the DOM node is gone, so a removed row cannot keep its menu open, and ref cleanup followed by immediate reattachment does not cancel the menu.
 
 ### Why Base UI stays at 1.7 or later
 
@@ -170,7 +185,17 @@ The popup's height follows a `MutationObserver` on its content, not a `ResizeObs
 
 ### Why loading indicators keep a shared clock and fixed geometry
 
-Spinners step on the shared clock at 4 frames per second, avoiding a continuously active 60-frame compositor animation for each visible spinner. Busy dots keep their width and always show at least 1 dot so labels stay still and activity does not appear stopped; spinner bars use paths because the button WebKit styles unfill rectangles and circles.
+Spinners step on the shared clock at 4 frames per second. Busy dots keep their width and always show at least 1 dot so labels stay still and activity does not appear stopped. Spinner bars are paths because `index.css` forces `fill: none` on rectangles and circles inside buttons and `role="button"` rows.
+
+### Why progress glyphs are SVG parts animated by CSS, and not animated images or a native layer
+
+Each glyph (`progress-glyph.tsx`) is the app's own icon with its moving part drawn separately, animated from `index.css` with `transform` and `opacity` keyframes only. The compositor draws that motion with no style, layout or paint per frame, and every glyph on screen shares the same frames, so ten cost about one point of CPU more than one. Animated PNG masks, a shared canvas that redrew them together, and a macOS Core Animation layer over the window were tried first. Measured without a window on an Apple M5, the PNG masks cost the same as the CSS glyphs, 3 to 7 points of one core for any continuous motion (`scripts/perf/DOCUMENTATION.md`, profile:animation); the canvas only cut the extra frames of masks that played out of step, and the native layer moved its 12 to 16 points into WindowServer. A paused clock keeps the glyph on its first frame through `data-paused`. The moving part is cut out of the sprite path (`progressGlyphArt.ts`) so it is never drawn twice; the glyph test fails when a sprite update moves it. The workflow nodes light a quarter of the 2.4 s cycle apart through negative animation delays. Every part is a path: `index.css` clears the fill of circles and rects inside buttons and `role="button"` rows, where tabs and sidebar rows put these glyphs.
+
+### Why the shimmer uses an animated mask
+
+The browser plays the sweep mask itself (`node scripts/activity-masks.mjs` regenerates it), so no script writes per frame. The sweep crosses the text every 2.5 seconds, mirrors in RTL and gives way to plain text in forced colors. The composited alternatives cost as much or more: a soft-edged window sliding over a bright copy of the text spends 9 to 11 points in the GPU process, and a hard-edged one needs a copy of the label's children, which native rows rewrite.
+
+The marker is `data-oc-shimmer` because React and native rows rewrite `className`. Each slot holds one label. A callback ref releases it on pause or unmount. A hidden transcript runs no layout effects, so `useTranscriptList` suspends the native renderer when the list disconnects. Built rows release their slots and register again when shown. The composer status row follows the scroll state through `PauseClock` because it stays mounted under `opacity-0` while the reader scrolls away.
 
 ### Why startup overlays mount with the real shell
 
@@ -222,7 +247,11 @@ Searchable popups choose their side once before paint and hold it until close so
 
 ### Why popup integration preserves the parent's layout and focus
 
-Command content lets its parent paint the background so inset shadows remain visible, and select portals use `display: contents` so dialog flex gaps do not gain another row. Native safe-area insets participate in select collision sizing and can update after viewport resize; merged dropdown refs preserve React 19 cleanup callbacks, and dialog initial focus preserves an already-focused control before choosing a text field or the window.
+Command content lets its parent paint the background so inset shadows remain visible, and select portals use `display: contents` so dialog flex gaps do not gain another row. Native safe-area insets participate in select and menu collision sizing and update while the popup is open; merged dropdown refs preserve React 19 cleanup callbacks, and dialog initial focus preserves an already-focused control before choosing a text field or the window.
+
+### Why menus take their collision padding from MenuPositioner and not from each content component
+
+`MenuPositioner` wraps Base UI's `Menu.Positioner` and adds the `--oc-safe-area-*` insets to Base UI's 5 px collision padding through `useSafeAreaCollisionPadding`, the hook select uses with its own 8 px margin. `DropdownMenuContent`, `ContextMenuContent`, both submenu contents and a feature's own menu popup render it, because a bare Base UI `Positioner` ignores the inset. An edge-to-edge phone WebView, Android 15 and later, lets the viewport run under the navigation bar, and a menu measured against the viewport alone grows into the bar and hides its last items. A runtime with no inset keeps Base UI's own padding, so desktop, web and VS Code place menus as before. The positioner mounts only while a menu is open, so the observers on the document root exist only then. The measuring sits in `hooks/` because components may not hold effects. Popovers and tooltips keep their own paddings.
 
 ### Why glass and nested dialogs dim as whole layers
 
@@ -246,7 +275,7 @@ CodeMirror's measurement phase reads gutter and visible widths for unwrapped wid
 
 ### Why overlay scrollbars cache geometry and own their dynamic DOM
 
-React owns stable thumb elements while the binding owns their attributes and styles, avoiding React renders during scrolling. Cached conversions keep the scroll path to offset reads and transform writes; a read-before-write pass coalesces signals, resize callbacks measure immediately while layout is current, and writes skip unchanged values because `:has()` gutter styles invalidate even on redundant hidden writes.
+React owns stable thumb elements while the binding owns their attributes and styles, avoiding React renders during scrolling. Cached conversions keep the scroll path to offset reads and transform writes. Visible thumbs coalesce resize and scroll updates into one read-before-write pass on the next frame. Hidden thumbs defer measurement until shown. Writes skip unchanged values because `:has()` gutter styles invalidate even on redundant hidden writes.
 
 ### Why the thumb moves from script and not on a scroll timeline
 
@@ -258,13 +287,15 @@ The script writes the thumb's position only when it lands on another device pixe
 
 The virtualized chat list owns its scroll element, so it cannot hand that element to a `ScrollShadow` wrapper. The shared hook keeps that path and the wrapper's fades consistent.
 
-### Why provider logos pair masks with load detection
+### Why provider masks use decoded bytes
 
-Uploaded and extension logos keep their own colours, while app monochrome logos can follow the text colour through a mask. Masks provide no load-failure signal, so a hidden image detects failures using matching CORS mode to share the request; bundled logos remain during replacement loads to avoid a wasted models.dev request, and URL-plus-attempt image state avoids an effect clearing a fast cached load.
+Uploaded and extension logos keep their own colours. Monochrome logos can follow text colour through a mask, which provides no image failure signal. A bundled mask pairs with a hidden image so an unreadable asset can fall through. Remote masks receive already decoded bytes from the shared URL cache. While a cold logo loads or retries, the row shows its own fallback. The working chip leaves the mark empty and the status label announces only the work.
 
 ### Why number inputs keep the latest committed value
 
 Back-to-back steps can arrive before the parent renders the new value, so the committed-value ref is the next step's source. Controlled parents must accept those commits without rejection or debounce because the ref can otherwise lead the prop; touch handling swallows the follow-up click even after layout shifts, and the control matches the mobile button height floor to avoid clipping.
+
+The phone layout has no input to carry the caller's `aria-label`, so it names the group and both buttons add that name to their own ("Decrease value" + the setting). Without it a screen reader reads every stepper on a page the same.
 
 ### Why textareas measure their full minimum height
 
@@ -284,7 +315,7 @@ Repeated-row tooltips keep state in the tooltip leaf so hovering never renders t
 
 ### Why toast observation stays inside the toaster
 
-Observing the whole document would query on every streamed token, so only the toaster section is observed. Style pinning compares serialized values before writing because its observer watches styles and redundant writes can trigger itself; app toast classes use rem and the interface font because Sonner's built-in pixel styling ignores interface sizing, and the countdown ring follows the same duration and hover pause as dismissal. Explicit toast type aliases keep declarations from expanding Sonner types it does not export.
+Observing the whole document would query on every streamed token, so only the toaster section is observed. Style pinning compares serialized values before writing because its observer watches styles and redundant writes can trigger itself; app toast classes use rem and the interface font because Sonner's built-in pixel styling ignores interface sizing, and the countdown ring follows the same duration and hover pause as dismissal. Sonner folds toasts behind the newest one and hides the fourth, so a toast whose action must stay in reach carries `KEEP_TOAST_REACHABLE_CLASS`, and while it is up the toaster keeps every toast spread out. That toast's action has its own fixed deadline, so its ring keeps running under the pointer. Explicit toast type aliases keep declarations from expanding Sonner types it does not export.
 
 ### Why animated text uses one CSS sweep
 
@@ -296,7 +327,7 @@ The JSON tree keeps a small arrow with an expanded invisible hit area because th
 
 ### Why update actions follow installation ownership
 
-Web fallback commands apply only to package-manager installations because they cannot update a manually installed copy. Linux desktop-host installations request their password on the host's own screen, every Canary build links to the shared `canary` prerelease, and long Canary groups fold so a night with hundreds of commits does not fill the dialog before the reader chooses to expand it.
+Web fallback commands apply only to package-manager installations because they cannot update a manually installed copy. Web servers blocked by `manual-install`, `service-manager` or `container` show their manual update guidance in the dialog without an `Update Now` action, matching Settings > About. A container gets steps for its host and no `openchamber update` command, also when only the install route refuses. Linux desktop-host installations request their password on the host's own screen, every Canary build links to the shared `canary` prerelease, and long Canary groups fold so a night with hundreds of commits does not fill the dialog before the reader chooses to expand it.
 
 ### Why a hidden row keeps its size and not the 0 it measures
 

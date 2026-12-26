@@ -89,6 +89,9 @@ overlays before the file closes under them.
 
 ## Ownership
 
+- `sqlite.ts` also supplies connections to `../orchestrator/`. Only those
+  writers opt into immediate transactions. Search owns its own file and
+  keeps deferred transactions so rebuilding the index cannot reset history.
 - `sqlite.ts` opens the builtin SQLite (`node:sqlite` on Node and Electron,
   `bun:sqlite` on Bun). No dependency; without either the runtime reports
   itself unavailable and the route answers 503.
@@ -248,9 +251,16 @@ repeatable `exclude` parameter accepts at most 200 session ids. Excluded
 sessions remain hits but leave the first page's totals and directory counts.
 The grouped page walks the chronological message index, chooses each session's
 globally newest filtered match, and applies the cursor to those representatives.
-It stops after `limit + 1` distinct sessions. A second indexed lookup counts
+It stops after `limit + 1` distinct sessions. A separate indexed lookup counts
 matching messages only for the selected sessions. Totals inspect at most 20,000
 matching rows and return `null` when they reach that cap.
+
+### Why grouped search reads message bodies after paging
+
+The chronological scan visits earlier pages and repeated matches in a session.
+Only the selected row keys need full text. A single batch fetch uses the same
+read transaction so a concurrent rebuild cannot change what a key refers to.
+The scan supplies the final order, avoiding a second sort with full bodies.
 
 ### Why a snippet centres on the longest term
 

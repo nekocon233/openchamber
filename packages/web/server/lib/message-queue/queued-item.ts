@@ -1,3 +1,5 @@
+import { parseScheduledProvenance } from './scheduled-provenance.js';
+import { parseQueuedCompact, publicQueuedCompactFields, restoredQueuedCompactState, type QueuedCompactFields, type QueuedCompactState } from './queued-compact.js';
 import { z } from 'zod';
 import { isRecord, isString } from '../shared/object-guards.js';
 import type { ScheduledTaskProvenance } from '../scheduled-tasks/existing-session.js';
@@ -20,7 +22,7 @@ export type QueuedContextPart =
   | { kind: 'context'; text: string; metadata: QueueRecord; instructions?: string }
   | { kind: 'instruction' | 'synthetic'; text: string; id?: string; metadata?: never };
 
-export interface QueuedItemInput {
+export interface QueuedItemInput extends QueuedCompactFields {
   content: string;
   text: string;
   agentMention?: string;
@@ -33,7 +35,7 @@ export interface QueuedItemInput {
   scheduledTask?: ScheduledTaskProvenance;
 }
 
-export interface QueuedItem extends QueuedItemInput {
+export interface QueuedItem extends QueuedItemInput, QueuedCompactState {
   id: string;
   createdAt: number;
   clientKey?: string;
@@ -104,18 +106,14 @@ export const queuedItemInputSchema = z.unknown().transform((value): QueuedItemIn
   if (!attachments.every((attachment) => attachment !== null)) throw new TypeError('invalid attachment');
   const context = (asList(raw.context) ?? []).map((entry) => parseContextPart(entry));
   if (!context.every((part) => part !== null)) throw new TypeError('invalid context part');
-  if (!text.trim() && attachments.length === 0 && context.length === 0) {
-    throw new TypeError('item needs text, attachments, or context');
-  }
   const sendConfig = parseSendConfig(raw.sendConfig);
-  const provenance = asRecord(raw.scheduledTask);
-  const projectId = asNonEmptyString(provenance?.projectId);
-  const taskId = asNonEmptyString(provenance?.taskId);
-  if (provenance && (!projectId || !taskId)) throw new TypeError('invalid scheduledTask provenance');
-  if (!sendConfig && !provenance) throw new TypeError('item sendConfig with providerID and modelID is required');
+  const provenance = parseScheduledProvenance(raw.scheduledTask);
+  const compactAction = parseQueuedCompact(asText(raw.action), asText(raw.actionSelection), sendConfig, attachments.length > 0 || context.length > 0 || Boolean(provenance) || raw.goal !== undefined);
+  if (!text.trim() && attachments.length === 0 && context.length === 0 && !compactAction.action) throw new TypeError('item needs text, attachments, or context');
+  if (!sendConfig && !provenance && !compactAction.action) throw new TypeError('item sendConfig with providerID and modelID is required');
   const goal = parseGoal(raw.goal);
   if (goal && !text.trim()) throw new TypeError('a goal needs message text');
-  const item: Omit<QueuedItemInput, 'attachments' | 'context' | 'sendConfig'> & Partial<Pick<QueuedItemInput, 'attachments' | 'context' | 'sendConfig'>> = { content, text };
+  const item: Omit<QueuedItemInput, 'attachments' | 'context' | 'sendConfig'> & Partial<Pick<QueuedItemInput, 'attachments' | 'context' | 'sendConfig'>> = { content, text, ...compactAction };
   const agentMention = asNonEmptyString(raw.agentMention);
   if (agentMention) item.agentMention = agentMention;
   const skills = parseQueuedSkills(raw.skills);
@@ -127,7 +125,7 @@ export const queuedItemInputSchema = z.unknown().transform((value): QueuedItemIn
   item.sendConfig = sendConfig ?? {};
   if (goal) item.goal = goal;
   if (provenance) {
-    item.scheduledTask = { projectId, taskId };
+    item.scheduledTask = provenance;
     const agent = asNonEmptyString(hasReadableFields(raw.sendConfig) ? raw.sendConfig.agent : undefined);
     if (agent) item.sendConfig.agent = agent;
   }
@@ -140,7 +138,7 @@ const storedItemSchema = z.unknown().transform((value): QueuedItem | null => {
   const id = raw ? asNonEmptyString(raw.id) : '';
   if (!raw || !id) return null;
   try {
-    const item: QueuedItem = { id, createdAt: asCount(raw.createdAt) ?? Date.now(), ...parseQueuedItemInput(raw) };
+    const item: QueuedItem = { id, createdAt: asCount(raw.createdAt) ?? Date.now(), ...parseQueuedItemInput(raw), ...restoredQueuedCompactState(asText(raw.actionId)) };
     if (isClientKey(asText(raw.clientKey))) item.clientKey = asText(raw.clientKey);
     const syntheticIds = asList(raw.syntheticIds) ?? [];
     if (syntheticIds.length > 0 && syntheticIds.every((entry): entry is string => MESSAGE_ID_PATTERN.test(asText(entry)))) item.syntheticIds = syntheticIds;
@@ -156,7 +154,7 @@ const storedItemSchema = z.unknown().transform((value): QueuedItem | null => {
 export const parseStoredItem = storedItemSchema.parse;
 
 export const toPublicItem = (item: QueuedItem) => {
-  const publicItem: Omit<PublicQueuedItem, 'attachments' | 'sendConfig'> & Partial<Pick<PublicQueuedItem, 'attachments' | 'sendConfig'>> = { id: item.id, createdAt: item.createdAt, content: item.content, text: item.text };
+  const publicItem: Omit<PublicQueuedItem, 'attachments' | 'sendConfig'> & Partial<Pick<PublicQueuedItem, 'attachments' | 'sendConfig'>> = { id: item.id, createdAt: item.createdAt, content: item.content, text: item.text, ...publicQueuedCompactFields(item) };
   if (item.clientKey) publicItem.clientKey = item.clientKey;
   if (item.agentMention) publicItem.agentMention = item.agentMention;
   if (item.skills) publicItem.skills = [...item.skills];

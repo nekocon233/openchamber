@@ -1,6 +1,7 @@
+import { mergePendingSettingsUpdate } from '@/lib/settings/settingValue';
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 
-import type { RuntimeAPIs, SettingsPayload } from '@/lib/api/types';
+import type { RuntimeAPIs, SettingsPayload, SettingsUpdatePayload } from '@/lib/api/types';
 import { registerRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { startModelPrefsAutoSave } from '@/lib/modelPrefsAutoSave';
 import { startAppearanceAutoSave } from '@/lib/appearanceAutoSave';
@@ -672,17 +673,17 @@ describe('updateDesktopSettings', () => {
   test('keeps preferences a settings save response omits and shows the default for omitted instance fields', async () => {
     getWindow();
     localStorage.setItem('selectedThemeId', 'existing-theme');
-    useUIStore.getState().setSelectionApprovalText('Keep this');
+    useUIStore.getState().setSelectionQuickReplies([{ icon: 'bug', prompt: 'Keep this' }]);
     useUIStore.getState().setAgentMemoryToolEnabled(true);
     registerSettingsSave(async () => ({ showReasoningTraces: false }));
 
     await updateDesktopSettings({ showReasoningTraces: false });
 
     expect(useUIStore.getState().showReasoningTraces).toBe(false);
-    expect(useUIStore.getState().selectionApprovalText).toBe('Keep this');
+    expect(useUIStore.getState().selectionQuickReplies).toEqual([{ icon: 'bug', prompt: 'Keep this' }]);
     expect(useUIStore.getState().agentMemoryToolEnabled).toBe(false);
     expect(localStorage.getItem('selectedThemeId')).toBe('existing-theme');
-    useUIStore.getState().setSelectionApprovalText('');
+    useUIStore.getState().setSelectionQuickReplies([]);
   });
 
   test('ignores an invalid JSON view mode in a settings save response', async () => {
@@ -704,6 +705,7 @@ describe('updateDesktopSettings', () => {
       sidebarViewMode: 'projects',
       projectSortOrder: 'manual',
       showChatsSection: true,
+      showOtherMachines: true,
       singleProjectId: 'local-project',
     });
     registerSettingsApi(async () => ({}), async () => ({
@@ -712,6 +714,7 @@ describe('updateDesktopSettings', () => {
         sidebarViewMode: 'timeline',
         sidebarProjectSortOrder: 'recent',
         sidebarShowChatsSection: false,
+        sidebarShowOtherMachines: false,
         autoSaveEnabled: true,
         draftStartersCraftGoalAdded: true,
         draftStartersScheduleTaskAdded: true,
@@ -727,14 +730,31 @@ describe('updateDesktopSettings', () => {
       sidebarViewMode: state.sidebarViewMode,
       projectSortOrder: state.projectSortOrder,
       showChatsSection: state.showChatsSection,
+      showOtherMachines: state.showOtherMachines,
       singleProjectId: state.singleProjectId,
     }).toEqual({
       projectDisplayMode: 'single',
       sidebarViewMode: 'timeline',
       projectSortOrder: 'recent',
       showChatsSection: false,
+      showOtherMachines: false,
       singleProjectId: 'local-project',
     });
+
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://other.example', runtimeKey: 'other' });
+    expect(useSessionDisplayStore.getState().showOtherMachines).toBe(true);
+  });
+
+  test('reconnecting the mobile shell to the cached preference owner keeps machines hidden', () => {
+    getWindow();
+    switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: 'mobile-disconnected' });
+    // This is what store hydration supplies before the shell selects its server.
+    useSessionDisplayStore.setState({ showOtherMachines: false, showOtherMachinesOwner: 'server:home' });
+
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://home.example', runtimeKey: 'server:home' });
+    expect(useSessionDisplayStore.getState().showOtherMachines).toBe(false);
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://other.example', runtimeKey: 'server:other' });
+    expect(useSessionDisplayStore.getState().showOtherMachines).toBe(true);
   });
 
   test('keeps hydrated sidebar preferences the server omits and writes nothing back', async () => {
@@ -1524,6 +1544,30 @@ describe('updateDesktopSettings', () => {
     expect(saveCalls).toEqual([]);
   });
 
+  test('shows the new runtime’s Goal audit defaults without saving them', async () => {
+    const saveCalls: Array<Partial<SettingsPayload>> = [];
+    const save = async (changes: Partial<SettingsPayload>) => {
+      saveCalls.push(changes);
+      return changes;
+    };
+    const draftMarkers = { draftStartersCraftGoalAdded: true, draftStartersScheduleTaskAdded: true };
+    startAppearanceAutoSave();
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://goal-a.example', runtimeKey: 'goal-a' });
+    registerSettingsApi(save, async () => ({
+      settings: { ...draftMarkers, sessionGoalAuditTimeout: 'custom', sessionGoalAuditTimeoutSeconds: 360 },
+      source: 'web',
+    }));
+    await syncDesktopSettings();
+    expect(useUIStore.getState()).toMatchObject({ sessionGoalAuditTimeout: 'custom', sessionGoalAuditTimeoutSeconds: 360 });
+
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://goal-b.example', runtimeKey: 'goal-b' });
+    registerSettingsApi(save, async () => ({ settings: draftMarkers, source: 'web' }));
+    await syncDesktopSettings();
+    expect(useUIStore.getState()).toMatchObject({ sessionGoalAuditTimeout: 'default', sessionGoalAuditTimeoutSeconds: 60 });
+    await delay(500);
+    expect(saveCalls).toEqual([]);
+  });
+
   test('a bootstrap that adopts server values produces zero writes even with the auto-savers running', async () => {
     getWindow();
     invalidateSettingsCache();
@@ -1928,7 +1972,7 @@ describe('unload lifecycle flush (#2197)', () => {
   });
 
   test('ignores lifecycle events when no settings write is pending', async () => {
-    const saveCalls: Array<Partial<SettingsPayload>> = [];
+    const saveCalls: Array<SettingsUpdatePayload> = [];
     registerSettingsSave(async (changes) => {
       saveCalls.push(changes);
       return {};
@@ -1939,5 +1983,81 @@ describe('unload lifecycle flush (#2197)', () => {
     await delay(50);
 
     expect(saveCalls).toEqual([]);
+  });
+});
+
+describe('project membership and sidebar-owned settings', () => {
+  test('keeps membership versions in the registry merge, outside this client’s settings writes', async () => {
+    getWindow();
+    const alpha = { id: 'path_L3dvcmsvYQ', path: '/work/a', membershipVersion: 3 };
+    const beta = { id: 'path_L3dvcmsvYg', path: '/work/b' };
+    const saves: SettingsUpdatePayload[] = [];
+    registerSettingsSave(async (changes) => {
+      saves.push(changes);
+      return { projects: changes.projects ?? [] };
+    });
+
+    const changes: SettingsUpdatePayload[] = [
+      {
+        projects: [beta],
+        removedProjectIds: [alpha.id],
+        projectRemovals: { [alpha.id]: 3 },
+      },
+      { projects: [beta, alpha], projectAdditions: { [alpha.id]: 3 } },
+      { projects: [beta, { ...alpha, label: 'Alpha reopened' }] },
+    ];
+    const merged = changes.reduce<SettingsUpdatePayload | null>((prev, change) =>
+      mergePendingSettingsUpdate(prev, { projects: change.projects }, change.removedProjectIds ?? [], {}, change), null);
+    expect(merged).toEqual({
+      projects: [beta, { ...alpha, label: 'Alpha reopened' }],
+      projectAdditions: { [alpha.id]: 3 },
+      projectRemovals: { [alpha.id]: 3 },
+    });
+    await Promise.all(changes.map((change) => updateDesktopSettings(change)));
+    expect(saves).toEqual([]);
+  });
+
+  test('keeps back-to-back removals and a re-add out of unrelated settings writes', async () => {
+    const win = getWindow();
+    const saveCalls: Array<SettingsUpdatePayload> = [];
+    const syncedDetails: SettingsSyncedDetail[] = [];
+    const onSynced = (event: Event) => {
+      if (event instanceof CustomEvent) syncedDetails.push(event.detail);
+    };
+    win.addEventListener('openchamber:settings-synced', onSynced);
+
+    const alpha = { id: 'p-a', path: '/work/a' };
+    const beta = { id: 'p-b', path: '/work/b' };
+    const gamma = { id: 'p-c', path: '/work/c' };
+
+    registerSettingsSave(async (changes) => {
+      saveCalls.push(changes);
+      return { projects: changes.projects ?? [] };
+    });
+
+    try {
+      // Two removals plus an unrelated write inside one debounce window coalesce cleanly.
+      const first = updateDesktopSettings({ projects: [beta, gamma], removedProjectIds: [alpha.id] });
+      const second = updateDesktopSettings({ projects: [gamma], removedProjectIds: [beta.id] });
+      const third = updateDesktopSettings({ gitChangesViewMode: 'tree' });
+      expect(await Promise.all([first, second, third])).toEqual([{ ok: true }, { ok: true }, { ok: true }]);
+
+      expect(saveCalls).toHaveLength(1);
+      expect(saveCalls[0]).toEqual({
+        gitChangesViewMode: 'tree',
+      });
+      expect(syncedDetails.at(-1)?.settings).not.toHaveProperty('removedProjectIds');
+
+      saveCalls.length = 0;
+      await Promise.all([
+        updateDesktopSettings({ projects: [], removedProjectIds: [gamma.id] }),
+        updateDesktopSettings({ projects: [gamma, alpha] }),
+      ]);
+      expect(saveCalls).toEqual([]);
+      await updateDesktopSettings({ removedProjectIds: [alpha.id], projectRemovals: { [alpha.id]: 3 }, lightThemeId: 'paper' });
+      expect(saveCalls).toEqual([{ lightThemeId: 'paper' }]);
+    } finally {
+      win.removeEventListener('openchamber:settings-synced', onSynced);
+    }
   });
 });

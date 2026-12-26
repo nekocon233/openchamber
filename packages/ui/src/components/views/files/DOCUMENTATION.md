@@ -502,8 +502,8 @@ back to an unauthenticated browser URL. Playback seeks within the downloaded
 file and needs no URL-token renewal. Other runtimes keep streamed byte ranges.
 
 `useRawAssetUrl` makes that URL once per file, revision and runtime and holds
-it, so the shared token rotating never touches an open preview: a PDF stays
-on its page, a player keeps playing, a font stays registered. The server
+it across token rotations and language changes: a PDF stays on its page,
+a player keeps playing, a font stays registered. The server
 checks the token when a request starts, so a held URL keeps working for the
 document it already loads. A player asks for more ranges later, and one asked
 for after the token expired gets a 401; `MediaArtifact` then asks `renew` for
@@ -511,7 +511,9 @@ a URL with a fresh token and resumes at the same position, speed and play
 state. One
 renewal per ten seconds; a renewal that returns the same URL, or fails, shows
 "cannot be played". A file changed on disk bumps the revision, which gives the
-preview a new URL and loads the new bytes.
+preview a new URL and loads the new bytes. Changing the file path or media
+source resets the player, including failures and pending retries. Rotating
+only the URL token keeps the same player so it can resume.
 
 ### Why proxy-protected mobile previews buffer the file
 
@@ -576,6 +578,24 @@ because every page is drawn at one width the percentage follows the first page.
 PDFs that need pdf.js's CMap,
 standard font or wasm data (CJK text without embedded fonts, JPEG 2000 images)
 may lose that text or image.
+
+### Why a changed PDF keeps its place
+
+A built-in PDF frame keeps its page inside its own document and the page
+around it can neither read nor set that state; loading a new address resets the
+frame to page 1. When the PDF on disk changes, `useFileAssets` holds the
+requested revision at the loaded one. The reload notice sits outside the
+frame so its search and print controls stay reachable. Reload and reopening
+both request the latest revision and start at page 1. If a previously seen
+file disappears while it is being replaced, the frame stays mounted and its
+return counts as a change even when the metadata matches. A failed asset
+request releases the hold so Retry requests the latest revision.
+
+The pdf.js preview refreshes automatically and restores scroll after the new
+page sizes and fit width are known. The browser clamps the restored offset to
+the new bounds once so later zoom and resize can move it normally. Scroll and
+zoom survive a close and reopen in memory only when the runtime, project root
+and file path identify the same file.
 
 ### Why table, data and office previews load on first use
 

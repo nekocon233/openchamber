@@ -1,6 +1,9 @@
 import React from 'react';
 
-import { hasReceivedPages, useReceivedPagesStore } from '@/components/chat/sharePages/received/receivedPagesStore';
+import { isSharedPagesSurfaceShown } from '@/components/chat/sharePages/sharedPagesShown';
+import { useLeadView } from '@/hooks/useLeadView';
+import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
+import { useSessionUIStore } from '@/sync/session-ui-store';
 import { usePhoneGuestPanelModes } from '@/hooks/useGuestSurfaces';
 import { phoneGuestPanelModes } from '@/lib/guests/phone';
 import { useGuestsStore } from '@/lib/guests/store';
@@ -13,6 +16,10 @@ import { isCapacitorMobileApp } from './mobileNativeChrome';
 import type { MobileWorkspaceTab } from './MobileWorkspaceDrawer';
 
 export const useMobileWorkspace = () => {
+  const sessionId = useSessionUIStore((state) => state.currentSessionId);
+  const directory = useEffectiveDirectory();
+  const { key } = useLeadView(sessionId, directory);
+  const lead = Boolean(key && directory);
   const [restoredTab] = React.useState(() => isCapacitorMobileApp() ? null : readBackGuardWorkspaceTab());
   const [workspaceOpen, setWorkspaceOpen] = React.useState(restoredTab !== null);
   const [workspaceTab, setWorkspaceTab] = React.useState<MobileWorkspaceTab>(() => {
@@ -23,7 +30,7 @@ export const useMobileWorkspace = () => {
     const { mobileWorkspaceTabOrder, mobileWorkspaceHiddenTabs } = useUIStore.getState();
     const extensions = phoneGuestPanelModes(useGuestsStore.getState().guests);
     const shown = shownMobileWorkspaceTabs(mobileWorkspaceTabOrder, mobileWorkspaceHiddenTabs, extensions);
-    const pagesShown = hasReceivedPages(useReceivedPagesStore.getState());
+    const pagesShown = isSharedPagesSurfaceShown();
     const workflowsShown = selectWorkflowsShown(useUIStore.getState());
     setWorkspaceTab((current) => (
       shown.some((id) => id === current) || (current === 'pages' && pagesShown) || (current === 'workflows' && workflowsShown)
@@ -43,5 +50,5 @@ export const useMobileWorkspace = () => {
     setWorkspaceTab(shownMobileWorkspaceTabs(mobileWorkspaceTabOrder, mobileWorkspaceHiddenTabs, extensionTabs)[0]);
   }, [extensionTabs, workflowsShown, workspaceTab]);
 
-  return { workspaceOpen, setWorkspaceOpen, workspaceTab, setWorkspaceTab, openWorkspace, closeWorkspace };
+  return { workspaceOpen, setWorkspaceOpen, workspaceTab, setWorkspaceTab, openWorkspace, closeWorkspace, lead };
 };

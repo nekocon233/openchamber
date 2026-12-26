@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
@@ -11,8 +11,9 @@ import { useInputStore } from '@/sync/input-store';
 import type { MessageQueueTarget, QueuedMessage } from '@/stores/messageQueueStore';
 import type { ComposerSendHandlers } from './composerSendHandlers';
 import { useComposerQueueActions } from './useComposerQueueActions';
+import type { ComposerReference } from '../composerReferences';
 
-type Session = { identity: ChatDraftIdentity; target: MessageQueueTarget; text: string };
+type Session = { audio?: boolean; identity: ChatDraftIdentity; target: MessageQueueTarget; text: string; references?: ComposerReference[]; reveal?: React.Dispatch<React.SetStateAction<string | null>> };
 const sessionA: Session = {
     identity: { runtimeKey: 'runtime', directory: '/repo', sessionId: 'ses_a' },
     target: { runtimeKey: 'runtime', directory: '/repo', sessionId: 'ses_a' },
@@ -25,6 +26,7 @@ const sessionB: Session = {
 };
 
 const queued: Array<{ sessionId: string; content: string }> = [];
+const queuedInputs: unknown[] = [];
 const queuedContext: unknown[] = [];
 let releaseFileReads: () => void = () => {};
 let fileReadsPending = false;
@@ -37,10 +39,13 @@ const shownDraft: React.RefObject<ChatDraftIdentity | null> = { current: null };
 const restoredDrafts: Array<{ sessionId: string | null | undefined; text: string }> = [];
 let mentionRead: Promise<void> = Promise.resolve();
 let queueWrite: Promise<void> = Promise.resolve();
+let queueFailure: Error | null = null;
+let restoredLinks: ComposerReference[] = [];
 let dom: ReturnType<typeof installHookTestDom>;
 let root: Root;
 
 const sendHandlers: ComposerSendHandlers = {
+    preparationsRef: { current: new Map() },
     handleSubmitRef: { current: async () => {} },
     handleQueueMessageRef: { current: async () => {} },
 };
@@ -50,7 +55,10 @@ const sendHandlers: ComposerSendHandlers = {
 const waitForPendingAttachments = async (): Promise<boolean> => {
     fileReadWaits += 1;
     if (!fileReadsPending) return false;
-    await new Promise<void>((resolve) => { releaseFileReads = resolve; });
+    await new Promise<void>((resolve) => {
+        const releaseEarlier = releaseFileReads;
+        releaseFileReads = () => { releaseEarlier(); resolve(); };
+    });
     fileReadsPending = false;
     return true;
 };
@@ -60,7 +68,10 @@ function Probe({ session }: { session: Session }) {
     React.useEffect(() => { shownDraft.current = session.identity; }, [session.identity]);
     queueActions = useComposerQueueActions({
         inlineContext: {
-            isMobileCommentOpen: () => false, hasDrafts: false, attachmentsToSend: () => [],
+            isMobileCommentOpen: () => false, hasDrafts: false, attachmentsToSend: () => session.audio ? [{
+                id: 'audio', filename: 'clip.wav', file: new File(['clip'], 'clip.wav', { type: 'audio/wav' }),
+                dataUrl: 'data:audio/wav;base64,Y2xpcA==', mimeType: 'audio/wav', size: 4, source: 'local', saveOnSend: true,
+            }] : [],
             inlineDraftTarget: null, consumeDrafts: () => [],
         },
         attachmentWork: { waitForPendingAttachments },
@@ -88,8 +99,10 @@ function Probe({ session }: { session: Session }) {
             messageQueueTarget: session.target, queueActionScope: { current: null },
             addToQueue: async (target, message) => {
                 await queueWrite;
+                if (queueFailure) throw queueFailure;
                 const sessionId = typeof target === 'string' ? target : target.sessionId;
                 queued.push({ sessionId, content: message.content });
+                queuedInputs.push(message);
                 queuedContext.push(...(message.context ?? []));
                 return { id: 'q_1', content: message.content, attachments: message.attachments, queuedAt: Date.now(), createdAt: Date.now() };
             },
@@ -99,10 +112,12 @@ function Probe({ session }: { session: Session }) {
             },
         },
         language: {
-            guestCommands: [], readSessionMentionsBeforeSend: async () => true, linkedReferences: [],
+            guestCommands: [], readSessionMentionsBeforeSend: async () => true, linkedReferences: session.references ?? [],
+            setOpenSharedPageKey: session.reveal ?? (() => {}),
             availableSkills: [], referenceLinksIn: () => [], sessionMentionsIn: () => [], rememberSessionMentions: () => {},
         },
-        selection: { currentProviderId: '', currentModelId: '', mailboxTarget: null, currentAgentName: undefined, currentVariant: undefined },
+        selection: { currentProviderId: 'provider', currentModelId: 'model', currentModelMetadata: session.audio
+            ? { providerId: 'provider', id: 'model', modalities: { input: ['text', 'audio'] } } : undefined, mailboxTarget: null, currentAgentName: undefined, currentVariant: 'high' },
         mentionAttachments: {
             sanitizeAttachmentsForSend: (attachments) => [...(attachments ?? [])],
             prepareReadOnSendMentions: async () => {
@@ -112,8 +127,13 @@ function Probe({ session }: { session: Session }) {
             mentionableAgents: () => [],
             extractInlineFileMentions: (text) => ({ sanitizedText: text, attachments: [] }),
         },
-        referenceDrafts: { setLinkedReferencesFor: () => {}, updateLinkedReferencesFor: () => {}, updateLinkedReferences: () => {} },
+        referenceDrafts: {
+            setLinkedReferencesFor: (_identity, refs) => { restoredLinks = refs; },
+            updateLinkedReferencesFor: (_identity, update) => { restoredLinks = update(restoredLinks); },
+            updateLinkedReferences: (update) => { restoredLinks = update(restoredLinks); },
+        },
         preferences: { isMobile: false },
+        mobileShell: { mobileShell: { holdSend: () => {} } },
     });
     sendHandlers.handleQueueMessageRef.current = queueActions.handleQueueMessage;
     return null;
@@ -130,18 +150,43 @@ beforeEach(() => {
     dom = installHookTestDom();
     root = createRoot(dom.container);
     queued.length = 0;
+    queuedInputs.length = 0;
     queuedContext.length = 0;
+    sendHandlers.preparationsRef.current.clear();
+    sendHandlers.handleSubmitRef.current = async () => {};
     composerMessage = '';
     takenForEdit = null;
     takeForEdit = Promise.resolve();
     restoredDrafts.length = 0;
     mentionRead = Promise.resolve();
     queueWrite = Promise.resolve();
+    queueFailure = null;
+    restoredLinks = [];
     useInputStore.getState().setPendingSyntheticParts(null);
     useHeldQueuedSendStore.setState({ held: {} });
     fileReadsPending = false;
+    releaseFileReads = () => {};
     fileReadWaits = 0;
     render(sessionA);
+});
+
+test('queueing stops on a pending page, then keeps its position with a marker when ready', async () => {
+    const link = 'https://share.test/p/rp_1';
+    const text = `explain ${link} please`;
+    const page: ComposerReference = {
+        kind: 'shared-page', shareKey: 'rp_1', receivedId: null, host: 'share.test', link,
+        title: null, opened: false, contextText: '',
+    };
+    const revealed: React.SetStateAction<string | null>[] = [];
+    render({ ...sessionA, text, references: [page], reveal: (key) => revealed.push(key) });
+    await act(async () => { await queueActions.handleQueueMessage(); });
+    expect(queued).toEqual([]);
+    expect(revealed).toEqual(['shared-page:rp_1']);
+    render({ ...sessionA, text, references: [{ ...page, receivedId: 'rp_1', opened: true, title: 'Page', contextText: 'prepared page' }] });
+    await act(async () => { await queueActions.handleQueueMessage(); });
+    expect(/^explain \[Page [a-f0-9]{8}\] please$/.test(queued[0].content)).toBe(true);
+    expect(queuedInputs[0]).toMatchObject({ text: queued[0].content });
+    expect(queuedContext[0]).toMatchObject({ text: `${queued[0].content.slice(8, -7)}\nprepared page` });
 });
 
 afterEach(() => {
@@ -151,6 +196,24 @@ afterEach(() => {
 });
 
 describe('queueing while picked files are still read', () => {
+    test('queues /compact without capturing a model the composer only displays', async () => {
+        await render({ ...sessionA, text: '/compact' });
+        await queueActions.handleQueueMessage();
+        expect(queuedInputs).toEqual([{
+            action: 'compact',
+            content: '/compact',
+            text: '',
+        }]);
+        expect(composerMessage).toBe('');
+    });
+
+    test('restores /compact when its durable queue write fails', async () => {
+        queueFailure = new Error('queue unavailable');
+        await render({ ...sessionA, text: '/compact' });
+        await queueActions.handleQueueMessage();
+        expect(restoredDrafts).toEqual([{ sessionId: 'ses_a', text: '/compact' }]);
+    });
+
     test('an outage neither waits for an attachment nor admits a queued message', async () => {
         useConnectionRecoveryStore.setState({ actionsUnavailable: true });
         await queueActions.handleQueueMessage();
@@ -166,6 +229,40 @@ describe('queueing while picked files are still read', () => {
         void queueActions.handleQueueMessage();
         await finishFileReads();
         expect(queued).toEqual([{ sessionId: 'ses_a', content: 'question in A' }]);
+    });
+
+    test('a second Enter while the files are read queues the message once', async () => {
+        fileReadsPending = true;
+        void queueActions.handleQueueMessage();
+        void queueActions.handleQueueMessage();
+        await finishFileReads();
+        expect(queued).toEqual([{ sessionId: 'ses_a', content: 'question in A' }]);
+
+        render({ ...sessionA, text: 'next question' });
+        await queueActions.handleQueueMessage();
+        expect(queued.map(({ content }) => content)).toEqual(['question in A', 'next question']);
+    });
+
+    test('another session queues its message while the first still reads files', async () => {
+        fileReadsPending = true;
+        await act(async () => { void queueActions.handleQueueMessage(); });
+        fileReadsPending = false;
+        render(sessionB);
+        await act(async () => { await queueActions.handleQueueMessage(); });
+        await finishFileReads();
+        expect(queued).toEqual([{ sessionId: 'ses_b', content: 'unsent draft in B' }]);
+    });
+
+    test('a command picked up by the queue is handed to Send with its draft free', async () => {
+        const handed: Array<string | null | undefined> = [];
+        sendHandlers.handleSubmitRef.current = async (options) => {
+            const draft = options?.startedInDraft;
+            if (!sendHandlers.preparationsRef.current.has(draft ?? null)) handed.push(draft);
+        };
+        render({ ...sessionA, text: '/undo' });
+        await queueActions.handleQueueMessage();
+        expect(handed).toEqual([getChatDraftIdentityKey(sessionA.identity)]);
+        expect(queued).toEqual([]);
     });
 
     test('queues nothing when another session is opened before the files are read', async () => {
@@ -221,6 +318,50 @@ describe('queueing while another session opens during a mention read', () => {
         expect(restoredDrafts).toEqual([{ sessionId: 'ses_a', text: 'question in A' }]);
     });
 });
+
+test('a queued media save uses the selected model input types', async () => {
+    const save = spyOn(useInputStore.getState(), 'saveAttachmentsHeldForSend').mockResolvedValue(['clip.wav']);
+    try {
+        render({ ...sessionA, audio: true });
+        await act(async () => { await queueActions.handleQueueMessage(); });
+        expect(save.mock.calls[0]?.[3]?.mediaInputs).toEqual(['text', 'audio']);
+        expect(queued).toEqual([]);
+    } finally {
+        save.mockRestore();
+    }
+});
+
+const sharedPage: ComposerReference = {
+    kind: 'shared-page', shareKey: 'rp_1', receivedId: 'rp_1', host: 'share.test',
+    title: 'Page', opened: true, contextText: 'prepared page',
+};
+
+test('a rejected queue write restores the shared page with its link', async () => {
+    const text = 'explain https://share.test/p/rp_1';
+    render({ ...sessionA, text, references: [sharedPage] });
+    queueFailure = new Error('queue unavailable');
+    await act(async () => { await queueActions.handleQueueMessage(); });
+    expect(restoredDrafts.at(-1)?.text).toBe(text);
+    expect(restoredLinks).toEqual([sharedPage]);
+});
+
+for (const local of [false, true]) {
+    test(`editing a shared page restores its link and content from the ${local ? 'local' : 'server'} queue`, async () => {
+        const content = 'read [Page abcd1234]';
+        const metadata = { openchamberContext: {
+            kind: 'shared-page' as const, receivedId: 'rp_1', host: 'share.test', title: 'Page',
+            opened: true, marker: '[Page abcd1234]',
+        } };
+        const part = { text: '[Page abcd1234]\nprepared page', metadata };
+        takenForEdit = { id: 'msg_1', content, createdAt: 0, ...(local
+            ? { additionalParts: [{ ...part, synthetic: true }] }
+            : { context: [{ ...part, kind: 'context' as const }] }) };
+        render({ ...sessionA, text: '' });
+        await act(async () => { queueActions.handleQueuedMessageEdit('msg_1'); });
+        expect(composerMessage).toBe('read https://share.test/p/rp_1');
+        expect(restoredLinks).toMatchObject([{ kind: 'shared-page', receivedId: 'rp_1', contextText: 'prepared page' }]);
+    });
+}
 
 describe('editing a queued message', () => {
     const editQueued = async (content: string, context?: QueuedMessage['context']) => {

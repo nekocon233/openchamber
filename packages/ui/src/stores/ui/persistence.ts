@@ -1,3 +1,4 @@
+import { selectionQuickRepliesFromApprovalText } from '@/lib/selectionQuickReplies';
 import { z } from 'zod';
 import { validEditorSplitRatio } from '@/lib/workspace/editorSplit';
 import { clampContextPanelWidth } from './contextTabs';
@@ -19,7 +20,10 @@ import {
   DEFAULT_CONTEXT_EDITOR_TREE_WIDTH,
 } from './preferences';
 import { withoutForeignComparisons, sanitizeContextPanelByDirectory, reconcileContextPanelPlacement } from './contextPanelState';
+import { sharedContextPanelsSchema } from './sharedPanels';
 import type { LegacyZoneSizes, UIStore } from './types';
+import { resetLocalChangesView } from './changesViewMode';
+import { parseAttachmentSaveMode } from '@/lib/settings/attachmentSaveMode';
 
 const parseDiffFileLayouts = (value: unknown): Record<string, 'inline' | 'side-by-side'> => {
   const result: Record<string, 'inline' | 'side-by-side'> = {};
@@ -99,12 +103,19 @@ const uiStorePersistOptions = {
     };
   },
   name: 'ui-store',
-  version: 34,
+  version: 35,
   migrate: (persistedState, version) => {
     if (!persistedState || typeof persistedState !== 'object') {
       return persistedState;
     }
     const state = persistedState as Record<string, unknown>;
+    if (version < 35) Object.assign(state, resetLocalChangesView(state));
+
+    if (version < 34) {
+      state.attachmentSaveMode = parseAttachmentSaveMode(state.attachmentSaveMode, state) ?? 'none';
+      delete state.savePastedImagesAsFiles;
+      delete state.saveAllAttachmentsAsFiles;
+    }
 
     if (version < 23) {
       state.tableCellWrap = true;
@@ -131,6 +142,12 @@ const uiStorePersistOptions = {
       // existing users start on the default OpenChamber transcript style.
       state.chatTranscriptStyle = 'openchamber';
       state.conciseTranscript = false;
+    }
+
+    if (version < 34) {
+      const replies = selectionQuickRepliesFromApprovalText(state.selectionApprovalText);
+      if (replies && state.selectionQuickReplies === undefined) state.selectionQuickReplies = replies;
+      delete state.selectionApprovalText;
     }
 
     if (version < 30) {
@@ -315,9 +332,6 @@ const uiStorePersistOptions = {
     }
 
     if (version < 8) {
-      if (state.gitChangesViewMode !== 'flat' && state.gitChangesViewMode !== 'tree') {
-        state.gitChangesViewMode = 'flat';
-      }
       if (
         state.lastGitPanelScope !== 'working'
         && state.lastGitPanelScope !== 'branch'
@@ -363,6 +377,7 @@ const uiStorePersistOptions = {
     }
 
     state.contextSurfaceZones = zonePlacementSchema.parse(state.contextSurfaceZones);
+    state.sharedContextPanels = sharedContextPanelsSchema.parse(state.sharedContextPanels ?? null);
 
     delete state.workStatusPanelEnabled;
     delete state.workStatusPanelVisible;
@@ -386,8 +401,8 @@ const uiStorePersistOptions = {
     transcriptHideFileOperations: state.transcriptHideFileOperations,
     transcriptFoldFileEdits: state.transcriptFoldFileEdits,
     theme: state.theme,
-    isSidebarOpen: state.isSidebarOpen,
-    sidebarFoldedForExpandedZone: state.sidebarFoldedForExpandedZone,
+    isSidebarOpen: state.isSidebarOpen || state.sidebarFoldedForExpandedZone,
+    sidebarFoldedForExpandedZone: false,
     sidebarWidth: state.sidebarWidth,
     contextPanelByDirectory: withoutForeignComparisons(state.contextPanelByDirectory),
     contextRailOrder: state.contextRailOrder,
@@ -396,6 +411,7 @@ const uiStorePersistOptions = {
     mobileWorkspaceHiddenTabs: state.mobileWorkspaceHiddenTabs,
     mobileWorkStatusHiddenSections: state.mobileWorkStatusHiddenSections,
     contextSurfaceZones: state.contextSurfaceZones,
+    sharedContextPanels: state.sharedContextPanels,
     contextEditorTreeVisible: state.contextEditorTreeVisible,
     fileTreeSide: state.fileTreeSide,
     contextEditorVisible: state.contextEditorVisible,
@@ -419,6 +435,7 @@ const uiStorePersistOptions = {
     settingsRemoteInstancesSelectedId: state.settingsRemoteInstancesSelectedId,
     isSessionCreateDialogOpen: state.isSessionCreateDialogOpen,
     showReasoningTraces: state.showReasoningTraces,
+    leadModelApprovalEnabled: state.leadModelApprovalEnabled,
     sessionRecapEnabled: state.sessionRecapEnabled,
     sessionSuggestionEnabled: state.sessionSuggestionEnabled,
     sessionWorkEnabled: state.sessionWorkEnabled,
@@ -427,6 +444,8 @@ const uiStorePersistOptions = {
     sessionGoalEnabled: state.sessionGoalEnabled,
     sessionGoalChecker: state.sessionGoalChecker,
     sessionGoalMaxAutoTurns: state.sessionGoalMaxAutoTurns,
+    sessionGoalAuditTimeout: state.sessionGoalAuditTimeout,
+    sessionGoalAuditTimeoutSeconds: state.sessionGoalAuditTimeoutSeconds,
     sessionGoalDefaultBudgetEnabled: state.sessionGoalDefaultBudgetEnabled,
     sessionGoalDefaultBudget: state.sessionGoalDefaultBudget,
     collapsibleThinkingBlocks: state.collapsibleThinkingBlocks,
@@ -435,6 +454,7 @@ const uiStorePersistOptions = {
     autoDeleteEnabled: state.autoDeleteEnabled,
     autoSaveEnabled: state.autoSaveEnabled,
     fileEditorWrapLines: state.fileEditorWrapLines,
+    fileEditorLineBlame: state.fileEditorLineBlame,
     confirmFileTreeMove: state.confirmFileTreeMove,
     layoutAnimations: state.layoutAnimations,
     sidebarEdgePeekEnabled: state.sidebarEdgePeekEnabled,
@@ -453,6 +473,7 @@ const uiStorePersistOptions = {
     messageLimit: state.messageLimit,
     fontSize: state.fontSize,
     chatFontSize: state.chatFontSize,
+    chatLineHeight: state.chatLineHeight,
     globalDraftStarters: state.globalDraftStarters,
     terminalFontSize: state.terminalFontSize,
     terminalShell: state.terminalShell,
@@ -475,6 +496,7 @@ const uiStorePersistOptions = {
     customProviderLogos: state.customProviderLogos,
     recentModels: state.recentModels,
     lastSelectedModel: state.lastSelectedModel,
+    lastSelectedModelOrigin: state.lastSelectedModelOrigin,
     recentAgents: state.recentAgents,
     favoriteAgents: state.favoriteAgents,
     recentEfforts: state.recentEfforts,
@@ -487,6 +509,7 @@ const uiStorePersistOptions = {
     pullRequestReviewLayout: state.pullRequestReviewLayout,
     walkthroughTocWidth: state.walkthroughTocWidth,
     gitChangesViewMode: state.gitChangesViewMode,
+    gitChangesViewModeExplicit: state.gitChangesViewModeExplicit,
     gitShowAllRepositories: state.gitShowAllRepositories,
     lastGitPanelScope: state.lastGitPanelScope,
     toolJsonViewMode: state.toolJsonViewMode,
@@ -495,6 +518,7 @@ const uiStorePersistOptions = {
     showTerminalQuickKeysOnDesktop: state.showTerminalQuickKeysOnDesktop,
     sessionTabsEnabled: state.sessionTabsEnabled,
     sessionTabsPerWorkspace: state.sessionTabsPerWorkspace,
+    suppressMobilePushWhileDesktopActive: state.suppressMobilePushWhileDesktopActive,
     notifyOnSubtasks: state.notifyOnSubtasks,
     dockBadgeEnabled: state.dockBadgeEnabled,
     alwaysShowScrollbars: state.alwaysShowScrollbars,
@@ -505,6 +529,7 @@ const uiStorePersistOptions = {
     notifyOnWaitingOnYou: state.notifyOnWaitingOnYou,
     notifyOnPullRequests: state.notifyOnPullRequests,
     notifyOnError: state.notifyOnError,
+    notifyOnSubagentErrors: state.notifyOnSubagentErrors,
     notifyOnQuestion: state.notifyOnQuestion,
     notificationTemplates: state.notificationTemplates,
     summarizeLastMessage: state.summarizeLastMessage,
@@ -544,7 +569,8 @@ const uiStorePersistOptions = {
     codeBlockLineWrap: state.codeBlockLineWrap,
     tableCellWrap: state.tableCellWrap,
     copyMessagesAsPlainText: state.copyMessagesAsPlainText,
-    selectionApprovalText: state.selectionApprovalText,
+    imageExportTarget: state.imageExportTarget,
+    selectionQuickReplies: state.selectionQuickReplies,
     showToolFileIcons: state.showToolFileIcons,
     showTurnChangedFiles: state.showTurnChangedFiles,
     keepEarlierReplies: state.keepEarlierReplies,
@@ -562,7 +588,7 @@ const uiStorePersistOptions = {
     promptNavigatorEnabled: state.promptNavigatorEnabled,
     showSplitAssistantMessageActions: state.showSplitAssistantMessageActions,
     allowPromptingSubagentSessions: state.allowPromptingSubagentSessions,
-    savePastedImagesAsFiles: state.savePastedImagesAsFiles,
+    attachmentSaveMode: state.attachmentSaveMode,
     snippetPickerEnabled: state.snippetPickerEnabled,
     keepModelOnAgentSwitch: state.keepModelOnAgentSwitch,
     draftStartersVisible: state.draftStartersVisible,

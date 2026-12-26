@@ -13,10 +13,13 @@ export type GuestFrameUrl =
   | { kind: 'url'; url: string; expiresAt: number }
   | { kind: 'document'; html: string };
 
-const frameGrantSchema = z.object({ grant: z.string().min(1), expiresAt: z.number() });
+const frameGrantSchema = z.union([
+  z.object({ inline: z.literal(true) }),
+  z.object({ grant: z.string().min(1), expiresAt: z.number() }),
+]);
 
 const mintGuestFrameGrant = async (guestId: string, signal?: AbortSignal): Promise<z.infer<typeof frameGrantSchema> | null> => {
-  const response = await runtimeFetch(`/api/guests/${encodeURIComponent(guestId)}/frame-grant`, { method: 'POST', signal });
+  const response = await runtimeFetch(`/api/guests/${encodeURIComponent(guestId)}/frame-grant`, { method: 'POST', query: { inline: 1 }, signal });
   if (response.status === 404 || response.status === 405) return null;
   if (!response.ok) throw new Error(`Extension frame grant failed (HTTP ${response.status})`);
   const parsed = frameGrantSchema.safeParse(await response.json().catch(() => null));
@@ -87,6 +90,16 @@ const joinRelayRead = (key: string, start: (signal: AbortSignal) => Promise<stri
   });
 };
 
+export const keptGuestDocument = (key: string): string | undefined => relayDocuments.get(key);
+
+export const readKeptGuestDocument = async (key: string, read: (signal: AbortSignal) => Promise<string>, signal?: AbortSignal): Promise<string> => {
+  const kept = keptGuestDocument(key);
+  if (kept) return kept;
+  const html = await joinRelayRead(key, read, signal);
+  keepRelayDocument(key, html);
+  return html;
+};
+
 export const FRAME_LOAD_TIMEOUT_MS = 60_000;
 
 export const resolveGuestFrameUrl = async (
@@ -99,7 +112,7 @@ export const resolveGuestFrameUrl = async (
   const runtimeKey = getRuntimeKey();
   const relay = getActiveRelayTunnel();
   const needsDocument = Boolean(relay) || runtimeAssetsNeedFetch();
-  if (needsDocument) {
+  const inlineDocument = async (): Promise<GuestFrameUrl> => {
     const kept = documentKey ? relayDocuments.get(documentKey) : undefined;
     if (kept) return { kind: 'document', html: kept };
     const read = async (readSignal?: AbortSignal): Promise<string> => {
@@ -121,14 +134,15 @@ export const resolveGuestFrameUrl = async (
         html = await load();
       }
       assertOwner();
-      if (documentKey) keepRelayDocument(documentKey, html);
       return html;
     };
-    const html = documentKey ? await joinRelayRead(documentKey, read, signal) : await read(signal);
+    const html = documentKey ? await readKeptGuestDocument(documentKey, read, signal) : await read(signal);
     return { kind: 'document', html };
-  }
+  };
+  if (needsDocument) return inlineDocument();
   const grant = await mintGuestFrameGrant(guestId, signal);
   if (runtimeKey !== getRuntimeKey()) throw new Error('Runtime changed while authorizing extension frame');
+  if (grant && 'inline' in grant) return inlineDocument();
   if (grant) {
     return {
       kind: 'url',

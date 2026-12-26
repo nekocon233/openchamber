@@ -69,19 +69,33 @@ Du kannst auch ein Bild einfügen oder eine Datei direkt auf das Chat-Feld ziehe
 
 Bei Word-, PowerPoint-, Excel- und OpenDocument-Dateien (docx, pptx, xlsx, odt, odp, ods), die du ablegst, einfügst oder auswählst, fragt OpenChamber, was damit passieren soll. **Unverändert anhängen** legt das Original dort ab, wo OpenCode läuft, und verlinkt es per Pfad, damit der Agent es mit seinen eigenen Werkzeugen öffnet. **In Text umwandeln** sendet den extrahierten Text. Eine feste Wahl triffst du unter **Einstellungen → Chat** bei **Office-Dokumente**. Eine aus dem Dateien-Panel gezogene oder mit `@` erwähnte Datei verhält sich wie bisher.
 
+## Formatierten Text einfügen
+
+Kopiere formatierten Text, zum Beispiel aus Word, Outlook, Google Docs oder von einer Webseite, und füge ihn in das Chat-Feld ein. OpenChamber behält die Formatierung als Markdown (reiner Text mit einfachen Zeichen), sodass der Agent sieht, was du hervorgehoben hast: Fett, Kursiv, Links, Überschriften, Listen und Codeblöcke. Ein langer Text, den das Chat-Feld als Datei anhängen will, behält dasselbe Markdown.
+
+Manches bleibt reiner Text: Code aus einem Editor oder Terminal, Tabellenzellen und alles, was aus dem Chat von OpenChamber kopiert wurde. Im Shell-Modus (eine Nachricht, die mit `!` beginnt) ist jedes Einfügen reiner Text.
+
+So fügst du nur unformatierten Text ein:
+
+- Im Browser drückst du **Strg+Umschalt+V** unter Windows und Linux oder **Cmd+Option+Umschalt+V** unter macOS (**Cmd+Umschalt+V** in Firefox).
+- In der Desktop-App drückst du unter Windows und Linux **Strg+Umschalt+V**. Auf jedem System kannst du mit der rechten Maustaste auf das Chat-Feld klicken und **Einsetzen und Stil anpassen** wählen.
+
+OpenChamber bietet in der VS-Code-Erweiterung und in den Smartphone-Apps kein eigenes Einfügen von reinem Text an.
+
 ## Einen Shell-Befehl ausführen
 
 Beginne die Nachricht mit `!`, und OpenChamber führt sie als Shell-Befehl aus und sendet nichts an den Agenten. Drücke **Esc** oder lösche bis zum leeren Feld, um den Shell-Modus zu verlassen.
 
 ## Tastatur
 
-- **Enter** sendet und **Shift+Enter** beginnt eine neue Zeile. Unter **Einstellungen → Chat** kannst du sie tauschen, sodass Enter umbricht und **Ctrl/Cmd+Enter** sendet. Ctrl/Cmd+Enter sendet immer.
+- **Enter** sendet und **Shift+Enter** beginnt eine neue Zeile. Unter **Einstellungen → Chat** kannst du sie tauschen, sodass Enter umbricht und **Ctrl/Cmd+Enter** sendet.
+- Während der Agent antwortet, folgt dein primäres Tastenkürzel zum Senden **Einstellungen → Chat → Follow-up-Verhalten**, also **Steuerung** oder **Warteschlange**. Nutze das alternative Kürzel, um für eine Nachricht das Gegenteil zu tun: **Ctrl/Cmd+Enter**, wenn Enter sendet, oder **Ctrl/Cmd+Shift+Enter**, wenn Ctrl/Cmd+Enter sendet. Das Steuern mit einem Entwurf sendet nur diesen Entwurf und lässt bestehende Nachrichten in der Warteschlange unverändert.
 - **ArrowUp** und **ArrowDown** holen frühere Nachrichten zurück.
 - Mit geöffneter Auswahl bewegen **Ctrl+N** und **Ctrl+P** dich hindurch, **Enter** oder **Tab** wählt, und **Esc** schließt sie.
 
-Im erweiterten Composer beginnt Enter immer eine neue Zeile und **Ctrl/Cmd+Enter** sendet.
+Im erweiterten Desktop-Composer beginnt Enter immer eine neue Zeile, **Ctrl/Cmd+Enter** nutzt dein Follow-up-Verhalten und **Ctrl/Cmd+Shift+Enter** das Gegenteil.
 
-Auf dem Smartphone beginnt Enter immer eine neue Zeile. Gesendet wird mit dem Senden-Button oder **Ctrl/Cmd+Enter**.
+Auf dem Smartphone, auch im Vollbild-Composer, beginnt Enter eine neue Zeile, sofern **Eingabetaste sendet** nicht aktiviert ist. Mit einer Hardware-Tastatur nutzt **Ctrl/Cmd+Enter** dein Follow-up-Verhalten und **Ctrl/Cmd+Shift+Enter** das Gegenteil, wenn Enter eine neue Zeile beginnt; ist **Eingabetaste sendet** aktiviert, nutzt **Enter** dein Follow-up-Verhalten und **Ctrl/Cmd+Enter** das Gegenteil.
 
 ## Weiterführend
 

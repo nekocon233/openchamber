@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
+import { compile } from 'tailwindcss';
 
 let menus: typeof import('./dropdown-menu');
 let dom: Window;
@@ -17,6 +18,7 @@ beforeEach(async () => {
     Event: dom.Event, MouseEvent: dom.MouseEvent, PointerEvent: dom.PointerEvent,
     KeyboardEvent: dom.KeyboardEvent, FocusEvent: dom.FocusEvent,
     DOMRect: dom.DOMRect, getComputedStyle: dom.getComputedStyle.bind(dom), ResizeObserver: dom.ResizeObserver,
+    MutationObserver: dom.MutationObserver,
     requestAnimationFrame: dom.requestAnimationFrame.bind(dom),
     cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom), IS_REACT_ACT_ENVIRONMENT: true,
     setTimeout: dom.setTimeout.bind(dom), clearTimeout: dom.clearTimeout.bind(dom),
@@ -254,6 +256,15 @@ test('a context submenu gives the caller ref and the overlay scrollbar the popup
       </ContextMenuContent>
     </ContextMenu>
   );
+  const resizes = new Map<Element, (() => void)[]>();
+  globalThis.ResizeObserver = class implements ResizeObserver {
+    constructor(private readonly callback: ResizeObserverCallback) {}
+    observe(target: Element) {
+      resizes.set(target, [...(resizes.get(target) ?? []), () => this.callback([], this)]);
+    }
+    unobserve() {}
+    disconnect() {}
+  };
   await act(async () => root.render(<Menu subOpen />));
   const popup = document.querySelector<HTMLElement>('[data-slot="dropdown-menu-sub-content"]');
   expect(popup !== null).toBe(true);
@@ -262,10 +273,206 @@ test('a context submenu gives the caller ref and the overlay scrollbar the popup
   expect(calls[0] === popup).toBe(true);
   // PopupOverlayScrollbar sizes its frame from the scroller; without one the frame keeps no inline size.
   const frame = popup!.parentElement!.querySelector('.pointer-events-none.absolute');
-  expect(frame?.getAttribute('style') ?? '').toContain('width');
+  Object.defineProperty(popup, 'offsetWidth', { value: 175 });
+  await act(async () => { resizes.get(popup!)?.forEach(resize => resize()); });
+  expect(frame?.getAttribute('style') ?? '').toContain('width: 175px');
 
   await act(async () => root.render(<Menu subOpen={false} />));
   await act(async () => { await dom.happyDOM.waitUntilComplete(); });
   expect(document.querySelector('[data-slot="dropdown-menu-sub-content"]') === null).toBe(true);
   expect(calls.slice(1)).toEqual(['cleanup']);
+});
+
+const RowMenu = ({ onOpenChange }: { onOpenChange?: (open: boolean) => void }) => {
+  const { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } = menus;
+  const [open, setOpen] = React.useState(false);
+  return (
+    <DropdownMenu deferred open={open} onOpenChange={(next) => { onOpenChange?.(next); setOpen(next); }}>
+      <DropdownMenuTrigger aria-label="Row actions">More</DropdownMenuTrigger>
+      <DropdownMenuContent>
+        <DropdownMenuItem>Rename</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+};
+
+const menuShown = () => document.querySelector('[data-slot="dropdown-menu-content"]') !== null;
+
+const closeWithEscape = async () => {
+  await act(async () => {
+    document.querySelector('[role="menu"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await dom.happyDOM.waitUntilComplete();
+  });
+  expect(menuShown()).toBe(false);
+};
+
+test('a deferred row menu opens from a mouse press once the pointer reached its trigger, and closes as before', async () => {
+  const changes: boolean[] = [];
+  await act(async () => root.render(<RowMenu onOpenChange={(open) => changes.push(open)} />));
+  const trigger = document.querySelector<HTMLElement>('[aria-label="Row actions"]')!;
+  // React derives onPointerEnter from pointerover, as a browser sends it when the pointer arrives.
+  await act(async () => {
+    trigger.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', relatedTarget: document.body }));
+  });
+  await act(async () => {
+    trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'mouse', button: 0 }));
+    trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+  });
+  expect(menuShown()).toBe(true);
+  expect(trigger.getAttribute('aria-expanded')).toBe('true');
+  await closeWithEscape();
+  expect(changes).toEqual([true, false]);
+});
+
+test('a deferred row menu opens from a click no pointer or focus came before, as a screen reader sends', async () => {
+  await act(async () => root.render(<RowMenu />));
+  const trigger = document.querySelector<HTMLElement>('[aria-label="Row actions"]')!;
+  expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  await act(async () => {
+    trigger.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await dom.happyDOM.waitUntilComplete();
+  });
+  expect(menuShown()).toBe(true);
+  await closeWithEscape();
+});
+
+test('a deferred row menu opens from the keyboard once focus reached its trigger', async () => {
+  await act(async () => root.render(<RowMenu />));
+  const trigger = document.querySelector<HTMLElement>('[aria-label="Row actions"]')!;
+  await act(async () => { trigger.focus(); });
+  await act(async () => {
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    trigger.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 }));
+    await dom.happyDOM.waitUntilComplete();
+  });
+  expect(menuShown()).toBe(true);
+  // Base UI knows a key opened it, so focus starts on the first item, not on the menu.
+  expect(document.activeElement?.getAttribute('role')).toBe('menuitem');
+  await closeWithEscape();
+});
+
+test('a deferred row menu first opened by a tap returns focus to its trigger, not to what had focus before', async () => {
+  const { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } = menus;
+  const Row = () => {
+    const [open, setOpen] = React.useState(false);
+    return (
+      <>
+        <textarea aria-label="Composer" />
+        <DropdownMenu deferred open={open} onOpenChange={setOpen}>
+          <DropdownMenuTrigger aria-label="Row actions">More</DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <DropdownMenuItem>Pin</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </>
+    );
+  };
+  await act(async () => root.render(<Row />));
+  const trigger = document.querySelector<HTMLElement>('[aria-label="Row actions"]')!;
+  await act(async () => { document.querySelector<HTMLElement>('[aria-label="Composer"]')!.focus(); });
+  // A tap sends pointerover and pointerdown in one task, then the compat mouse events after the finger
+  // lifts. iOS does not focus a tapped button, so the composer keeps focus until the menu opens.
+  await act(async () => {
+    trigger.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'touch', relatedTarget: document.body }));
+    trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'touch', button: 0 }));
+  });
+  await act(async () => {
+    trigger.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1, pointerType: 'touch', button: 0 }));
+    trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, detail: 1 }));
+  });
+  await act(async () => {
+    trigger.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0, detail: 1 }));
+    trigger.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, detail: 1 }));
+    await dom.happyDOM.waitUntilComplete();
+  });
+  expect(menuShown()).toBe(true);
+  await closeWithEscape();
+  expect(document.activeElement === trigger).toBe(true);
+});
+
+const availableMenuHeight = () => Number.parseFloat(
+  document.querySelector<HTMLElement>('[data-slot="dropdown-menu-content"]')!.parentElement!.style.getPropertyValue('--available-height'),
+);
+
+test('a long menu stays above a bottom safe-area inset when it opens and when the inset changes', async () => {
+  const { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } = menus;
+  Object.defineProperty(document.documentElement, 'clientHeight', { configurable: true, value: 500 });
+  Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, value: 400 });
+  document.documentElement.style.setProperty('--oc-safe-area-bottom', '48px');
+  await act(async () => {
+    root.render(
+      <DropdownMenu defaultOpen>
+        <DropdownMenuTrigger>Display</DropdownMenuTrigger>
+        <DropdownMenuContent>
+          {Array.from({ length: 40 }, (_, index) => <DropdownMenuItem key={index}>Item {index}</DropdownMenuItem>)}
+        </DropdownMenuContent>
+      </DropdownMenu>,
+    );
+    await dom.happyDOM.waitUntilComplete();
+  });
+  const withInset = availableMenuHeight();
+
+  await act(async () => {
+    document.documentElement.style.setProperty('--oc-safe-area-bottom', '0px');
+    await dom.happyDOM.waitUntilComplete();
+  });
+  expect(availableMenuHeight() - withInset).toBe(48);
+});
+
+test('a wide menu and its scrollbar stay between unequal side insets, and a caller width cap still wins', async () => {
+  const { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } = menus;
+  const viewportWidth = 400;
+  dom.happyDOM.setViewport({ width: viewportWidth, height: 500 });
+  Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, value: viewportWidth });
+  Object.defineProperty(document.documentElement, 'clientHeight', { configurable: true, value: 500 });
+
+  // happy-dom does no layout: the popup is as wide as its 900 px label until the real CSS cap stops it.
+  const popupWidth = () => {
+    const popup = document.querySelector<HTMLElement>('[data-slot="dropdown-menu-content"]');
+    if (!popup) return 0;
+    const cap = getComputedStyle(popup).maxWidth.replace(/^calc\(|\)$|\s/g, '');
+    expect(/^\d+px(-\d+px)*$/.test(cap)).toBe(true);
+    return Math.min(900, cap.split('-').map(Number.parseFloat).reduce((total, inset) => total - inset));
+  };
+  const isMenuBox = (element: HTMLElement) => element.matches('[data-slot="dropdown-menu-content"]')
+    || element.querySelector(':scope > [data-slot="dropdown-menu-content"]') !== null;
+  Object.defineProperty(dom.HTMLElement.prototype, 'offsetWidth', {
+    configurable: true, get(this: HTMLElement) { return isMenuBox(this) ? popupWidth() : 0; },
+  });
+  Object.defineProperty(dom.HTMLElement.prototype, 'getBoundingClientRect', {
+    configurable: true, value(this: HTMLElement) {
+      return this.matches('[data-slot="dropdown-menu-trigger"]') ? new DOMRect(60, 20, 40, 20) : new DOMRect(0, 0, this.offsetWidth, 0);
+    },
+  });
+  // happy-dom's observer never reports; without one the scrollbar frame measures the popup directly.
+  Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, writable: true, value: undefined });
+
+  const openMenu = async (left: number, right: number, className?: string) => {
+    document.documentElement.style.setProperty('--oc-safe-area-left', `${left}px`);
+    document.documentElement.style.setProperty('--oc-safe-area-right', `${right}px`);
+    await act(async () => {
+      root.render(
+        <DropdownMenu key={`${left}-${right}-${className}`} defaultOpen>
+          <DropdownMenuTrigger>Actions</DropdownMenuTrigger>
+          <DropdownMenuContent className={className}><DropdownMenuItem>A very long extension action</DropdownMenuItem></DropdownMenuContent>
+        </DropdownMenu>,
+      );
+      await dom.happyDOM.waitUntilComplete();
+    });
+    const popup = document.querySelector<HTMLElement>('[data-slot="dropdown-menu-content"]')!;
+    const positioner = popup.parentElement!;
+    const start = Number.parseFloat(positioner.style.transform.replace('translate(', ''));
+    const scrollbar = positioner.querySelector<HTMLElement>(':scope > .pointer-events-none.absolute')!;
+    return { start, end: start + popup.offsetWidth, scrollbarEnd: start + Number.parseFloat(scrollbar.style.width) };
+  };
+
+  const utilities = await compile('@tailwind utilities;');
+  const { dropdownMenuScrollClass } = await import('./dropdown-menu.styles');
+  const stylesheet = document.createElement('style');
+  stylesheet.textContent = utilities.build([...dropdownMenuScrollClass.split(' '), 'max-w-[220px]']);
+  document.head.append(stylesheet);
+
+  expect(await openMenu(48, 12)).toEqual({ start: 53, end: 383, scrollbarEnd: 383 });
+  expect(await openMenu(0, 0)).toEqual({ start: 5, end: 395, scrollbarEnd: 395 });
+  expect(await openMenu(48, 12, 'max-w-[220px]')).toEqual({ start: 53, end: 273, scrollbarEnd: 273 });
 });

@@ -2,7 +2,11 @@ import React from 'react';
 import { loadDesktopSettings, updateDesktopSettings } from '@/lib/persistence';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
+import { phoneChangesViewMode } from '@/stores/ui/changesViewMode';
+import { getSettingsSurface } from '@/lib/settings/surface';
 import { setFilesViewShowGitignored, useFilesViewShowGitignored } from '@/lib/filesViewShowGitignored';
+import { isVSCodeRuntime } from '@/lib/desktop';
+import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
 import {
   SettingsSection,
@@ -18,8 +22,14 @@ export const GitSettings: React.FC = () => {
   const settingsGitmojiEnabled = useConfigStore((state) => state.settingsGitmojiEnabled);
   const setSettingsGitmojiEnabled = useConfigStore((state) => state.setSettingsGitmojiEnabled);
   const showGitignored = useFilesViewShowGitignored();
-  const gitChangesViewMode = useUIStore((state) => state.gitChangesViewMode);
+  const gitChangesViewMode = useUIStore((state) => (
+    getSettingsSurface() === 'mobile' ? phoneChangesViewMode(state) : state.gitChangesViewMode
+  ));
   const setGitChangesViewMode = useUIStore((state) => state.setGitChangesViewMode);
+  const lineBlame = useUIStore((state) => state.fileEditorLineBlame);
+  const setLineBlame = useUIStore((state) => state.setFileEditorLineBlame);
+  const { isMobile, isTablet } = useDeviceInfo();
+  const showsLineBlame = !isVSCodeRuntime() && !isMobile && !isTablet;
 
   const [isLoading, setIsLoading] = React.useState(true);
   const viewOptions = React.useMemo(
@@ -39,7 +49,10 @@ export const GitSettings: React.FC = () => {
             setSettingsGitmojiEnabled(data.gitmojiEnabled);
           }
           if (data.gitChangesViewMode !== undefined) {
-            setGitChangesViewMode(data.gitChangesViewMode);
+            useUIStore.setState({
+              gitChangesViewMode: data.gitChangesViewMode,
+              gitChangesViewModeExplicit: data.gitChangesViewModeExplicit === true,
+            });
           }
         }
 
@@ -50,7 +63,7 @@ export const GitSettings: React.FC = () => {
       }
     };
     loadSettings();
-  }, [setGitChangesViewMode, setSettingsGitmojiEnabled]);
+  }, [setSettingsGitmojiEnabled]);
 
   const handleGitmojiChange = React.useCallback(async (enabled: boolean) => {
     setSettingsGitmojiEnabled(enabled);
@@ -69,7 +82,7 @@ export const GitSettings: React.FC = () => {
     }
 
     setGitChangesViewMode(mode);
-    void updateDesktopSettings({ gitChangesViewMode: mode });
+    void updateDesktopSettings({ gitChangesViewMode: mode, gitChangesViewModeExplicit: true });
   }, [gitChangesViewMode, setGitChangesViewMode]);
 
   if (isLoading) {
@@ -115,6 +128,17 @@ export const GitSettings: React.FC = () => {
           label={t('settings.openchamber.git.showGitignored')}
           ariaLabel={t('settings.openchamber.git.showGitignoredAria')}
         />
+
+        {showsLineBlame ? (
+          <SettingsCheckboxRow
+            settingsItem="git.line-blame"
+            checked={lineBlame}
+            onChange={setLineBlame}
+            label={t('settings.openchamber.git.lineBlame')}
+            ariaLabel={t('settings.openchamber.git.lineBlameAria')}
+            info={t('settings.openchamber.git.lineBlameInfo')}
+          />
+        ) : null}
       </div>
     </SettingsSection>
   );

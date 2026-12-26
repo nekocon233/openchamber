@@ -1,16 +1,20 @@
 import { recordRuntimeRequestDirectory } from './directoryRequests';
 import { getActiveRelayTunnel } from './relay/runtime-tunnel';
 import { TUNNEL_PARSE_BASE } from './relay/tunnel-payloads';
-import { buildRuntimeAuthHeaders, getRuntimeExtraHeadersSync } from './runtime-auth';
+import { buildRuntimeAuthHeaders, getRuntimeExtraHeadersSync, isRuntimeRelayPending } from './runtime-auth';
 import { getRuntimeEndpointGeneration, getRuntimeKey } from './runtime-switch';
 import { observeRuntimeAuthResponse } from './runtime-auth-expiry';
+import { subscribeRuntimeEndpointChanged } from './runtime-switch';
 import { getRuntimeUrlResolver, type RuntimeUrlQuery } from './runtime-url';
+import { isVSCodeBootstrapPresent } from './vscodeBootstrap';
 import { remoteDirectoryHeaders } from './locations/location';
 
 export interface RuntimeFetchOptions extends RequestInit {
   query?: RuntimeUrlQuery;
   expectedRuntimeKey?: string;
   directory?: string | null;
+  isCurrentVisit?: () => boolean;
+  onUploadProgress?: (loaded: number, total: number) => void;
 }
 
 const assertExpectedRuntime = (expectedRuntimeKey?: string): void => {
@@ -78,7 +82,7 @@ const hasDirectoryHeader = (headers: HeadersInit | undefined): boolean => {
   return false;
 };
 
-const withRemoteDirectory = (input: string | URL | Request, init: RequestInit, directory: string | null | undefined): RequestInit => {
+const withRemoteDirectory = (input: string | URL | Request, init: RuntimeFetchOptions, directory: string | null | undefined): RuntimeFetchOptions => {
   const remoteHeaders = remoteDirectoryHeaders(directory);
   if (remoteHeaders === null || hasDirectoryHeader(init.headers)) return init;
   if (input instanceof Request && input.headers.has('x-opencode-directory')) return init;
@@ -126,6 +130,11 @@ const shouldResolveFetchInput = (input: string): boolean => {
   }
 };
 
+const isRuntimeApiInput = (input: string | URL | Request): boolean => {
+  const raw = input instanceof Request ? input.url : input.toString();
+  return shouldResolveFetchInput(raw);
+};
+
 const buildRuntimeFetchUrlFromAbsolute = (input: string, query?: RuntimeUrlQuery): string => {
   try {
     const url = new URL(input);
@@ -166,6 +175,70 @@ const credentialRedirectPolicy = (input: string | URL | Request, init?: RequestI
   Object.keys(getRuntimeExtraHeadersSync()).length > 0 && shouldAttachRuntimeAuth(input)
     ? { ...init, redirect: 'error' }
     : init;
+
+const uploadResponse = (xhr: XMLHttpRequest): Response => {
+  const headers = new Headers();
+  for (const line of xhr.getAllResponseHeaders().split(/\r?\n/)) {
+    const colon = line.indexOf(':');
+    if (colon > 0) headers.append(line.slice(0, colon), line.slice(colon + 1).trim());
+  }
+  const { status, statusText } = xhr;
+  const body = status === 204 || status === 205 || status === 304 ? null : xhr.response;
+  return new Response(body, { status, statusText, headers });
+};
+
+const uploadAbortError = () => new DOMException('Upload aborted.', 'AbortError');
+
+interface DirectUpload {
+  method: string;
+  headers: Headers;
+  body: Blob;
+  credentials: RequestCredentials;
+  signal?: AbortSignal | null;
+  isCurrentVisit?: () => boolean;
+  onUploadProgress: (loaded: number, total: number) => void;
+}
+
+const uploadBlob = (url: string, upload: DirectUpload): Promise<Response> => new Promise((resolve, reject) => {
+  const { body, signal, isCurrentVisit, onUploadProgress } = upload;
+  const aborted = () => reject(uploadAbortError());
+  if (signal?.aborted) return aborted();
+  const xhr = new XMLHttpRequest();
+  const abort = () => xhr.abort();
+  xhr.upload.onprogress = ({ loaded }) => {
+    if (isCurrentVisit?.() === false) return abort();
+    onUploadProgress(Math.min(loaded, body.size), body.size);
+  };
+  xhr.open(upload.method, url);
+  xhr.withCredentials = upload.credentials === 'include';
+  xhr.responseType = 'arraybuffer';
+  upload.headers.forEach((value, key) => xhr.setRequestHeader(key, value));
+  xhr.onabort = aborted;
+  xhr.onerror = xhr.ontimeout = () => reject(new TypeError('Upload failed.'));
+  xhr.onload = () => {
+    if (isCurrentVisit?.() === false) return aborted();
+    try {
+      resolve(uploadResponse(xhr));
+    } catch (error) {
+      reject(error);
+    }
+  };
+  const unsubscribe = isCurrentVisit && subscribeRuntimeEndpointChanged(() => {
+    if (!isCurrentVisit()) abort();
+  });
+  signal?.addEventListener('abort', abort, { once: true });
+  const cleanup = () => {
+    signal?.removeEventListener('abort', abort);
+    unsubscribe?.();
+  };
+  xhr.onloadend = cleanup;
+  try {
+    xhr.send(body);
+  } catch (error) {
+    cleanup();
+    reject(error);
+  }
+});
 
 // external: https://fetch.spec.whatwg.org/#headers-class Headers values are ByteStrings; non-Latin-1 directory hints need marked encoding.
 export const isLatin1Safe = (value: string): boolean => {
@@ -297,22 +370,21 @@ export const setRuntimeRequestObserver = (observer: RuntimeRequestObserver | nul
 
 export const runtimeFetch = async (rawInput: string | URL | Request, init: RuntimeFetchOptions = {}): Promise<Response> => {
   const input = rawInput;
-  const { query, directory, expectedRuntimeKey, ...ownInit } = init;
+  const { query, directory, expectedRuntimeKey, isCurrentVisit, ...ownInit } = init;
   const requestInit = withRemoteDirectory(input, ownInit, directory);
   assertExpectedRuntime(expectedRuntimeKey);
   const runtimeKey = getRuntimeKey();
   const runtimeGeneration = getRuntimeEndpointGeneration();
   const assertDispatchContext = () => {
     assertExpectedRuntime(expectedRuntimeKey);
-    if (
-      getRuntimeKey() !== runtimeKey
-      || getRuntimeEndpointGeneration() !== runtimeGeneration
-    ) {
+    if (isCurrentVisit && !isCurrentVisit()) throw new DOMException('The server changed before the request was sent.', 'AbortError');
+    if (getRuntimeKey() !== runtimeKey || (!isCurrentVisit && getRuntimeEndpointGeneration() !== runtimeGeneration)) {
       throw new DOMException('Runtime changed before request dispatch', 'AbortError');
     }
   };
 
   const relay = getActiveRelayTunnel();
+  const resolver = isCurrentVisit ? getRuntimeUrlResolver() : null;
   const relayPath = relay ? extractRelayPath(input, query) : null;
 
   let doFetch: (signal?: AbortSignal) => Promise<Response>;
@@ -330,24 +402,44 @@ export const runtimeFetch = async (rawInput: string | URL | Request, init: Runti
     url = relayPath;
     method = String(requestInit.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
   } else {
+    if (isRuntimeRelayPending() && isRuntimeApiInput(input)) {
+      throw new Error('Relay runtime is not connected');
+    }
     const resolvedInput = resolveRuntimeFetchInput(input, query);
-    const inputHeaders = resolvedInput instanceof Request ? resolvedInput.headers : undefined;
-    const headers = await mergeHeaders(inputHeaders, requestInit.headers, shouldAttachRuntimeAuth(resolvedInput));
+    const request = resolvedInput instanceof Request ? resolvedInput : undefined;
+    const { body, onUploadProgress } = requestInit;
+    const signal = requestInit.signal === undefined ? request?.signal : requestInit.signal;
+    if (onUploadProgress && signal?.aborted) throw uploadAbortError();
+    const beforeAuth = onUploadProgress ? credentialRedirectPolicy(resolvedInput, requestInit) : requestInit;
+    const headers = await mergeHeaders(request?.headers, requestInit.headers, shouldAttachRuntimeAuth(resolvedInput));
     assertDispatchContext();
-    const resolvedUrl =
-      resolvedInput instanceof Request ? resolvedInput.url
-      : resolvedInput instanceof URL ? resolvedInput.toString()
-      : String(resolvedInput);
-    addRuntimeProxyHeaders(resolvedUrl, headers);
-    const networkInit = credentialRedirectPolicy(resolvedInput, { ...requestInit, headers });
-    doFetch = resolvedInput instanceof Request
-      ? (signal) => fetch(new Request(resolvedInput, { ...networkInit, ...(signal ? { signal } : {}) }))
-      : (signal) => fetch(resolvedInput, { ...networkInit, ...(signal ? { signal } : {}) });
+    url = request?.url ?? String(resolvedInput);
+    addRuntimeProxyHeaders(url, headers);
+    const networkInit = credentialRedirectPolicy(resolvedInput, { ...beforeAuth, headers });
     scopeHeaders = headers;
-    url = resolvedUrl;
-    method = String(
-      requestInit.method ?? (resolvedInput instanceof Request ? resolvedInput.method : 'GET'),
-    ).toUpperCase();
+    method = String(requestInit.method ?? request?.method ?? 'GET').toUpperCase();
+    const credentials = requestInit.credentials ?? request?.credentials ?? 'same-origin';
+    if (onUploadProgress && body instanceof Blob && globalThis.XMLHttpRequest != null
+      && !isVSCodeBootstrapPresent() && /^https?:/i.test(new URL(url, globalThis.window?.location?.href).protocol)
+      && (networkInit?.redirect ?? request?.redirect ?? 'follow') === 'follow'
+      && (requestInit.mode ?? request?.mode ?? 'cors') === 'cors' && credentials !== 'omit'
+      && !(requestInit.integrity ?? request?.integrity)
+      && method !== 'GET' && method !== 'HEAD') {
+      doFetch = () => uploadBlob(url, { method, headers, body, credentials, signal, onUploadProgress, isCurrentVisit });
+    } else {
+      const send = isCurrentVisit && globalThis.fetch === installedRuntimeFetchBridge
+        ? fetchBypassingRuntimeBridge
+        : globalThis.fetch.bind(globalThis);
+      doFetch = resolvedInput instanceof Request
+        ? (override) => send(new Request(resolvedInput, { ...networkInit, ...(override && { signal: override }) }))
+        : (override) => send(resolvedInput, { ...networkInit, ...(override && { signal: override }) });
+    }
+  }
+
+  if (isCurrentVisit) {
+    if (runtimeGeneration !== getRuntimeEndpointGeneration() || relay !== getActiveRelayTunnel() || resolver !== getRuntimeUrlResolver()) {
+      return runtimeFetch(rawInput, init);
+    }
   }
 
   // Coalesce only context-free reads. Custom headers and fetch policy can vary
@@ -370,7 +462,7 @@ export const runtimeFetch = async (rawInput: string | URL | Request, init: Runti
     const startedAt = observer ? performance.now() : 0;
     try {
       const response = await rawFetch(signal);
-      observeRuntimeAuthResponse(url, response.status);
+      if (isCurrentVisit?.() !== false) observeRuntimeAuthResponse(url, response.status);
       observer?.({ method, url, status: response.status, durationMs: performance.now() - startedAt });
       return response;
     } catch (error) {
@@ -413,6 +505,7 @@ export const runtimeFetch = async (rawInput: string | URL | Request, init: Runti
 
 let runtimeFetchBridgeInstalled = false;
 let fetchBypassingRuntimeBridgeImpl: typeof fetch | null = null;
+let installedRuntimeFetchBridge: typeof fetch | null = null;
 
 export const fetchBypassingRuntimeBridge = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => (
   (fetchBypassingRuntimeBridgeImpl ?? globalThis.fetch.bind(globalThis))(input, init)
@@ -432,9 +525,12 @@ export const installRuntimeFetchBridge = (): void => {
   fetchBypassingRuntimeBridgeImpl = originalFetch;
   const nativeFetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
     originalFetch(input, credentialRedirectPolicy(input, init));
-  window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  installedRuntimeFetchBridge = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const relayResponse = await tryRelayFetch(input, init ?? {});
     if (relayResponse) return relayResponse;
+    if (isRuntimeRelayPending() && isRuntimeApiInput(input)) {
+      throw new Error('Relay runtime is not connected');
+    }
     if (typeof input === 'string') {
       if (!shouldResolveFetchInput(input)) {
         try {
@@ -494,4 +590,5 @@ export const installRuntimeFetchBridge = (): void => {
 
     return nativeFetch(input, init);
   };
+  window.fetch = installedRuntimeFetchBridge;
 };

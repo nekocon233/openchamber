@@ -1,14 +1,24 @@
 import type { ScheduledTask, ScheduledTaskInput, ScheduledTaskStatePatch, ScheduledTaskStatus, ScheduledTaskStore } from '../projects/contracts.js';
 import type { DueMs } from './folder-wait.js';
+import { isDeepStrictEqual } from 'node:util';
+import { sameSchedule } from './next-run.js';
 
 const MAX_ATTEMPTS = 10;
 const FIRST_RETRY_MS = 5_000;
 const MAX_RETRY_MS = 60_000;
 const ATTEMPT_LEASE_MS = 120_000;
 
+const MAX_CONSUME_READS = 5;
+
+class TaskChangedError extends Error {}
+
+const definitionOf = (task: ScheduledTask) => ({ ...task, state: undefined });
+
 const retryDelayMs = (attempts: number) => Math.min(FIRST_RETRY_MS * 2 ** Math.max(attempts - 1, 0), MAX_RETRY_MS);
 
 export const retryNote = (reason: string) => `${(reason || 'The prompt was not sent').replace(/[.\s]+$/, '')}. Trying again.`;
+
+export type AdmissionClaim = Pick<ScheduledTask['state'], 'sendRetry' | 'nextRunAt'>;
 
 interface AdmissionResult {
   ok: boolean;
@@ -51,12 +61,18 @@ export const createOnceDelivery = ({ store, dueMsOf, maxAttempts = MAX_ATTEMPTS,
       : { sendRetry: undefined };
   };
 
-  const consume = async (projectID: string, task: ScheduledTask) => {
+  const consume = async (projectID: string, task: ScheduledTask, reads = 1): Promise<ScheduledTask> => {
     try {
-      const consumed = await store.upsertScheduledTask(projectID, { ...task, enabled: false, state: { ...task.state, nextRunAt: undefined } });
+      const current = (await store.listScheduledTasks(projectID)).find((entry) => entry.id === task.id);
+      if (!current?.enabled || !sameSchedule(current, task)) return current ?? task;
+      const guard = (existing: ScheduledTask | null) => {
+        if (!existing || !isDeepStrictEqual(definitionOf(existing), definitionOf(current))) throw new TaskChangedError('The task changed while its run was being recorded');
+      };
+      const consumed = await store.upsertScheduledTask(projectID, { ...current, enabled: false, state: { ...current.state, nextRunAt: undefined } }, { consumedOnce: true, guard });
       remember(projectID, consumed.task);
       return consumed.task || task;
     } catch (consumeError) {
+      if (consumeError instanceof TaskChangedError && reads < MAX_CONSUME_READS) return consume(projectID, task, reads + 1);
       warn('[ScheduledTasks] failed to consume one-time task', {
         projectID,
         taskID: task.id,
@@ -74,7 +90,8 @@ export const createOnceDelivery = ({ store, dueMsOf, maxAttempts = MAX_ATTEMPTS,
       ? { sendRetry: undefined, nextRunAt: undefined, lastStatus: 'failed', lastError: reason || undefined }
       : { sendRetry: { due, attempts }, nextRunAt: retryAt, lastStatus: 'queued', lastError: retryNote(reason), lastScheduledFor: undefined };
     const written = await store.updateScheduledTaskStateIf(projectID, task.id, (candidate) => waits(candidate, due)
-      && (!unfinished || (candidate.state.lastScheduledFor === due && (candidate.state.nextRunAt ?? 0) <= Date.now())), patch);
+      && (!unfinished || (candidate.state.sendRetry?.due === due && candidate.state.sendRetry.attempts === attempts
+        && candidate.state.lastScheduledFor === due && (candidate.state.nextRunAt ?? 0) <= Date.now())), patch);
     if (written.task) remember(projectID, written.task);
     if (!written.task || !written.updated) {
       if (written.task) resume(projectID, written.task);
@@ -105,7 +122,7 @@ export const createOnceDelivery = ({ store, dueMsOf, maxAttempts = MAX_ATTEMPTS,
     return due !== null;
   };
 
-  const attempt = async <Result extends AdmissionResult>(projectID: string, task: ScheduledTask, due: number, admit: (claimed: ScheduledTaskStatePatch) => Promise<Result>, divertFailure: () => Promise<Result | null>): Promise<Result> => {
+  const attempt = async <Result extends AdmissionResult>(projectID: string, task: ScheduledTask, due: number, admit: (claimed: AdmissionClaim) => Promise<Result>, divertFailure: () => Promise<Result | null>): Promise<Result> => {
     const key = `${projectID}:${task.id}`;
     const attempts = (task.state.sendRetry?.due === due ? task.state.sendRetry.attempts : 0) + 1;
     admitting.add(key);
@@ -116,7 +133,7 @@ export const createOnceDelivery = ({ store, dueMsOf, maxAttempts = MAX_ATTEMPTS,
       admitting.delete(key);
     }
     if (result.status === 'skipped' && result.task) {
-      await consume(projectID, result.task);
+      await consume(projectID, task);
     } else if (!result.ok && !result.skipped && !result.queued) {
       const diverted = await divertFailure();
       if (diverted) return diverted;

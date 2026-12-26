@@ -101,6 +101,7 @@ export interface SessionRuntimeDependencies<Client> {
   writeSseEvent: (client: Client, payload: SessionRuntimeEvent) => void;
   getNotificationClients: () => Iterable<Client>;
   broadcastEvent?: (payload: SessionRuntimeEvent) => void;
+  onWorkChanged?: () => void;
   readTurnStart?: ((sessionId: string) => Promise<number | null>) | null;
   buildOpenCodeUrl?: (route: string, prefix: string) => string;
   getOpenCodeAuthHeaders?: () => Record<string, string>;
@@ -111,6 +112,7 @@ export interface SessionRuntimeDependencies<Client> {
 export type ActivityPhase = 'busy' | 'idle' | 'cooldown';
 
 export interface Resume {
+  rotated?: boolean;
   id: string;
   attempted: boolean;
 }
@@ -191,4 +193,27 @@ export const extractSessionStatusUpdate = (input: JsonValue | undefined) => {
       ? status.next
       : (isNumber(info.next) ? info.next : undefined),
   };
+};
+
+export type OpenCodeRequests = {
+  permissions: readonly EventFields[];
+  forms: readonly EventFields[];
+};
+export type ReadLocalPendingRequests = (
+  sessionIds: readonly string[], signal: AbortSignal, formsOnly: ReadonlySet<string>,
+) => Promise<ReadonlyMap<string, OpenCodeRequests>>;
+
+export const readRequestId = <Value>(value: Value) => (isString(value) && value.trim() ? value.trim() : '');
+
+export const CONTEXT_READINGS_MAX = 2000;
+
+const finiteCount = <Value>(value: Value) => (isNumber(value) && Number.isFinite(value) && value > 0 ? value : 0);
+
+export const contextTokensOf = <Value>(tokens: Value) => {
+  if (!isEventObject(tokens)) return 0;
+  const total = finiteCount(tokens.total);
+  if (total > 0) return total;
+  const cache = isEventObject(tokens.cache) ? tokens.cache : {};
+  return finiteCount(tokens.input) + finiteCount(tokens.output) + finiteCount(tokens.reasoning)
+    + finiteCount(cache.read) + finiteCount(cache.write);
 };

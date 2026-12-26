@@ -2,7 +2,7 @@ import React from 'react';
 
 import { useMobileAppActions } from '@/apps/mobileAppContext';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
-import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
+import { useChatColumnDirectory, useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { guestsInScope, useGuestScopeStore } from '@/lib/guests/folders';
 import { claimGuestUrl, guestLinkRulesOf } from '@/lib/guests/links';
 import { useGuestsStore } from '@/lib/guests/store';
@@ -20,6 +20,7 @@ export function useOpenAttachment(onShowPopup: ShowToolPopup | undefined) {
     const runtime = React.useContext(RuntimeAPIContext);
     const mobileActions = useMobileAppActions();
     const effectiveDirectory = useEffectiveDirectory();
+    const chatDirectory = useChatColumnDirectory();
     const openChatLink = useOpenChatLink(effectiveDirectory ?? '');
 
     return React.useCallback((target: AttachmentOpenTarget, event?: TrackerItemEvent, trigger?: HTMLElement) => {
@@ -29,7 +30,7 @@ export function useOpenAttachment(onShowPopup: ShowToolPopup | undefined) {
             const claim = plain && !isBuiltInLink(target.url)
                 ? claimGuestUrl(guestLinkRulesOf(guestsInScope(useGuestsStore.getState().guests, useGuestScopeStore.getState().paths)), target.url)
                 : null;
-            if (claim?.action === 'open' && runGuestLink(claim, 'link', effectiveDirectory ?? '', t)) return;
+            if (claim?.action === 'open' && runGuestLink(claim, 'link', t)) return;
             openChatLink(target.url);
             return;
         }
@@ -44,5 +45,5 @@ export function useOpenAttachment(onShowPopup: ShowToolPopup | undefined) {
         const directory = effectiveDirectory || getDirectoryForFilePath(effectiveDirectory, target.path);
         useUIStore.getState().openContextFile(directory, target.path);
         mobileActions?.openFiles();
-    }, [effectiveDirectory, mobileActions, onShowPopup, openChatLink, runtime, t]);
+    }, [chatDirectory, effectiveDirectory, mobileActions, onShowPopup, openChatLink, runtime, t]);
 }

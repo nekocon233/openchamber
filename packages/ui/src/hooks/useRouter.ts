@@ -2,16 +2,20 @@ import React from 'react';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useUIStore, type ContextPanelMode } from '@/stores/useUIStore';
 import { parseRoute, updateBrowserURL, hasRouteParams } from '@/lib/router';
-import { pushRouteEntry } from '@/lib/router/backGuard';
+import { hasActiveDirtyGuestPage, requestGuestPageLeave, type GuestPageLeaveDecision } from '@/lib/guests/page-dirty';
+import { initializeRouteHistoryPosition, pushRouteEntry, routeHistoryPosition } from '@/lib/router/backGuard';
 import { isSessionOpenRedirect, openSessionFromRoute, openSessionLink } from '@/lib/router/openSessionFromRoute';
 import { listenForNotificationNavigation, type BrowserHandoff } from '@/lib/router/notificationNavigation';
 import type { RouteState, AppRouteState } from '@/lib/router';
 import { resolveSettingsSlug } from '@/lib/settings/metadata';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { isContextWindow } from '@/lib/contextWindow/role';
 import { openWorkflowRunFromLink } from '@/lib/workflows/panel';
 import { openTriggeredRunFromLink } from '@/lib/workflows/triggered';
 import { useDesktopWorkflowRunClicks } from './useDesktopWorkflowRunClicks';
+import { useDesktopExtensionClicks } from './useDesktopExtensionClicks';
+import { extensionLinkLeavesDirtyPage, openExtensionFromLink } from '@/lib/guests/open-extension-from-link';
 import { requestTrackerItemOpen } from '@/lib/trackerItemRequests';
 import { usePwaSessionRestore } from './usePwaSessionRestore';
 
@@ -38,20 +42,41 @@ export function getCurrentAppRouteState(): AppRouteState {
 export function useRouter({ pwaSessionRestoreReady = false }: { pwaSessionRestoreReady?: boolean } = {}): void {
   const isVSCode = React.useMemo(() => isVSCodeContext() || isContextWindow(), []);
   useDesktopWorkflowRunClicks();
+  useDesktopExtensionClicks();
 
   const initializedRef = React.useRef(false);
   const isApplyingRouteRef = React.useRef(false);
-  const pendingRouteRef = React.useRef<{ route: RouteState; initial: boolean; normalize: boolean; handoff?: BrowserHandoff | undefined } | null>(null);
+  const currentRouteRef = React.useRef<{ href: string; position: number | undefined } | undefined>(undefined);
+  const restoringPositionRef = React.useRef<number | undefined>(undefined);
+  const popRevisionRef = React.useRef(0);
+  const pendingRouteRef = React.useRef<{ route: RouteState; initial: boolean; normalize: boolean; handoff?: BrowserHandoff | undefined; leaveDecision?: GuestPageLeaveDecision } | null>(null);
+
+  const mayLeaveDirtyGuestPage = React.useCallback((route: RouteState): boolean => (
+    hasActiveDirtyGuestPage()
+    && Boolean((route.workflowRunId && route.workflowRunDirectory) || route.extensionId)
+  ), []);
+
+  const requestRouteLeave = React.useCallback(async (route: RouteState): Promise<GuestPageLeaveDecision | undefined> => {
+    if (route.extensionId) {
+      const isCurrentRuntime = captureRuntimeInstance();
+      const leaves = await extensionLinkLeavesDirtyPage(route.extensionId, { isCurrentRuntime });
+      if (!isCurrentRuntime()) return { allowed: false };
+      if (!leaves) return undefined;
+    }
+    return requestGuestPageLeave();
+  }, []);
 
   const setSettingsDialogOpen = useUIStore((state) => state.setSettingsDialogOpen);
   const setSettingsPage = useUIStore((state) => state.setSettingsPage);
   const navigateToDiff = useUIStore((state) => state.navigateToDiff);
 
   const applyRouteState = React.useCallback(
-    async (route: RouteState, handoff?: BrowserHandoff, initial = false) => {
-      if (!route.settingsPath && useUIStore.getState().isSettingsDialogOpen) {
+    async (route: RouteState, handoff?: BrowserHandoff, initial = false, leaveDecision?: GuestPageLeaveDecision) => {
+      if (!route.settingsPath && !route.extensionId && useUIStore.getState().isSettingsDialogOpen) {
         setSettingsDialogOpen(false);
       }
+
+      const runWithLeave = <T,>(fn: () => T): T => (leaveDecision?.allowed ? leaveDecision.run(fn) : fn());
 
       if (route.sessionId) {
         if (route.messageId) {
@@ -63,7 +88,12 @@ export function useRouter({ pwaSessionRestoreReady = false }: { pwaSessionRestor
         }
         if (route.workflowRunId) openWorkflowRunFromLink(route.sessionId, route.workflowRunId);
       } else if (route.workflowRunId && route.workflowRunDirectory) {
-        openTriggeredRunFromLink(route.workflowRunDirectory, route.workflowRunId);
+        if (leaveDecision?.allowed) runWithLeave(() => useUIStore.getState().setOpenGuestPage(null));
+        runWithLeave(() => openTriggeredRunFromLink(route.workflowRunDirectory!, route.workflowRunId!));
+      }
+
+      if (route.extensionId) {
+        await openExtensionFromLink(route.extensionId, { leaveDecision });
       }
 
       if (route.trackerItem) {
@@ -95,16 +125,18 @@ export function useRouter({ pwaSessionRestoreReady = false }: { pwaSessionRestor
     [setSettingsDialogOpen, setSettingsPage, navigateToDiff]
   );
 
-  const applyRoute = React.useCallback(async (route: RouteState, initial = false, handoff?: BrowserHandoff) => {
+  const applyRoute = React.useCallback(async (route: RouteState, initial = false, handoff?: BrowserHandoff, leaveDecision?: GuestPageLeaveDecision) => {
     pendingRouteRef.current?.handoff?.release();
-    pendingRouteRef.current = { route, initial, normalize: hasRouteParams(), handoff };
+    pendingRouteRef.current = { route, initial, normalize: hasRouteParams(), handoff, leaveDecision };
     if (isApplyingRouteRef.current) return;
     isApplyingRouteRef.current = true;
     try {
       while (pendingRouteRef.current) {
         const request = pendingRouteRef.current;
         pendingRouteRef.current = null;
-        await applyRouteState(request.route, request.handoff, request.initial);
+        const popRevision = popRevisionRef.current;
+        await applyRouteState(request.route, request.handoff, request.initial, request.leaveDecision);
+        if (popRevision !== popRevisionRef.current) continue;
         if (!isVSCode && request.normalize && !request.route.messageId && !pendingRouteRef.current) {
           const state = getCurrentAppRouteState();
           const currentSessionState = useSessionUIStore.getState();
@@ -120,6 +152,9 @@ export function useRouter({ pwaSessionRestoreReady = false }: { pwaSessionRestor
             settingsPath: request.route.settingsPath ?? state.settingsPath,
           } : state, { replace: true, force: request.initial });
         }
+        if ('window' in globalThis) {
+          currentRouteRef.current = { href: window.location.href, position: routeHistoryPosition() };
+        }
       }
     } finally {
       isApplyingRouteRef.current = false;
@@ -134,6 +169,9 @@ export function useRouter({ pwaSessionRestoreReady = false }: { pwaSessionRestor
 
       const state = getCurrentAppRouteState();
       updateBrowserURL(state, options);
+      if ('window' in globalThis) {
+        currentRouteRef.current = { href: window.location.href, position: routeHistoryPosition() };
+      }
     },
     [isVSCode]
   );
@@ -157,6 +195,10 @@ export function useRouter({ pwaSessionRestoreReady = false }: { pwaSessionRestor
       return;
     }
     initializedRef.current = true;
+    if (!isVSCode && typeof window !== 'undefined') {
+      initializeRouteHistoryPosition();
+      currentRouteRef.current = { href: window.location.href, position: routeHistoryPosition() };
+    }
 
     if (!hasRouteParams()) {
       syncURLFromState({ replace: true });
@@ -166,7 +208,7 @@ export function useRouter({ pwaSessionRestoreReady = false }: { pwaSessionRestor
     const route = parseRoute();
 
     void applyRoute(route, true);
-  }, [applyRoute, syncURLFromState]);
+  }, [applyRoute, isVSCode, syncURLFromState]);
 
   React.useEffect(() => {
     if (isVSCode) return;
@@ -174,13 +216,28 @@ export function useRouter({ pwaSessionRestoreReady = false }: { pwaSessionRestor
     return listenForNotificationNavigation((target, handoff) => {
       if (isApplyingRouteRef.current) return false;
       const route = parseRoute(target.searchParams);
+      if (mayLeaveDirtyGuestPage(route)) {
+        void requestRouteLeave(route).then((decision) => {
+          if (decision?.allowed === false) {
+            handoff?.release();
+            return;
+          }
+          pushRouteEntry({}, target.href);
+          currentRouteRef.current = { href: window.location.href, position: routeHistoryPosition() };
+          void applyRoute(route, false, handoff, decision).catch((error) => {
+            console.error('[PWA] notification navigation failed:', error);
+          });
+        });
+        return true;
+      }
       pushRouteEntry({}, target.href);
+      currentRouteRef.current = { href: window.location.href, position: routeHistoryPosition() };
       void applyRoute(route, false, handoff).catch((error) => {
         console.error('[PWA] notification navigation failed:', error);
       });
       return true;
     });
-  }, [applyRoute, isVSCode]);
+  }, [applyRoute, isVSCode, mayLeaveDirtyGuestPage, requestRouteLeave]);
 
   React.useEffect(() => {
     if (isVSCode) {
@@ -240,8 +297,33 @@ export function useRouter({ pwaSessionRestoreReady = false }: { pwaSessionRestor
     }
 
     const handlePopState = () => {
+      const revision = ++popRevisionRef.current;
+      const position = routeHistoryPosition();
+      const restoring = restoringPositionRef.current;
+      restoringPositionRef.current = undefined;
+      if (restoring !== undefined && restoring === position) return;
       const route = parseRoute();
+      if (mayLeaveDirtyGuestPage(route)) {
+        const previous = currentRouteRef.current;
+        const href = window.location.href;
+        void requestRouteLeave(route).then((decision) => {
+          if (revision !== popRevisionRef.current || position !== routeHistoryPosition() || href !== window.location.href) return;
+          if (decision?.allowed === false) {
+            if (previous?.position !== undefined && position !== undefined && previous.position !== position) {
+              restoringPositionRef.current = previous.position;
+              window.history.go(previous.position - position);
+            } else if (previous && previous.href !== href) {
+              window.history.pushState({}, '', previous.href);
+              currentRouteRef.current = { href: previous.href, position: undefined };
+            }
+            return;
+          }
+          void applyRoute(route, false, undefined, decision);
+        });
+        return;
+      }
 
+      currentRouteRef.current = { href: window.location.href, position };
       void applyRoute(route);
     };
 
@@ -250,7 +332,7 @@ export function useRouter({ pwaSessionRestoreReady = false }: { pwaSessionRestor
     return () => {
       window.removeEventListener('popstate', handlePopState);
     };
-  }, [applyRoute, isVSCode]);
+  }, [applyRoute, isVSCode, mayLeaveDirtyGuestPage, requestRouteLeave]);
 
   usePwaSessionRestore(pwaSessionRestoreReady, canRestorePwaSession, restorePwaSession);
 }

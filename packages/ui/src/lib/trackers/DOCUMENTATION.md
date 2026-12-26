@@ -67,7 +67,7 @@ on the source-control side (`lib/source-control/`).
   serves a tracker is approved, paused, removed, or connects its first server
   (which fixes its link patterns). The server announces each with
   `openchamber:tracker-providers-changed` on the event stream, and
-  `useTrackerProviderSync` (mounted once in `App` and `MobileApp`) answers it,
+  `useTrackerProviderSync` (mounted once in `App`, `MobileApp` and `ElectronMiniChatApp`) answers it,
   and the stream's reconnect, with `refreshTrackers`, so the registry and every
   auth status follow. A tracker that leaves the list reads as
   `unknownTrackerDescriptor` wherever an item still names it: its items stay in
@@ -223,11 +223,20 @@ keys because interpolating those nouns breaks case and gender in German,
 Polish, Ukrainian and French. Sentences that only name the tracker use the
 generic `{provider}` keys.
 
-### Why desktop session links use the local HTTP origin
+### Why desktop session links use the active runtime origin and server fallback
 
-The packaged desktop UI uses `openchamber-ui://`, which a browser opening a
-tracker comment cannot load. Session posts supply the local server's HTTP
-origin, and the server posts only when that origin is reachable publicly.
+The packaged desktop UI uses `openchamber-ui://` (and Capacitor mobile uses
+`capacitor://localhost`), which a browser opening a tracker comment cannot load.
+Session posts therefore send the active runtime API origin when connected
+directly, fall back to the local desktop HTTP origin on a local desktop server,
+and omit the origin over a relay so the remote server supplies its own public
+address. When a `started` post arrives with a non-public or absent origin, the
+server checks its own public address (`OPENCHAMBER_PUBLIC_ORIGIN`, the active
+tunnel URL, and persisted `settings.publicOrigin`) before enforcing
+`isPublicSessionOrigin`. An active Tailscale Serve address does not
+qualify for that post, because only the tailnet can open it. If the server still
+has no public address, the post is skipped with `origin-not-public` and logged
+as a warning.
 
 ### Why a container's parent is a bounded ref and not a recursive container
 

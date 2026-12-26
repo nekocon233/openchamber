@@ -24,9 +24,11 @@ export type ParseManifestErrorCode =
   | 'invalid-mentions'
   | 'invalid-blocks'
   | 'invalid-links'
+  | 'invalid-inline-widgets'
   | 'invalid-waits'
   | 'invalid-capabilities'
   | 'invalid-integration'
+  | 'invalid-settings'
   | 'invalid-service'
   | 'invalid-filesystem'
   | 'invalid-origins'
@@ -35,4 +37,5 @@ export type ParseManifestErrorCode =
   | 'invalid-commands'
   | 'invalid-tools'
   | 'invalid-provider-logos'
+  | 'invalid-icon-packs'
   | 'invalid-file-editors';

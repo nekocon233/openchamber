@@ -16,6 +16,8 @@ import { useDeviceInfo } from '@/lib/device';
 import { useGuestToolPresentation } from '@/lib/guests/tool-presentation';
 import { ConciseToolHeader } from './ConciseToolHeader';
 import { getConciseToolName } from './conciseToolRow';
+import { useGuestToolAccents } from '@/lib/guests/useGuestToolAccents';
+import { useChatTranscriptDirectory } from '@/components/chat/chatColumnSession';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useUIStore } from '@/stores/useUIStore';
@@ -23,7 +25,7 @@ import { useSkillsStore } from '@/stores/useSkillsStore';
 import { isSkillFilePath } from '../../work-status/loadedSkills';
 import { openSkillSettings } from '@/components/sections/skills/openSkillSettings';
 import { areRenderRelevantPartsEqual } from '../renderCompare';
-import { getExternalFaviconUrl } from '@/lib/url';
+import { LinkFavicon } from '../../markdown/LinkFavicon';
 import { getRelativeFilePath } from '@/lib/path-utils';
 import {
     getToolFilePath, getToolReadOffset, getToolShortDescription, getToolSkillMetadata,
@@ -33,29 +35,6 @@ import {
 const TOOL_ROW_TEXT_CLASS = '!text-[length:var(--text-meta)] !leading-5 sm:!leading-6 tracking-normal';
 const TOOL_ROW_TITLE_CLASS = cn('typography-meta font-normal', TOOL_ROW_TEXT_CLASS);
 const TOOL_ROW_DESCRIPTION_CLASS = cn('typography-meta', TOOL_ROW_TEXT_CLASS);
-
-const ExternalLinkFavicon: React.FC<{ href: string }> = ({ href }) => {
-    const [failed, setFailed] = React.useState(false);
-    const faviconUrl = React.useMemo(() => getExternalFaviconUrl(href), [href]);
-
-    if (!faviconUrl || failed) {
-        return null;
-    }
-
-    return (
-        <span className="inline-flex size-[18px] flex-shrink-0 items-center justify-center rounded oc-tile-inset">
-            <img
-                src={faviconUrl}
-                alt=""
-                aria-hidden="true"
-                loading="lazy"
-                decoding="async"
-                className="size-3.5 rounded-sm"
-                onError={() => setFailed(true)}
-            />
-        </span>
-    );
-};
 
 const renderReadFilePath = (displayPath: string, animate = true) => {
     const lastSlash = displayPath.lastIndexOf('/');
@@ -145,6 +124,8 @@ const StaticToolRowInner: React.FC<{
     // name OpenCode reported, which every activity in the group carries.
     const firstPart = activities[0]?.part;
     const presentation = useGuestToolPresentation(firstPart?.type === 'tool' ? firstPart.tool : null);
+    const resolveAccent = useGuestToolAccents(useChatTranscriptDirectory() ?? undefined);
+    const accent = activities.length === 1 && firstPart?.type === 'tool' ? resolveAccent?.(firstPart) : undefined;
     const displayName = presentation?.name ?? getToolMetadata(toolName).displayName;
     const icon = getToolIcon(toolName, presentation);
     const isReadGroup = toolName.toLowerCase() === 'read';
@@ -287,7 +268,7 @@ const StaticToolRowInner: React.FC<{
                 active={hasRunningActivity}
                 minDurationMs={1000}
                 className={cn(TOOL_ROW_TITLE_CLASS, 'inline-flex items-center flex-shrink-0')}
-                style={{ color: 'var(--tools-description)' }}
+                style={{ color: accent ?? 'var(--tools-description)' }}
                 title={displayName}
             >
                 {displayName}
@@ -358,7 +339,7 @@ const StaticToolRowInner: React.FC<{
                         style={{ color: 'var(--tools-title)' }}
                         title={url}
                     >
-                        <ExternalLinkFavicon href={url} />
+                        <LinkFavicon href={url} tool />
                         <span className="min-w-0 truncate">{url}</span>
                     </ChatExternalLink>
                 ))

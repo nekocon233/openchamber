@@ -28,6 +28,8 @@ import { isBranchScopeAvailable, isBranchScopeDefinitelyUnavailable } from '@/co
 import { CommitSection } from '@/components/views/git/CommitSection';
 import { ConflictDialog } from '@/components/views/git/ConflictDialog';
 import { DirtyBranchSwitchDialog } from '@/components/views/git/DirtyBranchSwitchDialog';
+import { checkoutAndReport, commitAndSwitchBranch, revertAndSwitchBranch } from '@/components/views/git/switchBranch';
+import { captureGitActionRuntime } from '@/components/views/git/gitActionRuntime';
 import { GitPanelSyncActions } from '@/components/views/git/GitPanelSyncActions';
 import { gitRequestErrorMessage } from '@/components/views/git/gitRequestErrorMessage';
 import { ContributorDestinationDialog } from '@/components/views/git/ContributorDestinationDialog';
@@ -89,16 +91,15 @@ import {
 } from '@/stores/useGitStore';
 import { NestedRepoResolutionStates } from '@/components/views/git/NestedRepoResolutionStates';
 import { GitRepositoryUnreadableState } from '@/components/views/git/GitRepositoryUnreadableState';
-import { getRuntimeKey } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { BoundGitNetworkOperationError, GitOperationResultError, runBoundGitNetworkOperation, describeGitSyncOutcome, type GitSyncOutcome } from '@/lib/boundGitNetworkOperation';
 import { useGitOperationRecovery } from '@/components/views/git/useGitOperationRecovery';
 import { GitOperationStatus } from '@/components/views/git/GitOperationStatus';
 import { PendingGitOperationError } from '@/lib/source-control/git-operation-recovery';
 import { useGitPublishChooser } from '@/components/views/git/useGitPublishChooser';
 import { PublishDialog } from '@/components/views/git/PublishDialog';
-import { useCommitBox, usePerRepository } from '@/components/views/git/useCommitBox';
+import { useCommitDraft, useCommitBox, usePerRepository } from '@/components/views/git/useCommitBox';
 import { useMobileWorkingChanges, type MobileChangesRepository } from './useMobileWorkingChanges';
-import { commitAndSwitchBranch } from './mobileDirtySwitch';
 import { useCommitCelebration } from '@/components/views/git/useCommitCelebration';
 import { LIST_ROUTE, useMobileChangesNavigation, type MobileChangesInitialDiff } from '@/hooks/useMobileChangesNavigation';
 import { normalizePath } from '@/lib/pathNormalization';
@@ -557,7 +558,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     return detailFiles.find((entry) => entry.path === detailPath) ?? null;
   }, [detailFiles, detailPath, route]);
 
-  const refreshStatusAndBranches = React.useCallback(async (showErrors = true) => {
+  const refreshStatusAndBranches = React.useCallback(async (showErrors = true, isCurrentVisit?: () => boolean) => {
     if (!currentDirectory) return;
     try {
       await Promise.all([
@@ -565,7 +566,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         fetchBranches(currentDirectory, git),
       ]);
     } catch (error) {
-      if (showErrors) {
+      if (showErrors && isCurrentVisit?.() !== false) {
         toast.error(error instanceof Error ? error.message : t('gitView.toast.refreshRepositoryFailed'));
       }
     }
@@ -584,17 +585,9 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     [branches],
   );
 
-  const performCheckout = React.useCallback(async (branch: string) => {
+  const performCheckout = React.useCallback(async (branch: string, isCurrentVisit = captureRuntimeInstance()) => {
     if (!currentDirectory) return;
-    const normalized = branch.replace(/^remotes\//, '');
-    try {
-      if (!git.checkoutBranch) throw new Error('Branch checkout is unavailable on this runtime');
-      const result = await git.checkoutBranch(currentDirectory, normalized);
-      toast.success(t('gitView.toast.checkedOut', { name: result.branch || normalized }));
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t('gitView.toast.checkoutFailed', { name: normalized }));
-    }
-    await refreshStatusAndBranches();
+    await checkoutAndReport(currentDirectory, branch.replace(/^remotes\//, ''), { git, toast, t, isCurrentVisit, refresh: () => refreshStatusAndBranches(true, isCurrentVisit) });
   }, [currentDirectory, git, refreshStatusAndBranches, t]);
 
   const handleCheckoutBranch = React.useCallback((branch: string) => {
@@ -608,10 +601,11 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
 
   const handleCreateBranch = React.useCallback(async (branch: string) => {
     if (!currentDirectory) return;
+    const { inVisit } = captureGitActionRuntime(currentDirectory, git);
     try {
-      await git.createBranch(currentDirectory, branch, currentBranch ?? 'HEAD');
+      await inVisit(git.createBranch(currentDirectory, branch, currentBranch ?? 'HEAD'));
       if (!git.checkoutBranch) throw new Error('Branch checkout is unavailable on this runtime');
-      await git.checkoutBranch(currentDirectory, branch);
+      await inVisit(git.checkoutBranch(currentDirectory, branch));
       await refreshStatusAndBranches();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t('gitView.toast.createBranchFailed'));
@@ -795,7 +789,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     onCommitted: () => void refreshRemotes(),
     onGenerated: () => {},
   });
-  const { commitMessage, generatedHighlights, setCommitMessage, clearGeneratedHighlights, commitAction } = commitBox;
+  const { setCommitMessage, clearGeneratedHighlights, commitAction } = commitBox;
   const handleInsertHighlights = React.useCallback((highlights: string[]) => {
     const normalized = highlights.map((text) => text.trim()).filter(Boolean);
     if (normalized.length > 0) setCommitMessage((current) => `${current.trim()}${current.trim() ? '\n\n' : ''}${normalized.join('\n')}`.trim());
@@ -810,10 +804,11 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
 
   const handleContinueOperation = React.useCallback(async () => {
     if (!currentDirectory) return;
+    const { inVisit } = captureGitActionRuntime(currentDirectory, git);
     try {
       if (mergeInProgress) {
         if (!git.continueMerge) throw new Error('Git continue merge is unavailable on this runtime');
-        const result = await git.continueMerge(currentDirectory);
+        const result = await inVisit(git.continueMerge(currentDirectory));
         if (result.conflict) {
           openConflictDialog(currentDirectory, result.conflictFiles ?? [], 'merge');
           toast.error(t('gitView.toast.mergeConflictsDetected'));
@@ -822,7 +817,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         }
       } else {
         if (!git.continueRebase) throw new Error('Git continue rebase is unavailable on this runtime');
-        const result = await git.continueRebase(currentDirectory);
+        const result = await inVisit(git.continueRebase(currentDirectory));
         if (result.conflict) {
           openConflictDialog(currentDirectory, result.conflictFiles ?? [], 'rebase');
           toast.error(t('gitView.toast.rebaseConflictsDetected'));
@@ -838,16 +833,12 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
 
   const abortOperation = React.useCallback(async (operation: 'merge' | 'rebase', directory = currentDirectory) => {
     if (!directory) return;
+    const { inVisit } = captureGitActionRuntime(directory, git);
     try {
-      if (operation === 'merge') {
-        if (!git.abortMerge) throw new Error('Git abort merge is unavailable on this runtime');
-        await git.abortMerge(directory);
-        toast.success(t('gitView.toast.mergeAborted'));
-      } else {
-        if (!git.abortRebase) throw new Error('Git abort rebase is unavailable on this runtime');
-        await git.abortRebase(directory);
-        toast.success(t('gitView.toast.rebaseAborted'));
-      }
+      const abort = operation === 'merge' ? git.abortMerge : git.abortRebase;
+      if (!abort) throw new Error(`Git abort ${operation} is unavailable on this runtime`);
+      await inVisit(abort(directory));
+      toast.success(t(operation === 'merge' ? 'gitView.toast.mergeAborted' : 'gitView.toast.rebaseAborted'));
       await Promise.all([fetchStatus(directory, git), fetchBranches(directory, git)]).catch(() => undefined);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t('gitView.toast.abortOperationFailed'));
@@ -1313,11 +1304,10 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
             )}
           </div>
           {isGitRepo === true && <div data-keyboard-rider="" className="oc-mobile-commit-bar shrink-0 border-t border-edge-muted bg-background px-4 py-3">
-            <CommitSection
+            <MobileCommitSection
+              directory={currentDirectory}
               stagedCount={stagedChangeEntries.length}
-              commitMessage={commitMessage}
               onCommitMessageChange={setCommitMessage}
-              generatedHighlights={generatedHighlights}
               onInsertHighlights={handleInsertHighlights}
               onGenerateMessage={() => void commitBox.generate()}
               isGeneratingMessage={commitBox.isGeneratingMessage}
@@ -1353,14 +1343,18 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         targetBranch={pendingDirtySwitchBranch ?? ''}
         changedFileCount={status?.files?.length ?? 0}
         onCommitAndSwitch={(message, pushAfter) => commitAndSwitchBranch(message, pushAfter, {
-          targetBranch: pendingDirtySwitchBranch,
+          branch: pendingDirtySwitchBranch,
           directory: currentDirectory,
           sourceBranch: status?.current ?? null,
           git,
-          publishChooser,
+          push: async (_directory, _branch, isCurrentVisit) => {
+            const executePush = await publishChooser.prepare('push', { isCurrentVisit });
+            await executePush();
+            return t('gitView.publish.succeeded');
+          },
           toast,
           t,
-          refreshStatusAndBranches,
+          refresh: (isCurrentVisit) => refreshStatusAndBranches(true, isCurrentVisit),
           closeDialog: () => setPendingDirtySwitchBranch(null),
           performCheckout,
         })}
@@ -1370,20 +1364,23 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
           const { message } = await generateCommitMessage(currentDirectory, paths);
           return message.subject?.trim() ?? '';
         }}
-        onRevertAndSwitch={async () => {
-          const branch = pendingDirtySwitchBranch;
-          if (!branch || !currentDirectory) return;
-          await working.revertAll((status?.files ?? []).map((file) => file.path));
-          const fresh = await git.getGitStatus(currentDirectory);
-          if (!fresh.isClean && (fresh.files?.length ?? 0) > 0) {
-            toast.error(t('gitView.dirtySwitch.revertIncomplete'));
-            return;
-          }
-          setPendingDirtySwitchBranch(null);
-          await performCheckout(branch);
-        }}
+        onRevertAndSwitch={() => revertAndSwitchBranch({
+          branch: pendingDirtySwitchBranch,
+          directory: currentDirectory,
+          revertAll: () => working.revertAll((status?.files ?? []).map((file) => file.path)),
+          git,
+          toast,
+          t,
+          closeDialog: () => setPendingDirtySwitchBranch(null),
+          performCheckout,
+        })}
       />
     </div>
   );
 };
 
+
+function MobileCommitSection({ directory, ...props }: Omit<React.ComponentProps<typeof CommitSection>, 'commitMessage' | 'generatedHighlights'> & { directory: string | null }) {
+  const draft = useCommitDraft(directory);
+  return <CommitSection {...props} {...draft} />;
+}

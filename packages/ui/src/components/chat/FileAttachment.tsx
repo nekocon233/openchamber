@@ -476,6 +476,7 @@ export const ActiveEditorFileSuggestion = memo(() => {
 ActiveEditorFileSuggestion.displayName = 'ActiveEditorFileSuggestion';
 
 interface FilePart {
+  id?: string;
   inlineImage?: Blob;
   type: string;
   mime?: string;
@@ -556,10 +557,11 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
           }
         : undefined;
       return (
-        <Tooltip key={`attachment-${file.url || file.filename || index}`}>
+        <Tooltip key={file.id ? `file-part-${file.id}` : `attachment-${index}`}>
           <TooltipTrigger asChild>
             <button
               type="button"
+              data-attachment-tile-part={file.id}
               onClick={open}
               disabled={!open}
               aria-label={fileName}
@@ -579,14 +581,14 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
                 />
               ) : (
                 <>
-                  <span dir="auto" className="line-clamp-2 [overflow-wrap:anywhere] typography-meta leading-tight text-foreground">{fileName}</span>
-                  <span className="flex min-w-0 items-center gap-1">
+                  <span dir="auto" className="oc-ui-start-align line-clamp-2 [overflow-wrap:anywhere] text-[length:var(--text-meta)] leading-tight text-foreground">{fileName}</span>
+                  <span className="flex min-w-0 shrink-0 items-center gap-1">
                     {issueLinkKind ? (
                       <IssueLinkIcon file={file} kind={issueLinkKind} className="h-3 w-3 shrink-0 text-muted-foreground" />
                     ) : (
                       <FileTypeIcon filePath={fileName} extension={ext} className="h-3 w-3 shrink-0" />
                     )}
-                    {kindText ? <span className="min-w-0 truncate typography-micro text-muted-foreground">{kindText}</span> : null}
+                    {kindText ? <span dir="auto" className="min-w-0 truncate text-[length:var(--text-micro)] leading-tight text-muted-foreground">{kindText}</span> : null}
                   </span>
                 </>
               )}
@@ -620,7 +622,7 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
         if (isImage && file.url) {
           return (
             <div
-              key={file.url || `${fileName}-${index}`}
+              key={`attachment-${index}`}
               className="relative aspect-video rounded-lg border border-edge-muted bg-muted/10 overflow-hidden group"
             >
               <StatusImage
@@ -644,7 +646,7 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
         if (issueLinkKind && file.url) {
           const issueUrl = file.url;
           return (
-            <Tooltip key={file.url || `${fileName}-${index}`}>
+            <Tooltip key={`attachment-${index}`}>
               <TooltipTrigger asChild>
                 <button
                   type="button"
@@ -679,7 +681,7 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
         const filePath = attachmentDiagramPath(file);
         if (filePath) {
           return (
-            <Tooltip key={file.url || `${fileName}-${index}`}>
+            <Tooltip key={`attachment-${index}`}>
               <TooltipTrigger asChild>
                 <button
                   type="button"
@@ -710,7 +712,7 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
         }
 
         return (
-          <Tooltip key={file.url || `${fileName}-${index}`}>
+          <Tooltip key={`attachment-${index}`}>
             <TooltipTrigger asChild>
               <button
                 type="button"

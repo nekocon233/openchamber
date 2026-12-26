@@ -23,7 +23,7 @@ import { invalidateSkillsLoadCache, selectSkillPoliciesForDirectory, selectSkill
 import { getSkillSwitchState } from '@/stores/skillSwitch';
 import { useSkillsCatalogStore } from '@/stores/useSkillsCatalogStore';
 import { SyncUserSkillsDialog } from './SyncUserSkillsDialog';
-import { mcpSkillServer } from './skillLocations';
+import { mcpSkillServer, skillDeletionTarget } from './skillLocations';
 import { McpSkillsCheckbox } from './McpSkillsCheckbox';
 import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
 import { useShallow } from 'zustand/react/shallow';
@@ -34,7 +34,7 @@ import { matchesRankQuery } from '@/lib/search/fuzzySearch';
 import { SidebarGroup } from '@/components/sections/shared/SidebarGroup';
 import { Icon } from "@/components/icon/Icon";
 import { useI18n } from '@/lib/i18n';
-import { SETTINGS_SECTION_TITLE_CLASS } from '@/components/sections/shared/SettingsSection';
+import { SETTINGS_SECTION_TITLE_CLASS, SettingsAnchorGate } from '@/components/sections/shared/SettingsSection';
 
 interface SkillsSidebarProps {
   onItemSelect?: () => void;
@@ -115,13 +115,15 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
     if (!deleteDialogSkill) {
       return;
     }
-    if (isBuiltInSkill(deleteDialogSkill)) {
+    if (isBuiltInSkill(deleteDialogSkill) || !skills.some(skill => skill.path === deleteDialogSkill.path
+      && skill.name === deleteDialogSkill.name && skill.scope === deleteDialogSkill.scope && skill.source === deleteDialogSkill.source)) {
       setDeleteDialogSkill(null);
       return;
     }
 
     setIsDeletePending(true);
-    const success = await deleteSkill(deleteDialogSkill.name, settingsDirectory);
+    const target = skillDeletionTarget(deleteDialogSkill, settingsDirectory);
+    const success = target && await deleteSkill(target.name, target.directory, target.location);
     if (success) {
       toast.success(t('settings.skills.sidebar.toast.skillDeleted', { name: deleteDialogSkill.name }));
       setDeleteDialogSkill(null);
@@ -259,7 +261,9 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
           </div>
         </div>
         {skills.length > 0 ? <SettingsSidebarSearch value={query} onChange={setQuery} /> : null}
-        <McpSkillsCheckbox onChanged={() => { invalidateSkillsLoadCache(settingsDirectory); void loadSkills(settingsDirectory); }} />
+        <SettingsAnchorGate id="skills.mcp">
+          <McpSkillsCheckbox onChanged={() => { invalidateSkillsLoadCache(settingsDirectory); void loadSkills(settingsDirectory); }} />
+        </SettingsAnchorGate>
       </div>
 
       <ScrollableOverlay outerClassName="flex-1 min-h-0" className="space-y-1 px-3 py-2 overflow-x-hidden">

@@ -1,3 +1,4 @@
+import { LeaveWorkStatusContext } from '@/components/chat/work-status/leaveWorkStatus';
 import React from 'react';
 
 import { WorkStatusPanel } from '@/components/chat/work-status/WorkStatusPanel';
@@ -29,15 +30,17 @@ export const MobileWorkStatusSheet: React.FC<{ open: boolean; onClose: () => voi
       headerActions={<div ref={setSectionControlsHost} className="flex items-center" />}
     >
       <ErrorBoundary>
-        <WorkStatusPanel
-          sessionId={currentSessionId ?? null}
-          directory={isManagedChat ? null : effectiveDirectory}
-          repositoryEnabled={!isManagedChat}
-          visible={open}
-          presentation="sheet"
-          sectionControlsHost={sectionControlsHost}
-          prewarmPrStatus
-        />
+        <LeaveWorkStatusContext.Provider value={onClose}>
+          <WorkStatusPanel
+            sessionId={currentSessionId ?? null}
+            directory={isManagedChat ? null : effectiveDirectory}
+            repositoryEnabled={!isManagedChat}
+            visible={open}
+            presentation="sheet"
+            sectionControlsHost={sectionControlsHost}
+            prewarmPrStatus
+          />
+        </LeaveWorkStatusContext.Provider>
       </ErrorBoundary>
     </MobileOverlayPanel>
   );

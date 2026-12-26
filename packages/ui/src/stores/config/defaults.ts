@@ -4,7 +4,7 @@ import { type DesktopSettings } from '@/lib/desktop';
 import { markStartupTrace } from '@/lib/startupTrace';
 import { loadDesktopSettings } from '@/lib/persistence';
 import type { StoreApi } from 'zustand';
-import { type ConfigSlice, type ConfigStore, type DirectoryScopedConfig } from './types';
+import { type ConfigSlice, type ConfigStore, type DirectoryScopedConfig, type SttProvider } from './types';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { fromDirectoryKey } from './directories';
 import { getProjectDefaultsForConfigDirectory, isChatDraftOpen } from './projectDefaults';
@@ -26,7 +26,8 @@ interface OpenChamberDefaults {
     messageStreamTransport?: 'auto' | 'ws' | 'sse';
     dictationEnabled?: boolean;
     dictationAutoSend?: boolean;
-    sttProvider?: 'local' | 'openai-compatible';
+    sttProvider?: SttProvider;
+    sttOpencodeModel?: string;
     sttServerUrl?: string;
     sttEndpointPath?: string;
     sttKeyProvider?: string;
@@ -100,6 +101,7 @@ const toOpenChamberDefaults = (data: DesktopSettings): OpenChamberDefaults => {
         dictationEnabled: data.dictationEnabled,
         dictationAutoSend: data.dictationAutoSend,
         sttProvider: data.sttProvider,
+        sttOpencodeModel: data.sttOpencodeModel,
         sttServerUrl: data.sttServerUrl,
         sttEndpointPath: data.sttEndpointPath,
         sttKeyProvider: data.sttKeyProvider,
@@ -215,6 +217,7 @@ export const createSettingsDefaults: ConfigSlice<
                 dictationEnabled: typeof defaults.dictationEnabled === 'boolean' ? defaults.dictationEnabled : state.dictationEnabled,
                 dictationAutoSend: defaults.dictationAutoSend ?? state.dictationAutoSend,
                 sttProvider: defaults.sttProvider ?? state.sttProvider,
+                sttOpencodeModel: defaults.sttOpencodeModel ?? state.sttOpencodeModel,
                 sttServerUrl: defaults.sttServerUrl ?? state.sttServerUrl,
                 sttModel: defaults.sttModel ?? state.sttModel,
                 sttEndpointPath: defaults.sttEndpointPath ?? state.sttEndpointPath,

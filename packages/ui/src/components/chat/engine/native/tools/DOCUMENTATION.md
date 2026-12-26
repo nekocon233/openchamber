@@ -14,6 +14,13 @@ expanded body uses the same React component as the React transcript.
   ownership of the children they mount.
 - A live duration subscribes to the shared clock only while it displays time
   that changes, and a tick updates only its text node.
+- A running tool's title uses the shared shimmer mask while the animated
+  indicators setting is on. `busyTitle` owns the slot, so static and
+  expandable rows share it, and the slot is released when the row stops
+  running or errors, when the row is disposed, and while the transcript is
+  suspended (`toolRows.clockPaused`). A call whose permission is pending keeps
+  its title still (`toolRows.callsAwaitingPermission`); a row that groups calls
+  shimmers while any of them runs without waiting.
 - The message expansion cache lives outside either renderer. A row announces
   `openchamber:row-expand` before changing its expanded state.
 - An expanded body restored from cache mounts immediately. A newly opened body
@@ -52,6 +59,14 @@ RTL box around LTR-isolated text, so clipping keeps the path's tail
 direction from text direction*). The read row keeps `toolPath`, the folder,
 separator and name spans of `renderReadFilePath`. One shared helper would
 break parity with one of the two React rows.
+
+### Why a shimmering tool title keeps its dimmed opacity
+
+A running title is already dimmed with `opacity-70`, and that dimming does not
+depend on the setting. The sweep rides on top of it, so it reads fainter than
+the status label's, and a turn that runs several tools at once stays quieter
+than its one status line. Removing the dimming would also change how a running
+title looks with the setting off.
 
 ### Why tool buttons use the list tooltip
 

@@ -15,6 +15,7 @@ import {
 } from '@/sync/sync-context';
 import { normalizePath } from '@/lib/pathNormalization';
 import { useUIStore } from '@/stores/useUIStore';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import {
   WorkStatusCollapsibleSection,
   WorkStatusRow,
@@ -80,10 +81,11 @@ export const WorkStatusTelemetrySection: React.FC<Props> = ({ sessionId, directo
   const effectiveDirectory = directory ?? syncDirectory;
   const store = useDirectoryStore(effectiveDirectory);
   const scope = JSON.stringify([runtimeKey, normalizePath(effectiveDirectory), sessionId]);
+  const archived = useGlobalSessionsStore((state) => Boolean(sessionId && state.entityById.get(sessionId)?.time?.archived !== undefined));
   const status = useDirectorySync(
     React.useCallback((state) => sessionId
-      ? state.session_status[sessionId]?.type ?? (state.sessionStatusReady && !state.sessionStatusInvalidated?.[sessionId] ? 'idle' : 'unknown')
-      : 'unknown', [sessionId]),
+      ? state.session_status[sessionId]?.type ?? (archived || (state.sessionStatusReady && !state.sessionStatusInvalidated?.[sessionId]) ? 'idle' : 'unknown')
+      : 'unknown', [archived, sessionId]),
     directory ?? undefined,
   );
   const hasRecords = useDirectorySync(

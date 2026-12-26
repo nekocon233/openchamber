@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createOutboxReader } from '../nodes/outbox-reader.js';
 import { workflowAgentResults } from '../nodes/workflow-agents.js';
@@ -198,6 +198,22 @@ describe('workflow agent router', () => {
     expect(starts.every((call) => call.input.requireSlot === true)).toBe(true);
   });
 
+  it('waits for a slot on the same machine when a squad resumes a named worker', async () => {
+    const requests = [];
+    const port = { drain() {}, call: async (node, request) => {
+      requests.push({ node, request });
+      if (requests.length === 1) throw new OpenChamberControlError('Busy', 409, { code: 'no_free_slot' });
+      return { afterIdleId: 'idle_one' };
+    } };
+    const router = createWorkflowAgentRouter({ local: fakeLocal(), machines: () => port, slotRetryMs: 1 });
+    await expect(router.followUp({
+      directory: KEY, runId: 'pool_a', agentKey: 'two', sessionId: 'ses_m1', requestId: 'next', signal: neverAborted(), text: 'Review',
+      readDelivered: (_, idle) => ({ state: 'completed', text: idle, errorMessage: '' }),
+    })).resolves.toMatchObject({ text: 'idle_one' });
+    expect(requests).toHaveLength(2);
+    expect(requests[1]).toEqual(requests[0]);
+  });
+
   it('stops waiting for a slot when the run stops', async () => {
     const machine = fakeMachine({ busyStarts: 1_000 });
     const router = createWorkflowAgentRouter({ local: fakeLocal(), machines: () => machine.port, slotRetryMs: 5 });
@@ -250,8 +266,9 @@ const setupRun = async (machine, dataDir, { fsPromises = fs, maxConcurrentAgents
   const saves = [];
   const save = store.save;
   store.save = async (run) => {
-    await save(run);
+    const pruned = await save(run);
     for (const watcher of saves) watcher.check(run);
+    return pruned;
   };
   const savedWhen = (check) => {
     const watcher = signalWhen(check);
@@ -622,6 +639,8 @@ describe('placement in a workflow run', () => {
       await machine.when('workflow-agent.start');
       const current = await localDone;
       expect(current.agents.find((agent) => agent.label === 'remote')?.state).toBe('queued');
+      await vi.waitFor(() => expect(runtime.hasRunnableWork(() => true)).toBe(false));
+      expect(runtime.hasLiveRun()).toBe(true);
     } finally {
       await runtime.stop({ runId: proposed.runId });
       await reported;

@@ -10,7 +10,9 @@ import { parseModelIdentifier } from '@/lib/modelIdentifier';
 import { trackerPresentation } from '@/lib/trackers/presentation';
 import type { TrackerDescriptor } from '@/lib/trackers/types';
 import type { ChangeRequestTerm, SourceControlProviderDescriptor } from '@/lib/source-control/providers/descriptor';
-import type { SettingsPageSlug, SettingsRuntimeContext } from './metadata';
+import type { SettingsPageSlug } from './metadata';
+import type { SettingsSearchAvailabilityContext } from './search-availability';
+export type { SettingsSearchAvailabilityContext } from './search-availability';
 import { getSettingsPageMeta } from './metadata';
 import { OPENCHAMBER_TOOLS_SEARCH_ITEMS } from './search-openchamber-tools';
 import { TRANSCRIPT_SEARCH_ITEMS } from './search-transcript';
@@ -18,6 +20,8 @@ import { CODEX_SETTINGS_SEARCH_ITEMS } from './search-codex';
 import { WORKSPACE_PANEL_SEARCH_ITEMS } from './search-workspace-panels';
 import { GENERAL_ENVIRONMENT_SEARCH_ITEMS } from './search-general-environment';
 import { CHAT_ACTIVITY_SEARCH_ITEMS } from './search-chat-activity';
+import { CHAT_ASSISTANCE_SEARCH_ITEMS } from './search-chat-assistance';
+import { CHAT_IMAGE_SEARCH_ITEMS } from './search-chat-images';
 import { CHAT_SENDING_SEARCH_ITEMS } from './search-chat-sending';
 import { SESSION_DEFAULTS_SEARCH_ITEMS } from './search-session-defaults';
 import { SIDEBAR_SESSION_SEARCH_ITEMS } from './search-sidebar-sessions';
@@ -30,6 +34,9 @@ import { DESKTOP_APP_SEARCH_ITEMS } from './search-desktop-app';
 import { REMOTE_MACHINE_SEARCH_ITEMS } from './search-remote-machines';
 import { NOTIFICATION_SEARCH_ITEMS } from './search-notifications';
 import { PANEL_SIDES_SEARCH_ITEMS } from './search-panel-sides';
+import { GIT_SEARCH_ITEMS } from './search-git';
+import { APPEARANCE_SPACING_SEARCH_ITEMS, LOCALE_SEARCH_ITEMS } from './search-appearance';
+import { TOUR_SEARCH_ITEM } from './search-tour';
 
 type SettingsSearchTitle =
   | { titleKey: I18nKey; titleParams?: I18nParams; literalTitle?: never }
@@ -41,6 +48,7 @@ export type SettingsSearchItem = SettingsSearchTitle & {
   descriptionKey?: I18nKey;
   descriptionParams?: I18nParams;
   keywords?: string[];
+  keywordsOutsideVSCode?: string[];
   isAvailable?: (ctx: SettingsSearchAvailabilityContext) => boolean;
 };
 
@@ -50,18 +58,6 @@ export type SettingsSearchResult = SettingsSearchItem & {
   pageTitle: string;
 };
 
-export interface SettingsSearchAvailabilityContext extends SettingsRuntimeContext {
-  overviewFeatureAvailable?: boolean;
-  voiceSettings?: Pick<ReturnType<typeof useConfigStore.getState>,
-    'showMessageTTSButtons' | 'autoReadAloudEnabled' | 'voiceProvider' | 'dictationEnabled' | 'sttProvider'>;
-  workspaceLayout?: 'classic' | 'editor';
-  chatTranscriptStyle?: 'openchamber' | 'claude-code';
-  isDesktopLocalOrigin: boolean;
-  isMac: boolean;
-  isWindows: boolean;
-  isLinux: boolean;
-  outboundProxySupported?: boolean;
-}
 const isTunnelManagementAvailable = (ctx: SettingsSearchAvailabilityContext): boolean => !ctx.enterpriseMode;
 
 export const shortcutSearchItemId = (actionId: string): string => `shortcuts.action.${actionId}`;
@@ -107,25 +103,8 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
   },
   ...CODEX_SETTINGS_SEARCH_ITEMS,
   ...TRANSCRIPT_SEARCH_ITEMS,
-  {
-    id: 'appearance.language',
-    page: 'appearance',
-    titleKey: 'settings.appearance.language.label',
-    descriptionKey: 'settings.appearance.language.description',
-    keywords: ['locale', 'translation', 'ui language'],
-  },
-  {
-    id: 'appearance.time-format',
-    page: 'appearance',
-    titleKey: 'settings.openchamber.visual.field.timeFormat',
-    keywords: ['clock', '12h', '24h'],
-  },
-  {
-    id: 'appearance.week-start',
-    page: 'appearance',
-    titleKey: 'settings.openchamber.visual.field.weekStartsOn',
-    keywords: ['calendar', 'monday', 'sunday'],
-  },
+  TOUR_SEARCH_ITEM,
+  ...LOCALE_SEARCH_ITEMS,
   {
     id: 'appearance.color-mode',
     page: 'appearance',
@@ -276,12 +255,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     titleKey: 'settings.openchamber.visual.field.editorFontSize',
     keywords: ['editor', 'font', 'text size', 'code'],
   },
-  {
-    id: 'appearance.spacing-density',
-    page: 'appearance',
-    titleKey: 'settings.openchamber.visual.field.spacingDensity',
-    keywords: ['density', 'compact', 'comfortable', 'spacing'],
-  },
+  ...APPEARANCE_SPACING_SEARCH_ITEMS,
   {
     id: 'appearance.input-bar-offset',
     page: 'appearance',
@@ -379,32 +353,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     titleKey: 'settings.openchamber.visual.section.messageStreamTransport',
     keywords: ['streaming', 'sse', 'websocket'],
   },
-  {
-    id: 'chat.session-recap',
-    page: 'chat',
-    titleKey: 'settings.openchamber.visual.field.sessionRecap',
-    keywords: ['recap', 'assist', 'small model', 'summary'],
-  },
-  {
-    id: 'chat.session-assistance',
-    page: 'chat',
-    titleKey: 'settings.openchamber.visual.section.sessionAssistance',
-    keywords: ['recap', 'suggestion', 'subagent'],
-  },
-  {
-    id: 'chat.session-suggestion',
-    page: 'chat',
-    titleKey: 'settings.openchamber.visual.field.sessionSuggestion',
-    keywords: ['suggestion', 'assist', 'small model', 'follow up'],
-  },
-  {
-    id: 'chat.session-review-offer',
-    page: 'chat',
-    titleKey: 'settings.openchamber.visual.field.sessionReviewOffer',
-    descriptionKey: 'settings.openchamber.visual.field.sessionReviewOfferInfo',
-    keywords: ['review', 'walkthrough', 'changes', 'diff', 'jev', 'classification'],
-    isAvailable: (ctx) => !ctx.isVSCode,
-  },
+  ...CHAT_ASSISTANCE_SEARCH_ITEMS,
   ...SESSION_GOAL_SEARCH_ITEMS,
   {
     id: 'chat.reasoning-traces',
@@ -470,11 +419,11 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['copy', 'clipboard', 'plain text', 'markdown', 'selection'],
   },
   {
-    id: 'chat.selection-approval-text',
+    id: 'chat.selection-quick-replies',
     page: 'chat',
-    titleKey: 'settings.openchamber.visual.field.selectionApprovalText',
-    descriptionKey: 'settings.openchamber.visual.field.selectionApprovalTextInfo',
-    keywords: ['lgtm', 'sounds good', 'approval', 'feedback', 'selection', 'citation', 'comment', 'thumbs up', '👍'],
+    titleKey: 'settings.openchamber.visual.field.selectionQuickReplies',
+    descriptionKey: 'settings.openchamber.visual.field.selectionQuickRepliesInfo',
+    keywords: ['quick reply', 'quick replies', 'selection', 'citation', 'comment', 'approval', 'lgtm', 'thumbs up', '👍'],
   },
   {
     id: 'chat.inline-assistant-actions',
@@ -495,13 +444,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     titleKey: 'settings.openchamber.visual.field.allowPromptingSubagentSessions',
     keywords: ['subagent', 'read only', 'prompt', 'banner'],
   },
-  {
-    id: 'chat.save-pasted-images',
-    page: 'chat',
-    titleKey: 'settings.openchamber.visual.field.savePastedImagesAsFiles',
-    descriptionKey: 'settings.openchamber.visual.field.savePastedImagesAsFilesInfo',
-    keywords: ['image', 'screenshot', 'paste', 'vision', 'text-only', 'model', 'path', 'attachment', 'file', 'link'],
-  },
+  ...CHAT_IMAGE_SEARCH_ITEMS,
   ...CHAT_ACTIVITY_SEARCH_ITEMS,
   {
     id: 'chat.dotfiles',
@@ -630,7 +573,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     page: 'sessions',
     titleKey: 'settings.openchamber.defaults.compaction.buffer',
     descriptionKey: 'settings.openchamber.defaults.compaction.bufferInfo',
-    keywords: ['compaction', 'compact', 'buffer', 'threshold', 'context limit', 'context window', 'summary', 'tokens'],
+    keywords: ['compaction', 'compact', 'compact at', 'buffer', 'threshold', 'percentage', 'context limit', 'context window', 'summary', 'tokens'],
   },
   {
     id: 'sessions.compaction-keep',
@@ -886,31 +829,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['category', 'categories', 'task type', 'routing'],
     isAvailable: (ctx) => !ctx.isVSCode && ctx.routingAvailable && !ctx.jevBlockedByEnterprise,
   },
-  {
-    id: 'git.identities',
-    page: 'git',
-    titleKey: 'settings.gitIdentities.page.section.title',
-    descriptionKey: 'settings.gitIdentities.page.empty.description',
-    keywords: ['identity', 'profile', 'author', 'email', 'credentials', 'account', 'transport', 'ssh', 'ssh key', 'signing', 'commit signing', 'ssh signing', 'gpg'],
-  },
-  {
-    id: 'git.changes-view',
-    page: 'git',
-    titleKey: 'settings.openchamber.git.changesViewTitle',
-    keywords: ['changes', 'flat list', 'tree view'],
-  },
-  {
-    id: 'git.gitmoji',
-    page: 'git',
-    titleKey: 'settings.openchamber.git.enableGitmoji',
-    keywords: ['commit', 'emoji'],
-  },
-  {
-    id: 'git.gitignored-files',
-    page: 'git',
-    titleKey: 'settings.openchamber.git.showGitignored',
-    keywords: ['ignored', 'files', 'gitignore'],
-  },
+  ...GIT_SEARCH_ITEMS,
   {
     id: 'usage.work-status-panel',
     page: 'usage',
@@ -1015,7 +934,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     page: 'projects',
     titleKey: 'settings.projects.environment.title',
     descriptionKey: 'settings.projects.environment.info',
-    keywords: ['environment', 'env', 'variables', 'direnv', 'devenv', 'nix', 'envrc', 'path', 'terminal', 'git hooks', 'agent', 'shell', 'bash'],
+    keywords: ['environment', 'env', 'variables', 'direnv', 'devenv', 'nix', 'envrc', 'path', 'terminal', 'git hooks', 'agent', 'shell', 'bash', 'secret', 'saved secrets', 'api key', 'token'],
     isAvailable: (ctx) => !ctx.isVSCode,
   },
   {
@@ -1590,6 +1509,7 @@ export function buildSettingsSearchResults({
       description,
       getPageTitle(item.page),
       ...(item.keywords ?? []),
+      ...(runtimeCtx.isVSCode ? [] : item.keywordsOutsideVSCode ?? []),
     ].filter(Boolean).join(' '));
 
     if (!terms.every((term) => haystack.includes(term))) {

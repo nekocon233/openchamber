@@ -1,10 +1,13 @@
 import { getTrustRefusal } from './client.js';
 import { isEnterpriseMode } from '../enterprise-mode.js';
+import { readTitleModel } from './title-model.js';
 import type { Application } from '../shared/http-contracts.js';
 import type { GenerationOptions } from './index.js';
 
 type GenerationFields = Partial<Pick<GenerationOptions,
-  'prompt' | 'system' | 'maxOutputTokens' | 'model' | 'directory' | 'preferredProviderID' | 'preferredModelID'>>;
+  'prompt' | 'system' | 'maxOutputTokens' | 'model' | 'directory' | 'preferredProviderID' | 'preferredModelID'>> & { purpose?: unknown };
+
+const SESSION_TITLE_PURPOSE = 'session-title';
 
 export type SmallModelRouteService = Pick<typeof import('./index.js'),
   'describeSmallModel' | 'listAuthenticatedProviders' | 'listAuthenticatedNativeProviders' | 'generateSmallModelText'>;
@@ -36,13 +39,19 @@ export function registerSmallModelRoutes(app: Application, { getSmallModelServic
         return;
       }
       const directory = isString(req.query.directory) ? req.query.directory : undefined;
-      const resolved = await describeSmallModel({
+      const request = {
         directory,
         preferredProviderID: isString(req.query.providerID) ? req.query.providerID : undefined,
         preferredModelID: isString(req.query.modelID) ? req.query.modelID : undefined,
-      });
+      };
+      const resolved = await describeSmallModel(request);
+      const titleModel = resolved ? null : readTitleModel();
+      const titles = titleModel
+        ? await describeSmallModel({ ...request, overrideModel: `${titleModel.providerID}/${titleModel.modelID}` })
+        : resolved;
       res.json({
         available: Boolean(resolved),
+        titlesAvailable: Boolean(titles),
         model: resolved,
         authenticatedProviders: await listAuthenticatedProviders(directory),
       });
@@ -64,12 +73,14 @@ export function registerSmallModelRoutes(app: Application, { getSmallModelServic
   app.post('/api/small-model/generate', async (req, res) => {
     try {
       const { generateSmallModelText } = await getSmallModelService();
-      const { prompt, system, maxOutputTokens, model, directory, preferredProviderID, preferredModelID } = hasGenerationFields(req.body) ? req.body : {};
+      const { prompt, system, maxOutputTokens, model, directory, preferredProviderID, preferredModelID, purpose } = hasGenerationFields(req.body) ? req.body : {};
+      const titleModel = purpose === SESSION_TITLE_PURPOSE ? readTitleModel() : null;
       const result = await generateSmallModelText({
         prompt,
         system,
         maxOutputTokens,
-        model,
+        model: titleModel ? `${titleModel.providerID}/${titleModel.modelID}` : model,
+        variant: titleModel?.variant,
         directory,
         preferredProviderID,
         preferredModelID,

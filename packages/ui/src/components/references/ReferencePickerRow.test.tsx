@@ -51,10 +51,10 @@ test('project PR rows name conflicts without treating blocked or unknown status 
   const status = (mergeable: boolean | null, mergeableState: string | null): CachedValue<GitHubPullStatus | null> => ({
     status: 'ready', value: { owner: 'acme', repo: 'app', number: 7, checks: null, mergeable, mergeableState },
   });
-  expect(render(status(false, 'dirty'))).toContain('Merge conflicts');
-  expect(render(status(null, 'dirty'))).toContain('Merge conflicts');
-  expect(render(status(null, 'blocked'))).not.toContain('Merge conflicts');
-  expect(render(status(null, 'unknown'))).not.toContain('Merge conflicts');
-  expect(render({ status: 'error', error: 'offline' })).not.toContain('Merge conflicts');
-  expect(render(status(false, 'dirty'), false)).not.toContain('Merge conflicts');
+  expect(render(status(false, 'dirty'))).toContain('Conflicts');
+  expect(render(status(null, 'dirty'))).toContain('Conflicts');
+  expect(render(status(null, 'blocked'))).not.toContain('Conflicts');
+  expect(render(status(null, 'unknown'))).not.toContain('Conflicts');
+  expect(render({ status: 'error', error: 'offline' })).not.toContain('Conflicts');
+  expect(render(status(false, 'dirty'), false)).not.toContain('Conflicts');
 });

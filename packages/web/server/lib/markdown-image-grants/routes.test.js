@@ -95,6 +95,48 @@ describe('session image assets', () => {
     );
   });
 
+  it('grants only the exact images saved by a completed generator', async () => {
+    const { app, directory, outsideRoot, fetchMock } = await createFixture();
+    const file = path.join(outsideRoot, 'render%20final.png');
+    const other = path.join(outsideRoot, 'render final.png');
+    await fs.writeFile(file, PNG);
+    await fs.writeFile(other, PNG);
+    const message = {
+      type: 'synthetic', id: 'msg_1', metadata: { source: 'generate_image', state: 'completed' },
+      text: `Image request finished. Saved image: ${file} (model).\n![ignored](${other})`,
+    };
+    fetchMock.mockImplementationOnce(async () => Response.json(message));
+    const response = await prepare(app, directory, [file, other]);
+    expect(response.body.results).toMatchObject([{ status: 'ready', path: await fs.realpath(file), outsideFileGrant: expect.any(String) }, { status: 'error' }]);
+    message.metadata.state = 'running';
+    fetchMock.mockImplementationOnce(async () => Response.json(message));
+    await request(app).post('/api/openchamber/sessions/ses_1/markdown-image-grants')
+      .send({ directory, messageId: 'msg_1', sources: [file] }).expect(404);
+  });
+
+  it('grants every clip a completed video job saved, and nothing else it names', async () => {
+    const { app, directory, outsideRoot, fetchMock } = await createFixture();
+    const mp4 = Buffer.from([0, 0, 0, 0x14, ...Buffer.from('ftypmp42'), 0, 0, 0, 0]);
+    const [first, second, other, comma] = ['cut.mp4', 'cut-1.mp4', 'other.mp4', 'one, two.mp4'].map((name) => path.join(outsideRoot, name));
+    await Promise.all([first, second, other, comma].map((file) => fs.writeFile(file, mp4)));
+    const message = {
+      type: 'synthetic', id: 'msg_1', metadata: { source: 'generate_video', state: 'completed', jobID: 'video_1', path: first },
+      text: `<background-result kind="video">\nVideo request finished. Saved 2 videos: ${first}, ${second}.\n</background-result>`,
+    };
+    fetchMock.mockImplementation(async () => Response.json(message));
+    const both = await prepare(app, directory, [first, second, other]);
+    expect(both.body.results).toMatchObject([
+      { status: 'ready', path: await fs.realpath(first), outsideFileGrant: expect.any(String) },
+      { status: 'ready', path: await fs.realpath(second), outsideFileGrant: expect.any(String) },
+      { status: 'error' },
+    ]);
+    message.text = `Video request finished. Saved video: ${comma}.`;
+    expect((await prepare(app, directory, [comma, first])).body.results).toMatchObject([{ status: 'ready' }, { status: 'error' }]);
+    message.metadata.state = 'error';
+    await request(app).post('/api/openchamber/sessions/ses_1/markdown-image-grants')
+      .send({ directory, messageId: 'msg_1', sources: [comma] }).expect(404);
+  });
+
   it('prepares workspace images and images anywhere outside it with one message fetch', async () => {
     const fixture = await createFixture({ sources: ['workspace.png'] });
     await fs.writeFile(path.join(fixture.directory, 'workspace.png'), PNG);
@@ -284,6 +326,23 @@ describe('session image assets', () => {
       { source: onPage, status: 'ready', path: onPage },
       { source: sibling, status: 'error' },
     ]);
+  });
+
+  it('grants a completed image inside a failed script only from its own result', async () => {
+    const fixture = await createFixture({ sources: [] });
+    const made = path.join(fixture.directory, 'made.png');
+    const failed = path.join(fixture.directory, 'failed.png');
+    await Promise.all([made, failed].map((file) => fs.writeFile(file, PNG)));
+    const image = (id, file, ok) => ({
+      tool: 'openchamber_image', status: 'completed',
+      metadata: { openchamberCallID: id, openchamber: { action: 'image.generate', ok, images: [{ path: file }] } },
+    });
+    fixture.fetchMock.mockResolvedValueOnce(Response.json({
+      id: 'msg_1', type: 'assistant', content: [{ type: 'tool', name: 'execute', id: 'outer',
+        state: { status: 'error', metadata: { toolCalls: [image('a', made, true), image('b', failed, false)] } } }],
+    }));
+    const response = await prepare(fixture.app, fixture.directory, [made, failed]);
+    expect(response.body.results).toEqual([{ source: made, status: 'ready', path: made }, { source: failed, status: 'error' }]);
   });
 
   it('authorizes the files a finished openchamber_image call saved, and no others', async () => {

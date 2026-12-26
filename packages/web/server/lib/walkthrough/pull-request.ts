@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { z } from 'zod';
+import { createHash } from 'node:crypto';
 import { sourceControlProviderDescriptors } from '../source-control/provider-descriptors.js';
 import { markGitHubAuthAccountInvalid } from '../github/auth.js';
 import { getOctokitForAccountId } from '../github/octokit.js';
@@ -100,6 +101,19 @@ interface PatchFields {
 
 const hasPatchFields = (value: Json): value is Json & PatchFields => value !== null;
 const isPatchText = (value: Json | undefined): value is string => typeof value === 'string';
+
+const DATA_URL = /^data:[^,]*;base64,/;
+
+const gitBlobId = (dataUrl: string) => {
+  const bytes = Buffer.from(dataUrl.replace(DATA_URL, ''), 'base64');
+  return createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+};
+
+const blobIdOf = (value: Json | undefined) => (isPatchText(value) && DATA_URL.test(value) ? gitBlobId(value) : null);
+
+const isFileVersions = (value: Json): value is { [key: string]: Json } => (
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+);
 
 const withOptionalFields = <T extends ChangeRequestReadInput>(
   input: T,
@@ -296,7 +310,9 @@ export async function getPullRequestFileContents(
     };
     if (revision) input.revision = revision;
     if (expectedHeadSha) input.expectedHeadSha = expectedHeadSha;
-    return readChangeRequestFile(input);
+    const result = await readChangeRequestFile(input);
+    if (!binary || !isFileVersions(result)) return result;
+    return { ...result, originalBlob: blobIdOf(result.original), modifiedBlob: blobIdOf(result.modified) };
   }
 
   if (readContext?.provider === 'gitlab') {

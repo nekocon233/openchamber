@@ -1,3 +1,5 @@
+import { graphqlRejection, providerRejection } from './mutation-errors.js';
+import { mergePullRequest as mergeWithExplicitRules } from './merge-pull-request.js';
 import { z } from 'zod';
 import { digestMutationInput } from '../source-control/mutation-executor.js';
 import { ForceMergePreflightError, forceMergePullRequest } from './force-merge.js';
@@ -14,6 +16,7 @@ import {
   requireGitHubPullRequest,
   requireGitHubRepoNetwork,
   requireProviderArray,
+  sameRepositoryName,
 } from './mappers.js';
 import { readPendingReview } from './review-draft.js';
 import {
@@ -87,23 +90,6 @@ const targetMatches = (expected: Pick<MutationTarget, 'number' | 'head' | 'base'
   && (expected.base === undefined || pr.base.ref === expected.base)
   && (expected.headSha === undefined || pr.head.sha === expected.headSha);
 
-const providerRejection = (cause: unknown) => {
-  const status = statusOf(cause);
-  if (status !== 403 && status !== 404 && status !== 405 && status !== 409 && status !== 422) return cause;
-  const data = failureFields(failureFields(failureFields(cause)?.response)?.data);
-  const first = isArray(data?.errors) ? data.errors[0] : undefined;
-  const detail = [first, failureFields(first)?.message, data?.message, failureFields(cause)?.message].find((value): value is string => isProviderString(value) && Boolean(value.trim()));
-  return mutationError(detail ?? 'GitHub refused the change', 'SOURCE_CONTROL_MUTATION_REJECTED', status);
-};
-
-// external: https://docs.github.com/en/graphql/overview/resource-limitations GraphQL can report a refused write in errors with HTTP 200.
-const graphqlRejection = (cause: unknown) => {
-  const errors = failureFields(cause)?.errors;
-  const matching = isArray(errors) ? errors.find((entry) => isProviderString(failureFields(entry)?.message)) : undefined;
-  const message = failureFields(matching)?.message;
-  return isProviderString(message) && message ? mutationError(message, 'SOURCE_CONTROL_MUTATION_REJECTED', 422) : providerRejection(cause);
-};
-
 const rejected = async <Result>(operation: () => Promise<Result>) => {
   try {
     return await operation();
@@ -171,6 +157,13 @@ function normalizeOperation(operation: string, body: SourceControlJsonObject, co
   if (operation === 'merge') {
     const method = requiredText(body.method, 'method');
     if (!isMergeMethod(method)) throw mutationError('merge method is invalid');
+    if (body.bypassRules !== undefined) {
+      const bypassRules = body.bypassRules;
+      if (bypassRules !== true && bypassRules !== false) throw mutationError('bypassRules is invalid');
+      if (body.force === true || (body.cancel !== undefined && body.cancel !== false)) throw mutationError('Conflicting merge options');
+      if (bypassRules) requiredText(context.target.headSha, 'target headSha');
+      return { input: { method, bypassRules }, digest: (target) => digestOf({ target, method, bypassRules }) };
+    }
     if (body.cancel !== undefined && body.cancel !== true && body.cancel !== false) {
       const cancel = cancelAutoMergeSchema.safeParse(body.cancel);
       if (!cancel.success || method !== 'squash' || body.force === true) throw mutationError('cancel is invalid');
@@ -846,9 +839,9 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
     const current = await octokit.rest.pulls.get({ owner: project.owner, repo: project.name, pull_number: requireField(target.number, 'number') });
     const pr = requireMutationPullRequest(current?.data, 'GitHub returned an invalid pull request', octokit);
     if (operation === 'merge') {
-      if ((input.force || input.cancelAutoMerge) && !targetMatches(target, pr)) return unknownOutcome();
+      if ((input.force || input.bypassRules || input.cancelAutoMerge) && !targetMatches(target, pr)) return unknownOutcome();
       if (pr.merged === true || isProviderString(pr.merged_at)) return { state: 'succeeded', result: { merged: true } };
-      if (input.force) return unknownOutcome();
+      if (input.force || input.bypassRules) return unknownOutcome();
       const { pull } = await readWaitingMerge(octokit, project, target);
       if (input.cancel) return !pull.isInMergeQueue && !pull.autoMergeRequest
         ? { state: 'succeeded', result: { merged: false, outcome: 'cancelled' } } : unknownOutcome();
@@ -880,7 +873,7 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
     if (!changeRequestNetworkTarget(projects, context.target.project, sameProject)) {
       throw mutationError('GitHub mutation target is outside the bound repository network', 'SOURCE_CONTROL_MUTATION_TARGET_INVALID', 409);
     }
-    return projects;
+    return { projects, projectOf: (repo: { owner: string; repo: string }) => repoProject(network?.find((entry) => entry.renamedFrom !== undefined && sameRepositoryName(entry.renamedFrom, repo)) ?? repo) };
   };
 
   const baseTarget = (context: ProviderMutationContext, project: Project) => ({
@@ -891,17 +884,17 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
   });
 
   const resolveNew = async (octokit: ReturnType<GitHubMutationOptions['octokitOf']>, context: ProviderMutationContext, operation: string, input: GitHubMutationInput): Promise<MutationStep['resolved']> => {
-    const projects = await resolveNetworkProjects(octokit, context);
+    const { projects, projectOf } = await resolveNetworkProjects(octokit, context);
     const expectedProject = context.target.project;
     if (operation === 'create') {
       if (input.remote) {
         const selected = (await resolveRepo(context.directory, input.remote))?.repo;
-        if (!selected || !sameProject(repoProject(selected), expectedProject)) {
+        if (!selected || !sameProject(projectOf(selected), expectedProject)) {
           throw mutationError('remote does not match the mutation target', 'SOURCE_CONTROL_MUTATION_TARGET_INVALID', 409);
         }
       }
       const sourceRepo = (await resolveRepo(context.directory, input.headRemote))?.repo;
-      const sourceProject = sourceRepo ? repoProject(sourceRepo) : null;
+      const sourceProject = sourceRepo ? projectOf(sourceRepo) : null;
       if (!sourceProject || !projects.some((project) => sameProject(project, sourceProject))) {
         throw mutationError('GitHub mutation source is outside the bound repository network', 'SOURCE_CONTROL_MUTATION_TARGET_INVALID', 409);
       }
@@ -1028,6 +1021,9 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
         return {};
       }
       case 'merge':
+        if (input.bypassRules !== undefined) return mergeWithExplicitRules({
+          octokit, project, target, method: requireField(input.method, 'method'), bypassRules: input.bypassRules,
+        });
         if (input.force) return forceMergePullRequest({
           octokit, nodeId: requireField(providerTarget.nodeId, 'pull request node id'), target, method: requireField(input.method, 'method'),
         });
@@ -1195,8 +1191,9 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
       const octokit = octokitOf(session);
       if (replayOf) {
         if (operation !== 'create') return { providerTarget: {}, target: replayOf.target };
+        const { projectOf } = await resolveNetworkProjects(octokit, context);
         const sourceRepo = (await resolveRepo(context.directory, input.headRemote))?.repo;
-        return { providerTarget: { sourceProject: sourceRepo ? repoProject(sourceRepo) : null }, target: replayOf.target };
+        return { providerTarget: { sourceProject: sourceRepo ? projectOf(sourceRepo) : null }, target: replayOf.target };
       }
       const resolved = await rejected(() => resolveNew(octokit, context, operation, input));
       if (operation === 'pending-review') {

@@ -17,6 +17,7 @@ import {
   getDefaultModelInfo,
   getSmallModelClient,
   getTrustRefusal,
+  isModelMissingFromGlobalCatalog,
   listModelInfos,
   listProviderInfos,
 } from './client.js';
@@ -24,6 +25,7 @@ import {
 const DEFAULT_TIMEOUT_MS = 60_000;
 
 export interface GenerationOptions {
+  selection?: 'configured-only' | 'explicit-only';
   prompt: unknown;
   system?: unknown;
   maxOutputTokens?: unknown;
@@ -92,6 +94,7 @@ type SmallModelInfo = Pick<Partial<ModelInfo>, 'variants' | 'settings' | 'enable
 };
 
 interface ModelContextOptions {
+  selection?: GenerationOptions['selection'];
   directory: string | undefined;
   model?: unknown;
   variant?: unknown;
@@ -118,6 +121,7 @@ interface OpenCodeModelContext {
 type ResolvedModelContext = NativeModelContext | OpenCodeModelContext;
 
 interface ResolutionOptions {
+  selection?: GenerationOptions['selection'];
   client: NonNullable<ReturnType<typeof getSmallModelClient>>;
   directory: string | undefined;
   model?: unknown;
@@ -302,11 +306,17 @@ const pickSmallModel = (models: ModelInfo[], accept: (model: ModelInfo) => boole
   return null;
 };
 
-const resolveSmallModel = async ({ client, directory, model, variant, preferredProviderID, preferredModelID }: ResolutionOptions): Promise<ResolvedModel | null> => {
+const resolveSmallModel = async ({ client, directory, model, variant, preferredProviderID, preferredModelID, selection }: ResolutionOptions): Promise<ResolvedModel | null> => {
   const models = await listModelInfos(client, directory);
   const isCallable = ({ providerID, modelID }: { providerID: unknown; modelID: unknown }) => !isAnonymousZenModel(findModelInfo(models, providerID, modelID));
 
   const explicit = parseModelRef(isString(model) ? model : undefined);
+  if (selection === 'explicit-only' && (!explicit || !isCallable(explicit))) return null;
+  if (selection === 'configured-only') {
+    const settings = readSmallModelSettingsOverride();
+    const configured = settings ?? await getConfiguredSmallModelRef(client);
+    return configured ? { ...configured, source: settings ? 'settings' : 'config' } : null;
+  }
   if (explicit && isCallable(explicit)) {
     const explicitVariant = asNonEmptyString(variant);
     if (explicitVariant) explicit.variant = explicitVariant;
@@ -426,12 +436,10 @@ const extractJsonText = (raw: string) => {
   }
 };
 
-const requestOptions = ({ timeoutMs, promptChars, signal }: {
-  timeoutMs: unknown;
-  promptChars: number;
+const requestOptions = ({ budgetMs, signal }: {
+  budgetMs: number;
   signal: AbortSignal | undefined;
 }) => {
-  const budgetMs = Number(timeoutMs) > 0 ? Number(timeoutMs) : generationBudgetMs(promptChars);
   const deadline = AbortSignal.timeout(budgetMs);
   return {
     budgetMs,
@@ -440,19 +448,22 @@ const requestOptions = ({ timeoutMs, promptChars, signal }: {
   };
 };
 
-export async function generateSmallModelText({ prompt, system, maxOutputTokens, model, variant: requestVariant, directory: rawDirectory, preferredProviderID, preferredModelID, responseSchema, timeoutMs, signal, onOverflow = 'truncate', authorizeNative }: GenerationOptions) {
+export async function generateSmallModelText({ prompt, system, maxOutputTokens, model, variant: requestVariant, directory: rawDirectory, preferredProviderID, preferredModelID, responseSchema, timeoutMs, signal, onOverflow = 'truncate', selection, authorizeNative }: GenerationOptions) {
   if (!isString(prompt) || !prompt.trim()) {
     throw Object.assign(new Error('prompt is required'), { statusCode: 400 });
   }
 
   const directory = isString(rawDirectory) ? rawDirectory : undefined;
+  const explicitBudget = Number(timeoutMs) > 0 ? Number(timeoutMs) : undefined;
   const context = await resolveModelContext({
     directory,
     model,
     variant: requestVariant,
+    selection,
     preferredProviderID,
     preferredModelID,
   });
+  signal?.throwIfAborted();
 
   if (!context) {
     throw Object.assign(
@@ -521,7 +532,7 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
   const withInstructions = (text: string) => [systemText, text, schemaText].filter(Boolean).join('\n\n');
   let fullPrompt = withInstructions(clamped.prompt);
 
-  const generationOptions = requestOptions({ timeoutMs, promptChars: fullPrompt.length, signal });
+  const generationOptions = requestOptions({ budgetMs: explicitBudget ?? generationBudgetMs(fullPrompt.length), signal });
   const unavailableMessage = `Model unavailable: ${resolved.providerID}/${resolved.modelID}`;
 
   const deadlineError = (cause: unknown) => Object.assign(
@@ -530,12 +541,14 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
   );
 
   const send = async () => {
+    generationOptions.signal.throwIfAborted();
     const model: NonNullable<ForwardedGenerationInput['model']> = { id: resolved.modelID, providerID: resolved.providerID };
     if (variant) model.variant = variant;
     const result = await client.experimental.generate.text(
       { prompt: fullPrompt, model },
       generationOptions,
     );
+    generationOptions.signal.throwIfAborted();
     return isString(result?.text) ? result.text : '';
   };
 
@@ -545,6 +558,7 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
         return await send();
       } catch (error) {
         if (generationOptions.deadline.aborted) throw deadlineError(error);
+        signal?.throwIfAborted();
         const refusal = getTrustRefusal(error);
         if (refusal) throw refusal;
         if (isProviderFailure(error) && isInputOverflow(error)) {
@@ -554,6 +568,24 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
           );
         }
         if (!isCatalogNotReady(error, resolved)) throw error;
+        if (
+          attempt === 1
+          && directory
+          && modelInfo
+          && hasCatalogErrorFields(error)
+          && error._tag === 'ModelNotFoundError'
+          && await isModelMissingFromGlobalCatalog(directory, resolved.providerID, resolved.modelID, generationOptions.signal)
+        ) {
+          throw Object.assign(
+            new Error(
+              `Model unavailable: ${resolved.providerID}/${resolved.modelID} is only configured in this project. `
+              + `Move the "${resolved.providerID}" provider to your global OpenCode config (~/.config/opencode/opencode.json) `
+              + 'or switch to the bundled OpenCode server.',
+            ),
+            { statusCode: 503, code: 'small-model-unavailable' },
+          );
+        }
+        if (generationOptions.deadline.aborted) throw deadlineError(error);
         if (attempt < unavailableRetryDelaysMs.length) {
           await delay(unavailableRetryDelaysMs[attempt], undefined, { signal: generationOptions.signal })
             .catch((delayError) => {

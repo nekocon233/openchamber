@@ -1,6 +1,5 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { ThemeBackdrop } from './ThemeBackdrop';
 import { Header } from './Header';
 import { EditorWorkspaceFit } from './EditorWorkspaceFit';
 import { useWorkspaceOverlay } from './editorWorkspaceSizing';
@@ -29,7 +28,8 @@ import { ContextPanelRail } from './ContextPanelRail';
 import { DetachedPanelRail } from './DetachedPanelRail';
 import { GuestHosts } from './GuestHosts';
 import { PluginPane } from './PluginPane';
-import { useGuestPages } from '@/hooks/useGuestSurfaces';
+import { useOpenGuestPage } from '@/hooks/useGuestSurfaces';
+import { resetGuestPageDirtyForRuntimeSwitch } from '@/lib/guests/page-dirty';
 import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { ErrorBoundary } from '../ui/ErrorBoundary';
 import { SessionSidebar } from '@/components/session/SessionSidebar';
@@ -48,6 +48,7 @@ import { useUpdatePolling } from '@/hooks/useUpdatePolling';
 import { useGuestUpdateNotice } from '@/hooks/useGuestUpdateNotice';
 import { useTerminalSessionKeepalive } from '@/hooks/useTerminalSessionKeepalive';
 import { useDeviceInfo } from '@/lib/device';
+import { WorkspaceFrame } from './WorkspaceFrame';
 import { cn } from '@/lib/utils';
 import { useOnDemandComponent } from '@/hooks/useOnDemandComponent';
 import { usePaletteShortcuts } from '@/hooks/usePaletteShortcuts';
@@ -147,7 +148,6 @@ const SessionsSidebar = React.memo<{ isMobile: boolean; editor?: boolean }>(({ i
             isMobile={isMobile}
             overlay={editor && floating}
             framed={editor}
-            className="border-border"
             topBar={editor ? undefined : <SidebarTopBar actionsSlotRef={setListControlsSlot} />}
             peek={peek}
         >
@@ -196,12 +196,14 @@ export const MainLayout: React.FC = () => {
     const isSpaceApplyDialogOpen = useSpacesStore((state) => state.applyDialog !== null);
     const isSpaceSetupOutputDialogOpen = useSpacesStore((state) => state.setupOutputDialog !== null);
     const openGuestPageId = useUIStore((state) => state.openGuestPageId);
-    const guestPages = useGuestPages();
-    const guestPage = guestPages.find((guest) => guest.id === openGuestPageId);
+    const guestPage = useOpenGuestPage(openGuestPageId);
     React.useEffect(() => {
-        if (openGuestPageId && !guestPage) useUIStore.getState().setOpenGuestPage(null);
+        if (openGuestPageId && !guestPage) useUIStore.getState().forceCloseGuestPage(openGuestPageId);
     }, [openGuestPageId, guestPage]);
-    React.useEffect(() => subscribeRuntimeEndpointChanged(() => useUIStore.getState().setOpenGuestPage(null)), []);
+    React.useEffect(() => subscribeRuntimeEndpointChanged(() => {
+        resetGuestPageDirtyForRuntimeSwitch();
+        useUIStore.getState().forceCloseGuestPage();
+    }), []);
     React.useEffect(() => followZonePlacementOfOtherWindows(), []);
     useContextWindowOwner();
     const rawContextPanelDetached = useContextWindowStore((state) => state.detached);
@@ -246,10 +248,7 @@ export const MainLayout: React.FC = () => {
     return (
         <DiagnosticDialogAvailableContext.Provider value><DiffWorkerProvider>
             <ProjectActionsProvider>
-            <div
-                data-page-scroll-lock="true"
-                className="main-content-safe-area relative flex h-[100dvh] bg-background"
-            >
+            <WorkspaceFrame>
                 <OnDemand needed={isCommandPaletteOpen} load={loadCommandPalette} onFailure={() => useUIStore.getState().setCommandPaletteOpen(false)} />
                 <OnDemand needed={isHelpDialogOpen} load={loadHelpDialog} onFailure={() => useUIStore.getState().setHelpDialogOpen(false)} />
                 <OnDemand needed={isProjectActionsDialogOpen} load={loadProjectActionsDialog} onFailure={() => useUIStore.getState().setProjectActionsDialogOpen(false)} />
@@ -270,10 +269,9 @@ export const MainLayout: React.FC = () => {
                 {/* Native start-side controls and the session entry points. */}
                 <TitlebarLeftControls />
                 {/* Classic's session column spans the header; editor's sits below it. */}
-                <div className="flex flex-1 overflow-hidden" data-page-scroll-lock="true">
+                <div className="oc-workspace flex flex-1 overflow-hidden" data-page-scroll-lock="true">
                     {!editorLayout && <SessionsSidebar isMobile={isMobile} />}
-                    <div className="relative flex flex-1 min-w-0 flex-col overflow-hidden" data-page-scroll-lock="true">
-                        <ThemeBackdrop />
+                    <div className="relative flex flex-1 min-w-0 flex-col overflow-y-clip" data-page-scroll-lock="true">
                         <Header />
                         <div className={cn('relative flex flex-1 min-h-0 overflow-hidden', railAtBottom && 'flex-col')} data-page-scroll-lock="true" data-workspace-frame="true">
                             {editorLayout && <SessionsSidebar isMobile={isMobile} editor />}
@@ -346,7 +344,7 @@ export const MainLayout: React.FC = () => {
                 {MotionTuningPanel ? (
                     <React.Suspense fallback={null}><MotionTuningPanel /></React.Suspense>
                 ) : null}
-            </div>
+            </WorkspaceFrame>
             </ProjectActionsProvider>
         </DiffWorkerProvider></DiagnosticDialogAvailableContext.Provider>
     );

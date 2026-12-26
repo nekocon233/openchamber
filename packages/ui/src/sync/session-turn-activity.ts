@@ -83,4 +83,4 @@ export const hasActiveSubagent = (sessionId: string, activeSessionIds: ReadonlyS
  * will wake it. The session's own run wins; a pause with both kinds of
  * background work reports the subagent.
  */
-export type SessionTurnActivity = 'running' | 'workflow' | 'subagent' | 'shell' | 'tasks' | 'image' | 'pullRequest' | 'extensionWait';
+export type SessionTurnActivity = 'running' | 'workflow' | 'subagent' | 'shell' | 'tasks' | 'video' | 'image' | 'pullRequest' | 'extensionWait';

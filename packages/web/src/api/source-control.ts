@@ -81,10 +81,10 @@ import type {
   RepositorySelector,
 } from '@openchamber/ui/lib/api/types';
 import { SourceControlInstanceAliasError, SourceControlInstanceOtherProviderError } from '@openchamber/ui/lib/api/types';
-import { runtimeFetch } from '@openchamber/ui/lib/runtime-fetch';
-import { boundReadQuery, machineScopeQuery } from './source-control-queries';
+import { machinePathOf } from '@openchamber/ui/lib/locations/location';
+import { runtimeFetch, type RuntimeFetchOptions } from '@openchamber/ui/lib/runtime-fetch';
+import { boundReadQuery, capabilitiesQuery, machineScopeQuery } from './source-control-queries';
 import { branchWriteFlags, createItemWrites, writeFlags } from './source-control-item-writes';
-import type { RuntimeFetchOptions } from '@openchamber/ui/lib/runtime-fetch';
 import { parseBindingResponse, resolveBindingReadiness } from '../../server/lib/source-control/binding-contract.js';
 import { normalizeOriginIdentity } from './source-control-origin';
 import { isProviderUserId } from '../../server/lib/source-control/provider-id.js';
@@ -406,11 +406,14 @@ export const post = <TResult extends ErrorResponse>(
   path: string,
   body: PostBody,
   query?: URLSearchParams,
-): Promise<TResult> => request<TResult>(fetch, identity, path, {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify(body),
-}, query);
+): Promise<TResult> => {
+  const directory = 'directory' in body ? body.directory : undefined;
+  return request<TResult>(fetch, identity, path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(directory ? { ...body, directory: machinePathOf(directory) } : body),
+  }, query ?? machineScopeQuery(directory));
+};
 
 export function mutationBody(
   payload: SourceControlMutationContext<SourceControlCreateMutationTarget>,
@@ -1082,8 +1085,8 @@ export const createWebSourceControlAPI = (options: WebSourceControlAPIOptions = 
       if (!response.ok) throw new Error(payload.error || response.statusText || 'Failed to list source control instances');
       return payload.instances.map(normalizeIdentity);
     },
-    capabilities: async (identity, directory): Promise<SourceControlCapabilities> => {
-      const payload = await request<SourceControlCapabilities & ErrorResponse>(fetch, identity, '/capabilities', {}, machineScopeQuery(directory));
+    capabilities: async (identity, directory, options): Promise<SourceControlCapabilities> => {
+      const payload = await request<SourceControlCapabilities & ErrorResponse>(fetch, identity, '/capabilities', {}, capabilitiesQuery(directory, options));
       const normalized = normalizeIdentity(payload.identity);
       return {
         identity: normalized,
@@ -1211,11 +1214,7 @@ export const createWebSourceControlAPI = (options: WebSourceControlAPIOptions = 
     },
     changeRequestCreate: async (payload: CreateChangeRequestInput) => {
       const identity = normalizeIdentity(payload);
-      const context = mutationBody(payload, identity, 'create');
-      const body: CreateBody = {
-        ...context,
-        title: payload.title,
-      };
+      const body: CreateBody = { ...mutationBody(payload, identity, 'create'), title: payload.title };
       if (payload.body !== undefined) body.body = payload.body;
       if (payload.draft !== undefined) body.draft = payload.draft;
       if (payload.remote) body.remote = payload.remote;

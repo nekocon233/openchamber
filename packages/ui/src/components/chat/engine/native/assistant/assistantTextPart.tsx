@@ -53,23 +53,63 @@ export function createAssistantTextPart(anchor: Comment, onShowPopup: (content: 
     let resultCard: IslandHandle | undefined;
     let markdownDirectory: string | undefined;
     let markdownLinks: NonNullable<NativeContext['assistant']>['guestLinks'] | null | undefined;
+    let markdownWidgets: NonNullable<NativeContext['assistant']>['inlineWidgets'] | null | undefined;
     let growth: HeightMotion | null = null;
+    let growthTarget: HTMLElement | null = null;
+
+    function computeDisplay(): string | undefined {
+        if (!input) return undefined;
+        const committed = resolveAssistantDisplayText({ textContent: source, throttledTextContent: revealed, isStreaming: streaming });
+        return streaming && display !== undefined && committed.length < display.length ? display : committed;
+    }
 
     function paintGrowing(force = false) {
-        const shown = !growth && element.isConnected && display !== undefined && !isInvisibleText(display) && !prefersReducedMotion();
-        const before = shown ? element.getBoundingClientRect().height : 0;
+        const nextDisplay = computeDisplay();
+        if (nextDisplay === undefined || (!force && nextDisplay === display)) return;
+        const canAnimate = !prefersReducedMotion() && element.closest('[data-timeline-reveal="pending"]') === null;
+        const shown = element.isConnected && display !== undefined && !isInvisibleText(display);
+        const prevCount = markdown?.blockCount ?? 0;
+        const prevLast = markdown?.lastBlock ?? null;
+        const measureBefore = canAnimate && shown && !growth;
+        const prevLastHeight = measureBefore && prevLast ? prevLast.getBoundingClientRect().height : 0;
+        const before = measureBefore ? element.getBoundingClientRect().height : 0;
         const shownBefore = display;
-        paint(force);
-        if (!shown || before <= 0 || display === shownBefore || !element.isConnected) return;
+        paint(force, nextDisplay);
+        if (!canAnimate || display === shownBefore || !element.isConnected) return;
+        const nextCount = markdown?.blockCount ?? 0;
+        const nextLast = markdown?.lastBlock ?? null;
+        if (growth) {
+            if (nextLast && nextLast !== growthTarget && nextCount > prevCount) {
+                growth.finish();
+            } else {
+                return;
+            }
+        }
+        let target: HTMLElement = element;
+        let from = before;
+        if (prevCount > 0 && nextLast && nextCount === prevCount && nextLast === prevLast) {
+            target = nextLast;
+            from = prevLastHeight;
+        } else if (prevCount > 0 && nextLast && nextCount === prevCount + 1 && nextLast !== prevLast) {
+            target = nextLast;
+            from = 0;
+        } else if (shown && before <= 0) {
+            return;
+        }
+        if (target.scrollHeight - from < 1) return;
+        growthTarget = target;
         growth = new HeightMotion({
-            element,
-            from: before,
+            element: target,
+            from,
             open: true,
             durationS: GROW_DURATION_S,
             fold: false,
-            natural: () => element.scrollHeight,
+            natural: () => target.scrollHeight,
             viewport: () => element.closest('[data-transcript]')?.getBoundingClientRect() ?? null,
-            onRest: () => { growth = null; },
+            onRest: () => {
+                growth = null;
+                growthTarget = null;
+            },
         });
     }
 
@@ -86,10 +126,10 @@ export function createAssistantTextPart(anchor: Comment, onShowPopup: (content: 
         resultCard = undefined;
     }
 
-    function paint(force = false) {
+    function paint(force = false, precomputed?: string) {
         if (!input) return;
-        const committed = resolveAssistantDisplayText({ textContent: source, throttledTextContent: revealed, isStreaming: streaming });
-        const nextDisplay = streaming && display !== undefined && committed.length < display.length ? display : committed;
+        const nextDisplay = precomputed ?? computeDisplay();
+        if (nextDisplay === undefined) return;
         if (!force && nextDisplay === display) return;
         display = nextDisplay;
         if (isInvisibleText(display)) {
@@ -123,15 +163,17 @@ export function createAssistantTextPart(anchor: Comment, onShowPopup: (content: 
             syncAttribute(element, 'data-reasoning-block-id', reasoning ? part.id || `${messageId}-reasoning` : undefined);
             syncAttribute(element, 'data-streaming-reply', streaming && !reasoning ? '' : undefined);
             const links = reasoning ? null : context.assistant?.guestLinks;
-            if (!markdown || markdownDirectory !== context.directory || markdownLinks !== links) {
+            const widgets = reasoning ? null : context.assistant?.inlineWidgets;
+            if (!markdown || markdownDirectory !== context.directory || markdownLinks !== links || markdownWidgets !== widgets) {
                 markdown?.dispose();
                 markdown?.element.remove();
                 markdownDirectory = context.directory;
                 markdownLinks = links;
+                markdownWidgets = widgets;
                 markdown = new NativeMarkdownView({
                     messageId, directory: context.directory, variant: reasoning ? 'reasoning' : 'assistant',
                     get sessionId() { return finalized ? input?.part.sessionID : undefined; },
-                    unsettledPart: !finalized, enableFileReferences: finalized, onShowPopup, guestLinks: links,
+                    unsettledPart: !finalized, enableFileReferences: finalized, onShowPopup, guestLinks: links, inlineWidgets: widgets,
                     theme: context.assistant?.theme,
                     onAsyncUpdate: () => context.islands.requestCommit?.(),
                 }, context.islands);

@@ -26,6 +26,8 @@ import type { NativeAgentConfigurationWrite, NativeAgentModel } from '@/lib/nati
 import type { NativeStatistics, NativeStatisticsQuery } from '@/lib/native-agents/stats-schemas';
 import type { DeepseekSetupStatus } from '@/lib/native-agents/deepseek';
 import type { NativeChecklistSnapshot, NativePlanSnapshot, NativeTaskOutput, NativeTaskSnapshot, NativeTodosSnapshot } from '@/lib/native-agents/task-schemas';
+import type { SettingsUpdatePayload, ProjectEntry } from './project-types';
+export type { SettingsUpdatePayload, ProjectEntry };
 import type { GitIdentityProfile, GitIdentitySummary } from './git-identity';
 import type { GitPathUnavailableReason } from './git-path-diff';
 import type { GitHubPendingReviewInput, GitHubPendingReviewState } from '../source-control/pendingReview';
@@ -282,7 +284,7 @@ export interface GitStatus {
   upstreamComparison?: GitRemoteComparison | null;
   files: GitStatusFile[];
   isClean: boolean;
-  unborn?: boolean;
+  unborn?: boolean; headCommit?: string | null;
   diffStats?: {
     staged: Record<string, { insertions: number; deletions: number }>;
     working: Record<string, { insertions: number; deletions: number }>;
@@ -1165,7 +1167,7 @@ export interface GitAPI {
   configureTransportBinding?(intent: GitTransportBindingIntent): Promise<GitTransportBindingResult>;
   removeTransportBinding?(intent: GitTransportBindingRemovalIntent): Promise<GitTransportBindingRemovalResult>;
   configureAuxiliaryBinding?(intent: GitAuxiliaryBindingIntent): Promise<GitAuxiliaryBindingResult>;
-  listGitStashes(directory: string): Promise<{ stashes: GitStashEntry[] }>;
+  listGitStashes(directory: string): Promise<{ stashes: GitStashEntry[]; hashActions?: import('./gitStash').GitStashHashActions }>;
   countGitStashFiles(directory: string, refs: string[]): Promise<{ counts: Record<string, number> }>;
   stashGitChanges(directory: string, options?: { message?: string }): Promise<{ success: boolean; created: boolean; message: string; output: string }>;
   applyGitStash(directory: string, options: { ref: string }): Promise<{ success: boolean; ref: string }>;
@@ -1312,28 +1314,6 @@ export interface FilesAPI extends BaseFilesAPI {
   createDirectory(path: string, options?: { directory?: string }): Promise<{ success: boolean; path: string }>;
 }
 
-export interface ProjectEntry {
-  id: string;
-  path: string;
-  label?: string;
-  labelSource?: 'auto' | 'manual';
-  icon?: string | null;
-  iconImage?: {
-    mime: string;
-    updatedAt: number;
-    source: 'custom' | 'auto';
-  } | null;
-  iconBackground?: string | null;
-  color?: string | null;
-  defaultAgent?: string;
-  defaultModel?: string;
-  defaultAgentCombinationId?: string;
-  defaultVariant?: string;
-  addedAt?: number;
-  lastOpenedAt?: number;
-  sidebarCollapsed?: boolean;
-}
-
 export type SidebarProjectEntry = Omit<ProjectEntry, 'lastOpenedAt' | 'sidebarCollapsed'>;
 
 export interface SidebarSessionFolder {
@@ -1438,6 +1418,9 @@ export interface FollowUpQueueClaim {
 }
 
 export interface FollowUpQueueItem {
+  action?: 'compact';
+  actionId?: string;
+  actionSelection?: 'captured';
   id: string;
   messageId: string | null;
   content: string;
@@ -1496,8 +1479,7 @@ export interface SettingsLoadResult {
 
 export interface SettingsAPI {
   load(): Promise<SettingsLoadResult>;
-  save(changes: Partial<SettingsPayload>, options?: { keepalive?: boolean }): Promise<SettingsPayload>;
-
+  save(changes: SettingsUpdatePayload, options?: { keepalive?: boolean }): Promise<SettingsPayload>;
   restartOpenCode?: () => Promise<{ restarted: boolean }>;
 }
 
@@ -1770,7 +1752,7 @@ export interface SourceControlAPI extends SourceControlBranchWrites, SourceContr
   resetRepositoryBinding(intent: SourceControlRepositoryBindingResetIntent): Promise<SourceControlBindingRead>;
   repositoryProviderBindingMutate(input: SourceControlProviderBindingMutation): Promise<SourceControlBindingRead>;
   authInstances(): Promise<SourceControlIdentity[]>;
-  capabilities(identity: SourceControlIdentity, directory?: string): Promise<SourceControlCapabilities>;
+  capabilities(identity: SourceControlIdentity, directory?: string, options?: { noDeviceGrant?: boolean }): Promise<SourceControlCapabilities>;
   authStatus(identity: SourceControlIdentity, directory?: string): Promise<SourceControlAuthStatus>;
   authStart(identity: SourceControlIdentity): Promise<SourceControlDeviceFlowStart>;
   authComplete(identity: SourceControlIdentity, flowId: string): Promise<SourceControlDeviceFlowComplete>;

@@ -7,13 +7,18 @@
 [![Discord](https://img.shields.io/badge/Discord-join.svg?style=flat&labelColor=100F0F&color=8B7EC8&logo=discord&logoColor=FFFCF0)](https://discord.gg/ZYRSdnwwKA)
 [![Support the project](https://img.shields.io/badge/Support-Project-black?style=flat&labelColor=100F0F&color=EC8B49&logo=patreon&logoColor=FFFCF0)](https://www.patreon.com/openchamber)
 
+> [!IMPORTANT]
+> 🎄 我们的团队将于 12 月 25 日至 1 月 2 日放假，回来后会继续处理 issue 和 PR。感谢你的耐心等待，祝节日快乐！
+
 <a href="https://www.blacksmith.sh/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/references/badges/blacksmith-dark.svg"><img src="docs/references/badges/blacksmith-light.svg" height="28" alt="CI powered by Blacksmith" /></picture></a>
 
-## 运行智能体工作，掌控全局，随处交付
+## 编程智能体之家
 
-**OpenChamber 是一个开源工作区，可在桌面、Web、VS Code 和移动设备上运行和审查 AI 编程工作。**
+**与一个智能体协作，或同时协调数十个。自由选择模型，在自己的机器上运行智能体，随时换台设备继续工作。**
 
-启动智能体工作，查看改动内容，并完成审查和发布。切换设备或离开时，项目和会话仍可继续使用。
+打开项目，让智能体排查一个 bug。你可以逐行审查修复方案，与另一个模型的方案做比较，也可以在手机上继续同一段对话。
+
+OpenChamber 是开源软件。桌面版和网页版均内置 OpenCode。如果你已在使用 Claude Code，可以通过 [Claude Agent](https://docs.openchamber.dev/zh-cn/integrations/#claude-code) 连接本机的 CLI。你也可以使用 [VS Code 扩展](packages/vscode/README.md)。
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/references/desktop_dark.png"><img src="docs/references/desktop_light.png" alt="OpenChamber 桌面应用"></picture>
 
@@ -31,6 +36,10 @@
 </details>
 
 ## 你可以用 OpenChamber 做什么
+
+### 把项目中的一个方向交给负责人
+
+[负责人](https://docs.openchamber.dev/zh-cn/leads/) 会协调其他智能体，检查工作成果，并决定下一步做什么。例如：“让上传在重启后能断点续传。让一个智能体复现问题，另一个负责修复。把测试通过的结果给我看。改 API 前先问我。”
 
 ### 自动持续推进的目标
 
@@ -107,7 +116,7 @@ chmod +x OpenChamber-*.AppImage
 ./OpenChamber-*.AppImage
 ```
 
-Linux AppImage 需要 FUSE（`libfuse.so.2`）。没有 FUSE 时，用 `APPIMAGE_EXTRACT_AND_RUN=1` 启动。
+直接运行 OpenChamber 的 `.AppImage` 需要 FUSE（`libfuse.so.2`）。没有 FUSE 时，请安装 `.deb` 或 `.rpm`，或者[解包 AppImage 并运行 `AppRun`](packages/docs/content/docs/zh-cn/install.mdx#桌面)。
 
 ### VS Code
 
@@ -181,7 +190,7 @@ OpenChamber 使用 [OpenCode](https://opencode.ai) 运行编程智能体。我�
 
 其余工作流由 OpenChamber 处理。你可以决定要尝试什么、让智能体保持方向、审查结果、从另一台设备连接，并发布改动。
 
-OpenChamber 是一个独立项目，与 OpenCode 团队没有隶属关系。
+OpenChamber 是由一个小团队开发的独立项目，与 OpenCode 团队没有隶属关系。
 
 ## 参与贡献
 

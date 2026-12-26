@@ -1,8 +1,8 @@
-import { resetGlobalBlockingRequests, useGlobalBlockingRequestsStore } from "../global-blocking-requests"
+import { resetGlobalBlockingRequests, settleBlockingRequest, useGlobalBlockingRequestsStore } from "../global-blocking-requests"
 import { describe, expect, test, afterEach, beforeEach, jest, mock } from "bun:test"
 import { create, type StoreApi } from "zustand"
 import type { SyncEvent, ToolTransition } from "@/lib/opencode/events"
-import type { FormRequest, PermissionRequest, ToolInput } from "@/lib/opencode/model"
+import type { FormRequest, PermissionRequest, Session, ToolInput } from "@/lib/opencode/model"
 
 const listPendingFormsCalls: Array<{ directories?: Array<string | null | undefined> }> = []
 const listPendingPermissionsCalls: Array<{ directories?: Array<string | null | undefined> }> = []
@@ -108,15 +108,19 @@ import {
   DEFERRED_QUESTION_NOTE,
   deriveRecoveredQuestions,
   noteLocalFormCancelled,
+  noteLocalFormReplied,
   noteQuestionFormSnapshot,
   resetRecoverableQuestions,
   submitRecoveredAnswer,
   useRecoverableQuestionsStore,
 } from "../recoverable-questions"
 import { cancelForm, deferQuestionsAfterSend, setActionRefs } from "../session-actions"
+import { recordDirectoryRecoveryEvent } from "../directory-recovery-snapshots"
 import { getRuntimeKey } from "@/lib/runtime-switch"
 import { sessionEvents } from "@/lib/sessionEvents"
 import { subscribeFileTreeChanges, type FileTreeChange } from "@/lib/fileTreeChanges"
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
+import { useProjectsStore } from "@/stores/useProjectsStore"
 const {
   createEventRoutingIndex,
   handleEvent,
@@ -125,6 +129,7 @@ const {
   setActiveSession,
   shouldResyncAfterStreamConnect,
 } = await import("../sync-context")
+const { resyncDetachedChildRequests } = await import("../blocking-request-recovery")
 
 function buildForm(overrides: Partial<FormRequest> = {}): FormRequest {
   return {
@@ -168,6 +173,24 @@ describe("resyncBlockingRequestsForDirectory", () => {
     pendingPermissionsShouldThrow = false
     resetRecoverableQuestions()
     setActiveSession("", "")
+  })
+
+  test("a re-read brings a settled id back to the cross-directory index, unless it settled during the read", async () => {
+    const indexed = () => useGlobalBlockingRequestsStore.getState().bySession.get("ses_a")?.forms.map(({ id }) => id) ?? []
+    resetGlobalBlockingRequests()
+    settleBlockingRequest("forms", "ses_a", buildForm().id)
+    let answer!: (forms: FormRequest[]) => void
+    pendingFormsInFlight = new Promise((resolve) => { answer = resolve })
+    const reading = resyncBlockingRequestsForDirectory("/repo", createDirectoryStore({}))
+    settleBlockingRequest("forms", "ses_a", buildForm().id)
+    answer([buildForm()])
+    await reading
+    expect(indexed()).toEqual([])
+    pendingFormsInFlight = undefined
+    pendingFormsResponse = [buildForm()]
+    await resyncBlockingRequestsForDirectory("/repo", createDirectoryStore({}))
+    expect(indexed()).toEqual([buildForm().id])
+    resetGlobalBlockingRequests()
   })
 
   test("calls listPendingForms and listPendingPermissions exactly once for the directory", async () => {
@@ -312,7 +335,7 @@ describe("resyncBlockingRequestsForDirectory", () => {
       },
     }])
     releaseStaleList([question])
-    expect(await recovery).toBe(true)
+    expect((await recovery).succeeded).toBe(true)
 
     expect(store.getState().form.ses_a).toBeUndefined()
     const [recovered] = deriveRecoveredQuestions(store.getState(), useRecoverableQuestionsStore.getState(), new Set(["ses_a"]))
@@ -347,7 +370,7 @@ describe("resyncBlockingRequestsForDirectory", () => {
     await cancelForm("ses_a", question.id)
     expect(store.getState().form.ses_a).toBeUndefined()
     releaseStaleList([question])
-    expect(await recovery).toBe(true)
+    expect((await recovery).succeeded).toBe(true)
 
     expect(store.getState().form.ses_a).toBeUndefined()
   })
@@ -439,6 +462,96 @@ describe("resyncBlockingRequestsForDirectory", () => {
     expect(store.getState().form["ses_a"]).toHaveLength(1)
     expect(store.getState().form["ses_a"]?.[0]?.id).toBe("frm_1")
     expect(listPendingPermissionsCalls).toHaveLength(1)
+  })
+
+  describe("detached children", () => {
+    const previousEntities = useGlobalSessionsStore.getState().entityById
+    const previousProjects = useProjectsStore.getState().projects
+    const record = (id: string, directory: string, parentID?: string): Session => ({
+      id, directory, parentID, projectID: "project-a", title: id, time: { created: 1, updated: 1 },
+      cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    })
+    const child = record("ses_child", "/lane", "ses_a")
+    const idleChild = record("ses_idle", "/idle-lane", "ses_a")
+
+    beforeEach(() => {
+      useProjectsStore.setState({ projects: [{ id: "project-a", path: "/repo", addedAt: 1 }] })
+      useGlobalSessionsStore.setState({ entityById: new Map([
+        ["ses_a", record("ses_a", "/repo")],
+        [child.id, child],
+        [idleChild.id, idleChild],
+      ]) })
+    })
+
+    afterEach(() => {
+      useGlobalSessionsStore.setState({ entityById: previousEntities })
+      useProjectsStore.setState({ projects: previousProjects })
+      resetGlobalBlockingRequests()
+    })
+
+    test("does not report an inactive detached candidate as listed", async () => {
+      const result = await resyncBlockingRequestsForDirectory("/repo", createDirectoryStore({}), ["ses_child"])
+      expect(result.succeeded).toBe(true)
+      expect(result.listedIds.has("ses_child")).toBe(false)
+      expect(listPendingFormsCalls).toHaveLength(0)
+      expect(listPendingPermissionsCalls).toHaveLength(0)
+    })
+
+    test("does not report a detached candidate as listed when its folder listing fails", async () => {
+      pendingPermissionsShouldThrow = true
+      const result = await resyncBlockingRequestsForDirectory("/repo", createDirectoryStore({}), ["ses_child"], { activeSessionIds: new Set(["ses_child"]) })
+      expect(result.succeeded).toBe(true)
+      expect(result.listedIds.has("ses_child")).toBe(false)
+      expect(listPendingPermissionsCalls).toEqual([{ directories: ["/lane"] }])
+    })
+
+    test("keeps a detached child's form that settled during the read out of the index, and adds a new one", async () => {
+      const answered = buildForm({ sessionID: child.id })
+      const asked = buildForm({ sessionID: child.id, id: "frm_new" })
+      let answer!: (forms: FormRequest[]) => void
+      pendingFormsInFlight = new Promise((resolve) => { answer = resolve })
+      const reading = resyncBlockingRequestsForDirectory("/repo", createDirectoryStore({}), [child.id], { activeSessionIds: new Set([child.id]) })
+      settleBlockingRequest("forms", child.id, answered.id)
+      answer([answered, asked])
+      await reading
+
+      expect(listPendingFormsCalls).toEqual([{ directories: ["/lane"] }])
+      expect(useGlobalBlockingRequestsStore.getState().bySession.get(child.id)?.forms.map(({ id }) => id)).toEqual([asked.id])
+    })
+
+    test("a detached child's re-read leaves its store and the index with the same waiting forms", async () => {
+      const [reposted, answered, asked] = ["frm_reposted", "frm_answered", "frm_asked"].map((id) => buildForm({ sessionID: child.id, id }))
+      const store = createDirectoryStore({})
+      let answer!: (forms: FormRequest[]) => void
+      pendingFormsInFlight = new Promise((resolve) => { answer = resolve })
+      settleBlockingRequest("forms", child.id, reposted.id)
+      const reading = resyncBlockingRequestsForDirectory("/repo", store, [child.id], { activeSessionIds: new Set([child.id]) })
+      for (const form of [asked, answered]) recordDirectoryRecoveryEvent(store, { type: "form.created", properties: { form } })
+      settleBlockingRequest("forms", child.id, answered.id)
+      noteLocalFormReplied(child.id, answered.id)
+      answer([reposted, answered])
+      await reading
+
+      const waiting = [asked.id, reposted.id]
+      expect(store.getState().form[child.id]?.map(({ id }) => id)).toEqual(waiting)
+      expect(useGlobalBlockingRequestsStore.getState().bySession.get(child.id)?.forms.map(({ id }) => id).sort()).toEqual(waiting)
+    })
+
+    test("covers only the detached child whose requests were listed", async () => {
+      const request = buildPermission({ sessionID: child.id })
+      pendingPermissionsResponse = [request]
+      const store = createDirectoryStore({
+        session: [record("ses_a", "/repo"), child, idleChild],
+        session_status: { ses_child: { type: "busy" } },
+        requestCoverage: new Set(["ses_a"]),
+      })
+
+      await resyncDetachedChildRequests("/repo", store)
+
+      expect(listPendingPermissionsCalls).toEqual([{ directories: ["/lane"] }])
+      expect(store.getState().permission.ses_child).toEqual([request])
+      expect(store.getState().requestCoverage).toEqual(new Set(["ses_a", "ses_child"]))
+    })
   })
 
   test("refreshes Git once when a mutating tool settles, from a snapshot or a live transition", () => {

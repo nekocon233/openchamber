@@ -23,7 +23,7 @@ mock.module('@/lib/router/openSessionFromRoute', () => ({
   openSession: async () => undefined,
   openSessionLink: async () => undefined,
 }));
-mock.module('@/hooks/useEffectiveDirectory', () => ({ useEffectiveDirectory: () => '/project', resolveEffectiveDirectory: () => '/project' }));
+mock.module('@/hooks/useEffectiveDirectory', () => ({ useEffectiveDirectory: () => '/project', useChatColumnDirectory: () => '/project', useVisibleDirectory: () => '/project', resolveEffectiveDirectory: () => '/project' }));
 // Its hooks pull in the session side panel and the stores behind it; these tests draw no tracker chips.
 mock.module('@/components/sourceBoard/openTrackerItem', () => ({
   trackerTargetOfUrl: () => null,
@@ -38,7 +38,7 @@ mock.module('@/components/sourceBoard/openTrackerItem', () => ({
 }));
 mock.module('@/hooks/useRuntimeAPIs', () => ({ useRuntimeAPIs: () => ({ runtime: { isVSCode: false }, editor: undefined }) }));
 const openedLinks: string[] = [];
-mock.module('./useOpenChatLink', () => ({ useOpenChatLink: () => (href: string) => { openedLinks.push(href); } }));
+mock.module('./useOpenChatLink', () => ({ isHostedMobileLoopbackLink: () => false, useOpenChatLink: () => (href: string) => { openedLinks.push(href); } }));
 let currentTheme = getDefaultTheme(false);
 mock.module('@/contexts/useThemeSystem', () => ({ useOptionalThemeSystem: () => ({ currentTheme }), useThemeSystem: () => ({ currentTheme }) }));
 mock.module('./message/FadeInOnReveal', () => ({ FadeInOnReveal: ({ children }: { children: React.ReactNode }) => children }));
@@ -185,14 +185,19 @@ test('on the phone a file link also opens the files drawer (#5486)', async () =>
   const open = spyOn(state, 'openContextFile');
   const { DedicatedMobileAppProvider } = await import('@/apps/mobileAppContext');
   let filesOpened = 0;
-  const actions = { openWorkspaceTab: () => {}, openChangeRequest: () => {}, closeWorkStatusSheet: () => {}, openChanges: () => undefined, openFiles: () => { filesOpened += 1; }, openSourceBoard: () => undefined, openPlan: () => undefined, openReceivedPage: () => undefined };
+  const network = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    if (String(input).includes('/api/fs/stat')) return Response.json({ path: '/project/README.md', isFile: true });
+    return new Response(null, { status: 404 });
+  });
+  const actions = { openWorkspaceTab: () => {}, openChangeRequest: () => {}, closeWorkStatusSheet: () => {}, openChanges: () => undefined, openFiles: () => { filesOpened += 1; }, openSourceBoard: () => undefined, openPlan: () => undefined, openSharedPage: () => undefined };
   try {
     const content = React.createElement(Renderer.MarkdownContent, { content: '[View README.md](README.md)', directory: '/project', enableFileReferences: true, settled: true });
     await act(() => root.render(React.createElement(I18nProvider, null, React.createElement(DedicatedMobileAppProvider, { actions, children: content }))));
-    await act(() => { host.querySelector<HTMLElement>('a')?.click(); });
+    await act(async () => { host.querySelector<HTMLElement>('a')?.click(); await new Promise((done) => setTimeout(done, 0)); });
     expect(open.mock.calls).toEqual([['/project', '/project/README.md']]);
     expect(filesOpened).toBe(1);
   } finally {
+    network.mockRestore();
     open.mockRestore();
   }
 });
@@ -235,7 +240,7 @@ test('remote media labels use chat navigation and retain modified-click defaults
   expect(openedLinks).toHaveLength(1);
 });
 
-test('links keep the old renderer behaviour: inert when unsafe, bare URLs LTR, framed favicons, footnotes scroll in place', async () => {
+test('unsafe links stay inert, bare URLs read LTR, icons sit before links and footnotes scroll in place', async () => {
   openedLinks.length = 0;
   await render('[bad](javascript:alert(1)) https://example.com/docs [named](https://example.com/page)\n\nNote[^1]\n\n[^1]: The note.');
   const anchors = Array.from(host.querySelectorAll('a'));
@@ -245,13 +250,12 @@ test('links keep the old renderer behaviour: inert when unsafe, bare URLs LTR, f
   const bare = anchors.find((anchor) => anchor.textContent === 'https://example.com/docs');
   expect(bare?.getAttribute('dir')).toBe('ltr');
   expect(anchors.find((anchor) => anchor.textContent === 'named')?.hasAttribute('dir')).toBe(false);
-  // The favicon sits before its link in a frame, loads lazily and is not part of the link.
+  // The frame starts with a local globe. No image request before visibility and policy checks.
   const favicon = bare?.previousElementSibling;
   expect(favicon?.getAttribute('data-message-image-export-exclude')).toBe('true');
-  expect(favicon?.querySelector('img')?.getAttribute('loading')).toBe('lazy');
+  expect(favicon?.querySelector('use')?.getAttribute('href')).toBe('#oc-global');
+  expect(favicon?.querySelector('img')).toBeNull();
   expect(bare?.querySelector('img')).toBeNull();
-  await act(async () => { favicon?.querySelector('img')?.dispatchEvent(new window.Event('error')); });
-  expect(bare?.previousElementSibling?.querySelector('img')).toBeFalsy();
   const footnote = anchors.find((anchor) => anchor.getAttribute('href')?.startsWith('#'));
   const click = new window.MouseEvent('click', { bubbles: true, cancelable: true });
   footnote?.dispatchEvent(click);
@@ -299,7 +303,30 @@ test('code rows and selection preserve intentional trailing blank lines', async 
   expect(serializeRenderedMarkdown(host, 'markdown')).toContain('first\n\n```');
 });
 
+// Happy DOM doesn't deliver the initial container size after observe().
+function observeTableSizes() {
+  const original = globalThis.ResizeObserver;
+  const pending = new Map<ResizeObserver, ResizeObserverCallback>();
+  globalThis.ResizeObserver = class extends original {
+    constructor(private readonly notify: ResizeObserverCallback) {
+      super(notify);
+    }
+    observe() { pending.set(this, this.notify); }
+    disconnect() { pending.delete(this); }
+  };
+  return {
+    deliver: () => act(() => {
+      for (const [observer, notify] of [...pending]) {
+        pending.delete(observer);
+        notify([], observer);
+      }
+    }),
+    restore: () => { globalThis.ResizeObserver = original; },
+  };
+}
+
 test('table columns preserve short content and allocate remaining width to long content', async () => {
+  const sizes = observeTableSizes();
   const clientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
   const bounds = spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     // A heading measured at min-content is as wide as its longest word.
@@ -312,10 +339,12 @@ test('table columns preserve short content and allocate remaining width to long 
     // The long heading breaks between its words, so its column stays at the
     // narrow minimum, plus the pixel a heading keeps against subpixel wrapping.
     await render('| long heading over short values | long |\n| --- | --- |\n| `id` | `long description` |');
+    await sizes.deliver();
     expect(Array.from(host.querySelectorAll('col'), (col) => col.style.width)).toEqual(['121px', '379px']);
     expect(host.querySelector('td')?.style.getPropertyValue('--oc-table-code-wrap')).toBe('nowrap');
     expect(host.querySelector<HTMLElement>('td:last-child')?.style.getPropertyValue('--oc-table-code-wrap')).toBe('normal');
   } finally {
+    sizes.restore();
     bounds.mockRestore();
     if (clientWidth) Object.defineProperty(HTMLElement.prototype, 'clientWidth', clientWidth);
     else Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
@@ -324,6 +353,7 @@ test('table columns preserve short content and allocate remaining width to long 
 });
 
 test('a streaming table is not measured until the reply settles', async () => {
+  const sizes = observeTableSizes();
   const clientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 500 });
   let cellReadCount = 0;
@@ -336,13 +366,16 @@ test('a streaming table is not measured until the reply settles', async () => {
   }))));
   try {
     await draw(true);
+    await sizes.deliver();
     const cellReads = () => cellReadCount;
     expect(cellReads()).toBe(0);
     expect(host.querySelector('table')?.getAttribute('data-oc-table-layout')).toBe('pending');
     await draw(false);
+    await sizes.deliver();
     expect(cellReads()).toBeGreaterThan(0);
     expect(host.querySelector('table')?.getAttribute('data-oc-table-layout')).toBe('fixed');
   } finally {
+    sizes.restore();
     bounds.mockRestore();
     if (clientWidth) Object.defineProperty(HTMLElement.prototype, 'clientWidth', clientWidth);
     else Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
@@ -493,7 +526,7 @@ test('item text links its repository references and leaves code, words and paths
   expect(host.querySelector('a[href$="/commit/abc1234f"] code')?.textContent).toBe('abc1234');
   // A host's own references draw without the favicon a pasted link gets.
   expect(host.querySelectorAll('a[data-oc-reference]')).toHaveLength(4);
-  expect(host.querySelectorAll('img')).toHaveLength(1);
+  expect(host.querySelectorAll('[data-message-image-export-exclude] use[href="#oc-global"]')).toHaveLength(1);
 
   // An author's own inline link or code keeps its text; their markup cannot pass as a reference.
   await draw('Fixes <a href="https://x.test/12">#12</a>, <code>abc1234f</code> and <a data-oc-reference href="https://x.test/y">y</a> after #3', github);
@@ -602,6 +635,8 @@ test('native copy uses the selected Markdown and current plain-text setting', as
   copy();
   expect(copied.get('text/plain')).toBe('**chosen**');
   expect(copied.get('text/html')).toContain('<strong>chosen</strong>');
+  // The composer reads this marker to paste OpenChamber's own copy as the Markdown source; an inline selection gets a span so it stays inline elsewhere.
+  expect(copied.get('text/html')).toBe('<span data-openchamber-copy=""><strong>chosen</strong></span>');
   state.copyMessagesAsPlainText = true;
   copy();
   expect(copied.get('text/plain')).toBe('chosen');
@@ -677,6 +712,59 @@ test('desktop prose menu follows the copy setting and prevents the menu fallback
       expect(write.mock.calls.at(-1)).toEqual([plain ? 'menu' : '**menu**']);
     }
   } finally { write.mockRestore(); state.copyMessagesAsPlainText = false; document.getSelection()?.removeAllRanges(); }
+});
+
+// Writes of the async clipboard: the desktop menu, the message Copy button and the selection export all end in copyMarkdownToClipboard.
+const richClipboardWrites = async <T>(run: () => Promise<T>): Promise<Record<string, string>[]> => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'ClipboardItem');
+  class FakeClipboardItem { constructor(readonly items: Record<string, Blob>) {} static supports = () => false; }
+  Object.defineProperty(globalThis, 'ClipboardItem', { value: FakeClipboardItem, configurable: true, writable: true });
+  const written: Record<string, Blob>[] = [];
+  const write = spyOn(navigator.clipboard, 'write').mockImplementation(async (items) => {
+    for (const item of items) if (item instanceof FakeClipboardItem) written.push(item.items);
+  });
+  try {
+    await run();
+    return await Promise.all(written.map(async (items) => Object.fromEntries(await Promise.all(Object.entries(items).map(async ([type, blob]) => [type, await blob.text()] as const)))));
+  } finally {
+    write.mockRestore();
+    if (original) Object.defineProperty(globalThis, 'ClipboardItem', original);
+    else Reflect.deleteProperty(globalThis, 'ClipboardItem');
+  }
+};
+
+test('desktop menu copy marks rich HTML: a span for an inline selection, a div for blocks', async () => {
+  await render('**menu** copy\n\n- one\n- two');
+  const strong = host.querySelector('strong');
+  const list = host.querySelector('ul');
+  if (!strong || !list) throw new Error('Missing prose');
+  const select = (node: Element) => {
+    const range = document.createRange(); range.selectNode(node);
+    document.getSelection()?.removeAllRanges(); document.getSelection()?.addRange(range);
+  };
+  try {
+    select(strong);
+    const [inline] = await richClipboardWrites(async () => { window.dispatchEvent(new Event('openchamber:copy', { cancelable: true })); await Promise.resolve(); });
+    expect(inline?.['text/html']).toBe('<span data-openchamber-copy=""><strong>menu</strong></span>');
+    select(list);
+    const [block] = await richClipboardWrites(async () => { window.dispatchEvent(new Event('openchamber:copy', { cancelable: true })); await Promise.resolve(); });
+    expect(block?.['text/html']?.startsWith('<div data-openchamber-copy="">')).toBe(true);
+    expect(block?.['text/html']).toContain('>one</li>');
+  } finally { document.getSelection()?.removeAllRanges(); }
+});
+
+test('the message Copy button and the selection export mark their HTML, and the plain text stays unmarked', async () => {
+  const { copyAssistantText } = await import('./message/copyAssistantText');
+  const { copySelectionMarkdown } = await import('./messageSelection/selectionExport');
+  const [button] = await richClipboardWrites(() => copyAssistantText('Some **bold** text'));
+  expect(button?.['text/html']?.startsWith('<div data-openchamber-copy="">')).toBe(true);
+  expect(button?.['text/html']).toContain('<strong>bold</strong>');
+  expect(button?.['text/plain']).toBe('Some **bold** text');
+  const [selection] = await richClipboardWrites(() => copySelectionMarkdown([
+    { kind: 'answer', key: 'm1', messageId: 'm1', segments: ['An *answer*'], providerID: null, modelID: null },
+  ]));
+  expect(selection?.['text/html']?.startsWith('<div data-openchamber-copy="">')).toBe(true);
+  expect(selection?.['text/html']).toContain('<em>answer</em>');
 });
 
 test('wrap settings update the actual Markdown root without replacing content', async () => {

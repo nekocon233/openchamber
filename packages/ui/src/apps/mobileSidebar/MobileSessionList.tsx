@@ -26,6 +26,7 @@ import { MobileShowControl } from './mobileRowParts';
 import { findCurrentRowIndex } from './mobileCurrentRow';
 import { MobileSidebarFocusChip } from './MobileSidebarFocusChip';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
+import { ContextMenuGroup } from '@/components/ui/context-menu';
 import { RemoteSessionRow } from '@/components/session/sidebar/sessions/RemoteSessionRow';
 import { SidebarConversationRow, SidebarSearchArchivedCaption, SidebarSearchShowMore, SidebarSearchMore } from '@/components/session/sidebar/SidebarConversationRow';
 
@@ -84,12 +85,12 @@ export const MobileSessionList: React.FC<SessionProjectListProps> = ({ model, vi
           onToggle={() => actions.toggleProject(project.id)}
           onNewSession={() => {
             actions.setActiveProjectIdOnly(project.id);
-            actions.openNewSessionDraft({ selectedProjectId: project.id, directoryOverride: project.normalizedPath });
+            actions.openNewSessionDraft({ selectedProjectId: project.id, directoryOverride: project.normalizedPath, preferLastUsedMachine: true });
             phone.close();
           }}
           onNewLead={() => {
             actions.setActiveProjectIdOnly(project.id);
-            actions.openNewSessionDraft({ selectedProjectId: project.id, directoryOverride: project.normalizedPath, lead: true });
+            actions.openNewSessionDraft({ selectedProjectId: project.id, directoryOverride: project.normalizedPath, lead: true, preferLastUsedMachine: true });
             phone.close();
           }}
           onRemove={traitsOf(project.normalizedPath).foreignDisk ? undefined : () => actions.removeProject(project.id)}
@@ -145,15 +146,17 @@ export const MobileSessionList: React.FC<SessionProjectListProps> = ({ model, vi
     <>
       <MobileSidebarFocusChip />
       <ScrollableOverlay ref={setScrollElement} outerClassName="min-h-0 flex-1" className="px-3 pb-4 [overflow-anchor:none]" useScrollShadow disableHorizontal>
-        <SessionSidebarRows
-          model={model.rowModel}
-          scrollElement={scrollElement}
-          pinnedRowIndexes={pinnedRowIndexes}
-          renderRow={renderRow}
-          onFirstVisibleIndexChange={NO_FIRST_VISIBLE}
-          guideSlotStartPx={geometry.base}
-          scrollRequest={scrollRequest}
-        />
+        <ContextMenuGroup>
+          <SessionSidebarRows
+            model={model.rowModel}
+            scrollElement={scrollElement}
+            pinnedRowIndexes={pinnedRowIndexes}
+            renderRow={renderRow}
+            onFirstVisibleIndexChange={NO_FIRST_VISIBLE}
+            guideSlotStartPx={geometry.base}
+            scrollRequest={scrollRequest}
+          />
+        </ContextMenuGroup>
       </ScrollableOverlay>
     </>
   );

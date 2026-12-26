@@ -6,11 +6,13 @@ import type { RequestHandler } from '../shared/http-contracts.js';
 import type { UpstreamFailure, UpstreamPolicy, UpstreamRequester } from '../upstreams/contracts.js';
 import { answerFailure, createUpstreamForwarder, refuseRepeatedDirectoryHeader, requestedDirectories, stripCredentialQuery } from '../upstreams/forwarder.js';
 import { NodeError, failureCode, shortText } from './errors.js';
+import { adaptWaitSnapshot } from './extension-waits.js';
+import { upstreamKeyOfNode, type NodeSessions } from './sessions.js';
 import { bodyRouteOf, machinePathFor, translateBody, translateQuery } from './path-fields.js';
 import { createAnswerRewriter, createLineRewriter } from './answer-rewriter.js';
 import type { AnswerPath } from './answer-rewriter.js';
 import { adaptSessionRecord, isUnderNodesRoot, keyOnNode, parseNodeKey, SESSION_ID_ROUTE } from './paths.js';
-import { classifyNodeRoute, INTERNAL_NODE_REFUSAL, isQuotaLimitReset, isQuotaRoute, machineReadPath, machineUpdatePath } from './policy.js';
+import { classifyNodeRoute, INTERNAL_NODE_REFUSAL, isQuotaLimitReset, isQuotaRoute, machineReadPath, machineUpdatePath, squadArtifactRefusal } from './policy.js';
 import { admittedSessionOf, promptMessageIdOf, VIA_MESSAGE_HEADER } from './push-rule.js';
 import { NODE_ID } from './registry.js';
 import { NODE_QUOTA_CAPABILITY, NODE_QUOTA_LIMIT_RESETS_CAPABILITY, NODE_UPDATE_CAPABILITY } from '../node-self/status.js';
@@ -42,6 +44,7 @@ export interface NodeDispatcherNodes {
 }
 
 export interface NodeDispatcherSessions {
+  index: NodeSessions['index'];
   holderOf(sessionId: string): string | null;
   confirmHolder(sessionId: string): Promise<string | null>;
   findHolder?(sessionId: string): Promise<string | null>;
@@ -102,6 +105,7 @@ export const nodeRouteOf = (req: DirectoryRequest, url: URL, sessions: NodeDispa
 const REWRITTEN_ANSWERS: readonly { pattern: RegExp; paths: readonly AnswerPath[]; lines?: true }[] = Object.freeze([
   { pattern: /^\/api\/message-queue(?:\/|$)/, paths: [['session', 'directory'], ['sessions', '*', 'directory']] },
   { pattern: /^\/api\/git\/status\/batch$/, paths: [['directory']], lines: true },
+  { pattern: /^\/api\/fs\/git-dirs$/, paths: [['path'], ['repositories', '*', 'path']] },
   { pattern: /^\/api\/git\/(?:projects|project-worktrees)$/, paths: [['projects', '*', 'directory'], ['projects', '*', 'root'], ['projects', '*', 'worktrees', '*', 'path']] },
   { pattern: /^\/api\/git\/worktrees\/archives$/, paths: [['path'], ['archives', '*', 'path']] },
   { pattern: /^\/api\/dev-servers$/, paths: [['servers', '*', 'directory']] },
@@ -123,6 +127,13 @@ export const adaptSessionAnswer = (nodeId: string, project: (record: JsonValue) 
   if (isJsonObject(payload) && isJsonObject(payload.data)) return { ...payload, data: adapt(payload.data) };
   return adapt(payload);
 };
+
+const LATER_PAGES_SNAPSHOT = /^\/api\/openchamber\/render\/later\/?$/i;
+const WAITS_SNAPSHOT = /^\/api\/extension-waits\/?$/i;
+const WAIT_STOP = /^\/api\/extension-waits\/sessions\/([^/]+)\/?$/i;
+const CONTROL_REQUEST_TIMEOUT_MS = 15_000;
+const STATUS_SNAPSHOT = /^\/api\/sessions\/status\/?$/i;
+const nameMachine = (nodeId: string) => (payload: JsonValue): JsonValue => (isJsonObject(payload) ? { ...payload, machine: nodeId } : payload);
 
 const answerRewriter = (nodeId: string, pathname: string, logger: { warn?: (message: string) => void }) => {
   const rewritten = REWRITTEN_ANSWERS.find((entry) => entry.pattern.test(pathname));
@@ -304,6 +315,11 @@ export function createNodeDispatcher({ nodes, sessions, project = (_, record) =>
             answerFailure(res, 400, 'invalid_body', 'This request body is not JSON.');
             return;
           }
+          const blocked = control && isJsonObject(parsed) && squadArtifactRefusal(parsed.action, parsed.input);
+          if (blocked) {
+            answerFailure(res, blocked.status, blocked.code, blocked.message);
+            return;
+          }
           if (control && isJsonObject(parsed) && isJsonObject(parsed.input)
               && (Object.hasOwn(parsed.input, 'remoteOwner') || Object.hasOwn(parsed.input, 'requireSlot'))) {
             answerFailure(res, INTERNAL_NODE_REFUSAL.status, INTERNAL_NODE_REFUSAL.code, INTERNAL_NODE_REFUSAL.message);
@@ -350,10 +366,21 @@ export function createNodeDispatcher({ nodes, sessions, project = (_, record) =>
       }
       const pathname = updatePath ?? (method === 'GET' && url.pathname === '/api/openchamber/node/version' ? '/api/version' : machineReadPath(method, url.pathname));
       if (pathname === null) return answerFailure(res, 400, 'invalid_path', 'Invalid machine request path.');
+      const waitSnapshot = method === 'GET' && WAITS_SNAPSHOT.test(url.pathname);
+      const stopSession = method === 'DELETE' ? WAIT_STOP.exec(url.pathname)?.[1] : undefined;
+      if (stopSession && sessions.index.sessionDropCode(upstreamKeyOfNode(nodeId), decodeURIComponent(stopSession)) !== null) {
+        return answerFailure(res, 409, 'session_id_conflict', 'This session belongs to another server.');
+      }
+      const bounded = waitSnapshot || stopSession || (method === 'GET' && LATER_PAGES_SNAPSHOT.test(url.pathname));
+      const adaptJson = metadataSessionId ? adaptMetadata
+        : adaptsAnswer(method, url.pathname) ? adaptSessionAnswer(nodeId, projectRecord)
+          : method === 'GET' && STATUS_SNAPSHOT.test(url.pathname) ? nameMachine(nodeId)
+            : waitSnapshot ? adaptWaitSnapshot(nodeId, sessions.index) : null;
       await forwarder.forward(req, res, nodeId, pathname, url.search, {
         body,
-        adaptJson: metadataSessionId ? adaptMetadata : adaptsAnswer(method, url.pathname) ? adaptSessionAnswer(nodeId, projectRecord) : null,
+        adaptJson,
         rewriteAnswer: answerRewriter(nodeId, url.pathname, logger),
+        timeoutMs: bounded ? CONTROL_REQUEST_TIMEOUT_MS : undefined,
       });
     })().catch((error) => {
       const failure = describeNodeFailure(error);

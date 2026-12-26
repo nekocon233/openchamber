@@ -27,6 +27,8 @@ export type UsageProviderGroup = {
   accounts?: QuotaAccount[];
   /** Provider-level message: a fetch error, or "nothing reported". */
   status: string | null;
+  staleSince: number | null;
+  loginExpired: ProviderResult['loginExpired'] | null;
 };
 
 export function usageRows(
@@ -62,6 +64,7 @@ export function usageRows(
  *
  * Include selected, configured providers and first-load failures whose
  * configuration is still unknown. Confirmed unconfigured providers stay hidden.
+ * Providers follow the saved list's order, which Work status lets people drag.
  */
 export const useUsageProviderGroups = (machine: QuotaMachine = null): UsageProviderGroup[] => {
   const { t } = useI18n();
@@ -88,8 +91,8 @@ export const useUsageProviderGroups = (machine: QuotaMachine = null): UsageProvi
       seenProviderIds.add(provider.id);
       return true;
     });
-    return allProviders
-      .filter((providerMeta) => dropdownProviderIds.includes(providerMeta.id))
+    const providerById = new Map(allProviders.map((provider) => [provider.id, provider]));
+    return dropdownProviderIds.flatMap((id) => providerById.get(id) ?? [])
       .filter((providerMeta) => {
         const result = resultsByProvider.get(providerMeta.id);
         return result?.configured === true || (!result && (providerMeta.id === 'claude' || Boolean(refreshErrors[providerMeta.id])));
@@ -123,6 +126,8 @@ export const useUsageProviderGroups = (machine: QuotaMachine = null): UsageProvi
           rows,
           accounts: result?.usage?.accounts,
           status,
+          staleSince: providerMeta.id === 'claude' && refreshError && result?.usage && rows.length > 0 ? result.fetchedAt : null,
+          loginExpired: result?.loginExpired ?? null,
         };
       });
   }, [dropdownProviderIds, machine, nativeProviders, providers, quotaResults, refreshErrors, selectedQuotaModels, t]);

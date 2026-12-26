@@ -223,7 +223,7 @@ beforeEach(() => {
 });
 
 test('starts with nothing loaded', () => {
-  expect(entry()).toEqual({ notes: [], todos: [], plans: [], loaded: false, loading: false, error: null });
+  expect(entry()).toEqual({ notes: [], todos: [], plans: [], plansLoaded: false, loaded: false, loading: false, error: null });
 });
 
 describe('load', () => {
@@ -241,6 +241,20 @@ describe('load', () => {
     expect(entry().plans).toHaveLength(1);
     expect(entry().loaded).toBe(true);
     expect(entry().error).toBeNull();
+  });
+
+  test('knows the plans only from a read that returned them whole', async () => {
+    await store().createNote({ body: 'first' });
+    expect(entry().loaded).toBe(true);
+    expect(entry().plansLoaded).toBe(false);
+
+    handlers.fetch = async () => ({ notes: [], todos: [], plans: [], sharedPlansDir: null, sharedPlansError: 'project.json is invalid' });
+    await store().load({ force: true });
+    expect(entry().plansLoaded).toBe(false);
+
+    handlers.fetch = async () => emptyPayload();
+    await store().load({ force: true });
+    expect(entry().plansLoaded).toBe(true);
   });
 
   test('does not refetch once loaded', async () => {

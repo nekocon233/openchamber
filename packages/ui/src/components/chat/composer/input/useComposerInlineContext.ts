@@ -2,7 +2,8 @@ import type { useComposerSessionScope } from './useComposerSessionScope';
 import type { useComposerPreferences } from './useComposerPreferences';
 import type { useComposerColumn } from './useComposerColumn';
 import React from 'react';
-import { useInputStore, type ComposerAddress } from '@/sync/input-store';
+import type { ComposerAddress } from '@/sync/composer-address';
+import { useInputStore } from '@/sync/input-store';
 import type { AttachedFile } from '@/stores/types/sessionTypes';
 import { getInlineCommentDraftKey, useInlineCommentDraftStore, type InlineCommentDraftTarget } from '@/stores/useInlineCommentDraftStore';
 import { attachmentsCitedIn } from '@/lib/attachmentIdentity';
@@ -11,7 +12,7 @@ import { useMobileCommentComposerController } from '../../composer/comment/Mobil
 import { getVSCodeBootstrapConfig } from '@/lib/vscodeBootstrap';
 
 type Dependencies = {
-    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'isBtwActive' | 'btwComposerSessionId' | 'currentSessionId' | 'newSessionDraftOpen' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'attachedFiles' | 'activeRuntimeKey' | 'chatDraftIdentity'>;
+    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'isBtwActive' | 'btwComposerSessionId' | 'currentSessionId' | 'newSessionDraftOpen' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'attachedFiles' | 'activeRuntimeKey' | 'chatDraftIdentity' | 'snippetDirectory'>;
     column: Pick<ReturnType<typeof useComposerColumn>, 'columnPinned'>;
     preferences: Pick<ReturnType<typeof useComposerPreferences>, 'isMobile'>;
 };
@@ -22,7 +23,7 @@ export function useComposerInlineContext({
     const {
         isBtwActive, btwComposerSessionId, currentSessionId, newSessionDraftOpen,
         currentSessionDirectoryForSync, currentDirectory, attachedFiles, activeRuntimeKey,
-        chatDraftIdentity,
+        chatDraftIdentity, snippetDirectory,
     } = sessionScope;
     const { columnPinned } = column;
     const { isMobile } = preferences;
@@ -54,8 +55,8 @@ export function useComposerInlineContext({
     useAnnotationScreenshots(inlineDraftKey, attachedFiles, chatDraftIdentity);
 
     const composerAddress = React.useMemo<ComposerAddress | null>(
-        () => ({ inline: inlineDraftTarget, attachments: chatDraftIdentity }),
-        [chatDraftIdentity, inlineDraftTarget],
+        () => ({ inline: inlineDraftTarget, attachments: chatDraftIdentity, snippetDirectory }),
+        [chatDraftIdentity, inlineDraftTarget, snippetDirectory],
     );
 
     React.useLayoutEffect(() => {
@@ -64,16 +65,11 @@ export function useComposerInlineContext({
         return () => useInputStore.getState().setComposerAddress(null);
     }, [columnPinned, composerAddress]);
 
-    const draftCount = useInlineCommentDraftStore(
-        React.useCallback(
-            (state) => inlineDraftKey ? (state.drafts[inlineDraftKey] ?? []).length : 0,
-            [inlineDraftKey]
-        )
-    );
+    const inlineDrafts = useInlineCommentDraftStore((state) => inlineDraftKey ? state.drafts[inlineDraftKey] : undefined);
 
     const consumeDrafts = useInlineCommentDraftStore((state) => state.consumeDrafts);
 
-    const hasDrafts = draftCount > 0;
+    const hasDrafts = Boolean(inlineDrafts?.length);
 
     const mobileCommentController = useMobileCommentComposerController();
 
@@ -85,7 +81,7 @@ export function useComposerInlineContext({
     const attachMobileCommentRef = React.useRef<() => void>(() => undefined);
 
     return {
-        inlineDraftSessionKey, hasDrafts, isMobileCommentOpen, attachmentsToSend, inlineDraftTarget,
+        inlineDraftSessionKey, inlineDrafts, hasDrafts, isMobileCommentOpen, attachmentsToSend, inlineDraftTarget,
         consumeDrafts, inlineDraftDirectory, attachMobileCommentRef,
     };
 }

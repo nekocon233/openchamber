@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { Session } from '@openchamber/ui/lib/opencode/model';
 
 const memoryStorage = (() => {
@@ -38,7 +38,6 @@ function Router() {
 }
 
 beforeEach(() => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
   window.history.replaceState({}, '', '/?session=ses_A');
   useDirectoryStore.setState({ currentDirectory: '/project' });
@@ -72,6 +71,9 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   vi.restoreAllMocks();
+});
+
+afterAll(() => {
   vi.unstubAllGlobals();
 });
 

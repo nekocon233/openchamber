@@ -7,12 +7,17 @@ declare global {
     __OPENCHAMBER_LOCAL_ORIGIN__?: string;
     __OPENCHAMBER_SSH_FORWARD_API_URL__?: string;
     __OPENCHAMBER_ELECTRON__?: {
-      runtime?: string;
       windowRole?: 'main' | 'additional' | 'mini-chat';
+      runtime?: string;
       arch?: string;
       trayEnabled?: boolean;
       nativeFrame?: boolean;
       transparentWindow?: boolean;
+      acrylic?: boolean;
+      windowTransparency?: () => boolean;
+      windowTransparencyAfterRestart?: () => boolean;
+      setWindowTransparency?: (enabled: boolean) => Promise<boolean | 'after-restart'>;
+      takeWindowTransparencyFailure?: () => Promise<boolean>;
     };
     __OPENCHAMBER_PLATFORM__?: string;
     __OPENCHAMBER_DESKTOP_BOOT_OUTCOME__?: DesktopBootOutcome;
@@ -43,6 +48,7 @@ declare global {
     closeDevTools(): void;
     isDevToolsOpened(): boolean;
     executeJavaScript(code: string, userGesture?: boolean): Promise<unknown>;
+    capturePage(): Promise<{ toDataURL(): string }>;
   }
 
   namespace JSX {

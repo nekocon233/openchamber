@@ -23,13 +23,14 @@
 // `--ratchet-only` skips workspace type-check, lint and dead code. Server
 // TypeScript lint and declaration pairs still fail outright in that mode.
 
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { constants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import * as nodeModule from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { gateCache, lintIncrementally } from './lib/fast-gate.mjs';
 import { resolveBunExecutable } from './lib/bun-executable.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -346,6 +347,57 @@ const checkRatchet = (bun, bases, files) => {
  * Analyze an independent source snapshot so ignores stay inside the checkout.
  * A root symlink is insufficient: resolvers canonicalize it back to .local.
  */
+const isStringValue = (value) => Object.prototype.toString.call(value) === '[object String]';
+const isPlainObjectValue = (value) => value !== null && Object.prototype.toString.call(value) === '[object Object]';
+
+/**
+ * Runtime entry paths (relative to a package directory) its package.json
+ * publishes for Node resolution: `main` and the root `exports["."]` runtime
+ * conditions. Wildcard subpath exports are not root entries and `types` is not
+ * a runtime entry. Paths are normalized to POSIX and dropped when they escape
+ * the package directory.
+ */
+const primaryEntryRelPaths = (root, dir) => {
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(path.join(root, dir, 'package.json'), 'utf8'));
+  } catch {
+    return [];
+  }
+  const entries = [];
+  if (isStringValue(manifest.main)) entries.push(manifest.main);
+  const collectRuntimeEntries = (value) => {
+    if (isStringValue(value)) {
+      entries.push(value);
+    } else if (Array.isArray(value)) {
+      value.forEach(collectRuntimeEntries);
+    } else if (isPlainObjectValue(value)) {
+      for (const condition of ['default', 'import', 'require', 'node']) {
+        if (Object.hasOwn(value, condition)) collectRuntimeEntries(value[condition]);
+      }
+    }
+  };
+  collectRuntimeEntries(manifest.exports?.['.']);
+
+  const packageAbs = path.resolve(root, dir);
+  const rels = new Set();
+  for (const raw of entries) {
+    const normalized = raw.split('?')[0].split('#')[0].replace(/\\/g, '/').replace(/^\.\//, '');
+    if (!normalized) continue;
+    const relative = path.relative(packageAbs, path.resolve(packageAbs, normalized));
+    const relPosix = relative.split(path.sep).join('/');
+    if (relPosix === '' || relPosix === '..' || relPosix.startsWith('../') || path.isAbsolute(relative)) continue;
+    rels.add(relPosix);
+  }
+  return [...rels];
+};
+
+/**
+ * Knip 5.80 applies gitignore patterns to absolute package-entry paths:
+ * `*.local` then matches the .local ancestor of an OpenCode worktree.
+ * Analyze an independent source snapshot so ignores stay inside the checkout.
+ * A root symlink is insufficient: resolvers canonicalize it back to .local.
+ */
 export const withKnipSnapshot = (root, analyze) => {
   if (!path.resolve(root).split(path.sep).some((segment) => segment.startsWith('.'))) return analyze(root);
   const files = [...new Set(execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], {
@@ -366,6 +418,33 @@ export const withKnipSnapshot = (root, analyze) => {
     }
     const packageDirs = new Set(['.', ...files.filter((file) => path.basename(file) === 'package.json').map((file) => path.dirname(file))]);
     for (const dir of packageDirs) {
+      const packageRoot = path.join(root, dir);
+      const snapshotPackage = path.join(snapshot, dir);
+      for (const entryRel of primaryEntryRelPaths(root, dir)) {
+        const entrySource = path.join(packageRoot, entryRel);
+        const entryTarget = path.join(snapshotPackage, entryRel);
+        // A tracked/non-ignored entry (e.g. ui's src/main.tsx) is already staged by
+        // the Git copy loop; skip so a source tree is not recopied without ignore
+        // filtering. Only an entry missing from the snapshot is a build artifact.
+        if (existsSync(entryTarget) || !existsSync(entrySource)) continue;
+        const parentRel = path.dirname(entryRel);
+        if (parentRel === '.') {
+          mkdirSync(path.dirname(entryTarget), { recursive: true });
+          cpSync(entrySource, entryTarget, { mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true });
+          continue;
+        }
+        const sourceDir = path.join(packageRoot, parentRel);
+        const targetDir = path.join(snapshotPackage, parentRel);
+        if (!existsSync(sourceDir)) continue;
+        // A tracked symlink/file can already occupy the target path; remove that
+        // snapshot-only link/file before copying the real directory over it.
+        const targetStat = lstatSync(targetDir, { throwIfNoEntry: false });
+        if (targetStat && !targetStat.isDirectory()) rmSync(targetDir, { force: true });
+        mkdirSync(path.dirname(targetDir), { recursive: true });
+        cpSync(sourceDir, targetDir, { recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true });
+      }
+    }
+    for (const dir of packageDirs) {
       const modules = path.join(root, dir, 'node_modules');
       if (existsSync(modules)) {
         const target = path.join(snapshot, dir, 'node_modules');
@@ -379,14 +458,50 @@ export const withKnipSnapshot = (root, analyze) => {
   }
 };
 
-const runStep = (label, command, args, cwd = REPO_ROOT) => {
+export function typeCheckEnvironment(fast, platform, env) {
+  if (!fast || platform !== 'darwin' || env.CI || env.GITHUB_ACTIONS) return env;
+  return { ...env, OPENCHAMBER_FAST_GATE: '1' };
+}
+
+const runStep = (label, command, args, cwd = REPO_ROOT, env = process.env) => {
   console.log(`\n▶ ${label}`);
-  const result = spawnSync(command, args, { cwd, stdio: 'inherit', windowsHide: true });
+  const result = spawnSync(command, args, { cwd, env, stdio: 'inherit', windowsHide: true });
   if (result.error) console.error(result.error.message);
   return result.status === 0;
 };
 
-const main = () => {
+function canSplitLint(ui) {
+  const manifest = (dir) => JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
+  // Only split the exact scripts we can reproduce. Bun still discovers all
+  // other workspaces, including ones added after this optimization.
+  try {
+    const scripts = manifest(REPO_ROOT).scripts;
+    const pkg = manifest(ui);
+    return scripts.lint === "bun run --filter '*' lint" && !scripts.prelint && !scripts.postlint
+      && pkg.name === '@openchamber/ui' && !pkg.scripts.prelint && !pkg.scripts.postlint
+      && pkg.scripts.lint === 'oxlint -c ../../oxlint.config.ts --report-unused-disable-directives src';
+  } catch {
+    return false;
+  }
+}
+
+async function lint(bun, env) {
+  const cache = env !== process.env && gateCache(REPO_ROOT);
+  const ui = path.join(REPO_ROOT, 'packages/ui');
+  if (!cache || !canSplitLint(ui)) return runStep('lint', bun, ['run', 'lint']);
+  console.log('\n▶ lint');
+  const rest = spawn(bun, ['run', '--filter', '*', '--filter', '!@openchamber/ui', 'lint'],
+    { cwd: REPO_ROOT, env, stdio: 'inherit' });
+  const finished = new Promise((resolve) => {
+    rest.once('error', (error) => { console.error(error.message); resolve(false); });
+    rest.once('exit', (code) => resolve(code === 0));
+  });
+  const status = lintIncrementally(cache, REPO_ROOT, ui, bun, path.join(REPO_ROOT, 'oxlint.config.ts'), ['src'], 'ui.json');
+  const passed = status === null ? runStep('UI lint', bun, ['run', '--cwd', ui, 'lint']) : status === 0;
+  return await finished && passed;
+}
+
+export const runChangedChecks = async ({ queued = false } = {}) => {
   const argv = process.argv.slice(2);
   const refs = findComparisonBases(REPO_ROOT, readBase(argv));
   const [base] = refs;
@@ -396,13 +511,13 @@ const main = () => {
   const bases = refs.map((ref) => describeBase(ref, files));
   const bun = resolveBunExecutable();
   console.log(`Base ${base.slice(0, 9)}; ${files.length} changed source file(s)${fast ? '; --fast: no dead code' : ''}.`);
-  if (refs.length > 1) console.log(`Inherited upstream: ${refs.slice(1).map((ref) => ref.slice(0, 9)).join(', ')}.`);
 
   const failed = [];
   if (!runStep('i18n key parity', bun, ['scripts/check-i18n-keys.mjs'])) failed.push('i18n key parity');
   if (!ratchetOnly) {
-    if (!runStep('type-check', bun, ['run', 'type-check'])) failed.push('type-check');
-    if (!runStep('lint', bun, ['run', 'lint'])) failed.push('lint');
+    const typeEnv = typeCheckEnvironment(fast, process.platform, process.env);
+    if (!runStep('type-check', bun, ['run', 'type-check'], REPO_ROOT, typeEnv)) failed.push('type-check');
+    if (!await lint(bun, typeEnv)) failed.push('lint');
     if (!fast && !withKnipSnapshot(REPO_ROOT, (cwd) => runStep('dead code', bun, ['run', 'dead-code'], cwd))) failed.push('dead code');
   }
   if (ratchetOnly && !runStep('server TypeScript lint and declaration pairs', bun, ['run', '--cwd', 'packages/web', 'lint:server'])) {
@@ -435,9 +550,20 @@ const main = () => {
 
   if (failed.length > 0) {
     console.log(`\n✗ Failed: ${failed.join(', ')}`);
-    process.exit(1);
+    if (!queued) process.exit(1);
+    process.exitCode = 1;
+    return;
   }
   console.log('\n✓ All checks passed.');
 };
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) main();
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const args = process.argv.slice(2);
+  if (args.includes('--fast') && !args.includes('--ratchet-only') && process.platform === 'darwin'
+    && !process.env.CI && !process.env.GITHUB_ACTIONS) {
+    const { queueFastCheck } = await import('./lib/fast-queue.mjs');
+    process.exitCode = await queueFastCheck();
+  } else {
+    await runChangedChecks();
+  }
+}

@@ -40,6 +40,8 @@ export type TimelineRow =
         key: string;
         messageId: string;
         slice: MessageSlice | null;
+        previewGroup?: string;
+        rollingPreview?: boolean;
     } & TurnRowFields);
 
 type TurnRowFields = {
@@ -47,6 +49,7 @@ type TurnRowFields = {
     gapBelow: boolean;
     sessionPrompt: boolean;
     depth: number;
+    lineKeys?: readonly string[];
 };
 
 export type SupersededTurns = {
@@ -105,7 +108,7 @@ const messageCuts = (message: ChatMessageEntry, showReasoningTraces: boolean): T
         }
         partsInRow += 1;
         if (!completed || part.type !== 'text' || part.time?.end === undefined) continue;
-        const textCuts = answerChunkCuts(part.text);
+        const textCuts = answerChunkCuts(part);
         for (const offset of textCuts) cuts.push({ partId: part.id, offset });
         if (textCuts.length > 0) partsInRow = 1;
     }
@@ -174,8 +177,7 @@ const groupedRows = (entry: TurnEntry, options: TimelineRowsOptions, fields: Tur
         : { apart: entry.turn.finalPlan?.sourcePartIDs });
     const segmentByPart = new Map(segments.flatMap((segment) => segment.parts.map((part) => [part.id, segment] as const)));
     const lastSegment = live ? liveSegmentOf(segments) : undefined;
-    const doneMessageIds = new Set(assistantMessages.filter(isMessageCompleted).map((message) => message.info.id));
-    const liveRows = lastSegment?.parts.filter((part) => isActivityRowDrawn(part, doneMessageIds.has(part.messageID))) ?? [];
+    const liveRows = lastSegment?.parts.filter(isActivityRowDrawn) ?? [];
     const livePartIds = new Set(liveRows.slice(-LIVE_GROUP_ROWS).map((part) => part.id));
     const hiddenLiveRows = Math.max(0, liveRows.length - LIVE_GROUP_ROWS);
     const started = new Set<string>();
@@ -204,10 +206,15 @@ const groupedRows = (entry: TurnEntry, options: TimelineRowsOptions, fields: Tur
                 kind: 'turn-message',
                 ...fields,
                 depth: segment?.grouped && (open || running) ? 1 : 0,
+                lineKeys: segment?.grouped && (open || running) ? [segment.key] : undefined,
                 key: `step:${messageId}`,
                 messageId,
                 slice: null,
             };
+            if (running && segment) {
+                row.previewGroup = segment.key;
+                row.rollingPreview = hiddenLiveRows > 0;
+            }
             const shownFrom = firstLive > 0 ? { partId: piece.partIds[firstLive], offset: 0 } : piece.from;
             emitted.push(open || running ? { row, piece: { from: shownFrom, to: piece.to }, keyFrom: piece.from } : { row, piece: { from: AFTER_LAST_PART }, keyFrom: AFTER_LAST_PART });
             partIdsByRow.set(row, piece.partIds);
@@ -280,7 +287,7 @@ const claudeCodeCuts = (parts: readonly Part[], completed: boolean): TextCut[] =
         }
         partsInRow += 1;
         if (!completed || part.type !== 'text' || part.time?.end === undefined) continue;
-        const textCuts = answerChunkCuts(part.text);
+        const textCuts = answerChunkCuts(part);
         for (const offset of textCuts) cuts.push({ partId: part.id, offset });
         if (textCuts.length > 0) partsInRow = 1;
     }
@@ -370,9 +377,11 @@ const sameItems = <T,>(previous: readonly T[], next: readonly T[]): boolean => (
 const isSameRow = (previous: TimelineRow, next: TimelineRow): boolean => {
     if (previous.kind !== next.kind || previous.entry !== next.entry) return false;
     if (previous.kind === 'ungrouped' || next.kind === 'ungrouped') return true;
-    if (previous.depth !== next.depth || previous.gapBelow !== next.gapBelow || previous.sessionPrompt !== next.sessionPrompt) return false;
+    if (previous.depth !== next.depth || previous.gapBelow !== next.gapBelow || previous.sessionPrompt !== next.sessionPrompt
+        || !sameItems(previous.lineKeys ?? [], next.lineKeys ?? [])) return false;
     if (previous.kind === 'turn-message' && next.kind === 'turn-message') {
-        return previous.messageId === next.messageId && isSameSlice(previous.slice, next.slice);
+        return previous.messageId === next.messageId && previous.previewGroup === next.previewGroup
+            && previous.rollingPreview === next.rollingPreview && isSameSlice(previous.slice, next.slice);
     }
     if (previous.kind === 'turn-line' && next.kind === 'turn-line') {
         return previous.open === next.open && previous.unread === next.unread && previous.wake === next.wake;
@@ -430,7 +439,9 @@ const lineRows = (entry: TurnEntry, rows: TimelineRow[], options: TimelineRowsOp
     const unread = superseded.unreadSince !== undefined && (line.answeredAt ?? 0) > superseded.unreadSince;
     built.push({ kind: 'turn-line', ...fields, key: lineKey(turnId), open, unread, wake, groups });
     if (open) {
-        for (const row of wake ? rows : rows.slice(1)) built.push(row.kind === 'ungrouped' ? row : { ...row, depth: row.depth + 1 });
+        for (const row of wake ? rows : rows.slice(1)) built.push(row.kind === 'ungrouped' ? row : {
+            ...row, depth: row.depth + 1, lineKeys: [lineKey(turnId), ...(row.lineKeys ?? [])],
+        });
     }
     return built;
 };

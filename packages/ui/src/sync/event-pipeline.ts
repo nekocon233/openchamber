@@ -419,7 +419,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
         timer = undefined
       }
       if (typeof globalThis.window !== "undefined") {
-        globalThis.window.removeEventListener("online", onInterrupt)
+        for (const event of ["online", "openchamber:system-resume"]) globalThis.window.removeEventListener(event, onInterrupt)
         globalThis.window.removeEventListener("focus", onFocusInterrupt)
       }
       if (typeof document !== "undefined") {
@@ -445,7 +445,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
 
     let timer: ReturnType<typeof setTimeout> | undefined = setTimeout(onInterrupt, ms)
     if (typeof globalThis.window !== "undefined") {
-      globalThis.window.addEventListener("online", onInterrupt, { once: true })
+      for (const event of ["online", "openchamber:system-resume"]) globalThis.window.addEventListener(event, onInterrupt, { once: true })
       globalThis.window.addEventListener("focus", onFocusInterrupt)
     }
     if (typeof document !== "undefined") {

@@ -102,7 +102,8 @@ Magpie's stored usage report is independent of its live vendor refresh. The
 reader decodes each provider card separately, and treats omitted numeric
 amounts as zero where Magpie's JSON format uses `omitempty`.
 
-VS Code imports the Console, Mistral and Cursor summary readers directly. The
+VS Code imports the Console, Mistral, Cursor summary and Zhipu team readers
+directly. The
 transformer's string-parser re-export resolves to its TypeScript owner, and the
 formatter preserves its supplied percentage type. A shared reader's window
 contract retains the numeric fields established by its own parsing, without

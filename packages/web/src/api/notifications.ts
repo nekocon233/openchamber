@@ -1,5 +1,6 @@
 import type { NotificationPayload, NotificationsAPI } from '@openchamber/ui/lib/api/types';
 import { isBrowserPushRegistrationConfirmed } from '@openchamber/ui/lib/browserPushRegistration';
+import { isGuestExtensionId } from '@openchamber/ui/lib/guests/extension-id';
 import { navigateFromNotification } from '@openchamber/ui/lib/router/notificationNavigation';
 
 const SW_READY_TIMEOUT_MS = 1500;
@@ -34,6 +35,11 @@ const buildTrackerItemTargetUrl = (itemUrl?: string, directory?: string): string
   return `/?${params.toString()}`;
 };
 
+const buildExtensionTargetUrl = (guestId?: string): string | null => {
+  const id = guestId?.trim() ?? '';
+  return isGuestExtensionId(id) ? `/?${new URLSearchParams({ extension: id }).toString()}` : null;
+};
+
 const buildWorkflowRunTargetUrl = (runId?: string, directory?: string): string | null => {
   const run = runId?.trim() ?? '';
   const folder = directory?.trim() ?? '';
@@ -51,6 +57,7 @@ const getNotificationTarget = (payload?: NotificationPayload): NotificationTarge
   const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
   if (!sessionId) {
     const url = buildWorkflowRunTargetUrl(payload?.workflowRunId, payload?.directory)
+      ?? buildExtensionTargetUrl(payload?.guestId)
       ?? buildTrackerItemTargetUrl(payload?.itemUrl, payload?.directory);
     return url ? { url } : undefined;
   }
@@ -316,6 +323,7 @@ const notifyWithDesktop = async (payload?: NotificationPayload): Promise<boolean
         directory: payload?.directory,
         itemUrl: payload?.itemUrl,
         workflowRunId: payload?.workflowRunId,
+        guestId: payload?.guestId,
         // Forward the owning runtime only when the caller named one: the main
         // process owns the final identity, and a payload without a key must not
         // grow an undefined one on the way through the bridge.

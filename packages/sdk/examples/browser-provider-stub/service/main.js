@@ -106,6 +106,7 @@ var HOST_REQUEST_ERROR_CODES = [
   "DENIED",
   "NO_MODEL",
   "MODEL_FAILED",
+  "TOO_MANY_NOTIFICATIONS",
   "UNSUPPORTED"
 ];
 var SERVICE_STATUS_VALUES = ["stopped", "starting", "ready", "failed"];
@@ -119,11 +120,13 @@ var HOST_PUSH_TYPES = new Set([
   "workspace",
   "shells",
   "knowledge",
+  "workflow-runs",
   "ready",
   "directory",
   "session",
   "connection",
   "settings",
+  "opencode-plugin-options",
   "session-lifecycle",
   "item",
   "resolve",
@@ -138,6 +141,9 @@ var HOST_PUSH_TYPES = new Set([
   "microphone-audio",
   "microphone-ended"
 ]);
+
+// packages/sdk/src/opencode-plugin.ts
+var RESERVED_OPTION_KEYS = new Set(["prototype", "constructor"]);
 // packages/sdk/src/service-providers.ts
 var BROWSER_PROVIDER_PATH = "/browser-control";
 var BROWSER_CONTROL_ACTIONS = [
@@ -397,7 +403,7 @@ Country: ${page.select.label}`,
         { label: "United States", value: "us" },
         { label: "Canada", value: "ca" }
       ];
-      const target = options.filter((option) => ("label" in request.parameters) ? option.label === request.parameters.label : option.value === request.parameters.value);
+      const target = options.filter((option) => "label" in request.parameters ? option.label === request.parameters.label : option.value === request.parameters.value);
       if (target.length === 0)
         return { ok: false, error: "No option matches the exact label or value" };
       if (target.length > 1)

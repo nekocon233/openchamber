@@ -1,6 +1,5 @@
 import type { Session } from '@/lib/opencode/model';
-import { opencodeClient } from '@/lib/opencode/client';
-import { nodeIdOfLocation, upstreamRootDirectory } from '@/lib/locations/location';
+import { nodeIdOfLocation, routesToUpstream, upstreamRootDirectory } from '@/lib/locations/location';
 import { movedToOf, readSessionMoveRedirect } from '@/lib/locations/machine-work-api';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { formatMessage, useI18nStore } from '@/lib/i18n';
@@ -11,6 +10,7 @@ import { useBtwStore } from '@/stores/useBtwStore';
 import { sharePwaSessionSelection } from '@/sync/pwa-session-selection';
 import { getAdmissionNavigationRevision, useSessionUIStore } from '@/sync/session-ui-store';
 import { setSessionOpener } from '@/sync/session-navigation';
+import { admitUnlistedSession } from '@/sync/unlisted-session';
 import { revealPanelQuestion } from '@/lib/workflows/panel';
 import { requestMessageFocus } from './messageFocus';
 import { toast } from 'sonner';
@@ -24,6 +24,8 @@ export type SessionOpenOptions = {
   messageId?: string | null;
   requireKnownSession?: boolean;
   recordReselection?: boolean;
+  showHiddenMessage?: boolean;
+  onArrive?: () => void;
 };
 
 type SessionOpenTarget = {
@@ -53,14 +55,16 @@ const selectTarget = (
   target: SessionOpenTarget,
   directoryHint: string | null,
   recordReselection = true,
+  onArrive?: () => void,
 ): void => {
   const state = useSessionUIStore.getState();
   const directory = directoryHint ?? state.getDirectoryForSession(target.sessionId) ?? target.directory;
   const directoryChanged = directory !== null && directory !== state.currentSessionDirectory;
   if (state.currentSessionId !== target.sessionId || directoryChanged) {
-    state.setCurrentSession(target.sessionId, directory);
-  } else if (recordReselection) {
-    sharePwaSessionSelection(target.sessionId);
+    state.setCurrentSession(target.sessionId, directory, onArrive && { onSelected: onArrive });
+  } else {
+    onArrive?.();
+    if (recordReselection) sharePwaSessionSelection(target.sessionId);
   }
   if (target.btwParentId) {
     useBtwStore.getState().setPanelState(target.btwParentId, { collapsed: false });
@@ -83,20 +87,22 @@ async function resolveMachineMove(requestedId: string) {
   return destination && { ...destination, key: null };
 }
 
-async function followMachineMove(requestedId: string, moveLookup: number, messageId: string | null) {
+async function followMachineMove(requestedId: string, moveLookup: number, messageId: string | null, options: SessionOpenOptions, navigation: { revision: number }) {
   const isCurrent = captureRuntimeInstance();
+  const startedFrom = useSessionUIStore.getState().currentSessionId;
   const destination = await resolveMachineMove(requestedId);
   if (!destination || !isCurrent() || moveLookup !== moveLookupRevision) return;
   const current = useSessionUIStore.getState().currentSessionId;
-  if (current !== null && current !== requestedId) return;
+  const stillWaiting = current === startedFrom && navigation.revision === getAdmissionNavigationRevision();
+  if (current !== null && current !== requestedId && !stillWaiting) return;
   if (!destination.key) {
     toast.info(formatMessage(useI18nStore.getState().dictionary, 'machineWork.moved.text', { machine: destination.machine }));
     return;
   }
-  if (messageId) requestMessageFocus(destination.sessionId, messageId);
+  if (messageId) requestMessageFocus(destination.sessionId, messageId, options.showHiddenMessage);
   redirecting = true;
   try {
-    await useSessionUIStore.getState().setCurrentSession(destination.sessionId, destination.key, { confirmedDirectory: true });
+    await useSessionUIStore.getState().setCurrentSession(destination.sessionId, destination.key, { confirmedDirectory: true, onSelected: options.onArrive });
   } finally {
     redirecting = false;
   }
@@ -106,11 +112,12 @@ export async function openSession(sessionId: string, options: SessionOpenOptions
   const requestedId = sessionId.trim();
   if (!requestedId) return;
   const moveLookup = ++moveLookupRevision;
+  const navigation = { revision: getAdmissionNavigationRevision() };
   const messageId = options.messageId?.trim() || null;
   const listed = useGlobalSessionsStore.getState().entityById.get(requestedId);
   if (!isVSCodeBootstrapPresent() && /^ses_[A-Za-z0-9]{8,64}$/.test(requestedId)
     && (!listed || movedToOf(listed.metadata, requestedId) || options.directory == null)) {
-    void followMachineMove(requestedId, moveLookup, messageId);
+    void followMachineMove(requestedId, moveLookup, messageId, options, navigation);
   }
   if (options.requireKnownSession) {
     const selectedBeforeLoad = useSessionUIStore.getState().currentSessionId;
@@ -119,7 +126,7 @@ export async function openSession(sessionId: string, options: SessionOpenOptions
     if (!snapshot || ![...snapshot.activeSessions, ...snapshot.archivedSessions].some((session) => session.id === requestedId)) return;
   }
 
-  if (messageId) requestMessageFocus(requestedId, messageId);
+  if (messageId) requestMessageFocus(requestedId, messageId, options.showHiddenMessage);
 
   const directoryHint = options.directory?.trim() || null;
   const recordReselection = options.recordReselection ?? true;
@@ -127,7 +134,8 @@ export async function openSession(sessionId: string, options: SessionOpenOptions
   const initialTarget = messageId
     ? { sessionId: requestedId, directory: null, btwParentId: null }
     : targetFor(initialStore.entityById.get(requestedId), requestedId, (parentId) => initialStore.entityById.has(parentId));
-  selectTarget(initialTarget, directoryHint, recordReselection);
+  selectTarget(initialTarget, directoryHint, recordReselection, options.onArrive);
+  navigation.revision = getAdmissionNavigationRevision();
 
   const snapshot = await ensureGlobalSessionsLoaded().catch(() => null);
   if (!snapshot) return;
@@ -145,7 +153,7 @@ export async function openSession(sessionId: string, options: SessionOpenOptions
   if (target.sessionId !== latest.currentSessionId) {
     redirecting = true;
     try {
-      selectTarget(target, directoryHint, recordReselection);
+      selectTarget(target, directoryHint, recordReselection, options.onArrive);
     } finally {
       redirecting = false;
     }
@@ -165,12 +173,12 @@ export async function openSessionOnMachine(sessionId: string, nodeId: string): P
   if (!root || nodeIdOfLocation(root) !== nodeId) return false;
   const isCurrent = captureRuntimeInstance();
   const navigation = getAdmissionNavigationRevision();
+  const stillSelected = () => isCurrent() && navigation === getAdmissionNavigationRevision();
   const known = useGlobalSessionsStore.getState().entityById.get(sessionId);
-  const session = known && nodeIdOfLocation(resolveGlobalSessionDirectory(known)) === nodeId
-    ? known : await opencodeClient.getSession(sessionId, root).catch(() => null);
-  const directory = session && resolveGlobalSessionDirectory(session);
-  if (!session || !directory || session.id !== sessionId || nodeIdOfLocation(directory) !== nodeId
-    || !isCurrent() || navigation !== getAdmissionNavigationRevision()) return false;
+  const cached = known?.id === sessionId ? resolveGlobalSessionDirectory(known) : null;
+  const directory = cached && routesToUpstream(cached, `node:${nodeId}`)
+    ? cached : await admitUnlistedSession(sessionId, { machineRoot: root }, stillSelected).catch(() => null);
+  if (!directory || !stillSelected()) return false;
   await useSessionUIStore.getState().setCurrentSession(sessionId, directory, { confirmedDirectory: true });
   const state = useSessionUIStore.getState();
   return isCurrent() && state.currentSessionId === sessionId && state.currentSessionDirectory === directory;

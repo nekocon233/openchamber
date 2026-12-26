@@ -14,6 +14,7 @@ import { setWarmingDuration, setWarmingEnabled } from '../opencode/websearch-con
 import { registerSourceControlRoutes } from '../source-control/routes.js';
 import { registerLinearRoutes } from '../linear/routes.js';
 import { registerTrackerRoutes } from '../trackers/routes.js';
+import { createServerPublicOriginResolver } from '../trackers/session-origin.js';
 import { createExtensionTrackers } from '../trackers/extension-trackers.js';
 import { createTrackerAccounts, trackerAccountsPersistPath } from '../trackers/extension-accounts.js';
 import { createTrackerOAuth } from '../trackers/extension-oauth.js';
@@ -53,7 +54,7 @@ import { registerModelVisibility } from '../settings/model-visibility.js';
 import { registerProviderAccountSwitch } from '../settings/provider-account-switch.js';
 import { registerProviderIcons } from '../appearance/provider-icon-routes.js';
 import { registerThemeRoutes } from '../appearance/theme-routes.js';
-import { identifyHubCaller } from '../nodes/wiring.js';
+import { identifyHubCaller, identifyHubStanding } from '../nodes/wiring.js';
 import { registerAppearanceRoutes } from '../appearance/routes.js';
 import { registerScheduledTaskRoutes } from '../scheduled-tasks/routes.js';
 import { fillScheduledWorktreeBridge } from '../scheduled-tasks/worktree-bridge.js';
@@ -112,11 +113,12 @@ import { managedSshCommand } from '../git/managed-transport.js';
 import { createNetworkOperations, createTrustedDirectoriesConfig } from '../git/network-operations.js';
 import { createManagedSshCredentialStore } from '../git/ssh-credential-storage.js';
 import { createManagedSshInventory } from '../git/credentials.js';
+import { configureWorktreeObjectTransfer } from '../git/worktree-population-recovery.js';
 import { createSshPassphraseStore } from '../git/ssh-passphrases.js';
 import { openCodeCredentialSource } from '../opencode/auth.js';
 import { createContributorProvenanceStore } from '../git/contributor-provenance-storage.js';
 import { createGitNetworkOperationStore } from '../git/network-operation-storage.js';
-import { createWithPlannedRemote, hydrateFollowingPlannedRemotes } from '../git/planned-remotes.js';
+import { authorityOf, createWithPlannedRemote, hydrateFollowingPlannedRemotes } from '../git/planned-remotes.js';
 import { readEffectiveGitTransportRevision } from '../git/transport-config.js';
 import { completeWorktreeCheckoutHydration, configureRepositoryTransport, deleteBranch as deleteBranchService, isGitRepository as isGitRepositoryService, removeWorktree as removeWorktreeService, resolvePrimaryWorktreeRoot, resolveWorktreeTopLevel, getWorktrees } from '../git/service.js';
 import { createPrivateRepositoryIdentityResolver, resolveRepositoryId } from '../source-control/repository-identity.js';
@@ -258,9 +260,10 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       onGuestDeactivated,
       onExtensionSessionEventsChanged = () => {},
       onExtensionWaitsChanged = () => {},
-      extensionNotificationChannels = null,
+      extensionNotificationChannels = null, guestNotifier = null, guestWorkflowScope,
       surfaceViewerHeaders,
-      getOpenCodePluginDelivery = () => 'file',
+      getOpenCodePluginDelivery = () => 'file', getOpenCodePluginSecretSupport, refreshManagedConfig,
+      openCodeSharesFilesystem, isManagedOpenCode,
       openchamberUserConfigRoot,
       managedChatsRoot,
       normalizeDirectoryPath,
@@ -298,7 +301,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       openChamberSessionService,
       openChamberControlService,
       getOpenChamberEventClients,
-      writeSseEvent,
+      writeSseEvent, readWaitingPages,
       sidebarStateRuntime,
       followUpQueueRuntime,
       isExternalOpenCode,
@@ -381,7 +384,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       scheduledTasksRuntime,
       scheduledTaskService,
       getOpenChamberEventClients,
-      writeSseEvent,
+      writeSseEvent, readWaitingPages,
     });
 
     registerOpenChamberSessionRoutes(app, {
@@ -389,7 +392,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       nativeSessionMetadata: nativeAgentsRuntime ?? undefined,
     });
 
-    registerOpenChamberControlRoutes(app, { controlService: openChamberControlService, laterPages: laterPagesRuntime, hubCallerOf: identifyHubCaller });
+    registerOpenChamberControlRoutes(app, { controlService: openChamberControlService, laterPages: laterPagesRuntime, hubCallerOf: identifyHubCaller, hubStandingOf: identifyHubStanding });
     if (workflowRuntime) registerWorkflowRoutes(app, workflowRuntime);
 
     registerMarkdownImageGrantRoutes(app, {
@@ -735,13 +738,12 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
         disposeInstance: createWorktreeInstanceDisposer({ buildOpenCodeUrl, getOpenCodeAuthHeaders }),
       }),
       spawnImpl: spawnOutsideProjects(gitBinary),
-      fsImpl: fsPromises,
-      pathImpl: path,
-      gitBinary,
-      validateGitIdentity,
-      resolveGitIdentity,
-      trustedDirectoriesConfig: createTrustedDirectoriesConfig({ gitBinary }),
+      fsImpl: fsPromises, pathImpl: path, gitBinary,
+      validateGitIdentity, resolveGitIdentity, trustedDirectoriesConfig: createTrustedDirectoriesConfig({ gitBinary }),
     });
+    const { get: readBinding } = walkthroughBindingService;
+    const { transferCheckoutObjects } = networkOperations;
+    configureWorktreeObjectTransfer(async (input) => transferCheckoutObjects({ ...input, repositoryAuthority: authorityOf(await readBinding(input.directory)) }));
     await registerBuiltInGuests({ persistPath: extensionsPersistPath(openchamberDataDir), root: routeDependencies.builtInExtensionsDir });
     const announceChange = (type: string, properties: SettingsFileChange | Record<string, never> = {}) => {
       broadcastToEventClients({ type, properties });
@@ -809,10 +811,11 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
         const failed = results.find((result) => result.status === 'rejected');
         if (failed) throw failed.reason;
       },
-      onGuestsChanged: () => announceChange('openchamber:guests-changed'),
+      onGuestsChanged: () => announceChange('openchamber:guests-changed'), onPluginOptionsChanged: (guestId) => broadcastToEventClients({ type: 'openchamber:guest-plugin-options-changed', properties: { guestId } }),
       watchFolderInstalls: true,
       surfaceViewerHeaders, trackers, gitAccounts: { readAccount: resolveSourceControlAccount, credentialResolver: gitCredentialResolver },
-      opencodePlugins: { delivery: getOpenCodePluginDelivery, readGlobalEntries: readGlobalPluginEntries, addGlobalEntry: addGlobalPluginEntry },
+      opencodePlugins: { delivery: getOpenCodePluginDelivery, supportsSecrets: getOpenCodePluginSecretSupport, readGlobalEntries: readGlobalPluginEntries, addGlobalEntry: addGlobalPluginEntry, refreshManagedConfig }, guestNotifier,
+      workflowReads: workflowRuntime && guestWorkflowScope ? { ...guestWorkflowScope, list: workflowRuntime.list, resolveSessionDirectory: openChamberControlService.resolveSessionDirectory } : undefined,
     }));
     await extensionSourceControlProviders.reconcile().catch((error) => {
       console.warn('Failed to load extension Git hosts:', error?.message ?? error);
@@ -847,8 +850,8 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
         broadcastToEventClients({ type: 'openchamber:worktree-changed', properties: { directories, at } });
       },
     }));
-    registerTrackerRoutes(app, { registry: trackers });
-    registerLinearRoutes(app);
+    const { getActiveTunnel } = routeDependencies; const resolvePublicSessionOrigin = createServerPublicOriginResolver({ getActiveTunnel, readSettings: readSettingsFromDiskMigrated });
+    registerTrackerRoutes(app, { registry: trackers, resolvePublicSessionOrigin, getActiveTunnel }); registerLinearRoutes(app, { resolvePublicSessionOrigin, getActiveTunnel });
     fillScheduledWorktreeBridge(routeDependencies.scheduledWorktreeBridge, {
       createWorktree: gitWorktreeCreation?.createWorktree,
       createWorktreeInstanceDisposer: gitWorktreeCreation?.createWorktreeInstanceDisposer,
@@ -886,7 +889,6 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       setGlobalWarming: setWarmingEnabled,
       setGlobalWarmingDuration: setWarmingDuration,
     });
-
     registerSessionFoldersRoutes(app, sidebarStateRuntime
       ? { sidebarStateRuntime }
       : (sessionFoldersStore ? { store: sessionFoldersStore } : { fsPromises, path, openchamberDataDir }));
@@ -910,13 +912,12 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       buildAugmentedPath,
       resolveGitBinaryForSpawn,
       resolveRipgrepBinary,
+      openCodeSharesFilesystem,
       openchamberUserConfigRoot,
       cloneRepository: networkOperations.cloneRepository,
       managedChatsRoot,
       environmentRuntime,
-      projectRealpath: (target) => new Promise((resolve, reject) => {
-        fs.realpath(target, (error, resolved) => (error ? reject(error) : resolve(resolved)));
-      }),
+      projectRealpath: (target) => fsPromises.realpath(target),
     });
     registerLspRoutes(app, {
       fs,
@@ -927,6 +928,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
     });
     registerEnvironmentRoutes(app, {
       store: environmentStore,
+      isManagedOpenCode, openCodeSharesFilesystem,
       runtime: environmentRuntime,
       listProjects: listConfiguredProjects,
       readClaudeConfigDir: () => environmentRuntime.forClaudeQuota().CLAUDE_CONFIG_DIR,

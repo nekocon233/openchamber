@@ -1,3 +1,4 @@
+import { createContextPanelNavigation } from './contextPanelNavigation';
 import { getEditorDiffTabState, getEditorDesktopTabState, DESKTOP_PANEL_MODE, DESKTOP_GUEST_ID } from '@/lib/workspace/editorTabs';
 import { isExternalHttpUrl } from '@/lib/url';
 import { GUEST_ATTACH_URL_MAX, GUEST_ATTACH_TITLE_MAX } from '@openchamber/sdk';
@@ -9,12 +10,14 @@ import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { workspaceViewKey, useWorkspaceViewStateStore } from '../useWorkspaceViewStateStore';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { directoryMayHaveActiveProjectAction, useTerminalStore } from '@/stores/useTerminalStore';
+import { clearGuestPendingItem } from '@/lib/guests/item-store';
+import { isPluginContextPanelMode, pluginIdFromMode } from '@/lib/surfaces/modes';
 import { useFilesViewTabsStore } from '../useFilesViewTabsStore';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { discardFileDrafts } from '@/lib/fileDrafts';
 import { commentComparisonScope } from '@/lib/commentLocation';
 import { forgetBrowserTabOpenedWithAddress, noteBrowserTabOpenedWithAddress, requestBrowserTabLoad } from '@/lib/browser/devServerWait';
-import { CONTEXT_ZONES, getZoneView, resolveZoneActiveTab, resolveZoneActiveTabId, withZoneView, zoneOfMode, getDefaultContextZone, type ContextZone } from '@/lib/workspace/zones';
+import { shownContextModes, CONTEXT_ZONES, getZoneView, resolveZoneActiveTab, resolveZoneActiveTabId, withZoneView, zoneOfMode, getDefaultContextZone } from '@/lib/workspace/zones';
 import type { ContextPanelTab, ContextPanelDirectoryState, UIStoreSlice } from './types';
 import {
   normalizeDirectoryPath,
@@ -44,6 +47,7 @@ import {
 import { createContextFileTabActions } from './contextFileTabActions';
 
 let remoteDesktopRequestCounter = 0;
+import { sharedPanelClosed, sharedPanelShown } from './sharedPanels';
 
 let browserTabSequence = 0;
 
@@ -68,6 +72,7 @@ export const createContextTabActions: UIStoreSlice<
   | 'openContextSurface'
   | 'retainAllProjectPanels'
   | 'openContextPanelTab'
+  | 'openWorkflowRunInPanel'
   | 'openTrackerItem'
   | 'openContextDiff'
   | 'openCommentLocation'
@@ -190,6 +195,23 @@ export const createContextTabActions: UIStoreSlice<
       return;
     }
 
+    if (isPluginContextPanelMode(mode)) {
+      clearGuestPendingItem(pluginIdFromMode(mode));
+      const current = get();
+      const currentPanel = current.contextPanelByDirectory[normalizedDirectory];
+      if (currentPanel?.tabs.some((tab) => tab.mode === mode && (tab.targetDirectory !== null || tab.targetSessionId !== null))) {
+        set({
+          contextPanelByDirectory: {
+            ...current.contextPanelByDirectory,
+            [normalizedDirectory]: {
+              ...currentPanel,
+              tabs: currentPanel.tabs.map((tab) => (tab.mode === mode ? { ...tab, targetDirectory: null, targetSessionId: null } : tab)),
+            },
+          },
+        });
+      }
+    }
+
     const state = get();
     const placement = state.contextSurfaceZones;
     const panelState = state.contextPanelByDirectory[normalizedDirectory];
@@ -270,49 +292,7 @@ export const createContextTabActions: UIStoreSlice<
     state.openContextPanelTab(normalizedDirectory, { mode }, { recordReturn: false });
   },
 
-  retainAllProjectPanels: (from, to, supportsAcrossReferences) => {
-    set((state) => {
-      const source = state.contextPanelByDirectory[from];
-      if (!source || !state.showAllWorkspaceProjects || !to || from === to) return state;
-      const placement = state.contextSurfaceZones;
-      const defaultZone = getDefaultContextZone(state.workspaceLayout);
-      let destination: ContextPanelDirectoryState | undefined;
-      let expanded: ContextZone | undefined;
-      for (const zone of CONTEXT_ZONES) {
-        const view = getZoneView(source, zone);
-        const tab = view.isOpen ? resolveZoneActiveTab(source, placement, zone, defaultZone) : null;
-        if (!tab || !(tab.mode === 'notes' || tab.mode === 'ci'
-          || ((tab.mode === 'pr' || tab.mode === 'issues') && supportsAcrossReferences))) continue;
-
-        const panel = destination ?? touchContextPanelState(state.contextPanelByDirectory[to], placement, defaultZone);
-        const branch = tab.mode === 'pr' && tab.targetPath ? source.tabs.find(isTrackerBranchTab) : undefined;
-        const incoming = (branch ? [branch, tab] : [tab]).map(entry => {
-          const target = entry.targetDirectory ?? from;
-          return entry.mode === 'notes' ? entry : { ...entry, targetDirectory: target === to ? null : target };
-        });
-        const tabs = panel.tabs.map(entry => incoming.find(moved => moved.id === entry.id) ?? entry);
-        tabs.push(...incoming.filter(moved => !panel.tabs.some(entry => entry.id === moved.id)));
-        destination = withZoneView({
-          ...panel,
-          tabs,
-          widthByMode: { ...panel.widthByMode, [tab.mode]: source.widthByMode[tab.mode] },
-          heightByMode: { ...panel.heightByMode, [tab.mode]: source.heightByMode[tab.mode] },
-        }, zone, { ...view, activeTabId: tab.id });
-        if (view.expanded) expanded = zone;
-      }
-      if (!destination) return state;
-      if (expanded) {
-        for (const zone of CONTEXT_ZONES) {
-          if (zone !== expanded && getZoneView(destination, zone).expanded) {
-            destination = withZoneView(destination, zone, { expanded: false });
-          }
-        }
-      }
-      return {
-        contextPanelByDirectory: clampContextPanelRoots({ ...state.contextPanelByDirectory, [to]: destination }, 20),
-      };
-    });
-  },
+  ...createContextPanelNavigation(set, get, store),
 
   openContextPanelTab: (directory, tab, options) => {
     const normalizedDirectory = normalizeDirectoryPath((directory || '').trim());
@@ -388,12 +368,13 @@ export const createContextTabActions: UIStoreSlice<
       };
 
       const clamped = clampContextPanelRoots(byDirectory, 20);
-      return {
+      const opened = {
         contextPanelByDirectory: clamped,
         contextZoneReturnStack: pruneContextZoneReturnStacks(contextZoneReturnStack, clamped),
         contextEditorVisible: showsFile || state.contextEditorVisible,
         isEditorUsageStatsOpen: !(residentFile && showsFile || revealsResidentDiff || revealsResidentDesktop) && state.isEditorUsageStatsOpen,
       };
+      return reveals ? { ...opened, ...sharedPanelShown(state, nextTab.mode) } : opened;
     });
     if (residentFile && showsFile && nextTab.targetPath) {
       useFilesViewTabsStore.getState().setSelectedPath(normalizedDirectory, nextTab.targetPath, { allowOutsideRoot: true });
@@ -441,6 +422,7 @@ export const createContextTabActions: UIStoreSlice<
       return {
         contextPanelByDirectory: clamped,
         contextZoneReturnStack: pruneContextZoneReturnStacks(contextZoneReturnStack, clamped),
+        ...sharedPanelShown(state, 'pr'),
       };
     });
     return buildContextPanelTabID('pr', dedupeKey);
@@ -641,6 +623,7 @@ export const createContextTabActions: UIStoreSlice<
         contextZoneReturnStack: pruneContextZoneReturnStacks(contextZoneReturnStack, clamped),
         contextEditorVisible: showsFile || state.contextEditorVisible,
         isEditorUsageStatsOpen: !(residentFile || residentDiff || residentDesktop) && state.isEditorUsageStatsOpen,
+        ...sharedPanelShown(state, targetTab.mode),
       };
     });
     if (residentFile && selectedTab?.targetPath) {
@@ -714,7 +697,7 @@ export const createContextTabActions: UIStoreSlice<
     useFilesViewTabsStore.getState().removeOpenPath(normalizedDirectory, normalizedFilePath);
   },
 
-  closeContextPanelTabs: (directory, tabIds) => {
+  closeContextPanelTabs: (directory, tabIds, options) => {
     const normalizedDirectory = normalizeDirectoryPath((directory || '').trim());
     // The Tracker's branch tab stays: closing every item leaves it.
     const branchTabIds = new Set((get().contextPanelByDirectory[normalizedDirectory]?.tabs ?? [])
@@ -756,10 +739,15 @@ export const createContextTabActions: UIStoreSlice<
       };
 
       const clamped = clampContextPanelRoots(byDirectory, 20);
-      return {
+      const closed = {
         contextPanelByDirectory: clamped,
         contextZoneReturnStack: pruneContextZoneReturnStacks(contextZoneReturnStack, clamped),
       };
+      if (options?.onlyHere) return closed;
+      const stillShown = shownContextModes(next, placement, defaultZone);
+      return [...shownContextModes(current, placement, defaultZone)]
+        .filter((mode) => !stillShown.has(mode))
+        .reduce((patch, mode) => ({ ...patch, ...sharedPanelClosed({ ...state, ...patch }, mode) }), closed);
     });
 
     // Keep the editor's own open-file state in sync so closed files do not

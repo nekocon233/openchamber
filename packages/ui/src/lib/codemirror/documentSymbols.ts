@@ -1,5 +1,6 @@
 import type { EditorState } from '@codemirror/state';
-import { ensureSyntaxTree, type syntaxTree } from '@codemirror/language';
+import { type syntaxTree } from '@codemirror/language';
+import { safelyEnsureSyntaxTree } from './safeSyntaxParsing';
 import { EditorView, type ViewUpdate } from '@codemirror/view';
 
 type SyntaxNode = ReturnType<typeof syntaxTree>['topNode'];
@@ -286,7 +287,7 @@ const walkCSharpSymbols = (
 };
 
 export const readDocumentSymbols = (state: EditorState, timeoutMs = 200): DocumentSymbol[] => {
-    const tree = ensureSyntaxTree(state, state.doc.length, timeoutMs);
+    const tree = safelyEnsureSyntaxTree(state, state.doc.length, timeoutMs);
     if (!tree) return [];
     if (tree.topNode.name === 'Program') {
         const csharpSymbols: DocumentSymbol[] = [];

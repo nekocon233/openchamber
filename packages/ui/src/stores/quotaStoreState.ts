@@ -68,6 +68,7 @@ export interface QuotaStore extends QuotaSettingsState {
   refreshSelectedQuotas: (options?: { manual?: boolean; machine?: QuotaMachine }) => Promise<boolean>;
   invalidateProviderQuota: (providerId: QuotaProviderId, machine?: QuotaMachine) => void;
   loadCachedClaudeQuota: (machine?: QuotaMachine) => Promise<boolean>;
+  orderDropdownProviders: (orderedIds: readonly string[]) => string[];
   setDropdownProviderIds: (providerIds: QuotaProviderId[]) => void;
   toggleModelSelected: (providerId: string, modelName: string) => void;
   loadSettings: () => Promise<void>;
@@ -143,4 +144,20 @@ export const quotaDropdownProviderIds = (
     state.savedDropdownProviderIds,
     providerIdsFor(quotaScopeOf(state, machine).extensionProviders, machine === null ? (state.nativeProviders ?? []) : []),
   )
+);
+
+export const withLoginVerdict = (results: ProviderResult[], providerId: QuotaProviderId, loginExpired: ProviderResult['loginExpired']): ProviderResult[] => {
+  if (results.every((entry) => entry.providerId !== providerId || entry.loginExpired === loginExpired)) return results;
+  return results.map((entry) => {
+    if (entry.providerId !== providerId) return entry;
+    const { loginExpired: _previous, ...kept } = entry;
+    return loginExpired ? { ...kept, loginExpired } : kept;
+  });
+};
+
+export const savedOrDefaultDropdownProviderIds = (state: QuotaStore): readonly string[] => (
+  state.savedDropdownProviderIds ?? [...new Set([
+    ...providerIdsFor([], state.nativeProviders),
+    ...Object.values(state.scopes).flatMap((scope) => quotaProviderIds(scope.extensionProviders)),
+  ])]
 );

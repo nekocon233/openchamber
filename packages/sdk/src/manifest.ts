@@ -1,5 +1,6 @@
 import type { OpenChamberManifestApiVersion } from './api-version.ts';
 import type { DeclaredGuestCapability } from './capabilities.ts';
+import type { GuestInlineWidgetContribution } from './inline-widgets.ts';
 import type { SourceControlCapabilities } from './source-control-capabilities.ts';
 import type { TrackerCapabilities } from './tracker-capabilities.ts';
 export type { TrackerCapabilities } from './tracker-capabilities.ts';
@@ -12,8 +13,9 @@ import { GUEST_STATUS_SOURCE_INTERVAL_DEFAULT, type StatusSectionSource } from '
 import type { PublicSessionEvents, SessionEventsContribution } from './session-events.ts';
 import type { ServiceScheduleEntry } from './service-host.ts';
 import type { WaitContribution } from './waits.ts';
-import type { GuestToolContribution } from './tool-presentation-schemas.ts';
-export type { GuestToolContribution } from './tool-presentation-schemas.ts';
+import type { GuestToolAccent, GuestToolContribution } from './tool-presentation-schemas.ts';
+export type { GuestToolAccent, GuestToolContribution } from './tool-presentation-schemas.ts';
+import type { OpenCodePluginContribution } from './opencode-plugin.ts';
 
 export const PANEL_ID = /^[a-z][a-z0-9-]*$/;
 
@@ -140,6 +142,14 @@ export type GuestToolCard = {
   fields?: { label: string; value: string }[];
   link?: { label: string; url: string }; open?: { label: string; item: string };
 };
+
+export type GuestSettingField = { id: string; label: string; description?: string } & (
+  | { type: 'text'; secret?: true; default?: string }
+  | { type: 'boolean'; default?: boolean }
+  | { type: 'select'; options: { value: string; label: string }[]; default?: string }
+);
+
+export type GuestSettingsSection = { title: string; fields: GuestSettingField[] };
 
 export type IntegrationSettingField = {
   id: string;
@@ -545,7 +555,7 @@ export const GUEST_BLOCK_ARGS_TEXT_MAX = 16_000;
 export const GUEST_BLOCK_HEIGHT_DEFAULT = 120;
 export const GUEST_BLOCK_RESERVED_NAMES: readonly string[] = [
   'Stack', 'Row', 'Card', 'Tabs', 'Tab', 'Text', 'Badge', 'Callout', 'KeyValue', 'Table', 'Steps', 'BarChart', 'LineChart',
-  'Series', 'Stat', 'Progress', 'Choice', 'Input', 'DateInput', 'Slider', 'Details', 'Button',
+  'Series', 'Heatmap', 'Waterfall', 'Gantt', 'Stat', 'Progress', 'Choice', 'Input', 'DateInput', 'Slider', 'Details', 'Button',
 ];
 
 export const GUEST_BLOCK_HEIGHT_MAX = 960;
@@ -554,6 +564,7 @@ export type GuestBlockContribution = {
   name: string;
   description: string;
   args: string[];
+  jsonArgs?: string[];
   entry: string;
   height?: number;
   answers?: boolean;
@@ -567,6 +578,7 @@ export type OpenChamberContributes = {
   statusSection?: StatusSectionContribution;
   capabilities?: DeclaredGuestCapability[];
   integration?: IntegrationContribution;
+  settings?: GuestSettingsSection[];
   service?: ServiceContribution;
   filesystem?: string[];
   origins?: string[];
@@ -574,7 +586,9 @@ export type OpenChamberContributes = {
   actions?: GuestActionContribution[];
   commands?: GuestCommandContribution[];
   tools?: GuestToolContribution[];
+  toolAccents?: GuestToolAccent[];
   providerLogos?: Record<string, string>;
+  iconPacks?: string[];
   fileEditors?: FileEditorContribution[];
   sourceControl?: SourceControlContribution;
   sessionEvents?: SessionEventsContribution;
@@ -587,10 +601,11 @@ export type OpenChamberContributes = {
   marks?: true;
   providerAccounts?: true;
   skills?: string;
-  opencodePlugin?: string;
+  opencodePlugin?: OpenCodePluginContribution;
   mentions?: MentionsContribution;
   blocks?: GuestBlockContribution[];
   links?: LinksContribution;
+  inlineWidgets?: GuestInlineWidgetContribution[];
 };
 
 export const toPublicSessionEvents = (contribution: SessionEventsContribution): PublicSessionEvents => ({

@@ -1,11 +1,12 @@
 
 import { GIT_LAUNCH_DIRECTORY, gitArgsIn } from '../git/git-launch.js';
+import { stat } from 'node:fs/promises';
 import nodePath from 'node:path';
 import type { GitProcess, StartGit } from '../git-process/index.js';
 
 interface WorkspaceFileNameIndexOptions {
   spawn: StartGit;
-  resolveGitBinary: () => string;
+  resolveGitBinary: () => string | Promise<string>;
   ttlMs?: number;
   timeoutMs?: number;
   maxOutputBytes?: number;
@@ -13,9 +14,10 @@ interface WorkspaceFileNameIndexOptions {
 }
 
 interface WorkspaceListing {
+  order: number;
   loadedAt: number;
-  pending: Promise<Map<string, string[]> | null> | null;
-  byName: Map<string, string[]> | null;
+  pending: Promise<string[] | null> | null;
+  paths: string[] | null;
 }
 
 const DEFAULT_TTL_MS = 30_000;
@@ -23,6 +25,14 @@ const DEFAULT_TIMEOUT_MS = 5_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const MAX_WORKSPACES = 8;
 const MAX_MATCHES = 20;
+
+const isLiveFile = async (file: string): Promise<boolean> => {
+  try {
+    return (await stat(file)).isFile();
+  } catch (error) {
+    return !(error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR'));
+  }
+};
 
 export const createWorkspaceFileNameIndex = ({
   spawn,
@@ -33,11 +43,12 @@ export const createWorkspaceFileNameIndex = ({
   now = () => Date.now(),
 }: WorkspaceFileNameIndexOptions) => {
   const workspaces = new Map<string, WorkspaceListing>();
+  let listings = 0;
 
-  const listFiles = (directory: string) => new Promise<string | null>((resolve) => {
+  const listFiles = (binary: string, directory: string) => new Promise<string | null>((resolve) => {
     let child: GitProcess;
     try {
-      child = spawn(resolveGitBinary(), gitArgsIn(directory, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']), {
+      child = spawn(binary, gitArgsIn(directory, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']), {
         cwd: GIT_LAUNCH_DIRECTORY,
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'ignore'],
@@ -72,30 +83,24 @@ export const createWorkspaceFileNameIndex = ({
     child.on('error', () => finish(null));
   });
 
-  const buildIndex = (output: string | null) => {
-    if (output === null) return null;
-    const byName = new Map<string, string[]>();
-    for (const relative of output.split('\0')) {
-      if (!relative) continue;
-      const name = nodePath.posix.basename(relative);
-      const list = byName.get(name);
-      if (!list) byName.set(name, [relative]);
-      else if (list.length < MAX_MATCHES && !list.includes(relative)) list.push(relative);
-    }
-    return byName;
-  };
+  const buildPaths = (output: string | null) => (output === null ? null : output.split('\0').filter(Boolean));
 
-  const load = (directory: string) => {
+  const load = (directory: string, startedAfter = 0) => {
     const existing = workspaces.get(directory);
-    if (existing?.pending) return existing.pending;
-    if (existing && now() - existing.loadedAt < ttlMs) return Promise.resolve(existing.byName);
-    const pending = listFiles(directory).then((output) => {
-      const byName = buildIndex(output);
-      workspaces.set(directory, { loadedAt: now(), pending: null, byName });
-      return byName;
+    if (existing && existing.order > startedAfter) {
+      if (existing.pending) return existing.pending;
+      if (now() - existing.loadedAt < ttlMs) return Promise.resolve(existing.paths);
+    }
+    const listing: WorkspaceListing = { order: ++listings, loadedAt: 0, pending: null, paths: null };
+    const pending = Promise.resolve().then(resolveGitBinary).then((binary) => listFiles(binary, directory), () => null).then((output) => {
+      listing.paths = buildPaths(output);
+      listing.loadedAt = now();
+      listing.pending = null;
+      return listing.paths;
     });
     workspaces.delete(directory);
-    workspaces.set(directory, { loadedAt: 0, pending, byName: null });
+    listing.pending = pending;
+    workspaces.set(directory, listing);
     while (workspaces.size > MAX_WORKSPACES) {
       const oldest = workspaces.keys().next();
       if (oldest.done) break;
@@ -104,10 +109,35 @@ export const createWorkspaceFileNameIndex = ({
     return pending;
   };
 
-  const find = async (directory: string, name: string) => {
-    const byName = await load(directory);
-    return (byName?.get(name) ?? []).map((relative) => nodePath.join(directory, relative));
+  const matching = (directory: string, name: string, paths: string[]) => {
+    const suffix = `/${name}`;
+    const matches = new Set(paths.filter((relative) => relative === name || relative.endsWith(suffix)));
+    return Array.from(matches, (relative) => nodePath.join(directory, relative));
   };
 
-  return { find };
+  const find = async (directory: string, name: string) => {
+    const paths = await load(directory);
+    return paths && matching(directory, name, paths).slice(0, MAX_MATCHES);
+  };
+
+  const liveMatches = async (directory: string, name: string, paths: string[] | null) => {
+    if (!paths) return null;
+    const matches = matching(directory, name, paths);
+    const live: string[] = [];
+    for (let start = 0; start < matches.length && live.length < MAX_MATCHES; start += MAX_MATCHES) {
+      const batch = matches.slice(start, start + MAX_MATCHES);
+      const checks = await Promise.all(batch.map(isLiveFile));
+      live.push(...batch.filter((_, index) => checks[index]));
+    }
+    return live.slice(0, MAX_MATCHES);
+  };
+
+  const findLive = async (directory: string, name: string) => {
+    const latest = listings;
+    const found = await liveMatches(directory, name, await load(directory));
+    if (found?.length) return found;
+    return liveMatches(directory, name, await load(directory, latest));
+  };
+
+  return { find, findLive };
 };

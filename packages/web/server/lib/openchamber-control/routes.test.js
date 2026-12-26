@@ -19,6 +19,42 @@ const createApp = (execute, answerPage = vi.fn()) => {
 };
 
 describe('OpenChamber control route', () => {
+  it('withholds squad attachments from a paired hub when file sharing is disabled', async () => {
+    const app = express();
+    const execute = vi.fn(async () => ({ base64: 'ZmlsZQ==' }));
+    registerOpenChamberControlRoutes(app, { controlService: { execute },
+      hubCallerOf: async req => req.headers.authorization ? { hub: 'hub', hubLabel: 'Laptop' } : null });
+    const body = { action: 'lead.poolDetails', input: { sessionId: 'lead', poolId: 'pool_1', key: 'build', artifactId: crypto.randomUUID() } };
+    const read = () => request(app).post('/api/openchamber/control').set('authorization', 'Bearer hub-token').send(body);
+    vi.stubEnv('OPENCHAMBER_ENTERPRISE_MODE', '1');
+    vi.stubEnv('OPENCHAMBER_ALLOW_REMOTE_MACHINES', '1');
+    try {
+      await read().expect(403);
+      expect(execute).not.toHaveBeenCalled();
+      await request(app).post('/api/openchamber/control').set('authorization', 'Bearer hub-token')
+        .send({ action: body.action, input: { sessionId: 'lead', poolId: 'pool_1' } }).expect(200);
+      await request(app).post('/api/openchamber/control').send(body).expect(200);
+      vi.stubEnv('OPENCHAMBER_ALLOW_REMOTE_MACHINE_FILES', '1');
+      await read().expect(200);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('lets the service read a paired hub\'s standing again from that hub\'s own request', async () => {
+    const hubStandingOf = vi.fn(async (req) => (req.headers.authorization === 'Bearer hub-token' ? 'agents_off' : 'allowed'));
+    let standing = null;
+    const execute = vi.fn(async (_action, _input, _directory, options) => {
+      standing = await options.hubStanding();
+      return { tasks: [] };
+    });
+    const app = express();
+    registerOpenChamberControlRoutes(app, { controlService: { execute, answerPage: vi.fn() }, hubCallerOf: async () => ({ hub: 'hub-1', hubLabel: 'Laptop' }), hubStandingOf });
+
+    await request(app).post('/api/openchamber/node/agent-action').set('authorization', 'Bearer hub-token').send({ action: 'schedule.list', input: { projectId: 'project-1' } }).expect(200);
+    expect(standing).toBe('agents_off');
+  });
+
   it('is a thin adapter over the control service', async () => {
     const execute = vi.fn(async () => ({ projects: [] }));
     const response = await request(createApp(execute))
@@ -60,6 +96,21 @@ describe('OpenChamber control route', () => {
       .send({ action: 'browser.click', input: {} })
       .expect(409);
     expect(response.body).toEqual({ error: 'The user is interacting with this page in the panel right now.' });
+  });
+
+  it('keeps the names of saved secrets from a caller that is not an agent, a paired hub included', async () => {
+    const execute = vi.fn(async () => ({ project: ['API_TOKEN'], global: [] }));
+    const app = express();
+    registerOpenChamberControlRoutes(app, { controlService: { execute }, hubCallerOf: async (req) => req.headers.authorization ? { hub: 'hub', hubLabel: 'Laptop' } : null });
+    for (const route of ['/api/openchamber/control', '/api/openchamber/node/agent-action']) {
+      for (const hub of [true, false]) {
+        const call = request(app).post(route);
+        if (hub) call.set('authorization', 'Bearer hub-token');
+        const response = await call.send({ action: 'secret.list', input: {}, contextDirectory: '/victim' }).expect(403);
+        expect(JSON.stringify(response.body)).not.toContain('API_TOKEN');
+      }
+    }
+    expect(execute).not.toHaveBeenCalled();
   });
 });
 

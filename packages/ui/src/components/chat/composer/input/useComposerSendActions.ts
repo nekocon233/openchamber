@@ -46,10 +46,11 @@ export function useComposerSendActions({
     const { handleQueueMessage } = queueActions;
     const { composerRef } = editorState;
     const { composerText, setMessage, currentChatDraftIdentityRef } = draftText;
-    const localCommand = useComposerTextValue(composerText, (text) => Boolean(
-        planLocalSlashCommand(text, inputMode, inlineContext.hasDrafts, Boolean(currentSessionId))
-        || routeGuestSlashCommand(text, inputMode, language.guestCommands),
-    ));
+    const localCommandPlan = useComposerTextValue(composerText, (text): 'compact' | 'local' | 'none' => {
+        const command = planLocalSlashCommand(text, inputMode, inlineContext.hasDrafts, Boolean(currentSessionId));
+        if (command?.command.name === 'compact') return 'compact';
+        return command || routeGuestSlashCommand(text, inputMode, language.guestCommands) ? 'local' : 'none';
+    });
 
     const followUpDelivery = autoReviewRunning ? 'queue' : resolveNativeFollowUpDelivery({
         sessionId: isBtwActive ? sessionScope.btwSessionId : currentSessionId,
@@ -96,6 +97,7 @@ export function useComposerSendActions({
     }, [submitPresetPrompt]);
 
     return {
-        submitPresetPrompt, handlePrimaryAction, handlePresetChipSubmit, followUpDelivery, localCommand,
+        submitPresetPrompt, handlePrimaryAction, handlePresetChipSubmit, followUpDelivery,
+        localCommand: localCommandPlan !== 'none', queueableLocalCommand: localCommandPlan === 'compact',
     };
 }

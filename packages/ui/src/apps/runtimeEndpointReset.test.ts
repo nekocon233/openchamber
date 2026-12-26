@@ -4,6 +4,7 @@ import { opencodeClient } from '@/lib/opencode/client';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { usePullRequestSelectionStore } from '@/stores/usePullRequestSelectionStore';
+import { useSnippetsStore } from '@/stores/useSnippetsStore';
 import { useUIStore } from '@/stores/useUIStore';
 
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
@@ -56,6 +57,12 @@ describe('installRuntimeEndpointReset', () => {
       usePullRequestSelectionStore.getState().requestOpen({ workspaceDirectory: '/repo', sourceDirectory: '/source', url: 'https://github.com/acme/app/pull/7', failureBehavior: 'manual' });
       expect(usePullRequestSelectionStore.getState().openRequests.size).toBe(1);
       useUIStore.setState({ customProviderLogos: { acme: { mime: 'image/png', updatedAt: 1 } } });
+      useSnippetsStore.setState({
+        snippets: [{ name: 'deploy', content: '', aliases: [], filePath: '/deploy.md', source: 'global' }],
+        selectedSnippetName: 'deploy',
+        editorDraft: { name: 'deploy', scope: 'global', content: 'draft' },
+        quickCreate: { name: 'quick', content: 'quick draft' },
+      });
       switchRuntimeEndpoint({ apiBaseUrl: 'http://127.0.0.1:4100', runtimeKey: 'local' });
 
       expect(new URL(opencodeClient.getBaseUrl()).origin).toBe('http://127.0.0.1:4100');
@@ -64,6 +71,10 @@ describe('installRuntimeEndpointReset', () => {
       expect(usePullRequestSelectionStore.getState().openRequests.size).toBe(0);
       // Uploaded logos live on the previous server; one that never stored any omits the key.
       expect(useUIStore.getState().customProviderLogos).toEqual({});
+      expect(useSnippetsStore.getState().snippets).toEqual([]);
+      expect(useSnippetsStore.getState().selectedSnippetName).toBeNull();
+      expect(useSnippetsStore.getState().editorDraft).toBeNull();
+      expect(useSnippetsStore.getState().quickCreate).toBeNull();
     } finally {
       uninstall();
     }
@@ -82,6 +93,39 @@ describe('installRuntimeEndpointReset', () => {
 
       expect(useConfigStore.getState().isInitialized).toBe(true);
       expect(useConfigStore.getState().isConnected).toBe(true);
+    } finally {
+      uninstall();
+    }
+  });
+
+  test('preserves snippet drafts during a same-runtime transport switch', () => {
+    installWindow();
+    stubFetch();
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://relay.example', runtimeKey: 'host:remote' });
+    const uninstall = installRuntimeEndpointReset();
+    try {
+      const quickCreate = { name: 'draft', content: 'unsaved quick create' };
+      const snippetDraft = { name: 'draft', scope: 'global' as const, content: 'unsaved editor draft' };
+      const editorDraft = { name: 'draft', scope: 'global' as const, content: 'unsaved settings draft' };
+      useSnippetsStore.setState({
+        snippets: [{ name: 'remote-snippet', content: 'body', aliases: [], filePath: '/remote.md', source: 'global' }],
+        isLoading: true,
+        selectedSnippetName: 'remote-snippet',
+        quickCreate,
+        snippetDraft,
+        editorDraft,
+      });
+
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://direct.example', runtimeKey: 'host:remote' });
+
+      expect(useSnippetsStore.getState()).toMatchObject({
+        snippets: [{ name: 'remote-snippet' }],
+        isLoading: false,
+        selectedSnippetName: 'remote-snippet',
+        quickCreate,
+        snippetDraft,
+        editorDraft,
+      });
     } finally {
       uninstall();
     }

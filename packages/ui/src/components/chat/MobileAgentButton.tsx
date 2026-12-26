@@ -1,6 +1,7 @@
 import React from 'react';
 import { cn } from '@/lib/utils';
-import { useConfigStore } from '@/stores/useConfigStore';
+import { selectConfigAgentsForDirectory, useConfigStore } from '@/stores/useConfigStore';
+import { filterVisibleAgents } from '@/stores/useAgentsStore';
 import { useChatSessionSelection } from './chatColumnSession';
 import { useSelectionStore } from '@/sync/selection-store';
 import { getAgentDisplayName } from './mobileControlsUtils';
@@ -38,8 +39,8 @@ export const MobileAgentButton: React.FC<MobileAgentButtonProps> = ({ onCycleAge
     const currentAgentName = useConfigStore((state) => state.currentAgentName);
     const currentProviderId = useConfigStore((state) => state.currentProviderId);
     const currentModelId = useConfigStore((state) => state.currentModelId);
-    const getVisibleAgents = useConfigStore((state) => state.getVisibleAgents);
     const { sessionId: currentSessionId, directory } = useChatSessionSelection();
+    const agents = useConfigStore((state) => selectConfigAgentsForDirectory(state, currentSessionId ? directory : undefined));
     const draftId = useSessionUIStore((state) => !currentSessionId && state.newSessionDraft.open ? state.newSessionDraft.draftId : undefined);
     const relayScopeKey = nativeRelayScopeKey(getRuntimeKey(), currentSessionId, draftId, directory);
     const relayParticipants = useNativeRelaySelectionStore(
@@ -56,12 +57,11 @@ export const MobileAgentButton: React.FC<MobileAgentButtonProps> = ({ onCycleAge
         currentSessionId ? state.getSessionAgentSelection(currentSessionId) : null
     );
 
-    const agents = getVisibleAgents();
+    const { t } = useI18n();
     const uiAgentName = currentSessionId ? (sessionAgentName || currentAgentName) : currentAgentName;
-    const agentLabel = getAgentDisplayName(agents, uiAgentName);
+    const agentLabelText = getAgentDisplayName(uiAgentName ? agents : filterVisibleAgents(agents), uiAgentName, t);
     const agentColor = getAgentColor(uiAgentName);
     const agentUnavailable = useAgentMissingFromCatalog(uiAgentName);
-    const { t } = useI18n();
     const unavailableText = agentUnavailable && uiAgentName
         ? t('chat.modelControls.agentUnavailable', { agent: uiAgentName })
         : undefined;
@@ -106,7 +106,7 @@ export const MobileAgentButton: React.FC<MobileAgentButtonProps> = ({ onCycleAge
     }, []);
 
     if (relayPlanLocked) {
-        const planLabel = getAgentDisplayName(agents, 'plan');
+        const planLabel = getAgentDisplayName(agents, 'plan', t);
         return (
             <span
                 data-native-relay-plan-locked="true"
@@ -142,12 +142,12 @@ export const MobileAgentButton: React.FC<MobileAgentButtonProps> = ({ onCycleAge
                 className
             )}
             style={unavailableText ? undefined : { color: restingAgentColor(agentColor.color) }}
-            title={unavailableText ?? agentLabel}
+            title={unavailableText ?? agentLabelText}
             aria-label={unavailableText}
         >
             <span className={cn('flex h-full w-full min-w-0 items-center', unavailableText && 'gap-1 text-foreground')}>
                 {unavailableText ? <Icon name="error-warning" className="size-3.5 flex-shrink-0 text-[var(--status-warning)]" /> : null}
-                <span className="truncate">{agentLabel}</span>
+                <span className="truncate">{agentLabelText}</span>
             </span>
         </button>
     );

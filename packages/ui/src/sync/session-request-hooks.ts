@@ -1,10 +1,10 @@
+import { composerRequestReader, type ComposerBlockingRequests } from './pending-descendant-requests';
 import React from "react"
 import { useRef, useCallback } from "react"
 import { useStore } from "zustand"
 import { useSyncRuntime } from "./sync-runtime-context"
-import type { FormRequest, PermissionRequest, Session } from "@/lib/opencode/model"
+import type { FormRequest, PermissionRequest } from "@/lib/opencode/model"
 import { subscribeDirectoryPermission, subscribeDirectoryPermissions, subscribeDirectoryForms } from "./child-store"
-import { LOCATION_SCOPED_FORM_SESSION_ID } from "./location-scoped-forms"
 import { useGlobalBlockingRequestsStore, type PendingBlockingRequests } from "./global-blocking-requests"
 import { sessionReadDirectory } from "./session-read-directory"
 import { getDirectoryState } from "./sync-refs"
@@ -12,32 +12,55 @@ import { normalizePath } from "@/lib/pathNormalization"
 import { revealPanelQuestion } from "@/lib/workflows/panel"
 import { revealRequest, revealWaitingPage } from "./request-reveal"
 import type { State } from "./types"
-import { areRequestArraysReferentiallyEqual, collectScopedBlockingRequests, computeSubtreeIds } from "./scoped-blocking-requests"
+import { computeSubtreeIds } from "./scoped-blocking-requests"
 import { deriveRecoveredQuestions, useRecoverableQuestionsStore, type RecoveredQuestion } from "./recoverable-questions"
-import { useDirectoryStore, useDirectorySync } from "./directory-sync-hooks"
+import { useDirectoryStore } from "./directory-sync-hooks"
 import { EMPTY_PERMISSION_REQUESTS, EMPTY_FORM_REQUESTS } from "./sync-empty-values"
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
+import { useGlobalSessionStatusStore } from "./global-session-status"
+
+const ARCHIVED_IDLE_STATUS = { type: "idle" } as const
 
 export function useSessionStatus(sessionID: string, directory?: string) {
   const store = useDirectoryStore(directory)
+  const archived = useGlobalSessionsStore((state) => (
+    sessionID ? state.entityById.get(sessionID)?.time?.archived !== undefined : false
+  ))
   const getSnapshot = useCallback(() => {
     if (!sessionID) return undefined
-    return store.getState().session_status?.[sessionID]
-  }, [sessionID, store])
+    const live = store.getState().session_status?.[sessionID]
+    if (live) return live
+    if (!archived) return undefined
+    const global = useGlobalSessionStatusStore.getState().statusById.get(sessionID)
+    if (global && (!directory || normalizePath(global.directory) === normalizePath(directory))) return global.status
+    return ARCHIVED_IDLE_STATUS
+  }, [archived, directory, sessionID, store])
   const subscribe = useCallback((notify: () => void) => {
     if (!sessionID) return () => undefined
-    return store.subscribe((state, previous) => {
+    const unsubscribeStore = store.subscribe((state, previous) => {
       if (state.session_status?.[sessionID] !== previous.session_status?.[sessionID]) notify()
     })
+    const unsubscribeGlobal = useGlobalSessionStatusStore.subscribe((state, previous) => {
+      if (state.statusById.get(sessionID) !== previous.statusById.get(sessionID)) notify()
+    })
+    return () => {
+      unsubscribeStore()
+      unsubscribeGlobal()
+    }
   }, [sessionID, store])
   return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 
 export function useSessionStatusSnapshotReady(directory?: string, sessionID?: string): boolean {
   const store = useDirectoryStore(directory)
+  const archived = useGlobalSessionsStore((state) => (
+    sessionID ? state.entityById.get(sessionID)?.time?.archived !== undefined : false
+  ))
   const getSnapshot = useCallback(() => {
+    if (archived) return true
     const state = store.getState()
     return state.sessionStatusReady === true && (!sessionID || !state.sessionStatusInvalidated?.[sessionID])
-  }, [sessionID, store])
+  }, [archived, sessionID, store])
   const subscribe = useCallback((notify: () => void) => store.subscribe((state, previous) => {
     if (state.sessionStatusReady !== previous.sessionStatusReady
       || (sessionID && state.sessionStatusInvalidated?.[sessionID] !== previous.sessionStatusInvalidated?.[sessionID])) notify()
@@ -186,80 +209,30 @@ export function useSessionBlockingRequests(
   return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 
-const selectPermissionRequestsBySession = (state: State) => state.permission
+const unsubscribeNothing = () => undefined
+const subscribeNothing = () => unsubscribeNothing
+const selectPermissions = (requests: ComposerBlockingRequests) => requests.permissions
+const selectForms = (requests: ComposerBlockingRequests) => requests.forms
 
-const selectFormRequestsBySession = (state: State) => state.form
-
-export const collectComposerForms = (
-  sessions: Session[],
-  formsBySession: Record<string, FormRequest[] | undefined>,
-  sessionID: string | null,
-  empty: FormRequest[],
-): FormRequest[] => {
-  const own = collectScopedBlockingRequests(sessions, formsBySession, sessionID, empty)
-  const locationScoped = sessionID ? formsBySession[LOCATION_SCOPED_FORM_SESSION_ID] : undefined
-  if (!locationScoped || locationScoped.length === 0) return own
-  return own === empty ? locationScoped : [...own, ...locationScoped]
-}
-
-type ScopedBlockingRequestCache<T extends { id: string }> = {
-  sessionID: string | null
-  sessions: Session[] | null
-  requestsBySession: Record<string, T[] | undefined> | null
-  result: T[]
-}
-
-function useScopedBlockingRequests<T extends { id: string }>(
+function useScopedBlockingRequests<T>(
   sessionID: string | null,
   directory: string | undefined,
-  selectRequestsBySession: (state: State) => Record<string, T[] | undefined>,
+  select: (requests: ComposerBlockingRequests) => T[],
   empty: T[],
-  collect: (
-    sessions: Session[],
-    requestsBySession: Record<string, T[] | undefined>,
-    sessionID: string | null,
-    empty: T[],
-  ) => T[] = collectScopedBlockingRequests,
 ): T[] {
-  const cacheRef = useRef<ScopedBlockingRequestCache<T>>({
-    sessionID: null,
-    sessions: null,
-    requestsBySession: null,
-    result: empty,
-  })
-
-  return useDirectorySync(
-    useCallback((state: State) => {
-      const requestsBySession = selectRequestsBySession(state)
-      const cache = cacheRef.current
-      if (
-        cache.sessionID === sessionID
-        && cache.sessions === state.session
-        && cache.requestsBySession === requestsBySession
-      ) {
-        return cache.result
-      }
-
-      const next = collect(state.session, requestsBySession, sessionID, empty)
-      const result = areRequestArraysReferentiallyEqual(cache.result, next) ? cache.result : next
-      cacheRef.current = {
-        sessionID,
-        sessions: state.session,
-        requestsBySession,
-        result,
-      }
-      return result
-    }, [collect, empty, selectRequestsBySession, sessionID]),
-    directory,
-  )
+  const { childStores } = useSyncRuntime()
+  const store = useDirectoryStore(directory)
+  const reader = React.useMemo(() => sessionID ? composerRequestReader(childStores, store, sessionID) : null, [childStores, sessionID, store])
+  const read = useCallback(() => reader ? select(reader.read()) : empty, [empty, reader, select])
+  return React.useSyncExternalStore(reader?.subscribe ?? subscribeNothing, read, read)
 }
 
 export function useScopedBlockingPermissions(sessionID: string | null, directory?: string): PermissionRequest[] {
-  return useScopedBlockingRequests(sessionID, directory, selectPermissionRequestsBySession, EMPTY_PERMISSION_REQUESTS)
+  return useScopedBlockingRequests(sessionID, directory, selectPermissions, EMPTY_PERMISSION_REQUESTS)
 }
 
 export function useScopedBlockingForms(sessionID: string | null, directory?: string): FormRequest[] {
-  return useScopedBlockingRequests(sessionID, directory, selectFormRequestsBySession, EMPTY_FORM_REQUESTS, collectComposerForms)
+  return useScopedBlockingRequests(sessionID, directory, selectForms, EMPTY_FORM_REQUESTS)
 }
 
 const NO_RECOVERED_QUESTIONS: RecoveredQuestion[] = []

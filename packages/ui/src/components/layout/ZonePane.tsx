@@ -1,7 +1,6 @@
 import React from 'react';
 
 import { PauseClock } from '@/components/ui/pause-clock';
-import { DockedPanelSurfaceContext } from '@/hooks/usePageColors';
 import type { ContextZone } from '@/lib/workspace/zones';
 import { useUIStore } from '@/stores/useUIStore';
 import { MovablePane } from './MovablePane';
@@ -30,13 +29,11 @@ export const ZonePane: React.FC<{
   return (
     <MovablePane zone={host === undefined ? zone : undefined} host={host}>
       <div className={className} inert={inert} onKeyDownCapture={handleKeyDownCapture}>
-        <DockedPanelSurfaceContext.Provider value>
-          <ZoneInteractiveContext.Provider value={interactive}>
-            <ZoneClosingContext.Provider value={active && !isOpen && !hidden}>
-              <PauseClock paused={!isOpen || hidden}>{children}</PauseClock>
-            </ZoneClosingContext.Provider>
-          </ZoneInteractiveContext.Provider>
-        </DockedPanelSurfaceContext.Provider>
+        <ZoneInteractiveContext.Provider value={interactive}>
+          <ZoneClosingContext.Provider value={active && !isOpen && !hidden}>
+            <PauseClock paused={!isOpen || hidden}>{children}</PauseClock>
+          </ZoneClosingContext.Provider>
+        </ZoneInteractiveContext.Provider>
       </div>
     </MovablePane>
   );

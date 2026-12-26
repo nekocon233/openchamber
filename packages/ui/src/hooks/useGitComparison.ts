@@ -10,7 +10,8 @@ import type { SourceControlReadContext } from '@/lib/source-control/types';
 import { sourceControlReadContextParts } from '@/lib/source-control/identity';
 import type { WalkthroughSource } from '@/lib/walkthrough/types';
 import { useGitStore } from '@/stores/useGitStore';
-import { fetchPullRequestDiff, fetchPullRequestFile, fetchPullRequestFileDiff } from '@/lib/diff/pullRequestDiff';
+import { isImageFile } from '@/lib/toolHelpers';
+import { isPatchOfVersions, fetchPullRequestDiff, fetchPullRequestFile, fetchPullRequestFileDiff } from '@/lib/diff/pullRequestDiff';
 import { PullRequestSnapshotCache } from '@/lib/diff/pullRequestSnapshotCache';
 import { gitPushScopeKey, subscribeGitPush } from '@/lib/gitPushEvents';
 
@@ -169,7 +170,9 @@ export function useGitComparison(
     if (target.kind === 'commit') return getCommitFileDiff(directory, target.hash, filePath, true, file.previousPath);
     if (target.kind === 'branch') return getGitRangeFileVersions(directory, { base: target.baseRef, head: target.headRef, path: filePath, previousPath: file.previousPath, includeWorkingTree: true });
     if (!context) throw new Error(t('diffView.state.failedToLoadDiff'));
-    return fetchPullRequestFile(directory, target, context, { path: file.path, previousPath: file.previousPath, status: file.status, binary: true, headSha });
+    const versions = await fetchPullRequestFile(directory, target, context, { path: file.path, previousPath: file.previousPath, status: file.status, binary: true, headSha });
+    if (isImageFile(filePath) && !isPatchOfVersions(file.patch ?? '', versions)) throw new Error(t('diffView.state.failedToLoadDiff'));
+    return versions;
   }, [directory, enabled, filesByPath, headSha, key, t]);
 
   return {

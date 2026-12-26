@@ -356,7 +356,7 @@ async function mountMobilePwaPrReview() {
               openChangeRequest: () => {},
               closeWorkStatusSheet: () => {},
               openPlan: () => {},
-              openReceivedPage: () => {},
+              openSharedPage: () => {},
             }}>
               <MobileChangesPane
                 rootDirectory={directory}

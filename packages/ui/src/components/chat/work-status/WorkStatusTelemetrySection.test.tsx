@@ -11,6 +11,7 @@ import { I18nProvider } from '@/lib/i18n';
 import { SyncProvider, useSessionMessageLoader } from '@/sync/sync-context';
 import type { SessionMessageLoader } from '@/sync/session-message-loader';
 import { getSyncChildStores } from '@/sync/sync-refs';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { getSyncPerformanceDiagnostics, resetSyncPerformanceDiagnostics, setSyncPerformanceDiagnosticsEnabled } from '@/sync/performance-diagnostics';
 let WorkStatusTelemetrySection: typeof import('./WorkStatusTelemetrySection').WorkStatusTelemetrySection;
 
@@ -90,6 +91,7 @@ describe('mounted turn telemetry with live sync stores', () => {
 
   beforeEach(async () => {
     dom = installDom();
+    useGlobalSessionsStore.getState().applySnapshot([], []);
     ({ WorkStatusTelemetrySection } = await import('./WorkStatusTelemetrySection'));
     root = createRoot(dom.container);
     tokenReads = 0;
@@ -102,6 +104,7 @@ describe('mounted turn telemetry with live sync stores', () => {
 
   afterEach(async () => {
     await act(async () => root.unmount());
+    useGlobalSessionsStore.getState().applySnapshot([], []);
     setSyncPerformanceDiagnosticsEnabled(false);
     dom.restore();
   });
@@ -116,10 +119,21 @@ describe('mounted turn telemetry with live sync stores', () => {
     const heading = dom.container.querySelector('[data-work-status-heading]');
     if (!heading) throw new Error('Expected section heading');
     expect(heading.textContent).toBe('Turn stats~5 tok/s');
-    expect(heading.querySelectorAll('svg').length).toBe(2);
-    expect(dom.container.querySelectorAll('svg').length).toBe(2);
+    // The heading carries only its fold chevron; metric rows carry no icons.
+    expect(heading.querySelectorAll('svg').length).toBe(1);
+    expect(dom.container.querySelectorAll('svg').length).toBe(1);
     expect(tokenReads > 0).toBe(true);
     expect(messageRequests).toBe(0);
+  });
+
+  test('archived sessions still show completed turn stats when status is invalidated', async () => {
+    await act(async () => {
+      useGlobalSessionsStore.getState().applySnapshot([], [{ ...session, time: { ...session.time, archived: 123 } }]);
+      store().setState({ session: [], sessionStatusReady: false, sessionStatusInvalidated: { [sessionId]: true } });
+    });
+    expect(dom.container.textContent).toContain('~5 tok/s');
+    expect(dom.container.textContent).toContain('Elapsed6.0s');
+    expect(dom.container.textContent).toContain('100 ↑ · 30 ↓');
   });
 
   test('a pre-archive snapshot cannot enable turn stats after status invalidation', async () => {

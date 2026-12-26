@@ -1,5 +1,6 @@
 /* oxlint-disable react/only-export-components */
 import React from 'react';
+import type { SharedPageRoute } from '@/components/chat/sharePages/pageRoute';
 import type { MobileWorkspaceTab } from './MobileWorkspaceDrawer';
 
 export type MobileAppActions = {
@@ -7,8 +8,8 @@ export type MobileAppActions = {
   openChanges: (options?: { diffPath?: string | null; staged?: boolean; scope?: 'turn'; turnId?: string; sessionId?: string | null; directory?: string | null }) => void;
   openFiles: () => void;
   openSourceBoard: () => void;
-  openPlan: (plan: { id: string; title: string }) => void;
-  openReceivedPage: (page: { receivedId: string; title: string }) => void;
+  openPlan: (plan: { id: string; title: string; projectRef?: import('@/lib/projectContextApi').ProjectRef }) => void;
+  openSharedPage: (route: SharedPageRoute, title: string) => void;
   openWorkspaceTab: (tab: MobileWorkspaceTab) => void;
   openChangeRequest: (options: { number: number; owner: string; repo: string }) => void;
   closeWorkStatusSheet: () => void;
