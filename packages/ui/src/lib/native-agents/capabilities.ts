@@ -13,6 +13,13 @@ export const supportsUnifiedNativeBackend = (capabilities: { unifiedSessions?: b
   capabilities.unifiedSessions === true && (capabilities.unifiedBackends?.includes(backend) ?? ['claude', 'codex', 'deepseek'].includes(backend))
 );
 
+export const supportsNativeRelayBackend = (
+  capabilities: { multiModelRelay?: boolean; relayBackends?: NativeBackend[] },
+  backend: NativeBackend,
+): boolean => (
+  capabilities.multiModelRelay === true && Boolean(capabilities.relayBackends?.includes(backend))
+);
+
 /** A directory's idle snapshot cannot prove that an unobserved agy child finished. */
 export const hasUnknownAntigravityActivity = (session: Session): boolean =>
   Boolean(session.parentID) && nativeBackendOfSessionId(session.id) === 'antigravity'

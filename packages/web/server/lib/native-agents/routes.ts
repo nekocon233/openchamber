@@ -11,6 +11,7 @@ import type { ConversationCompactRequest, ConversationSessionPatch } from './con
 import { nativeBackendSchema } from './ids.js';
 import { planExecutionChoiceSchema } from './plan-execution.js';
 import { agentConfigurationWriteSchema, agentModelSchema } from './agent-configuration.js';
+import { relayExecuteInputSchema, relayResumeInputSchema, relayStartInputSchema } from './relay/types.js';
 import type { NativeAgentsRuntime } from './runtime.js';
 
 const directoryQuery = z.object({ directory: z.string().min(1) }).passthrough();
@@ -327,6 +328,30 @@ export const registerNativeAgentRoutes = (
     const body = forkBody.parse(req.body);
     return runtime.fork(routeParam(req, 'sessionId'), body.messageID ?? null, body.directory);
   }));
+
+  app.post('/api/native/sessions/:sessionId/relay/start', handle((req) => (
+    runtime.startRelay(routeParam(req, 'sessionId'), relayStartInputSchema.parse(req.body))
+  )));
+
+  app.post('/api/native/sessions/:sessionId/relay/synthesize', handle((req) => (
+    runtime.synthesizeRelay(routeParam(req, 'sessionId'), directoryBody.parse(req.body).directory)
+  )));
+
+  app.post('/api/native/sessions/:sessionId/relay/stop', handle((req) => (
+    runtime.stopRelay(routeParam(req, 'sessionId'), directoryBody.parse(req.body).directory)
+  )));
+
+  app.post('/api/native/sessions/:sessionId/relay/resume', handle((req) => (
+    runtime.resumeRelay(routeParam(req, 'sessionId'), relayResumeInputSchema.parse(req.body))
+  )));
+
+  app.post('/api/native/sessions/:sessionId/relay/execute', handle((req) => (
+    runtime.executeRelay(routeParam(req, 'sessionId'), relayExecuteInputSchema.parse(req.body))
+  )));
+
+  app.delete('/api/native/sessions/:sessionId/relay', handle((req) => (
+    runtime.dismissRelay(routeParam(req, 'sessionId'), directoryQuery.parse(req.query).directory)
+  )));
 
   app.post('/api/native/questions/:requestId/reply', handle(async (req) => {
     const { answers, execution } = questionReplyBody.parse(req.body);

@@ -54,4 +54,10 @@ export const createVSCodeNativeAgentsAPI = (): NativeAgentsAPI => ({
   fork: unsupported,
   updateSession: unsupported,
   deleteSession: unsupported,
+  startRelay: unsupported,
+  synthesizeRelay: unsupported,
+  stopRelay: unsupported,
+  resumeRelay: unsupported,
+  executeRelay: unsupported,
+  dismissRelay: unsupported,
 });

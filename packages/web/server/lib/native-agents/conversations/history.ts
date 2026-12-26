@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
+import { isRecord } from '../../shared/guards.js';
 import { NativeAgentError, invalidRequestError } from '../errors.js';
 import type { NativeMessageRecord, NativePart, NativeSessionRecord, NativeToolState } from '../records.js';
 import type { ConversationManifest, ConversationSegment } from './store.js';
@@ -135,6 +136,16 @@ export const projectConversationRecord = (
         ? { ...send.selection.model, variant: send.selection.variant }
         : { ...send.selection.model };
       userInfo.agent = send.selection.agent;
+      if (send.relay) {
+        const existingOpenchamber = isRecord(userInfo.metadata?.openchamber) ? userInfo.metadata.openchamber : {};
+        userInfo.metadata = {
+          ...(userInfo.metadata ?? {}),
+          openchamber: {
+            ...existingOpenchamber,
+            nativeRelay: send.relay,
+          },
+        };
+      }
     }
     info = userInfo;
   } else if (record.info.role === 'assistant') {

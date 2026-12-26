@@ -2,8 +2,12 @@ import React from 'react';
 import { cn } from '@/lib/utils';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useI18n } from '@/lib/i18n';
+import { nativeRelayScopeKey, selectRelayParticipants, useNativeRelaySelectionStore } from '@/lib/native-agents/relay';
 import { isAutoModel } from '@/lib/routing/autoModel';
+import { getRuntimeKey } from '@/lib/runtime-switch';
 import { swallowGestureClick } from '@/lib/swallowGestureClick';
+import { useSessionUIStore } from '@/sync/session-ui-store';
+import { useChatSessionSelection } from './chatColumnSession';
 import { formatEffortLabel, getEffortToneClass } from './mobileControlsUtils';
 
 interface MobileEffortButtonProps {
@@ -16,6 +20,12 @@ const LONG_PRESS_MS = 500;
 
 export const MobileEffortButton: React.FC<MobileEffortButtonProps> = ({ onCycleThinking, onOpenThinking, className }) => {
     const { t } = useI18n();
+    const { sessionId, directory } = useChatSessionSelection();
+    const draftId = useSessionUIStore((state) => !sessionId && state.newSessionDraft.open ? state.newSessionDraft.draftId : undefined);
+    const relayScopeKey = nativeRelayScopeKey(getRuntimeKey(), sessionId, draftId, directory);
+    const relayMultiSelected = useNativeRelaySelectionStore(
+        React.useMemo(() => selectRelayParticipants(relayScopeKey), [relayScopeKey]),
+    ).length >= 2;
     const currentProviderId = useConfigStore((state) => state.currentProviderId);
     const currentModelId = useConfigStore((state) => state.currentModelId);
     const hasVariants = useConfigStore((state) => state.getCurrentModelVariants().length > 0);
@@ -29,7 +39,7 @@ export const MobileEffortButton: React.FC<MobileEffortButtonProps> = ({ onCycleT
     };
     React.useEffect(() => clearLongPress, []);
 
-    if (isAutoModel(currentProviderId, currentModelId) || !hasVariants) return null;
+    if (relayMultiSelected || isAutoModel(currentProviderId, currentModelId) || !hasVariants) return null;
 
     const variant = variantSelection.override === null ? undefined : variantSelection.override ?? effectiveVariant;
     const label = variant ? formatEffortLabel(variant) : t('chat.modelControls.default');

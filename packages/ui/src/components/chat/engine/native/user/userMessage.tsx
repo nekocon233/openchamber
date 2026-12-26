@@ -1,5 +1,7 @@
 import { Checkbox } from '@/components/ui/checkbox';
+import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { z } from 'zod';
+import { readNativeRelayTurnMeta, type NativeRelayTurnMeta } from '@/lib/native-agents/relay';
 import { observeRoundedBox } from '@/hooks/useRoundedBox';
 import { remainingSteerWaitGrace } from '@/hooks/useShownSteerWait';
 import { flattenUserTextParts } from '@/lib/messages/messageText';
@@ -120,6 +122,9 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
     let previousInput: UserMessageInput | undefined;
     let previousContext: NativeContext | undefined;
     let info: Message | undefined;
+    let relayMeta: NativeRelayTurnMeta | null = null;
+    let relayDivider: HTMLElement | undefined;
+    let relayDividerIsland: IslandHandle | undefined;
     let sourceParts: Part[] | undefined;
     let projected: Part[] | undefined;
     let normalized: Part[] = [];
@@ -240,11 +245,16 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
         if (info !== message.info) {
             info = message.info;
             origin = readPromptOrigin(info);
+            relayMeta = readNativeRelayTurnMeta(info);
         }
         const wasHidden = hidden;
-        hidden = visible.length === 0 || (!projected && isHiddenUserMessage(message));
+        hidden = !relayMeta && (visible.length === 0 || (!projected && isHiddenUserMessage(message)));
         if (hidden) {
             popup.dispose();
+            relayDividerIsland?.dispose();
+            relayDividerIsland = undefined;
+            relayDivider?.remove();
+            relayDivider = undefined;
             syncAttribute(element, 'hidden', '');
             syncAttribute(element, 'id', undefined);
             syncAttribute(element, 'data-message-id', undefined);
@@ -258,6 +268,53 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
             syncSelection(undefined, undefined, true, sessionID);
             setWaiting(false);
             return;
+        }
+        if (relayMeta) {
+            popup.dispose();
+            actions?.dispose();
+            actions = undefined;
+            body.dispose();
+            shell.remove();
+            syncSelection(undefined, undefined, true, sessionID);
+            setWaiting(false);
+            syncAttribute(element, 'hidden', undefined);
+            syncAttribute(element, 'id', `message-${id}`);
+            syncAttribute(element, 'data-message-id', id);
+            syncAttribute(element, 'data-message-row', undefined);
+            syncAttribute(element, 'data-message-slice', undefined);
+            syncAttribute(element, 'data-message-continues', undefined);
+            syncAttribute(element, 'data-native-relay-divider', relayMeta.stage);
+            syncClass(element, 'w-full pt-3 pb-1');
+            if (!column.parentElement) element.append(column);
+            if (!relayDivider) {
+                relayDivider = el('div', 'flex items-center gap-2 text-xs text-muted-foreground select-none');
+                column.append(relayDivider);
+            }
+            const label = relayMeta.stage === 'synthesizing'
+                ? next.i18n.t('chat.nativeRelay.divider.synthesize', { model: relayMeta.toLabel })
+                : next.i18n.t('chat.nativeRelay.divider.review', { round: String(relayMeta.round), model: relayMeta.toLabel });
+            const dividerContent = (
+                <div className="flex w-full items-center gap-2 py-0.5 text-xs text-muted-foreground">
+                    <span className="h-px flex-1 bg-edge-muted" aria-hidden="true" />
+                    <span className="inline-flex items-center gap-1.5 shrink-0">
+                        <ProviderLogo providerId={relayMeta.providerID} className="size-3.5 shrink-0" />
+                        <span>{label}</span>
+                    </span>
+                    <span className="h-px flex-1 bg-edge-muted" aria-hidden="true" />
+                </div>
+            );
+            if (relayDividerIsland) relayDividerIsland.update(dividerContent);
+            else relayDividerIsland = next.islands.mount(relayDivider, dividerContent);
+            next.islands.requestCommit?.();
+            return;
+        }
+        if (relayDivider) {
+            relayDividerIsland?.dispose();
+            relayDividerIsland = undefined;
+            relayDivider.remove();
+            relayDivider = undefined;
+            syncAttribute(element, 'data-native-relay-divider', undefined);
+            if (!shell.parentElement) column.append(shell);
         }
         popup.update(next);
         syncAttribute(element, 'hidden', undefined);
@@ -295,6 +352,8 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
         update,
         dispose() {
             popup.dispose();
+            relayDividerIsland?.dispose();
+            relayDivider?.remove();
             cancelGrace?.();
             removeOutline?.();
             cancelAnimationFrame?.();

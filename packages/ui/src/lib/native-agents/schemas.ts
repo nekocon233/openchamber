@@ -41,6 +41,7 @@ const userMessageSchema = z.object({
   time: z.object({ created: z.number() }),
   agent: z.string(),
   model: z.object({ providerID: z.string(), modelID: z.string(), variant: z.string().optional() }),
+  metadata: metadataSchema.optional(),
 });
 
 export const nativeMessageErrorSchema = z.discriminatedUnion('name', [
@@ -237,6 +238,8 @@ export const nativeCapabilitiesSchema = z.object({
   sessionMetadataPatch: z.boolean().optional(),
   unifiedSessions: z.boolean().optional(),
   unifiedBackends: z.array(nativeBackendSchema).optional(),
+  multiModelRelay: z.boolean().optional(),
+  relayBackends: z.array(nativeBackendSchema).optional(),
   backends: z.object({
     claude: z.object({
       cli: z.boolean(),

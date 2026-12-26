@@ -69,6 +69,12 @@ export const createTestNativeAgentsAPI = (methods: Partial<NativeAgentsAPI>): Na
   fork: unsupported,
   updateSession: unsupported,
   deleteSession: unsupported,
+  startRelay: unsupported,
+  synthesizeRelay: unsupported,
+  stopRelay: unsupported,
+  resumeRelay: unsupported,
+  executeRelay: unsupported,
+  dismissRelay: unsupported,
   ...methods,
 });
 

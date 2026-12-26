@@ -1,6 +1,7 @@
 import React from 'react';
 import { isChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import { isNativeSessionId, isUnifiedNativeSessionId, nativeBackendOfProviderId, nativeBackendOfSessionId, unifiedNativeSessionState } from '@/lib/native-agents/ids';
+import { resolveComposerRelayParticipants } from './composerRelaySubmission';
 import { isNativeLocalCommand } from '@/sync/native-send';
 import { resolveNativeFollowUpDelivery } from '../../lib/followUpDrafts';
 import { isServerOwnedMessageQueue, type QueuedMessage } from '@/stores/messageQueueStore';
@@ -177,10 +178,15 @@ export function useComposerSubmission({
             ? composerQueuedMessages.filter((message) => message.id === queuedMessageId)
             : composerQueuedMessages;
         const capturedSendConfig = queuedOnly ? pendingQueueItem?.sendConfig ?? queuedProjection[0]?.sendConfig : undefined;
-        const providerIdToSend = capturedSendConfig?.providerID ?? (isBtwActive ? effectiveBtwSelection.model?.providerId : currentProviderId);
-        const modelIdToSend = capturedSendConfig?.modelID ?? (isBtwActive ? effectiveBtwSelection.model?.modelId : currentModelId);
-        let agentNameToSend = capturedSendConfig?.agent ?? (isBtwActive ? effectiveBtwSelection.agent : currentAgentName);
-        const variantToSend = capturedSendConfig?.variant ?? (isBtwActive ? effectiveBtwSelection.variant : currentVariant);
+        const relayParticipants = resolveComposerRelayParticipants({
+            runtimeKey: submitRuntimeKey, currentSessionId, draftId: newSessionDraftOpen ? newSessionDraft.draftId : undefined,
+            directory: currentSessionDirectoryForSync ?? currentDirectory, disabled: isBtwActive || queuedOnly || inputMode !== 'normal',
+        });
+        const primaryRelay = relayParticipants?.[0];
+        const providerIdToSend = primaryRelay?.model.providerID ?? capturedSendConfig?.providerID ?? (isBtwActive ? effectiveBtwSelection.model?.providerId : currentProviderId);
+        const modelIdToSend = primaryRelay?.model.modelID ?? capturedSendConfig?.modelID ?? (isBtwActive ? effectiveBtwSelection.model?.modelId : currentModelId);
+        let agentNameToSend = primaryRelay ? 'plan' : (capturedSendConfig?.agent ?? (isBtwActive ? effectiveBtwSelection.agent : currentAgentName));
+        const variantToSend = primaryRelay ? primaryRelay.variant : (capturedSendConfig?.variant ?? (isBtwActive ? effectiveBtwSelection.variant : currentVariant));
         const sendSessionId = isBtwActive ? btwSessionId : currentSessionId;
         const agentPick = sendSessionId ? useSelectionStore.getState().getSessionAgentPick(sendSessionId) : null;
         const keepSessionModel = capturedSendConfig
@@ -367,7 +373,7 @@ export function useComposerSubmission({
             return;
         }
 
-        if (nativeSession && !queuedOnly && inputMode === 'normal' && !commandPlan) {
+        if (nativeSession && !queuedOnly && inputMode === 'normal' && !commandPlan && !relayParticipants) {
             const directory = currentSessionDirectoryForSync ?? currentDirectory;
             let livePhase = sessionPhase;
             let execution: ReturnType<typeof unifiedNativeSessionState>;
@@ -453,6 +459,7 @@ export function useComposerSubmission({
             ...(keepSessionModel && !queuedOnly && inputSnapshot.hasContent && { shownModelFallback: true }),
             keepSessionAgent: capturedSendConfig?.keepSessionAgent === true,
         };
+        if (relayParticipants && !commandPlan) sendMessageOptions = { ...sendMessageOptions, relayParticipants };
         let sent: SentMessage | undefined;
         if (deferredQuestions.length > 0) sendMessageOptions.onSent = (route) => { sent = route; };
 

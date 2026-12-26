@@ -5,6 +5,7 @@ import { foldCompactionSummaries } from '../lib/compactionSummaries';
 import { projectTurnRecords } from '../lib/turns/projectTurnRecords';
 import type { ChatMessageEntry } from '../lib/turns/types';
 import { isHiddenUserMessage } from '../message/hiddenUserMessage';
+import { readNativeRelayTurnMeta } from '@/lib/native-agents/relay';
 import { deriveMessageRole } from '../message/messageRole';
 import { filterVisibleParts } from '../message/partUtils';
 import { messageSelectionKey } from '@/stores/useMessageSelectionStore';
@@ -33,7 +34,7 @@ export const listSelectableUnits = (records: ChatMessageEntry[]): SelectableUnit
     const units: SelectableUnit[] = [];
     for (const turn of turns) {
         const prompt = turn.userMessage;
-        if (deriveMessageRole(prompt.info).isUser && !isHiddenUserMessage(prompt)) {
+        if (deriveMessageRole(prompt.info).isUser && !isHiddenUserMessage(prompt) && !readNativeRelayTurnMeta(prompt.info)) {
             const text = promptText(prompt);
             if (text) units.push({ kind: 'prompt', key: messageSelectionKey('prompt', turn.turnId), messageId: prompt.info.id, text });
         }

@@ -8,8 +8,22 @@ import { useAgentColors } from '@/hooks/useAgentColors';
 import { isAutoModel } from '@/lib/routing/autoModel';
 import { Icon } from '@/components/icon/Icon';
 import { useI18n } from '@/lib/i18n';
+import { isUnifiedNativeSessionId } from '@/lib/native-agents/ids';
+import {
+    isNativeRelayRunning,
+    nativeRelayScopeKey,
+    readNativeRelaySnapshot,
+    selectRelayParticipants,
+    useNativeRelaySelectionStore,
+} from '@/lib/native-agents/relay';
+import type { Session } from '@/lib/opencode/model';
+import { getRuntimeKey } from '@/lib/runtime-switch';
+import { useSessionUIStore } from '@/sync/session-ui-store';
+import { useSessionSelector } from '@/sync/sync-context';
 import { useAgentMissingFromCatalog } from './agentAvailability';
 import { restingAgentColor } from '@/lib/agentColors';
+
+const selectMetadata = (session: Session | undefined) => session?.metadata;
 
 interface MobileAgentButtonProps {
     onCycleAgent: () => void;
@@ -25,7 +39,19 @@ export const MobileAgentButton: React.FC<MobileAgentButtonProps> = ({ onCycleAge
     const currentProviderId = useConfigStore((state) => state.currentProviderId);
     const currentModelId = useConfigStore((state) => state.currentModelId);
     const getVisibleAgents = useConfigStore((state) => state.getVisibleAgents);
-    const currentSessionId = useChatSessionSelection().sessionId;
+    const { sessionId: currentSessionId, directory } = useChatSessionSelection();
+    const draftId = useSessionUIStore((state) => !currentSessionId && state.newSessionDraft.open ? state.newSessionDraft.draftId : undefined);
+    const relayScopeKey = nativeRelayScopeKey(getRuntimeKey(), currentSessionId, draftId, directory);
+    const relayParticipants = useNativeRelaySelectionStore(
+        React.useMemo(() => selectRelayParticipants(relayScopeKey), [relayScopeKey]),
+    );
+    const sessionMetadata = useSessionSelector(
+        currentSessionId && isUnifiedNativeSessionId(currentSessionId) ? currentSessionId : undefined,
+        directory ?? undefined,
+        selectMetadata,
+    );
+    const relaySnapshot = readNativeRelaySnapshot(sessionMetadata);
+    const relayPlanLocked = relayParticipants.length >= 2 || Boolean(relaySnapshot && isNativeRelayRunning(relaySnapshot.status));
     const sessionAgentName = useSelectionStore((state) =>
         currentSessionId ? state.getSessionAgentSelection(currentSessionId) : null
     );
@@ -78,6 +104,24 @@ export const MobileAgentButton: React.FC<MobileAgentButtonProps> = ({ onCycleAge
             }
         };
     }, []);
+
+    if (relayPlanLocked) {
+        const planLabel = getAgentDisplayName(agents, 'plan');
+        return (
+            <span
+                data-native-relay-plan-locked="true"
+                aria-label={t('chat.nativeRelay.planLockedTooltip')}
+                className={cn(
+                    'inline-flex h-9 -my-[5px] min-h-0 min-w-0 items-center gap-1 select-none',
+                    'typography-micro font-medium text-muted-foreground',
+                    className,
+                )}
+            >
+                <Icon name="lock" className="size-3 flex-shrink-0" />
+                <span className="truncate">{planLabel}</span>
+            </span>
+        );
+    }
 
     if (isAutoModel(currentProviderId, currentModelId)) return null;
 

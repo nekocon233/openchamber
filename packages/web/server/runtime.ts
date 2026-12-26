@@ -1030,7 +1030,7 @@ const notificationTriggerRuntime = createNotificationTriggerRuntime({
   },
   readSessionMetadata: readStoredSessionMetadata,
   getSpacesHost: () => spacesHost, openRemoteFetch: openMachineFetch, gateTurnPush: gateMachinePush, subscribeRemoteTurnEnds: subscribeMachineTurnEnds,
-  isInAutoReview: (sessionId, turnEndedAt) => autoReviewRuntime.speaksFor(sessionId, turnEndedAt),
+  isInAutoReview: (sessionId, turnEndedAt) => autoReviewRuntime.speaksFor(sessionId, turnEndedAt) || Boolean(nativeAgentsRuntime?.relaySpeaksFor?.(sessionId, turnEndedAt)),
   deliverToExtensionChannels: (delivery) => extensionNotificationChannels.deliver(delivery),
 });
 
@@ -1193,7 +1193,7 @@ const extensionSessionEvents = createExtensionSessionEvents({
   getOpenCodeAuthHeaders,
   fetchLastAssistantMessageText,
   readSessionMetadata: readStoredSessionMetadata,
-  isInAutoReview: (sessionId, turnEndedAt) => autoReviewRuntime.speaksFor(sessionId, turnEndedAt),
+  isInAutoReview: (sessionId, turnEndedAt) => autoReviewRuntime.speaksFor(sessionId, turnEndedAt) || Boolean(nativeAgentsRuntime?.relaySpeaksFor?.(sessionId, turnEndedAt)),
 });
 
 const extensionServiceLifetime = createServiceLifetime({

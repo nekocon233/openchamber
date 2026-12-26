@@ -1,8 +1,8 @@
-import type { NativePlanExecutionChoice, NativePromptRequest, NativeSessionSelection } from '@/lib/native-agents/prompt-contract';
+import type { NativeAbortOptions, NativeCompactRequest, NativePlanExecutionChoice, NativePromptRequest, NativeSessionCreate, NativeSessionPatch, NativeSessionSelection } from '@/lib/native-agents/prompt-contract';
+import type { NativeRelayAPI } from '@/lib/native-agents/relay-contract';
 import type {
   ClaudeConnection, ClaudeConnectionWrite, CodexConnection, CodexConnectionWrite,
 } from '@/lib/native-agents/connections';
-import type { SessionMetadataRecord } from '@/lib/sessionReviewMetadata';
 import type { WorktreeMetadata } from '@/types/worktree';
 import type { ContextPartMetadata } from '@/lib/messages/contextParts';
 import type { NotificationPayload } from '@/lib/notifications/notificationShapes';
@@ -22,7 +22,6 @@ import type {
   nativeSessionListSchema,
   nativeStatusSnapshotSchema,
 } from '@/lib/native-agents/schemas';
-import type { NativeBackend } from '@/lib/native-agents/ids';
 import type { NativeAgentConfigurationWrite, NativeAgentModel } from '@/lib/native-agents/combinations';
 import type { NativeStatistics, NativeStatisticsQuery } from '@/lib/native-agents/stats-schemas';
 import type { DeepseekSetupStatus } from '@/lib/native-agents/deepseek';
@@ -1956,36 +1955,14 @@ export type NativeCommandResult = NativeCodexCommandResult;
 
 /** Cancels a native read early; every read also has its own deadline. */
 export type NativeReadOptions = { signal?: AbortSignal };
-export type { NativePlanExecutionChoice, NativePromptPart, NativePromptRequest, NativeSessionSelection } from '@/lib/native-agents/prompt-contract';
-
-/** A compaction the CLI runs on the session's model; Claude Code may take summary instructions. */
-export type NativeCompactRequest = {
-  directory: string;
-  model: { providerID: string; modelID: string };
-  variant?: string;
-  agent: 'build' | 'plan';
-  instructions?: string;
-};
-
-/** A change to a native session's title or archive state. */
-/**
- * `metadata` replaces the session's OpenChamber metadata (btw and review links,
- * goals, the assist), which the server keeps since the CLI has none.
- */
-export type NativeSessionPatch = { title?: string; archived?: boolean; metadata?: SessionMetadataRecord };
-
-/** Refuses a stop if a unified conversation has switched its executing source. */
-export type NativeAbortOptions = { expectedSourceSessionId: string };
-
-export type NativeSessionCreate =
-  | { backend: NativeBackend; directory: string; title?: string; kind?: 'single' }
-  | { backend: NativeBackend; directory: string; title?: string; kind: 'unified'; selection: NativeSessionSelection; configuration?: NativeAgentConfigurationWrite };
+export type { NativeAbortOptions, NativeCompactRequest, NativePlanExecutionChoice, NativePromptPart, NativePromptRequest, NativeSessionCreate, NativeSessionPatch, NativeSessionSelection } from '@/lib/native-agents/prompt-contract';
+export type { NativeRelayDismissResult, NativeRelayExecuteRequest, NativeRelayExecuteResult, NativeRelayParticipant, NativeRelayResumeRequest, NativeRelaySnapshot, NativeRelayStartRequest } from '@/lib/native-agents/relay-contract';
 
 /**
  * Native CLI sessions, read and driven by the OpenChamber
  * server. Every method throws on failure; none reports a failure as empty.
  */
-export interface NativeAgentsAPI {
+export interface NativeAgentsAPI extends NativeRelayAPI {
   configureAgents(sessionId: string, directory: string, configuration: NativeAgentConfigurationWrite, expectedRevision: number, main?: NativeSessionSelection, expectedSelectionRevision?: number): Promise<Session>;
   stats(query: NativeStatisticsQuery, options?: NativeReadOptions): Promise<NativeStatistics>;
   memoryStatus(directory?: string, options?: NativeReadOptions): Promise<NativeMemoryStatus>;

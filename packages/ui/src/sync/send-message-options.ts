@@ -1,5 +1,6 @@
 import type { SkillMentions } from "@/lib/opencode/client"
 import type { NativeAgentModel } from "@/lib/native-agents/combinations"
+import type { NativeRelayParticipant } from "@/lib/native-agents/relay"
 import type { Metadata } from "@/lib/opencode/model"
 import type { QueuedMessageGoal } from "@/stores/messageQueueStore"
 import type { InputHistorySubmission } from "@/stores/useInputHistoryStore"
@@ -51,4 +52,5 @@ export type SendMessageOptions = {
   keepSessionAgent?: boolean
   messageIds?: MessageIds
   slashRoute?: SlashRoute
+  relayParticipants?: NativeRelayParticipant[]
 }

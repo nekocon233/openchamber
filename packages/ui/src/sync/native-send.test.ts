@@ -58,6 +58,7 @@ let rejectGone = false
 let openCodeRequests: string[] = []
 let optimisticAdds: OptimisticAddInput[] = []
 let metadataPatches: Array<{ sessionId: string; metadata: unknown }> = []
+let relayStarts: Array<{ sessionId: string; request: unknown }> = []
 let childStores = new ChildStoreManager()
 
 beforeEach(() => {
@@ -72,6 +73,7 @@ beforeEach(() => {
   openCodeRequests = []
   optimisticAdds = []
   metadataPatches = []
+  relayStarts = []
   childStores = new ChildStoreManager()
   childStores.ensureChild(DIRECTORY, { bootstrap: false })
   registerRuntimeAPIs(createTestRuntimeAPIs(createTestNativeAgentsAPI({
@@ -97,6 +99,20 @@ beforeEach(() => {
     },
     rejectQuestion: async () => {
       if (rejectGone) throw new NativeAgentsRequestError("No pending native question", 404, "NATIVE_QUESTION_NOT_FOUND")
+    },
+    startRelay: async (sessionId, request) => {
+      relayStarts.push({ sessionId, request })
+      return {
+        runId: '22222222-2222-4222-8222-222222222222',
+        status: 'proposing',
+        round: 1,
+        step: 1,
+        activeIndex: 0,
+        participants: request.participants,
+        consecutiveAgrees: 0,
+        updatedAt: 100,
+        revision: 1,
+      }
     },
   })))
   // Native sessions must never reach OpenCode; any request is recorded and refused.
@@ -457,6 +473,33 @@ describe("routeMessage for native sessions", () => {
     })).rejects.toThrow("Shell mode is not available")
     expect(prompts).toEqual([])
     expect(optimisticAdds).toEqual([])
+  })
+
+  test("dispatches multi-model relay via startRelay when 2+ native participants are provided", async () => {
+    const unifiedSession = 'ncv_f1033b7a-88c5-4b77-bbec-6d63ec3a1188'
+    const participants = [
+      { model: { providerID: 'antigravity-native' as const, modelID: 'gemini-3.5-pro' }, variant: 'high', label: 'AGY' },
+      { model: { providerID: 'codex-native' as const, modelID: 'gpt-5.4' }, variant: 'high', label: 'Codex' },
+    ]
+    await routeMessage({
+      sessionId: unifiedSession,
+      directory: DIRECTORY,
+      content: "Design a multi-model collaboration flow",
+      providerID: "antigravity-native",
+      modelID: "gemini-3.5-pro",
+      agent: "plan",
+      relayParticipants: participants,
+    })
+    expect(prompts).toEqual([])
+    expect(relayStarts).toHaveLength(1)
+    expect(relayStarts[0]).toMatchObject({
+      sessionId: unifiedSession,
+      request: {
+        directory: DIRECTORY,
+        parts: [{ type: 'text', text: 'Design a multi-model collaboration flow' }],
+        participants,
+      },
+    })
   })
 })
 

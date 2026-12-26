@@ -1,5 +1,6 @@
 import { claudeConnectionListSchema, claudeConnectionSchema, codexConnectionListSchema, codexConnectionSchema, type ClaudeConnectionWrite, type CodexConnectionWrite } from '@openchamber/ui/lib/native-agents/connections';
-import type { NativeAbortOptions, NativeAgentsAPI, NativeCodexCommandRequest, NativeDeepseekCommandRequest, NativeCompactRequest, NativePromptRequest, NativeSessionPatch, NativeSessionCreate, NativeSessionSelection, NativePlanExecutionChoice } from '@openchamber/ui/lib/api/types';
+import type { NativeAbortOptions, NativeAgentsAPI, NativeCodexCommandRequest, NativeDeepseekCommandRequest, NativeCompactRequest, NativePromptRequest, NativeRelayExecuteRequest, NativeRelayResumeRequest, NativeRelayStartRequest, NativeSessionPatch, NativeSessionCreate, NativeSessionSelection, NativePlanExecutionChoice } from '@openchamber/ui/lib/api/types';
+import { nativeRelayDismissResultSchema, nativeRelayExecuteResultSchema, nativeRelaySnapshotSchema } from '@openchamber/ui/lib/native-agents/relay';
 import { NativeAgentsRequestError } from '@openchamber/ui/lib/native-agents/errors';
 import {
   nativeAbortResultSchema,
@@ -52,6 +53,9 @@ type NativeWriteBody =
   | NativeSessionCreate
   | { directory: string; selection: NativeSessionSelection; expectedRevision: number }
   | NativePromptRequest
+  | NativeRelayStartRequest
+  | NativeRelayResumeRequest
+  | NativeRelayExecuteRequest
   | NativeCompactRequest
   | NativeCodexCommandRequest
   | NativeDeepseekCommandRequest
@@ -280,4 +284,34 @@ export const createWebNativeAgentsAPI = (): NativeAgentsAPI => ({
   deleteSession: async (sessionId, directory) => {
     await sendParsed(sessionPath(sessionId), nativeDeleteResultSchema, { method: 'DELETE', query: { directory } });
   },
+  startRelay: (sessionId, request) => writeParsed(
+    `${sessionPath(sessionId)}/relay/start`,
+    nativeRelaySnapshotSchema,
+    request,
+  ),
+  synthesizeRelay: (sessionId, directory) => writeParsed(
+    `${sessionPath(sessionId)}/relay/synthesize`,
+    nativeRelaySnapshotSchema,
+    { directory },
+  ),
+  stopRelay: (sessionId, directory) => writeParsed(
+    `${sessionPath(sessionId)}/relay/stop`,
+    nativeRelaySnapshotSchema.nullable(),
+    { directory },
+  ),
+  resumeRelay: (sessionId, request) => writeParsed(
+    `${sessionPath(sessionId)}/relay/resume`,
+    nativeRelaySnapshotSchema,
+    request,
+  ),
+  executeRelay: (sessionId, request) => writeParsed(
+    `${sessionPath(sessionId)}/relay/execute`,
+    nativeRelayExecuteResultSchema,
+    request,
+  ),
+  dismissRelay: (sessionId, directory) => sendParsed(
+    `${sessionPath(sessionId)}/relay`,
+    nativeRelayDismissResultSchema,
+    { method: 'DELETE', query: { directory } },
+  ),
 });

@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { NativeAgentError, sessionNotFoundError } from '../errors.js';
 import { decodeNativeSessionId, nativeBackendSchema, nativeProviderSchema } from '../ids.js';
 import { agentConfigurationSchema } from '../agent-configuration.js';
+import { relayTurnMetaSchema } from '../relay/types.js';
 
 const conversationId = z.string().regex(/^ncv_[0-9a-f-]{36}$/);
 
@@ -22,6 +23,7 @@ const sendRecordSchema = z.object({
   state: z.enum(['pending', 'accepted']),
   fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
   selection: conversationSelectionSchema,
+  relay: relayTurnMetaSchema.optional(),
 });
 
 const segmentSchema = z.object({

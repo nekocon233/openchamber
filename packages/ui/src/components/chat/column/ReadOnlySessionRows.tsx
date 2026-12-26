@@ -6,6 +6,7 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import { createMessageQueueTarget } from '@/stores/messageQueueStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { AutoReviewStrip } from '../AutoReviewStrip';
+import { NativeRelayStrip } from '../NativeRelayStrip';
 import { BackgroundShellsStrip } from '../BackgroundShellsStrip';
 import { ComposerStatusStrip } from '../ComposerStatusStrip';
 import { ExtensionWaitStrip } from '../ExtensionWaitStrip';
@@ -36,6 +37,7 @@ export const ReadOnlySessionRows: React.FC<{
             {worktreeSetupPending ? <ComposerStatusStrip icon="loader-4" spin text={t('chat.worktreeSetup.running')} /> : null}
             <SessionGoalRow sessionId={sessionId} directory={directory} />
             <AutoReviewStrip />
+            <NativeRelayStrip />
             <PullRequestWatchStrip key={`pr-watch:${sessionId ?? ''}`} sessionId={sessionId} />
             <ExtensionWaitStrip sessionId={sessionId} />
             <BackgroundShellsStrip key={sessionId ?? ''} sessionId={sessionId} directory={directory} />

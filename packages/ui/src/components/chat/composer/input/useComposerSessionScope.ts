@@ -3,6 +3,8 @@ import { isChatActionUnavailable } from '@/components/connection/connectionRecov
 import { stopCurrentOperation } from '@/sync/prompt-take-back';
 import type { useComposerColumn } from './useComposerColumn';
 import React from 'react';
+import { isUnifiedNativeSessionId } from '@/lib/native-agents/ids';
+import { nativeRelayScopeKey, useNativeRelaySelectionStore } from '@/lib/native-agents/relay';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useSelectionStore } from '@/sync/selection-store';
 import { useDraftAttachedFiles, useInputStore } from '@/sync/input-store';
@@ -220,7 +222,14 @@ export function useComposerSessionScope({
     const acknowledgeSessionAbort = useSessionUIStore((s) => s.acknowledgeSessionAbort);
 
     const abortCurrentOperation = React.useCallback(
-        (sessionIdOverride?: string) => stopCurrentOperation(sessionIdOverride ?? currentSessionId ?? ''),
+        (sessionIdOverride?: string) => {
+            const targetSessionId = sessionIdOverride ?? currentSessionId ?? '';
+            if (isUnifiedNativeSessionId(targetSessionId)) {
+                const scopeKey = nativeRelayScopeKey(getRuntimeKey(), targetSessionId, undefined, undefined);
+                if (scopeKey) useNativeRelaySelectionStore.getState().clearScope(scopeKey);
+            }
+            return stopCurrentOperation(targetSessionId);
+        },
         [currentSessionId],
     );
 

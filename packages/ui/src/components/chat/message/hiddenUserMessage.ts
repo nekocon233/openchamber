@@ -1,4 +1,5 @@
 import { readContextPart } from '@/lib/messages/contextParts';
+import { readNativeRelayTurnMeta } from '@/lib/native-agents/relay';
 import type { Message, Part } from '@/lib/opencode/model';
 import { readPromptOrigin } from '@/lib/opencode/prompt-origin';
 
@@ -26,7 +27,8 @@ export const isHiddenUserMessage = (
     }
 
     const parts = normalizeUserDisplayParts(normalizeParts(entry.parts), readSourceControlProvider);
-    const hidden = !hasVisibleUserMessageContent(parts, Boolean(readPromptOrigin(entry.info)));
+    const hidden = !readNativeRelayTurnMeta(entry.info)
+        && !hasVisibleUserMessageContent(parts, Boolean(readPromptOrigin(entry.info)));
     hiddenByEntry.set(entry, hidden);
     return hidden;
 };

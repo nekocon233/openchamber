@@ -8,6 +8,10 @@ import { supportsUnifiedNativeBackend } from "@/lib/native-agents/capabilities";
 import { configuredVariantForModel, preferredModelVariant } from "@/lib/modelVariants";
 import { modelForSessionKind } from "@/lib/native-agents/session-model";
 import { useAgentCombinations } from "./useAgentCombinations";
+import { useNativeRelayPicker, type RelaySingleModelCandidate } from "./useNativeRelayPicker";
+import { RelayLineupFooter, RelayLockedPlanBadge, RelayStackedLogos, RelayToggleButton } from "./NativeRelayModelControls";
+import { AgentDescriptionTooltip, AgentFavoriteToggle, EditModeIcon, IconBadge } from "./modelControlsHelpers";
+import { formatRelayTriggerSummary } from "@/lib/native-agents/relay";
 import type { ModelPickerAction } from "@/components/model-picker/ModelPickerList";
 import { orderPickerItems } from "@/lib/modelPickerOrder";
 import { arrayMove } from "@dnd-kit/sortable";
@@ -54,7 +58,6 @@ import { useAgentColors } from '@/hooks/useAgentColors';
 import { useDeviceInfo } from '@/lib/device';
 import { mergeModelMetadataWithLiveModel } from '@/lib/modelMetadata';
 import { getModelDisplayName as getSharedModelDisplayName } from '@/lib/modelDisplay';
-import { getEditModeColors } from '@/lib/permissions/editModeColors';
 import { cn } from '@/lib/utils';
 import { usePopupSideOnOpen } from '@/components/ui/popup-side';
 import { useWidthMorph } from '@/lib/motion/useSizeMorph';
@@ -106,64 +109,6 @@ const selectLatestReplyModelChoice = (messages: Message[], state: State) => find
     messages,
     (messageId) => state.part[messageId],
 );
-
-
-const AgentDescriptionTooltip: React.FC<{
-    description?: string;
-    children: React.ReactElement;
-}> = ({ description, children }) => {
-    if (!description) {
-        return children;
-    }
-
-    return (
-        <Tooltip delayDuration={450}>
-            <TooltipTrigger asChild>{children}</TooltipTrigger>
-            <TooltipContent
-                side="right"
-                sideOffset={8}
-                className="max-w-xs text-start transition-none data-[starting-style]:opacity-100 data-[starting-style]:scale-100 data-[ending-style]:opacity-100 data-[ending-style]:scale-100"
-            >
-                <span className="typography-meta text-muted-foreground">{description}</span>
-            </TooltipContent>
-        </Tooltip>
-    );
-};
-
-const AgentFavoriteToggle: React.FC<{
-    favorite: boolean;
-    onToggle: () => void;
-    className?: string;
-}> = ({ favorite, onToggle, className }) => {
-    const { t } = useI18n();
-    const label = favorite ? t('chat.modelControls.removeFromFavorites') : t('chat.modelControls.agentFavoriteAdd');
-    const keepFromRow = (event: React.SyntheticEvent) => {
-        event.preventDefault();
-        event.stopPropagation();
-    };
-    return (
-        <button
-            type="button"
-            aria-pressed={favorite}
-            aria-label={label}
-            title={label}
-            onPointerDown={keepFromRow}
-            onPointerUp={keepFromRow}
-            onMouseUp={keepFromRow}
-            onClick={(event) => {
-                keepFromRow(event);
-                onToggle();
-            }}
-            className={cn(
-                'flex h-5 w-5 flex-shrink-0 items-center justify-center rounded hover:text-primary/80',
-                favorite ? 'text-primary' : 'text-muted-foreground',
-                className,
-            )}
-        >
-            <Icon name={favorite ? 'star-fill' : 'star'} className="h-3.5 w-3.5" />
-        </button>
-    );
-};
 
 const agentSampling = (agent: Agent, key: 'temperature' | 'topP'): number | undefined => {
     const value = agent.request?.body?.[key];
@@ -257,35 +202,6 @@ const getModalityIcons = (metadata: ModelMetadata | undefined, direction: 'input
         });
     }
     return result;
-};
-
-const IconBadge: React.FC<{ iconName: IconComponent; label: string }> = ({ iconName, label }) => (
-    <span
-        className="flex size-5 items-center justify-center rounded-xl bg-muted/60 text-muted-foreground"
-        title={label}
-        aria-label={label}
-        role="img"
-    >
-        <Icon name={iconName} className="size-3.5" />
-    </span>
-);
-
-const EditModeIcon: React.FC<{ mode: EditPermissionMode; className?: string }> = ({ mode, className }) => {
-    const combinedClassName = cn(className, 'flex-shrink-0');
-    const modeColors = getEditModeColors(mode);
-    const iconColor = modeColors ? modeColors.text : 'var(--foreground)';
-    const iconStyle = { color: iconColor };
-
-    if (mode === 'full') {
-        return <Icon name="pencil-ai" className={combinedClassName} style={iconStyle} />;
-    }
-    if (mode === 'allow') {
-        return <Icon name="checkbox-circle" className={combinedClassName} style={iconStyle} />;
-    }
-    if (mode === 'deny') {
-        return <Icon name="close-circle" className={combinedClassName} style={iconStyle} />;
-    }
-    return <Icon name="question" className={combinedClassName} style={iconStyle} />;
 };
 
 const getCapabilityIcons = (metadata?: ModelMetadata) => {
@@ -1554,6 +1470,21 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
         current: { model: { providerID: currentProviderId, modelID: currentModelId }, variant: currentVariant },
         onMain: (choice) => handleProviderAndModelChange(choice.model.providerID, choice.model.modelID, { applyVariant: true, variant: choice.variant, preserveCombination: true }),
     });
+    const currentSingleModelForRelay = React.useMemo<RelaySingleModelCandidate | null>(() => {
+        if (!currentProviderId || !currentModelId || isAutoSelected) return null;
+        const single: RelaySingleModelCandidate = { providerID: currentProviderId, modelID: currentModelId };
+        if (currentVariant) single.variant = currentVariant;
+        const displayName = getModelDisplayName(displayCurrentModel, currentModelId);
+        if (displayName) single.label = displayName;
+        return single;
+    }, [currentModelId, currentProviderId, currentVariant, displayCurrentModel, isAutoSelected]);
+    const nativeRelay = useNativeRelayPicker({
+        enabled: !selection,
+        sessionId: pickerSessionId ?? null,
+        directory: columnDirectory,
+        blockedBySpace: Boolean(space),
+        currentSingleModel: currentSingleModelForRelay,
+    });
     const favoriteCombinationIdSet = new Set(favoriteCombinationIds);
     const combinationActions: ModelPickerAction[] = agentCombinations.combinations.map((entry) => ({
         id: entry.id,
@@ -1564,6 +1495,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
         favorite: favoriteCombinationIdSet.has(entry.id),
         onToggleFavorite: () => toggleFavoriteCombination(entry.id),
         onSelect: () => {
+            nativeRelay.clear();
             void agentCombinations.apply(entry).then((applied) => {
                 if (applied) { setAgentMenuOpen(false); closeMobilePanel(); }
             });
@@ -1595,7 +1527,10 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
         return getModelDisplayName(displayCurrentModel, currentModelId) || t('chat.modelControls.selectModel');
     };
 
-    const currentModelDisplayName = agentCombinations.selectedCombination?.name ?? getCurrentModelDisplayName();
+    const currentRelaySummary = nativeRelay.activeLineup.length >= 2
+        ? formatRelayTriggerSummary(nativeRelay.activeLineup, (count) => t('chat.nativeRelay.trigger.count', { count }))
+        : null;
+    const currentModelDisplayName = currentRelaySummary ?? agentCombinations.selectedCombination?.name ?? getCurrentModelDisplayName();
     const modelUnavailable = modelMissing || refusedBySpace;
     const modelUnavailableText = modelUnavailable
         ? t(refusedBySpace ? 'spaces.modelPicker.modelRefused' : 'chat.modelControls.modelUnavailable', { model: currentModelDisplayName })
@@ -1896,12 +1831,39 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
         if (pickedSessionId) useSelectionStore.getState().pickSessionModel(pickedSessionId, providerId, modelId);
         rememberComposerModelPick(providerId, modelId, variant !== undefined);
         if (entry.variant !== undefined && entry.variant === variant) rememberVariantForModel(providerId, modelId, variant);
+        nativeRelay.clear();
         agentCombinations.clearDraftSelection();
         persistUnifiedSelection(true);
         setMobileDetailsEntry(null);
         closeMobilePanel();
         requestAnimationFrame(focusColumnInput);
     };
+
+    const renderRelayToggleButton = (entry: ModelPickerEntry, { isHighlighted, compact }: { isHighlighted: boolean; compact: boolean }) => (
+        nativeRelay.isEligibleProvider(entry.providerID) ? (
+            <RelayToggleButton
+                relayIndex={nativeRelay.findIndex(entry.providerID, entry.modelID)}
+                hasAnySelected={nativeRelay.participants.length > 0}
+                isHighlighted={isHighlighted}
+                compact={compact}
+                onToggle={() => {
+                    nativeRelay.toggleModel({
+                        providerID: entry.providerID, modelID: entry.modelID,
+                        variant: resolvePickerVariant(entry) ?? undefined, label: getModelDisplayName(entry.model, entry.modelID),
+                    });
+                    setModelPickerRenderVersion((version) => version + 1);
+                }}
+            />
+        ) : null
+    );
+
+    const renderRelayLineupFooter = () => (
+        <RelayLineupFooter
+            participants={nativeRelay.participants}
+            onRemoveAt={(index) => { nativeRelay.removeAt(index); setModelPickerRenderVersion((version) => version + 1); }}
+            onClear={() => { nativeRelay.clear(); setModelPickerRenderVersion((version) => version + 1); }}
+        />
+    );
 
     const renderMobileModelPanel = () => {
         if (!isCompact) return null;
@@ -1912,6 +1874,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                 onClose={closeMobilePanel}
                 title={t('chat.modelControls.selectModel')}
                 scrollContent={false}
+                footer={nativeRelay.participants.length > 0 ? renderRelayLineupFooter() : undefined}
             >
                 <ModelPickerList
                     providers={pickableProviders}
@@ -1934,20 +1897,34 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                     favoriteOrder={favoritePickerOrder}
                     onReorderFavoriteItem={reorderFavoritePickerItem}
                     onReorderAction={reorderCombinations}
-                    renderRowEnd={(entry) => getModelVariantOptions(entry.providerID, entry.modelID).length > 0 ? (
-                        <button
-                            type="button"
-                            className="shrink-0 px-2 py-1 typography-micro text-muted-foreground"
-                            aria-label={t(entry.providerID === NATIVE_PROVIDER_CODEX ? 'chat.modelControls.thinkingAndSpeed' : 'chat.modelControls.showThinkingModes')}
-                            onClick={(event) => {
-                                event.stopPropagation();
-                                setMobileVariantTarget({ providerId: entry.providerID, modelId: entry.modelID });
-                                setActiveMobilePanel('variant');
-                            }}
-                        >
-                            {pickerVariantLabel(entry.providerID, resolvePickerVariant(entry))}
-                        </button>
-                    ) : null}
+                    renderRowEnd={(entry, state) => {
+                        const hasVariants = getModelVariantOptions(entry.providerID, entry.modelID).length > 0;
+                        const relayToggle = renderRelayToggleButton(entry, { isHighlighted: state.isHighlighted, compact: true });
+                        if (!hasVariants && !relayToggle) return null;
+                        const variantButton = hasVariants ? (
+                            <button
+                                type="button"
+                                className="shrink-0 px-2 py-1 typography-micro text-muted-foreground"
+                                aria-label={t(entry.providerID === NATIVE_PROVIDER_CODEX ? 'chat.modelControls.thinkingAndSpeed' : 'chat.modelControls.showThinkingModes')}
+                                onClick={(event) => {
+                                    event.stopPropagation();
+                                    setMobileVariantTarget({ providerId: entry.providerID, modelId: entry.modelID });
+                                    setActiveMobilePanel('variant');
+                                }}
+                            >
+                                {pickerVariantLabel(entry.providerID, resolvePickerVariant(entry))}
+                            </button>
+                        ) : null;
+                        if (!relayToggle) return variantButton;
+                        if (!variantButton) return relayToggle;
+                        return (
+                            <>
+                                {variantButton}
+                                {relayToggle}
+                            </>
+                        );
+                    }}
+                    renderVersion={modelPickerRenderVersion}
                     onEntryDetails={(entry) => {
                         if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
                         setMobileDetailsEntry(entry);
@@ -2286,6 +2263,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
             } else {
                 rememberVariantForModel(providerID, modelID, nextVariant ?? null);
             }
+            nativeRelay.updateVariant(providerID, modelID, nextVariant);
             setModelPickerRenderVersion((version) => version + 1);
             return true;
         };
@@ -2314,6 +2292,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
         };
 
         const handleSharedModelSelect = (entry: ModelPickerEntry) => {
+            nativeRelay.clear();
             const mapKey = buildModelRefKey(entry.providerID, entry.modelID);
             const pendingVariant = pendingThinkingVariants.get(mapKey);
             const wasAdjusted = adjustedThinkingModels.has(mapKey);
@@ -2341,12 +2320,14 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
             const hasThinkingVariants = entryVariants.length > 0;
             const mapKey = buildModelRefKey(entry.providerID, entry.modelID);
             const wasAdjusted = adjustedThinkingModels.has(mapKey);
-            if (!hasThinkingVariants || (!isHighlighted && !isSelected)) return null;
+            const relayToggle = renderRelayToggleButton(entry, { isHighlighted, compact: false });
+            const showThinking = hasThinkingVariants && (isHighlighted || isSelected);
+            if (!showThinking && !relayToggle) return null;
 
-            const effectiveVariant = resolvePickerVariant(entry);
-            const displayLabel = pickerVariantLabel(entry.providerID, effectiveVariant);
+            const effectiveVariant = showThinking ? resolvePickerVariant(entry) : undefined;
+            const displayLabel = showThinking ? pickerVariantLabel(entry.providerID, effectiveVariant) : '';
 
-            return (
+            const thinkingButton = showThinking ? (
                 <button
                     type="button"
                     data-model-picker-thinking-button="true"
@@ -2370,6 +2351,14 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                 >
                     <span aria-hidden="true" className="opacity-60">/ </span>{displayLabel}
                 </button>
+            ) : null;
+            if (!relayToggle) return thinkingButton;
+            if (!thinkingButton) return relayToggle;
+            return (
+                <>
+                    {thinkingButton}
+                    <span className="ms-1 inline-flex">{relayToggle}</span>
+                </>
             );
         };
 
@@ -2398,6 +2387,8 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                                                 {readinessLabel}
                                             </span>
                                         </>
+                                    ) : nativeRelay.activeLineup.length >= 2 ? (
+                                        <RelayStackedLogos participants={nativeRelay.activeLineup} logoClassName={providerLogoSize} />
                                     ) : isAutoSelected ? (
                                         <Icon name="openchamber" className={cn(controlIconSize, 'flex-shrink-0')} />
                                     ) : modelUnavailable ? (
@@ -2489,6 +2480,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                                         : false;
 
                                     return (<div className="space-y-1">
+                                        {renderRelayLineupFooter()}
                                         {agentCombinations.error ? <p role="alert" className="typography-meta text-destructive whitespace-normal">{agentCombinations.error}</p> : null}
                                         <div className="flex items-center gap-x-2 whitespace-nowrap overflow-hidden">
                                             <span>{t('chat.modelControls.keyboardHintNavigate')}</span>
@@ -2527,7 +2519,9 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                             </>
                         ) : (
                             <>
-                                {isAutoSelected ? (
+                                {nativeRelay.activeLineup.length >= 2 ? (
+                                    <RelayStackedLogos participants={nativeRelay.activeLineup} logoClassName={controlIconSize} />
+                                ) : isAutoSelected ? (
                                     <Icon name="openchamber" className={cn(controlIconSize, 'flex-shrink-0')} />
                                 ) : modelUnavailable ? (
                                     <Icon name="error-warning" className={cn(controlIconSize, 'flex-shrink-0 text-[var(--status-warning)]')} />
@@ -2785,6 +2779,10 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
     );
 
     const renderAgentSelector = () => {
+        if (nativeRelay.isPlanLocked) {
+            const planAgent = agents.find((agent) => agent.name === 'plan') ?? { name: 'plan', displayName: 'Plan' };
+            return <RelayLockedPlanBadge planLabel={agentLabel(planAgent, t)} buttonHeight={buttonHeight} controlTextSize={controlTextSize} />;
+        }
         if (!isCompact) {
             const isFavoriteAgent = (agent: Agent) => favoriteAgents.includes(agent.name);
             const favoriteAgentRows = agentSearchQuery.trim() ? [] : selectableDesktopAgents.filter(isFavoriteAgent);
@@ -3015,7 +3013,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                 >
                     <div className={cn('flex items-center min-w-0', isMobile ? 'gap-x-0.5' : sizeVariant === 'vscode' ? 'gap-x-2' : 'gap-x-1.5')}>
                         {renderModelSelector()}
-                        {renderVariantSelector()}
+                        {!nativeRelay.isMultiSelectActive && renderVariantSelector()}
                     </div>
                     {!isAutoSelected && renderAgentSelector()}
                 </div>

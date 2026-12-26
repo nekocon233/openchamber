@@ -13,6 +13,8 @@ import { resolveCheckedSendSelection } from "./session-selection";
 import { optimisticSend, commitStagedRevert, commitSessionRevert, waitForPendingRevert } from "./session-actions";
 import { captureRuntimeInstance, getRuntimeEndpointGeneration, getRuntimeKey, RuntimeContextChangedError } from "@/lib/runtime-switch";
 import type { NativeAgentModel } from "@/lib/native-agents/combinations";
+import type { NativeRelayParticipant } from "@/lib/native-agents/relay";
+import type { NativeRelayStartRequest } from "@/lib/api/types";
 import { nativePromptRequest, nativeSendMessageId, sendNativePrompt } from "./native-send";
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
 import { NativeAgentsUnsupportedError } from "@/lib/native-agents/errors";
@@ -55,6 +57,7 @@ export async function routeMessage(params: {
   interruptAntigravity?: boolean
   expectedNativeSource?: string
   subagentModel?: NativeAgentModel | null
+  relayParticipants?: NativeRelayParticipant[]
   messageId?: string
   expectedRuntime?: ExpectedRuntimeContext
   skills?: SkillMentions
@@ -225,20 +228,30 @@ async function routeNativeMessage(params: Parameters<typeof routeMessage>[0]): P
     send: (messageID) => {
       assertExpectedRuntimeContext(params.expectedRuntime)
       params.beforeSend?.()
-      return sendNativePrompt(nativeAgents, params.sessionId, nativePromptRequest({
-      directory,
-      messageID,
-      content: params.content,
-      files: params.files,
-      additionalParts: params.additionalParts,
-      providerID: params.providerID,
-      modelID: params.modelID,
-      // A recorded null is an explicit "Default", which the CLI request leaves unset.
-      variant: params.variant ?? undefined,
-      agent: params.agent,
-      preserveSelection: params.preserveModelSelection,
-      subagentModel: params.subagentModel,
-    }), params.interruptAntigravity, params.expectedNativeSource)
+      const request = nativePromptRequest({
+        directory,
+        messageID,
+        content: params.content,
+        files: params.files,
+        additionalParts: params.additionalParts,
+        providerID: params.providerID,
+        modelID: params.modelID,
+        variant: params.variant ?? undefined,
+        agent: params.agent,
+        preserveSelection: params.preserveModelSelection,
+        subagentModel: params.subagentModel,
+      })
+      if (params.relayParticipants && params.relayParticipants.length >= 2) {
+        const startRequest: NativeRelayStartRequest = {
+          directory,
+          messageID,
+          parts: request.parts,
+          participants: params.relayParticipants,
+        }
+        if (request.instructions) startRequest.instructions = request.instructions
+        return nativeAgents.startRelay(params.sessionId, startRequest).then(() => undefined)
+      }
+      return sendNativePrompt(nativeAgents, params.sessionId, request, params.interruptAntigravity, params.expectedNativeSource)
     },
   })
   return 'prompt'

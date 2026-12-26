@@ -48,6 +48,7 @@ import { isVSCodeRuntime } from "@/lib/desktop"
 import { isVSCodeWithoutWorkspace } from "@/lib/vscodeBootstrap"
 import { composeForkSessionMessage } from "@/lib/messages/executionMeta"
 import { findLatestUserModelChoice } from "@/lib/messages/userModelChoice"
+import { migrateRelaySelectionForDraft } from "@/lib/native-agents/relay"
 import { noteDraftSendWaiting, waitForPendingDraftWorktreeRequest } from "@/lib/worktrees/pendingDraftWorktree"
 import { waitForWorktreeBootstrap } from "@/lib/worktrees/worktreeBootstrap"
 import { getWorktreeSetupWaitEnabled } from "@/lib/openchamberConfig"
@@ -2045,7 +2046,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
           onSessionMaterialized: options?.onSessionMaterialized,
         }, draft)
         if (!materialized) throw new Error("Failed to create session")
-        options?.progress?.sessionMinted?.(materialized.sessionId, draft.target === "chat" ? materialized.directory : null)
+        migrateRelaySelectionForDraft(capturedRuntimeKey, draft.draftId, materialized.sessionId, materialized.directory, options?.relayParticipants); options?.progress?.sessionMinted?.(materialized.sessionId, draft.target === "chat" ? materialized.directory : null)
         if (materialized.syntheticParts?.length) additionalParts = [...(additionalParts ?? []), ...materialized.syntheticParts]
       }
       if (sendingDraft && !materialized) {
@@ -2309,8 +2310,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
         delivery: options?.delivery,
         preserveModelSelection: options?.preserveModelSelection,
         interruptAntigravity: options?.interruptAntigravity,
-        expectedNativeSource: options?.expectedNativeSource,
-        subagentModel: options?.subagentModel,
+        expectedNativeSource: options?.expectedNativeSource, subagentModel: options?.subagentModel, relayParticipants: options?.relayParticipants,
         messageId: options?.messageId,
         expectedRuntime: options?.expectedRuntime,
         skills: options?.skills,

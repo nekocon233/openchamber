@@ -78,6 +78,24 @@ Upstream has no native CLI sessions, so code it adds can assume every session is
 - `readVisitBaseline` (`packages/ui/src/sync/session-unread.ts`) gives a native session without `time.viewed` no unread watermark. Native conversations record no views; counted as never viewed, every visit landed on the first loaded reply instead of the remembered reading position.
 - `fitPageToCachedWindow` (`packages/ui/src/sync/transcript-cache.ts`) leaves a native session's first page whole. Its history cursor is a server token (`ncvpage_`), and the OpenCode cursor the cut writes made loading earlier messages fail with 400.
 
+## Native multi-model relay
+
+Selecting 2 or more native models (Antigravity, Codex, Claude) in the model picker starts an automatic sequential design relay inside a unified `ncv_*` conversation. All relay turns run in read-only `plan` mode without a fixed round cap until every participant converges, a participant pauses for a user decision, or the user requests early synthesis or stops the loop. The server persists relay state in `<dataDir>/native-agents/relays.json`, suppresses intermediate `*-plan-exit` prompts and completion notifications, projects status into `metadata.openchamber.native.relay`, and executes the synthesized plan in `build` mode on the user-selected execution model.
+
+Owned files:
+
+- `packages/web/server/lib/native-agents/relay/`
+- `packages/ui/src/lib/native-agents/relay.ts`
+- `packages/ui/src/components/chat/useNativeRelayPicker.ts`
+- `packages/ui/src/components/chat/NativeRelayStrip.tsx`
+- `packages/ui/src/lib/i18n/messages/native-relay.i18n.ts`
+
+Regression tests:
+
+- `packages/web/server/lib/native-agents/relay/runtime.test.js`
+- `packages/ui/src/lib/native-agents/relay.test.ts`
+- `packages/ui/src/components/chat/NativeRelayStrip.test.tsx`
+
 Regression tests:
 
 - `packages/ui/src/sync/session-unread.test.ts`

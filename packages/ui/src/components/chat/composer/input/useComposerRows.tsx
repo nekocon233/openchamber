@@ -18,6 +18,7 @@ import type { ChatInputProps } from './chatInputProps';
 import React from 'react';
 import { QueuedMessagesStrip } from '../../QueuedMessagesStrip';
 import { AutoReviewStrip } from '../../AutoReviewStrip';
+import { NativeRelayStrip } from '../../NativeRelayStrip';
 import { PullRequestWatchStrip } from '../../PullRequestWatchStrip';
 import { ExtensionWaitStrip } from '../../ExtensionWaitStrip';
 import { ModelControls } from '../../ModelControls';
@@ -161,6 +162,7 @@ export function useComposerRows({
         : null;
 
     const autoReviewRow = !isBtwActive && !newSessionDraftOpen ? <AutoReviewStrip /> : null;
+    const nativeRelayRow = !isBtwActive && !newSessionDraftOpen ? <NativeRelayStrip /> : null;
 
     const prWatchRow = !isBtwActive && !newSessionDraftOpen ? <PullRequestWatchStrip key={`pr-watch:${currentSessionId ?? ''}`} sessionId={currentSessionId} /> : null;
 
@@ -211,7 +213,7 @@ export function useComposerRows({
     }
     const agentStatusRow = agentStatusText ? <ComposerStatusStrip text={agentStatusText} /> : null;
 
-    const composerTopRows = folderMissingRow || trustPausedRow || worktreeSetupRow || creatingSessionRow || spaceWaitRow || machineUnavailableRow || draftAttachmentNotesRow || goalRow || autoReviewRow || prWatchRow || extensionWaitRow || backgroundShellsRow || revertRow || queueRow || doneHintRow || reviewHintRow || suggestionRow || agentStatusRow ? (
+    const composerTopRows = folderMissingRow || trustPausedRow || worktreeSetupRow || creatingSessionRow || spaceWaitRow || machineUnavailableRow || draftAttachmentNotesRow || goalRow || autoReviewRow || nativeRelayRow || prWatchRow || extensionWaitRow || backgroundShellsRow || revertRow || queueRow || doneHintRow || reviewHintRow || suggestionRow || agentStatusRow ? (
         <>
             {folderMissingRow}
             {trustPausedRow}
@@ -222,6 +224,7 @@ export function useComposerRows({
             {draftAttachmentNotesRow}
             {goalRow}
             {autoReviewRow}
+            {nativeRelayRow}
             {prWatchRow}
             {extensionWaitRow}
             {backgroundShellsRow}

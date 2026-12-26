@@ -53,7 +53,7 @@ import type { AgentConfiguration, AgentConfigurationWrite, AgentModel } from '..
 import { createConversationMetadataWriter } from './session-metadata.js';
 import { conversationTitlePreview, createConversationAutoTitles } from './auto-title.js';
 import type { AutoTitleSmallModelService } from './auto-title.js';
-import { antigravityChecklistSnapshot } from '../antigravity/checklist.js';
+import { createConversationTaskViews } from './task-views.js';
 import type { NativeChecklistSnapshot, NativePublishedEvent } from '../publisher.js';
 import type { NativePromptInput } from '../prompt-parts.js';
 import type { PlanExecutionActiveState, PlanExecutionChoice, PlanExecutionResult, PlanExecutionRoute, PlanExecutionShellTasks } from '../plan-execution.js';
@@ -61,6 +61,9 @@ import { formatNativeQuestionSnapshot, type NativeQuestionRecovery, type NativeQ
 import type { NativeMessageInfo, NativePart, NativeSessionRecord } from '../records.js';
 import type { NativeRegistry } from '../registry.js';
 import type { NativeReverts, RevertResult } from '../revert.js';
+import { createConversationRelayBridge } from './relay-bridge.js';
+import { RELAY_BACKENDS } from '../relay/types.js';
+import type { RelayBackend, RelayExecuteInput, RelayResumeInput, RelaySnapshot, RelayStartInput, RelayTurnMeta } from '../relay/types.js';
 
 const namespaceSchema = z.record(z.string(), z.json()).catch({});
 const lifecycleSchema = z.record(nativeBackendSchema, z.object({
@@ -125,7 +128,9 @@ export interface ConversationSourceLifecycle {
   rewind: boolean;
 }
 
-export type ConversationPromptRequest = NativePromptInput;
+export type ConversationPromptRequest = NativePromptInput & {
+  relayMeta?: RelayTurnMeta | undefined;
+};
 
 export interface ConversationApprovalHook {
   requestId?: string | undefined;
@@ -289,7 +294,12 @@ export type NativeConversationsApi<Native extends ConversationNativeRuntime> = O
   | 'loadMessages'
   | 'abort'
 > & {
-  capabilities: () => Promise<Awaited<ReturnType<ConversationNativeRuntime['capabilities']>> & { unifiedSessions: boolean; unifiedBackends: readonly NativeBackend[] }>;
+  capabilities: () => Promise<Awaited<ReturnType<ConversationNativeRuntime['capabilities']>> & {
+    unifiedSessions: boolean;
+    unifiedBackends: readonly NativeBackend[];
+    multiModelRelay: boolean;
+    relayBackends: readonly RelayBackend[];
+  }>;
   createSession: (input: ConversationCreateSessionInput) => Promise<NativeSessionRecord>;
   selectModel: (id: string, directory: string, selection: ConversationSelection, expectedRevision: number) => Promise<NativeSessionRecord>;
   configureAgents: (
@@ -309,6 +319,13 @@ export type NativeConversationsApi<Native extends ConversationNativeRuntime> = O
     page: { limit: number; before?: string | undefined },
   ) => Promise<ConversationNativeMessagePage | ConversationPage>;
   abort: (id: string, options?: { expectedSourceSessionId?: string | undefined }) => Promise<boolean>;
+  startRelay: (id: string, input: RelayStartInput) => Promise<RelaySnapshot>;
+  synthesizeRelay: (id: string, directory: string) => Promise<RelaySnapshot>;
+  stopRelay: (id: string, directory: string) => Promise<RelaySnapshot | null>;
+  resumeRelay: (id: string, input: RelayResumeInput) => Promise<RelaySnapshot>;
+  executeRelay: (id: string, input: RelayExecuteInput) => Promise<{ accepted: true; messageID: string }>;
+  dismissRelay: (id: string, directory: string) => Promise<{ dismissed: boolean }>;
+  relaySpeaksFor: (sessionId: string, turnEndedAt?: number) => boolean;
 };
 
 export interface NativeConversationsController<Native extends ConversationNativeRuntime> {
@@ -412,6 +429,7 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
   const load = (): Promise<void> => {
     ready ??= (async () => {
       await store.load();
+      await relay.load();
       for (const entry of await registry.listSessions()) if (entry.conversationId) {
         owned.add(entry.sessionId);
         if (!lifecycles[entry.backend].delete) undeletableOwners.add(entry.conversationId);
@@ -502,6 +520,8 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
       actions: { revert: !manifest.deletion, delete: canDelete(manifest), fork: !manifest.deletion, compact: lifecycles[backend].compact },
     };
     if (manifest.agents) nativeMeta.agents = manifest.agents;
+    const relaySnapshot = relay?.snapshotFor(manifest.id);
+    if (relaySnapshot) nativeMeta.relay = relaySnapshot;
     const record: NativeSessionRecord = {
       id: manifest.id,
       slug: manifest.id,
@@ -744,7 +764,11 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
           nativeMessageId = newNativeClientUserMessageId(createdRecord.id);
           const nextSegment: ConversationSegment = { id: randomUUID(), ownerId: id, sessionId: createdRecord.id, backend, createdAt: now(), sends: [] };
           if (inherited) nextSegment.from = nativeMessageId;
-          nextSegment.sends.push({ messageId: request.messageID, nativeMessageId, createdAt: now(), state: 'pending', fingerprint, selection: target });
+          const sendRecord: ConversationSegment['sends'][number] = {
+            messageId: request.messageID, nativeMessageId, createdAt: now(), state: 'pending', fingerprint, selection: target,
+          };
+          if (request.relayMeta) sendRecord.relay = request.relayMeta;
+          nextSegment.sends.push(sendRecord);
           segment = nextSegment;
           manifest = await update(id, (current) => {
             current.segments = [...retained, nextSegment];
@@ -777,7 +801,11 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
               delete rewoundSegment.through;
               delete rewoundSegment.before;
               if (source.from && !prefix) rewoundSegment.from = nativeMessageId;
-              rewoundSegment.sends.push({ messageId: request.messageID, nativeMessageId, createdAt: now(), state: 'pending', fingerprint, selection: target });
+              const rewoundSend: ConversationSegment['sends'][number] = {
+                messageId: request.messageID, nativeMessageId, createdAt: now(), state: 'pending', fingerprint, selection: target,
+              };
+              if (request.relayMeta) rewoundSend.relay = request.relayMeta;
+              rewoundSegment.sends.push(rewoundSend);
               segment = rewoundSegment;
               reverting = true;
               manifest = await update(id, (current) => {
@@ -850,9 +878,11 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
           const active = current.segments.find((entry) => entry.id === activeSegment.id);
           if (active) {
             if (active.from && active.sends.length === 0) active.from = finalNativeMessageId;
-            active.sends.push({
+            const activeSend: ConversationSegment['sends'][number] = {
               messageId: request.messageID, nativeMessageId: finalNativeMessageId, createdAt: now(), state: 'pending', fingerprint, selection: target,
-            });
+            };
+            if (request.relayMeta) activeSend.relay = request.relayMeta;
+            active.sends.push(activeSend);
           }
         }
         current.admission = { segmentId: activeSegment.id, messageId: request.messageID, phase: 'preparing', rollback: prior };
@@ -960,6 +990,26 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
     return { manifest, segment };
   };
 
+  const abortUnderlying = async (id: string): Promise<boolean> => {
+    const stoppedPreparing = preparations.abort(id, 'Conversation preparation stopped');
+    const source = activeOf(get(id))?.sessionId;
+    return source ? await native.abort(source) || stoppedPreparing : stoppedPreparing;
+  };
+  const stopForRelay = (id: string): Promise<boolean> => { const manifest = store.peek(id); return manifest ? stop(manifest) : Promise.resolve(false); };
+  const relayBridge = createConversationRelayBridge({
+    dataDir, load, now,
+    conversations: {
+      getSession: (id, directory) => api.getSession(id, directory),
+      loadMessages: (id, directory, page) => api.loadMessages(id, directory, page),
+      prompt: (id, request, signal) => prompt(id, request, signal),
+      abort: (id) => stopForRelay(id),
+      replyQuestion: async (requestId, answers) => { await api.replyQuestion(requestId, answers); },
+      catalogBackend: (backend) => (catalogBackend ? catalogBackend(backend) : native.catalog().then((result) => result.backends[backend])),
+      publishSession: (id) => { const manifest = store.peek(id); if (manifest) publish(manifest); },
+    },
+  });
+  const relay = relayBridge.runtime;
+
   const { capabilities: readCapabilities, listSessions: listNativeSessions, ...nativeMethods } = native;
   const api = {
     ...nativeMethods,
@@ -971,7 +1021,14 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
         if (!Object.hasOwn(lifecycles, backend)) throw new Error(`Native backend ${backend} needs unified conversation lifecycle support`);
       }
       const enabled = !isEnterpriseMode();
-      return { ...capabilities, sessionMetadataPatch: true, unifiedSessions: enabled, unifiedBackends: enabled ? NATIVE_BACKENDS : [] };
+      return {
+        ...capabilities,
+        sessionMetadataPatch: true,
+        unifiedSessions: enabled,
+        unifiedBackends: enabled ? NATIVE_BACKENDS : [],
+        multiModelRelay: enabled,
+        relayBackends: enabled ? [...RELAY_BACKENDS] : [],
+      };
     },
     async createSession(input: ConversationCreateSessionInput): Promise<NativeSessionRecord> {
       requireHostDirectory(input.directory);
@@ -1121,10 +1178,12 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
       await load();
       const snapshot = await native.questions(directory);
       const questions = snapshot.questions.flatMap((question) => {
+        if (relay.isSuppressedQuestion(question.id)) return [];
         const owner = owners.get(question.sessionID);
         const manifest = owner ? store.peek(owner.id) : undefined;
         const segment = manifest?.segments.find((entry) => entry.id === owner?.segmentId);
         if (!manifest || !segment) return owned.has(question.sessionID) ? [] : [question];
+        if (question.kind?.endsWith('-plan-exit') && relay.shouldSuppressPlanExit(manifest.id)) return [];
         questionOwners.set(question.id, { id: manifest.id, selection: manifest.selection, plan: question.kind?.endsWith('-plan-exit') === true });
         const projected = { ...question, sessionID: manifest.id };
         if (question.tool) projected.tool = { ...question.tool, messageID: conversationMessageId(manifest.id, segment, question.tool.messageID) };
@@ -1171,15 +1230,18 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
         });
         return native.abort(source);
       });
-      const stoppedPreparing = preparations.abort(id, 'Conversation preparation stopped');
-      const source = activeOf(get(id))?.sessionId;
-      return source ? await native.abort(source) || stoppedPreparing : stoppedPreparing;
+      await relay.onConversationStopped(id);
+      return abortUnderlying(id);
     },
     async updateSession(id: string, directory: string, patch: ConversationSessionPatch): Promise<NativeSessionRecord | null> {
       await load();
       if (!isConversationId(id)) { assertStandalone(id); return native.updateSession(id, directory, patch); }
       if (patch.title !== undefined || patch.archived) titles.cancel(id);
-      if (patch.archived) preparations.abort(id, 'Conversation archived');
+      if (patch.archived) {
+        get(id, directory);
+        await relay.onConversationStopped(id);
+        preparations.abort(id, 'Conversation archived');
+      }
       return locked(id, async () => {
         const manifest = get(id, directory);
         if (patch.archived) await stop(manifest);
@@ -1199,7 +1261,10 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
     async revert(id: string, messageId: string, directory: string): Promise<{ session: NativeSessionRecord } & RevertResult> {
       await load();
       if (!isConversationId(id)) { assertStandalone(id); return native.revert(id, messageId, directory); }
+      const previewHistory = await historyOf(get(id, directory));
+      if (!previewHistory.entries.some((entry) => entry.record.info.id === messageId && entry.record.info.role === 'user')) throw invalidRequestError('Unknown conversation user message');
       titles.cancel(id);
+      await relay.onConversationStopped(id);
       preparations.abort(id, 'Conversation rewound');
       return locked(id, async () => {
         const manifest = get(id, directory);
@@ -1250,8 +1315,12 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
       await load();
       if (!isConversationId(id)) { assertStandalone(id); return native.deleteSession(id, directory); }
       await native.assertDelegatedDeletion?.(id);
+      if (!canDelete(get(id, directory))) throw new NativeAgentError('A native source does not support deletion. Archive this conversation instead.', {
+        status: 409, code: 'NATIVE_CONVERSATION_DELETE_UNSUPPORTED',
+      });
+      await relay.onConversationStopped(id);
       preparations.abort(id, 'Conversation deleted');
-      return locked(id, async () => {
+      const deleted = await locked(id, async () => {
         let manifest = get(id, directory);
         if (!canDelete(manifest)) throw new NativeAgentError('A native source does not support deletion. Archive this conversation instead.', {
           status: 409, code: 'NATIVE_CONVERSATION_DELETE_UNSUPPORTED',
@@ -1291,8 +1360,10 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
           for (const [child, root] of childRoots) if (root === source) { foreground.delete(child); childRoots.delete(child); }
         }
         emit(manifest, 'session.deleted', { sessionID: id });
-        return { deleted: true };
+        return { deleted: true as const };
       });
+      await relay.onConversationRemoved(id);
+      return deleted;
     },
     async compact(id: string, request: ConversationCompactRequest): Promise<void> {
       await load();
@@ -1311,106 +1382,17 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
         return native.compact(segment.sessionId, { ...request, directory: manifest.directory });
       });
     },
-    async commands(backend: NativeBackend, directory: string, id?: string) {
-      if (!id || !isConversationId(id)) return native.commands(backend, directory, id);
-      const { segment } = await sourceFor(id, directory);
-      return native.commands(backend, directory, segment?.backend === backend ? segment.sessionId : undefined);
-    },
-    async codexCommand(input: ConversationCodexCommandInput): Promise<JsonObject> {
-      if (!input.sessionId || !isConversationId(input.sessionId)) {
-        await load();
-        if (input.sessionId) assertStandalone(input.sessionId);
-        return native.codexCommand(input);
-      }
-      const conversationId = input.sessionId;
-      return locked(conversationId, async () => {
-        const { manifest, segment } = await sourceFor(conversationId, input.directory);
-        checkPolicy();
-        if (segment?.backend !== 'codex') throw invalidRequestError('Send a message to Codex before using its session commands');
-        if (input.name === 'review') {
-          await assertQuiet(manifest);
-          if (manifest.cut || manifest.admission) throw sessionBusyError();
-        }
-        return native.codexCommand({ ...input, sessionId: segment.sessionId });
-      });
-    },
-    async deepseekCommand(input: ConversationDeepseekCommandInput): Promise<JsonObject> {
-      if (!isConversationId(input.sessionId)) { await load(); assertStandalone(input.sessionId); return native.deepseekCommand(input); }
-      return locked(input.sessionId, async () => {
-        const { manifest, segment } = await sourceFor(input.sessionId, input.directory);
-        checkPolicy();
-        if (segment?.backend !== 'deepseek') throw invalidRequestError('Send a message to DeepSeek before using its session commands');
-        if (manifest.cut || manifest.admission) throw sessionBusyError();
-        return native.deepseekCommand({ ...input, sessionId: segment.sessionId });
-      });
-    },
     hasPendingPlanDecision(id: string): boolean {
       const source = isConversationId(id) ? activeOf(get(id))?.sessionId : id;
       return source ? native.hasPendingPlanDecision(source) : false;
     },
-    async checklist(id: string, directory: string): Promise<NativeChecklistSnapshot> {
-      if (!isConversationId(id)) return native.checklist(id, directory);
-      const { manifest, segment: active } = await sourceFor(id, directory);
-      let segment = active ?? manifest.segments.at(-1);
-      if (!segment) return { state: 'unavailable', reason: nativeBackendOfProviderId(manifest.selection.model.providerID) === 'antigravity' ? 'source_unknown' : 'unsupported' };
-      if (segment.backend !== 'antigravity') return active
-        ? native.checklist(active.sessionId, directory) : { state: 'unavailable', reason: 'unsupported' };
-      let records;
-      let complete;
-      if (manifest.cut) {
-        const history = await historyOf(manifest);
-        const end = history.entries.findIndex((entry) => entry.record.info.id === manifest.cut);
-        if (end === -1) throw invalidRequestError('Unknown conversation rewind point');
-        const retained = history.entries.slice(0, end);
-        const lastSegmentId = retained.at(-1)?.segmentId;
-        segment = manifest.segments.find((entry) => entry.id === lastSegmentId);
-        if (!segment || segment.backend !== 'antigravity') return { state: 'unavailable', reason: 'source_unknown' };
-        const matchedSegmentId = segment.id;
-        records = retained.filter((entry) => entry.segmentId === matchedSegmentId).map((entry) => entry.record);
-        complete = history.metadataComplete;
-      } else {
-        const history = await readConversationSegment(native, manifest, segment);
-        records = history.records;
-        complete = history.metadataComplete;
-      }
-      const snapshot = antigravityChecklistSnapshot({ sessionId: segment.sessionId, records, complete, observedAt: now() });
-      return snapshot.state === 'ready' ? { ...snapshot, identity: checklistIdentity(manifest, segment) } : snapshot;
-    },
-    async plan(id: string, directory: string): Promise<JsonObject> {
-      if (!isConversationId(id)) return native.plan(id, directory);
-      const { segment } = await sourceFor(id, directory);
-      if (!segment) return { state: 'empty' };
-      return native.plan(segment.sessionId, directory);
-    },
-    async codexTodos(id: string, directory: string): Promise<JsonObject> {
-      if (!isConversationId(id)) return native.codexTodos(id, directory);
-      const { segment } = await sourceFor(id, directory);
-      if (!segment) return { state: 'unsupported', generation: null, revision: 0, todos: [] };
-      return native.codexTodos(segment.sessionId, directory);
-    },
-    async sessionTasks(id: string, directory: string): Promise<JsonObject> {
-      if (!isConversationId(id)) return native.sessionTasks(id, directory);
-      const { segment } = await sourceFor(id, directory);
-      if (!segment) return { state: 'unsupported', generation: null, revision: 0, tasks: [], omitted: 0 };
-      return native.sessionTasks(segment.sessionId, directory);
-    },
-    async taskOutput(id: string, directory: string, taskId: string, generation: string): Promise<JsonObject> {
-      if (!isConversationId(id)) return native.taskOutput(id, directory, taskId, generation);
-      const { segment } = await sourceFor(id, directory);
-      if (!segment) return { state: 'unavailable', reason: 'not_recorded' };
-      return native.taskOutput(segment.sessionId, directory, taskId, generation);
-    },
-    async stopTask(id: string, directory: string, taskId: string, generation: string): Promise<JsonObject> {
-      if (!isConversationId(id)) return native.stopTask(id, directory, taskId, generation);
-      const { segment } = await sourceFor(id, directory);
-      if (!segment) throw new NativeAgentError('Task stopping is unsupported', { status: 501, code: 'NATIVE_TASK_STOP_UNAVAILABLE' });
-      return native.stopTask(segment.sessionId, directory, taskId, generation);
-    },
+    ...createConversationTaskViews({ native, load, locked, assertStandalone, checkPolicy, assertQuiet, sourceFor, historyOf, checklistIdentity, now }),
+    ...relayBridge.methods,
     async shutdown(): Promise<void> {
       stopping = true;
       preparations.abortAll('Native conversations are shutting down');
       const closing = native.shutdown();
-      await Promise.allSettled([closing, titles.stop(), ...operations.values()]);
+      await Promise.allSettled([closing, relay.shutdown(), titles.stop(), ...operations.values()]);
       await store.drain();
     },
   };
@@ -1588,7 +1570,19 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
       if (payload.type.startsWith('message.') && !includesSourceMessage(segment, eventMessageId)) return;
       if (payload.type === 'question.asked' && isString(properties.id)) {
         const kind = isString(properties.kind) ? properties.kind : undefined;
-        questionOwners.set(properties.id, { id: manifest.id, selection: manifest.selection, plan: kind?.endsWith('-plan-exit') === true });
+        const isPlanExit = kind?.endsWith('-plan-exit') === true;
+        questionOwners.set(properties.id, { id: manifest.id, selection: manifest.selection, plan: isPlanExit });
+        if (isPlanExit && relay.shouldSuppressPlanExit(manifest.id)) {
+          const questionList = Array.isArray(properties.questions) ? properties.questions : [];
+          const firstQuestion = isRecord(questionList[0]) && isString(questionList[0].question) ? questionList[0].question : '';
+          relay.interceptPlanExit(manifest.id, properties.id, firstQuestion);
+          return;
+        }
+      }
+      if ((payload.type === 'question.replied' || payload.type === 'question.rejected')
+        && isString(properties.requestID) && relay.isSuppressedQuestion(properties.requestID)) {
+        relay.observeEvent(manifest.id, { ...event, payload: { ...payload, properties: { ...properties, sessionID: manifest.id } } });
+        return;
       }
       if (payload.type === 'message.updated' && segment.timeOffset === undefined && !clocks.has(segment.sessionId) && isNativeMessageInfoValue(properties.info)) {
         const offset = Math.max(0, segment.createdAt - properties.info.time.created);
@@ -1639,7 +1633,9 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
           messageID: conversationMessageId(manifest.id, segment, properties.tool.messageID),
         };
       }
-      publishNativeEvent({ ...event, payload: { ...payload, properties: projected } });
+      const projectedEvent: NativePublishedEvent = { ...event, payload: { ...payload, properties: projected } };
+      publishNativeEvent(projectedEvent);
+      relay.observeEvent(manifest.id, projectedEvent);
       if (payload.type === 'session.idle' || (payload.type === 'session.status' && statusRecord?.type === 'idle')) {
         preparations.markSourceSettled(manifest.id);
       }
