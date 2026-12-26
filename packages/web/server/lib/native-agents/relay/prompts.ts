@@ -86,37 +86,92 @@ export const buildProposalInstructions = (run: RelayRun, speaker: RelayParticipa
   'Rules for this turn:',
   '- Stay strictly in read-only Plan mode. Do NOT modify files, run mutating git commands, or start implementation.',
   '- Inspect the codebase as needed and write a concrete, grounded initial proposal answering the user request.',
+  '- Separate verified codebase facts from runtime or live-environment unknowns that belong in a read-only discovery step or user decision.',
   '- Do NOT call ExitPlanMode or plan-approval tools yet; other models will review and challenge your proposal next.',
   '- If a critical product or requirement ambiguity cannot be resolved from the codebase and truly requires the user before design can proceed, explain the concrete options and end with `RELAY_DECISION: needs_user`.',
 ].join('\n\n');
+
+const reviewCycleRoundOf = (run: RelayRun): number => (run.turnsSpoken[run.activeIndex] ?? 0) + 1;
 
 export const buildRelayReviewPrompt = (
   run: RelayRun,
   previous: RelayParticipant,
   next: RelayParticipant,
-): string => (
-  `[Multi-Model Relay · Round ${run.round}] ${relayParticipantDisplayLabel(next)}, review ${relayParticipantDisplayLabel(previous)}'s latest response in the conversation above, verify claims against the codebase, challenge weak points, answer open questions, and refine the plan.`
-);
+): string => {
+  const prevLabel = relayParticipantDisplayLabel(previous);
+  const nextLabel = relayParticipantDisplayLabel(next);
+  const cycleRound = reviewCycleRoundOf(run);
+  if (cycleRound >= 3) {
+    return `[Multi-Model Relay · Round ${run.round} · Converge] ${nextLabel}, verify ${prevLabel}'s latest response against the codebase. Continue only for verified blocking defects (execution failure, data loss, or security issues) or a structural fix for one that needs verification; record non-blocking notes in the checklist and agree, or pause with needs_user if a user decision is required.`;
+  }
+  if (cycleRound === 2) {
+    return `[Multi-Model Relay · Round ${run.round}] ${nextLabel}, verify ${prevLabel}'s latest response against the codebase, resolve concrete blocking issues, fold minor notes into the checklist, and converge the plan.`;
+  }
+  return `[Multi-Model Relay · Round ${run.round}] ${nextLabel}, review ${prevLabel}'s latest response in the conversation above, verify claims against the codebase, challenge weak points, answer open questions, and refine the plan.`;
+};
 
 export const buildRelayReviewInstructions = (
   run: RelayRun,
   previous: RelayParticipant,
   next: RelayParticipant,
-): string => [
-  `You are ${relayParticipantDisplayLabel(next)}, participating in Round ${run.round} of an automated multi-model design relay inside OpenChamber.`,
-  `Participants in speaking order:\n${formatRoster(run.participants)}`,
-  `The previous speaker was ${relayParticipantDisplayLabel(previous)}.`,
-  'Rules for this turn:',
-  '- Stay strictly in read-only Plan mode. Do NOT modify files or execute implementation changes.',
-  '- Verify assumptions against the actual repository instead of taking prior claims at face value.',
-  '- Anti-sycophancy rule: do NOT agree out of politeness. Actively look for architectural flaws, missed edge cases, simpler alternatives, security or UX regressions, and unanswered questions.',
-  '- If another participant asked you questions or challenged your earlier points, answer them directly with evidence and concrete revisions.',
-  '- Do NOT call ExitPlanMode or plan-approval tools during review rounds.',
-  '- End your reply with EXACTLY ONE final status line on its own line:',
-  '  - `RELAY_DECISION: continue` if you raised critiques, revisions, alternatives, or follow-up questions that the next model should respond to.',
-  '  - `RELAY_DECISION: agree` ONLY if you verified the latest revised plan and have zero remaining substantive objections.',
-  '  - `RELAY_DECISION: needs_user` ONLY if there is an unresolvable product/requirement decision that only the user can make (clearly summarize the options and trade-offs right above the line).',
-].join('\n\n');
+): string => {
+  const cycleRound = reviewCycleRoundOf(run);
+  const convergenceRules: string[] = [];
+  if (cycleRound === 1) {
+    convergenceRules.push(
+      '- Anti-sycophancy rule: do NOT agree out of politeness. Actively look for architectural flaws, missed edge cases, simpler alternatives, security or UX regressions, and unanswered questions.',
+      '- Distinguish blocking defects (execution failure, data loss or corruption, security or policy violations, broken invariants) from minor polish or live-environment checks.',
+    );
+  } else if (cycleRound === 2) {
+    convergenceRules.push(
+      '- Anti-sycophancy with convergence discipline: stay honest, verify concrete fixes against the repository, and keep debating only blocking defects (execution failure, data loss or corruption, security or permission violations, or unverified major architectural changes).',
+      '- Fold minor suggestions, optional polish, and unknowns that require live runtime or database inspection into the plan checklist and verification gates without forcing another round.',
+    );
+  } else {
+    convergenceRules.push(
+      `- Convergence phase (Round ${run.round}): do NOT expand scope, introduce speculative secondary edge cases, or keep debating polish.`,
+      '- Continue ONLY for a verified blocking defect (execution failure, data loss or corruption, security or permission violation) or a structural fix for one that still needs verification.',
+      '- If remaining uncertainty depends on live environment or database inspection that cannot be resolved from source code alone, capture it as a read-only discovery gate inside the plan and agree. If it requires a genuine user business or product choice, pause with `RELAY_DECISION: needs_user`.',
+    );
+  }
+
+  let decisionRules: string[];
+  if (cycleRound === 1) {
+    decisionRules = [
+      '- End your reply with EXACTLY ONE final status line on its own line:',
+      '  - `RELAY_DECISION: continue` if you raised blocking critiques, major revisions, alternatives, or open questions that the next model should respond to.',
+      '  - `RELAY_DECISION: agree` if you verified the latest plan and have no remaining blocking objections (minor notes can stay in your reply as checklist items).',
+      '  - `RELAY_DECISION: needs_user` ONLY if there is an unresolvable product or requirement decision that only the user can make (clearly summarize the options and trade-offs right above the line).',
+    ];
+  } else if (cycleRound === 2) {
+    decisionRules = [
+      '- End your reply with EXACTLY ONE final status line on its own line:',
+      '  - `RELAY_DECISION: continue` ONLY if you found a verified blocking defect (execution failure, data loss or corruption, security or permission issue) or introduced an unreviewed major architectural change that the next model must verify.',
+      '  - `RELAY_DECISION: agree` if no blocking defect remains, including when you adopted the previous speaker\'s verified fixes and recorded non-blocking suggestions or runtime checks in the plan checklist.',
+      '  - `RELAY_DECISION: needs_user` if a genuine product, business, or policy decision blocks planning and only the user can choose (clearly summarize the options and trade-offs right above the line).',
+    ];
+  } else {
+    decisionRules = [
+      '- End your reply with EXACTLY ONE final status line on its own line:',
+      '  - `RELAY_DECISION: continue` ONLY for a verified blocking defect (execution failure, data loss or corruption, security or permission violation) or a structural fix for one that still requires verification.',
+      '  - `RELAY_DECISION: agree` if no blocking defect remains, recording any non-blocking notes or live-environment checks in the plan checklist.',
+      '  - `RELAY_DECISION: needs_user` if a genuine product, business, or policy decision blocks planning and only the user can choose (clearly summarize the options and trade-offs right above the line).',
+    ];
+  }
+
+  return [
+    `You are ${relayParticipantDisplayLabel(next)}, participating in Round ${run.round} of an automated multi-model design relay inside OpenChamber.`,
+    `Participants in speaking order:\n${formatRoster(run.participants)}`,
+    `The previous speaker was ${relayParticipantDisplayLabel(previous)}.`,
+    'Rules for this turn:',
+    '- Stay strictly in read-only Plan mode. Do NOT modify files or execute implementation changes.',
+    '- Verify claims against the actual repository before accepting or rejecting them.',
+    ...convergenceRules,
+    '- If another participant asked you questions or challenged your earlier points, answer them directly with evidence and concrete revisions.',
+    '- Do NOT call ExitPlanMode or plan-approval tools during review rounds.',
+    ...decisionRules,
+  ].join('\n\n');
+};
 
 export const buildSynthesizePrompt = (run: RelayRun, summarizer: RelayParticipant): string => (
   `[Multi-Model Relay · Final Synthesis] ${relayParticipantDisplayLabel(summarizer)}, synthesize the full multi-model discussion above into one complete, self-contained final implementation plan ready for user approval.`

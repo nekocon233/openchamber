@@ -28,6 +28,12 @@ transcript projection, context handoffs, aborts, and native cleanup.
 - Convergence requires every participant to have spoken at least once and
   `participants.length - 1` consecutive `RELAY_DECISION: agree` outcomes with no
   intervening `continue` or missing decision marker. There is no fixed round cap.
+  Review prompts tighten convergence discipline by per-cycle review depth from
+  `turnsSpoken` so cycle round 2 restricts `continue` to blocking defects or
+  unreviewed architectural revisions and cycle round 3+ forbids scope expansion
+  while routing runtime-only unknowns to discovery gates or `needs_user`, and
+  continuing after `paused_needs_user` or `ready_to_execute` resets to fresh
+  cycle round 1 review.
 - While a relay is running, intermediate `*-plan-exit` questions from Claude,
   Codex, or Antigravity are intercepted before reaching clients, their plan text
   is captured as a reply fallback, and the source question is settled with
@@ -69,3 +75,15 @@ after synthesis completes.
 An unlimited relay can invoke expensive native CLI turns repeatedly. Recovering
 as `stopped` with one-click Resume or Synthesize preserves full history without
 unexpectedly restarting model turns after a server restart.
+
+### Why review rounds tighten convergence rules and not a hard round cap
+
+A fixed round cap cuts off genuine multi-round fixes when a late revision
+introduces a real defect, while keeping Round 1's broad critique instructions on
+every later turn causes models to keep expanding edge-case scope indefinitely.
+Tightening review prompts by per-cycle review depth in cycle round 2 to blocking
+defects or unreviewed architectural revisions, and in cycle round 3+ to stop
+scope expansion and route runtime unknowns to discovery checklists or
+`needs_user`, converges normal discussions while still allowing extra rounds
+when a verified blocker remains and preserving a fresh first critique after a
+user follow-up.

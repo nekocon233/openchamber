@@ -450,4 +450,61 @@ describe('createNativeRelayRuntime', () => {
     expect(dispatched[2]?.providerID).toBe('codex-native');
     expect(dispatched[2]?.planExitSettledAtDispatch).toBe(true);
   });
+
+  it('tightens review prompts and convergence instructions from Round 1 to Round 2 and Round 3+ and resets on user follow-up', async () => {
+    const harness = makeHarness(dataDir, [
+      { reply: 'Round 1 AGY proposal' },
+      { reply: 'Round 1 Codex blocker\nRELAY_DECISION: continue' },
+      { reply: 'Round 2 AGY revision\nRELAY_DECISION: continue' },
+      { reply: 'Round 2 Codex second blocker\nRELAY_DECISION: continue' },
+      { reply: 'Round 3 AGY converged revision\nRELAY_DECISION: agree' },
+      { reply: '# Converged Final Plan' },
+      { reply: 'Follow-up AGY proposal' },
+      { reply: 'Follow-up Codex verified\nRELAY_DECISION: agree' },
+      { reply: '# Updated Final Plan' },
+    ]);
+
+    await harness.relay.start(CONVERSATION_ID, {
+      directory: DIRECTORY,
+      messageID: 'ncv_u_converge',
+      parts: [{ type: 'text', text: 'Plan migration' }],
+      participants: [AGY, CODEX],
+    });
+
+    await harness.waitUntil(() => harness.relay.snapshotFor(CONVERSATION_ID)?.status === 'ready_to_execute');
+
+    const round1Review = harness.prompts[1];
+    const round2Review = harness.prompts[2];
+    const round3Review = harness.prompts[4];
+
+    expect(round1Review?.parts[0]?.text).toContain('Round 1');
+    expect(round1Review?.instructions).toContain('Anti-sycophancy rule');
+    expect(round1Review?.instructions).toContain('Distinguish blocking defects');
+
+    expect(round2Review?.parts[0]?.text).toContain('Round 2');
+    expect(round2Review?.instructions).toContain('convergence discipline');
+    expect(round2Review?.instructions).toContain('keep debating only blocking defects');
+
+    expect(round3Review?.parts[0]?.text).toContain('Round 3 · Converge');
+    expect(round3Review?.instructions).toContain('Convergence phase (Round 3)');
+    expect(round3Review?.instructions).toContain('do NOT expand scope');
+    expect(round3Review?.instructions).toContain('read-only discovery gate');
+
+    await harness.relay.start(CONVERSATION_ID, {
+      directory: DIRECTORY,
+      messageID: 'ncv_u_followup',
+      parts: [{ type: 'text', text: 'Also include archive retention' }],
+      participants: [AGY, CODEX],
+    });
+
+    await harness.waitUntil(() => (
+      harness.relay.snapshotFor(CONVERSATION_ID)?.status === 'ready_to_execute'
+      && harness.prompts.length >= 9
+    ));
+
+    const followUpFirstReview = harness.prompts[7];
+    expect(followUpFirstReview?.parts[0]?.text).toContain('Round 4');
+    expect(followUpFirstReview?.parts[0]?.text).not.toContain('Converge');
+    expect(followUpFirstReview?.instructions).toContain('Anti-sycophancy rule');
+  });
 });
