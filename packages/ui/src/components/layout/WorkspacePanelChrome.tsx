@@ -3,16 +3,32 @@ import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PICKER_SEARCH_INPUT_CLASS } from '@/components/ui/MobileSheetList';
+import { SortableTabsStrip } from '@/components/ui/sortable-tabs-strip';
 import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { cn } from '@/lib/utils';
 
-export function WorkspacePanelToolbar({ tabs, search }: { tabs: React.ReactNode; search?: React.ReactNode }) {
+export function WorkspacePanelToolbar<Id extends string>({ tabs, activeId, onSelect, search }: {
+  tabs: { id: Id; label: string }[];
+  activeId: Id;
+  onSelect: (id: Id) => void;
+  search?: React.ReactNode;
+}) {
   return (
     <>
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-4 py-2">
-        {tabs}
+      <div className="shrink-0 border-b border-border/60 px-4 py-2">
+        <SortableTabsStrip
+          items={tabs}
+          activeId={activeId}
+          onSelect={(id) => {
+            const tab = tabs.find((item) => item.id === id);
+            if (tab) onSelect(tab.id);
+          }}
+          variant="active-pill"
+          layoutMode="equal"
+          activePillButtonClassName="px-1!"
+        />
       </div>
       {search && <div className="shrink-0 border-b border-border/60 px-4 py-2">{search}</div>}
     </>

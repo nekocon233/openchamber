@@ -7,8 +7,10 @@ frames, file tree, project-action controls and extension hosts. The tab store,
 its scopes and seeding belong to `stores/DOCUMENTATION.md`
 (`useSessionTabsStore`); surface implementations own their content and editors.
 
-PR, Issues, CI and Knowledge use the workspace list toolbar. The PR, Issues and
-CI lists share a collapsible project heading. Knowledge shows one list from the
+PR, Issues, CI and Knowledge use the workspace list toolbar. Its tabs divide
+the full row equally so every filter stays reachable in a narrow panel, even
+when one translation is longer than the others. The PR, Issues and CI lists
+share a collapsible project heading. Knowledge shows one list from the
 one store every project shares (`session/project-context/DOCUMENTATION.md`);
 an opened entry occupies the panel body, and Back restores the list's position.
 

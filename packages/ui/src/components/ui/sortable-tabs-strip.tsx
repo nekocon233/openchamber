@@ -59,7 +59,7 @@ type SortableTabsStripProps = {
   onClose?: (id: string) => void;
   onReorder?: (activeId: string, overId: string) => void;
   onDoubleClickTab?: (id: string) => void;
-  layoutMode?: 'scrollable' | 'fit';
+  layoutMode?: 'scrollable' | 'fit' | 'equal';
   scrollWithWheel?: boolean;
   variant?: 'default' | 'active-pill' | 'animated';
   activePillButtonClassName?: string;
@@ -323,7 +323,8 @@ export const SortableTabsStrip: React.FC<SortableTabsStripProps> = ({
     };
   }, [activeId, items.length, scheduleUpdateActivePillRect]);
 
-  const itemOrderKey = itemIDs.join('\u0000');
+  const stripDirection = layoutMode === 'equal' ? direction : undefined;
+  const itemOrderKey = [stripDirection, ...itemIDs].join('\u0000');
 
   React.useLayoutEffect(() => {
     scheduleUpdateActivePillRect();
@@ -466,6 +467,7 @@ export const SortableTabsStrip: React.FC<SortableTabsStripProps> = ({
         )}
         style={isScrollable ? { scrollbarWidth: 'none', msOverflowStyle: 'none' } : undefined}
         role="tablist"
+        dir={stripDirection}
         aria-label={t('sortableTabsStrip.aria.tabs')}
       >
         {usesActivePillIndicator && pillRect ? (
@@ -542,7 +544,7 @@ export const SortableTabsStrip: React.FC<SortableTabsStripProps> = ({
             : usesActivePillIndicator
               ? (useIntrinsicActiveTab
                 ? 'flex-none basis-auto'
-                : (isMobile ? 'flex-1 basis-0 min-w-0' : 'flex-1 basis-0 min-w-fit'))
+                : (isMobile || layoutMode === 'equal' ? 'flex-1 basis-0 min-w-0' : 'flex-1 basis-0 min-w-fit'))
               : 'min-w-0 flex-1 basis-0';
           const handleAuxClick = closable
             ? (event: React.MouseEvent<HTMLDivElement>) => {

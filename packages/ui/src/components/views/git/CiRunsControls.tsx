@@ -2,8 +2,6 @@ import * as React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { WorkspacePanelSearch, WorkspacePanelToolbar } from '@/components/layout/WorkspacePanelChrome';
 import { Button } from '@/components/ui/button';
-import { SortableTabsStrip } from '@/components/ui/sortable-tabs-strip';
-import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import type { WorkspaceViewStates } from '@/stores/useWorkspaceViewStateStore';
@@ -22,16 +20,15 @@ export function CiRunsControls({ filter, query, onSelect, onChange, onRefresh, r
   onSearchKeyDown?: React.KeyboardEventHandler<HTMLInputElement>;
 }) {
   const { t } = useI18n();
-  const { isMobile } = useDeviceInfo();
   const refreshLabel = t('sourceBoard.list.refresh');
   const tabs = (['all', 'active', 'failure', 'branch'] as const).map(id => ({
     id, label: t(`ciRuns.filter.${id}`),
   }));
   return (
     <WorkspacePanelToolbar
-      tabs={<SortableTabsStrip items={tabs} activeId={filter}
-        onSelect={id => { const tab = tabs.find(item => item.id === id); if (tab) onSelect(tab.id); }}
-        variant="active-pill" layoutMode={isMobile ? 'scrollable' : 'fit'} intrinsicWidth />}
+      tabs={tabs}
+      activeId={filter}
+      onSelect={onSelect}
       search={<WorkspacePanelSearch value={query} onChange={onChange} label={t('ciRuns.search.placeholder')}
         inputRef={searchRef} onKeyDown={onSearchKeyDown}
         trailing={<Button size="sm" variant="ghost" disabled={refreshing || !refreshEnabled} onClick={onRefresh}

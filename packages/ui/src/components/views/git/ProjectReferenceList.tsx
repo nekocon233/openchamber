@@ -8,7 +8,6 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
-import { SortableTabsStrip } from '@/components/ui/sortable-tabs-strip';
 import { useOpenSourceControlSettings } from '@/hooks/useOpenSourceControlSettings';
 import { useProjectReferenceListPosition } from '@/hooks/useProjectReferenceListPosition';
 import type { RepositoryChangeRequestReference } from '@/lib/api/types';
@@ -51,19 +50,12 @@ export const ProjectReferenceList: React.FC<{
   return (
     <div hidden={!showingList} className={showingList ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
       <WorkspacePanelToolbar
-        tabs={<SortableTabsStrip
-          items={[
-            { id: 'mine', label: t('references.projectPulls.group.mine') },
-            { id: 'any', label: t('references.projectPulls.group.all') },
-          ]}
-          activeId={people}
-          onSelect={id => {
-            if (id === 'mine' || id === 'any') selectListFilter(id, id === 'mine' ? 'open' : browser.projectAllState);
-          }}
-          variant="active-pill"
-          layoutMode="fit"
-          intrinsicWidth
-        />}
+        tabs={[
+          { id: 'mine', label: t('references.projectPulls.group.mine') },
+          { id: 'any', label: t('references.projectPulls.group.all') },
+        ]}
+        activeId={people}
+        onSelect={id => selectListFilter(id, id === 'mine' ? 'open' : browser.projectAllState)}
         search={<ReferenceBrowserSearch
           browser={browser}
           onKeyDown={(event) => {

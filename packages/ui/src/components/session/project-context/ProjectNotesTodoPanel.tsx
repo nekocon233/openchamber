@@ -14,7 +14,6 @@ import { useAgentMemoryStore } from '@/stores/useAgentMemoryStore';
 import { useGitStore } from '@/stores/useGitStore';
 import { useProjectContextStore } from '@/stores/useProjectContextStore';
 import { useUIStore } from '@/stores/useUIStore';
-import { SortableTabsStrip } from '@/components/ui/sortable-tabs-strip';
 import { TodoSendDialog } from '../TodoSendDialog';
 import { MemorySection } from './MemorySection';
 import { NotesSection } from './NotesSection';
@@ -184,9 +183,11 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
       <WorkspaceViewScope.Provider value={stateOwner}>
         <div ref={rootRef} className="flex h-full min-h-0 w-full min-w-0 flex-col">
           {entryOpen ? <WorkspacePanelBackButton onBack={() => openEntryIn(activeTab, null)} /> : (
-            <WorkspacePanelToolbar tabs={<SortableTabsStrip items={tabs.map((id) => ({ id, label: t(`rightSidebar.contextNotesTodo.tabs.${id}`) }))}
-              activeId={activeTab} onSelect={(id) => { const selected = tabs.find((tab) => tab === id); if (selected) setStoredTab(selected); }}
-              variant="active-pill" layoutMode="scrollable" intrinsicWidth />} />
+            <WorkspacePanelToolbar
+              tabs={tabs.map((id) => ({ id, label: t(`rightSidebar.contextNotesTodo.tabs.${id}`) }))}
+              activeId={activeTab}
+              onSelect={setStoredTab}
+            />
           )}
           <div className="relative min-h-0 min-w-0 flex-1">
             <ScrollableOverlay ref={listScrollerRef} outerClassName="h-full min-w-0" disableHorizontal useScrollShadow
