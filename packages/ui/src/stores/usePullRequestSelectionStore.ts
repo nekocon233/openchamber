@@ -35,11 +35,14 @@ export type PullRequestReturnLocation = {
   showList?: true;
 } & ({ tab: 'project'; returnToConversation?: true } | { tab: 'linked'; request: PullRequestOpenRequest });
 
+export type PullRequestReviewTab = 'overview' | 'files' | 'diff';
+
 type PullRequestDiffOrigin = PullRequestReturnLocation & {
   reference: GitHubPullReference;
   context: SourceControlReadContext;
   restoreWorkspace?: () => void;
   navigationReturn?: NavigationReturn | null;
+  initialTab?: PullRequestReviewTab;
 };
 
 type PullRequestReturnTarget = PullRequestDiffOrigin & {

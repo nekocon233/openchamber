@@ -8,7 +8,7 @@ export type ChangesRoute =
   | { type: 'turn'; path: string }
   | { type: 'comparison'; path: string; sourceKey: string }
   | { type: 'walkthrough' };
-interface ChangesNavigation {
+export interface ChangesNavigation {
   ownerKey: string;
   mode: ChangesMode;
   route: ChangesRoute;

@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { isVSCodeRuntime } from '@/lib/desktop';
+import { isHostedMobileWeb } from '@/lib/runtimeSurface';
 import { openExternalUrl } from '@/lib/url';
 import { useMobileAppActions } from '@/apps/mobileAppContext';
 import { useShowOnBoard } from '@/components/sourceBoard/openOnBoard';
@@ -17,7 +18,7 @@ import { useUIStore } from '@/stores/useUIStore';
  */
 export const useWorkStatusNavigation = (directory: string | null) => {
   const mobileActions = useMobileAppActions();
-  const showTrackerLink = useShowOnBoard();
+  const showTrackerLink = useShowOnBoard({ returnToChat: true });
   const openContextSurface = useUIStore((state) => state.openContextSurface);
   const openContextOverview = useUIStore((state) => state.openContextOverview);
   const openContextPanelTab = useUIStore((state) => state.openContextPanelTab);
@@ -56,6 +57,10 @@ export const useWorkStatusNavigation = (directory: string | null) => {
       return;
     }
     if (mobileActions) {
+      if (isHostedMobileWeb() && summary.url && parseChangeRequestReference(summary.url)?.identity?.provider === 'github'
+        && showTrackerLink(summary.url, directory)) {
+        return;
+      }
       if (summary.repo) {
         mobileActions.openChangeRequest({
           number: summary.number,

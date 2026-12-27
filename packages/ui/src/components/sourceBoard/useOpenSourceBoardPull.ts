@@ -1,7 +1,7 @@
 import { useMobileAppActions } from '@/apps/mobileAppContext';
 import type { RepositoryChangeRequestReference, SourceControlReadContext } from '@/lib/api/types';
 import type { PullRequestSource } from '@/lib/diff/pullRequestDiff';
-import { usePullRequestSelectionStore, type PullRequestReturnLocation } from '@/stores/usePullRequestSelectionStore';
+import { usePullRequestSelectionStore, type PullRequestReturnLocation, type PullRequestReviewTab } from '@/stores/usePullRequestSelectionStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useWalkthroughStore } from '@/stores/useWalkthroughStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -18,6 +18,7 @@ export type PullLinkProps = {
     onLeave?: () => void;
     revision?: string | null;
     returnTo?: PullRequestReturnLocation;
+    initialTab?: PullRequestReviewTab;
     writeAccess?: boolean;
 };
 
@@ -25,7 +26,7 @@ export const useOpenSourceBoardPull = () => {
     const mobile = useMobileAppActions();
     return (
         surface: 'diff' | 'walkthrough',
-        { pull, project, repository, context, projectOwnsDirectory, currentDirectory, onLeave, revision = null, returnTo }: PullLinkProps,
+        { pull, project, repository, context, projectOwnsDirectory, currentDirectory, onLeave, revision = null, returnTo, initialTab }: PullLinkProps,
     ) => {
         const source: PullRequestSource = {
             kind: 'pr', number: pull.number, sourceRepo: { owner: pull.sourceRepo.owner, repo: pull.sourceRepo.repo },
@@ -46,7 +47,7 @@ export const useOpenSourceBoardPull = () => {
             : undefined;
         const navigationReturn = restoreWorkspace && returnTo
             ? useSessionUIStore.getState().captureNavigationReturnSnapshot(returnTo.workspaceDirectory) : null;
-        const returning = returnTo ? { ...returnTo, reference: pull, context, restoreWorkspace, navigationReturn } : undefined;
+        const returning = returnTo ? { ...returnTo, reference: pull, context, restoreWorkspace, navigationReturn, initialTab } : undefined;
         if (mobile) {
             if (target.mobileDirectory === currentDirectory) ui.closeMainSurfaces();
             else useSessionUIStore.getState().openNewSessionDraft({ selectedProjectId: project.id, directoryOverride: project.path });

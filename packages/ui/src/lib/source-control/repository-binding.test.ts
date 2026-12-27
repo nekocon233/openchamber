@@ -293,4 +293,69 @@ describe('repository binding authority', () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(owner.snapshot(scope).status).toBe('idle');
   });
+
+  test('a subscriber swap inside ready notification starts a fresh read instead of reusing the finished pending read', async () => {
+    const owner = new RepositoryBindingOwner(() => 'runtime');
+    const scope = owner.scope('/repo');
+    let reads = 0;
+    const api = { repositoryBinding: async () => { reads += 1; return bound(reads); } };
+    let swapped = false;
+    const releases: Array<() => void> = [];
+    let replacementRead: Promise<unknown> | null = null;
+    const releaseFirst = owner.subscribe(scope, () => {
+      if (swapped || owner.snapshot(scope).status !== 'ready') return;
+      swapped = true;
+      releaseFirst();
+      expect(owner.snapshot(scope).status).toBe('stale');
+      releases.push(owner.subscribe(scope, () => {}));
+      replacementRead = owner.read(scope, api);
+    });
+    await owner.read(scope, api);
+    await replacementRead;
+    expect(reads).toBe(2);
+    expect(owner.snapshot(scope).status).toBe('ready');
+    expect(owner.snapshot(scope).read?.revision).toBe(2);
+    releases.forEach((dispose) => dispose());
+  });
+
+  test('invalidating a sibling pending read clears it so a subscriber swap refreshes instead of sticking on stale', async () => {
+    const owner = new RepositoryBindingOwner(() => 'runtime');
+    const rootScope = owner.scope('/repo');
+    const wtScope = owner.scope('/repo-wt');
+    const rootReleases = [owner.subscribe(rootScope, () => {})];
+    const initialWtRelease = owner.subscribe(wtScope, () => {});
+    await owner.read(wtScope, { repositoryBinding: async () => bound(1) });
+    const wtResolvers: Array<(read: ReturnType<typeof bound>) => void> = [];
+    let wtReads = 0;
+    const wtApi = {
+      repositoryBinding: () => {
+        wtReads += 1;
+        if (wtReads === 1) return new Promise<ReturnType<typeof bound>>((resolve) => { wtResolvers.push(resolve); });
+        return Promise.resolve(bound(3));
+      },
+    };
+    let wtReadPromise: Promise<unknown> | null = null;
+    let swapped = false;
+    const wtReleases: Array<() => void> = [];
+    const releaseWtFirst = owner.subscribe(wtScope, () => {
+      if (swapped || owner.snapshot(wtScope).status !== 'ready') return;
+      swapped = true;
+      initialWtRelease();
+      releaseWtFirst();
+      expect(owner.snapshot(wtScope).status).toBe('stale');
+      wtReleases.push(owner.subscribe(wtScope, () => {}));
+      wtReadPromise = owner.read(wtScope, wtApi);
+    });
+    const forcedWtRead = owner.read(wtScope, wtApi, true);
+    await owner.read(rootScope, { repositoryBinding: async () => bound(2) });
+    expect(swapped).toBe(true);
+    await wtReadPromise;
+    wtResolvers.forEach((resolve) => resolve(bound(1)));
+    await forcedWtRead;
+    expect(wtReads).toBe(2);
+    expect(owner.snapshot(wtScope).status).toBe('ready');
+    expect(owner.snapshot(wtScope).read?.revision).toBe(3);
+    rootReleases.forEach((dispose) => dispose());
+    wtReleases.forEach((dispose) => dispose());
+  });
 });

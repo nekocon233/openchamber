@@ -309,7 +309,12 @@ On desktop, the GitHub PR row reveals the toolbar's PR pane and previews that
 exact PR through the shared tracker-link entry point. It uses the source
 directory's bound account while the current workspace hosts the window, and
 repeated clicks keep it open. Linked GitHub PR rows in the context section use
-the same route. GitLab and mobile retain their existing navigation.
+the same route. Hosted mobile web routes GitHub PR rows with a recognized repository URL and
+linked context PRs through the same conversation-return tracker entry point so
+they land on the PR Overview tab and return to the conversation after a merge
+or review verdict in an installed PWA; rows without a URL, unrecognized hosts
+such as GitHub Enterprise, GitLab, Capacitor, and unregistered fallbacks retain
+their existing navigation.
 
 The desktop rows stay read-only for change requests, because the sidebar
 tracker owns discovery. The mobile sheet passes `prewarmPrStatus`, letting

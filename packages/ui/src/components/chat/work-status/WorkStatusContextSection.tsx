@@ -313,7 +313,7 @@ const OpenCodeContextSection: React.FC<Props> = ({ sessionId, directory }) => {
     }
     return looks;
   }, [branchPrSummary, changeSummaries, linkedTrackerEntries, linkedWorkItemStates, repositoryChanges, repositoryIssueRefs, repositoryIssueStates, t, urlMatcher]);
-  const openTrackerItem = useOpenTrackerItem();
+  const openTrackerItem = useOpenTrackerItem({ returnToChat: true });
   const copyLink = useCopyReferenceLink();
   const trackerDescriptors = useTrackerDescriptors();
   const mcpCount = React.useMemo(

@@ -180,6 +180,7 @@ export class RepositoryBindingOwner {
     }).then((read) => {
       if (!read || !this.current(scope)) return IDLE;
       if (entry.revision !== revision) return entry.state;
+      if (entry.pending === pending) entry.pending = undefined;
       const siblings = this.repositories.get(this.repositoryKey(scope, read.repository.repositoryId));
       for (const sibling of siblings ?? []) {
         const newer = sibling.state.read;
@@ -189,12 +190,14 @@ export class RepositoryBindingOwner {
       for (const sibling of [...siblings ?? []]) {
         if (sibling === entry) continue;
         sibling.revision += 1;
+        sibling.pending = undefined;
         this.commit(sibling, read);
       }
       return entry.state;
     }).catch((cause) => {
       if (!this.current(scope)) return IDLE;
       if (entry.revision !== revision) return entry.state;
+      if (entry.pending === pending) entry.pending = undefined;
       const error = cause instanceof Error ? cause : new Error(String(cause));
       this.publish(entry, { status: 'error', read: entry.state.read, error, contexts: EMPTY_CONTEXTS });
       return entry.state;
@@ -230,6 +233,7 @@ export class RepositoryBindingOwner {
     for (const sibling of [...siblings ?? []]) {
       if ((sibling.state.read?.revision ?? -1) > read.revision) continue;
       sibling.revision += 1;
+      sibling.pending = undefined;
       this.commit(sibling, read);
     }
     return true;

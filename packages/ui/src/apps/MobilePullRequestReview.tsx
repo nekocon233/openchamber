@@ -14,11 +14,11 @@ import type { SourceControlReadContext } from '@/lib/api/types';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
+import type { PullRequestReviewTab } from '@/stores/usePullRequestSelectionStore';
+
 import { MobileComparisonFileList, type ComparisonFileListItem } from './MobileChangesFiles';
 import { MobileChangesState } from './MobileDiffDetail';
 import type { MobileDiffFileFilterState, MobilePrReviewListMode } from './mobilePrReviewPrefs';
-
-type MobilePrReviewTab = 'overview' | 'files' | 'diff';
 
 const EMPTY_COLLAPSED: ReadonlySet<string> = new Set();
 const TOOLBAR_ICON_BUTTON_CLASS = '-my-1 flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground touch-manipulation focus:outline-none active:bg-interactive-hover hover:text-foreground';
@@ -37,6 +37,8 @@ interface MobilePullRequestReviewProps {
   retryBinding: () => void;
   onSubmitted: () => void;
   comparisonHead?: string | null;
+  activeTab: PullRequestReviewTab;
+  onActiveTabChange: (tab: PullRequestReviewTab) => void;
   files: ComparisonFileListItem[];
   totalVisibleCount: number;
   reviewedVisibleCount: number;
@@ -65,6 +67,8 @@ export const MobilePullRequestReview: React.FC<MobilePullRequestReviewProps> = (
   retryBinding,
   onSubmitted,
   comparisonHead,
+  activeTab,
+  onActiveTabChange,
   files,
   totalVisibleCount,
   reviewedVisibleCount,
@@ -94,7 +98,6 @@ export const MobilePullRequestReview: React.FC<MobilePullRequestReviewProps> = (
     drafts?.forEach((draft) => paths.add(draft.path));
     return paths;
   }, [changeRequestReview?.state?.draft?.comments, changeRequestReview?.state?.viewerCommentedPaths]);
-  const [activeTab, setActiveTab] = React.useState<MobilePrReviewTab>('diff');
   const [searchQuery, setSearchQuery] = React.useState('');
   const [fileSheetOpen, setFileSheetOpen] = React.useState(false);
   const [lastVisible, setLastVisible] = React.useState(visible);
@@ -105,7 +108,6 @@ export const MobilePullRequestReview: React.FC<MobilePullRequestReviewProps> = (
   const [lastCommentJumpNonce, setLastCommentJumpNonce] = React.useState(commentJumpNonce);
   if (lastCommentJumpNonce !== commentJumpNonce) {
     setLastCommentJumpNonce(commentJumpNonce);
-    if (activeTab !== 'diff') setActiveTab('diff');
     if (fileSheetOpen) setFileSheetOpen(false);
   }
   const [collapsedDirectories, setCollapsedDirectories] = React.useState<ReadonlySet<string>>(EMPTY_COLLAPSED);
@@ -183,7 +185,7 @@ export const MobilePullRequestReview: React.FC<MobilePullRequestReviewProps> = (
 
   const handleSelectTab = (id: string) => {
     if (id !== 'overview' && id !== 'files' && id !== 'diff') return;
-    setActiveTab(id);
+    onActiveTabChange(id);
     if (id === 'files') setFilesScrollNonce((value) => value + 1);
   };
 
@@ -198,7 +200,7 @@ export const MobilePullRequestReview: React.FC<MobilePullRequestReviewProps> = (
     const handlePickFile = (path: string) => {
       onSelectFile(path);
       if (placement === 'sheet') setFileSheetOpen(false);
-      else setActiveTab('diff');
+      else onActiveTabChange('diff');
     };
     const showSearchControls = !filesFallback || totalVisibleCount > 0;
 

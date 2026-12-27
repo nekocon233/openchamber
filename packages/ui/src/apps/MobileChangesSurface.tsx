@@ -68,6 +68,7 @@ import { PullRequestComparisonSelector } from '@/components/views/git/PullReques
 import { useMobileChangesReview as useMobilePrReview } from './useMobilePullRequestReview';
 import { useGitComparison, type GitComparisonSource } from '@/hooks/useGitComparison';
 import { useGitBaseBranchStore } from '@/stores/useGitBaseBranchStore';
+import { useMobilePrReviewTab } from '@/hooks/useMobilePrReviewTab';
 import { usePullRequestSelectionStore } from '@/stores/usePullRequestSelectionStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useLastTurnDiff } from '@/components/views/useLastTurnDiff';
@@ -340,12 +341,6 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
       : t('gitView.context.needsAttention');
   }, [binding.read, binding.status, t]);
   const requestedPr = usePullRequestSelectionStore((state) => (rootDirectory ? state.diffRequests.get(rootDirectory) : undefined));
-  React.useEffect(() => {
-    if (!requestedPr) return;
-    setNavigation((current) => (current.ownerKey === ownerKey && current.mode === 'pr' && current.route.type !== 'walkthrough'
-      ? current
-      : { ownerKey, mode: 'pr', route: LIST_ROUTE }));
-  }, [ownerKey, requestedPr]);
   const prComparison = usePullRequestComparison(currentDirectory || null, currentBranch, binding.contexts[0] ?? null, visible && mode === 'pr' && isGitRepo === true, requestedPr);
   const prChangeRequestTerm = useChangeRequestTerm(prComparison.provider);
   const selectedPr = prComparison.selectedSource;
@@ -443,6 +438,10 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     },
   });
   const [commentOpenNonce, setCommentOpenNonce] = React.useState(0);
+  const { activeTab: prActiveTab, setActiveTab: setPrActiveTab, clearPendingTab } = useMobilePrReviewTab({
+    ownerKey, rootDirectory, runtimeKey, requestedPr, mode, visible, selectedPr, comparisonKey: comparison.key,
+    reviewReady: Boolean(reviewContext && comparison.key && selectedPr?.sourceRepo), commentJumpNonce: commentOpenNonce, setNavigation,
+  });
   const openCommentFile = React.useCallback((path: string, sourceKey: string) => {
     if (unreviewedOnly && comparisonReviewedPaths.has(path)) setUnreviewedOnly(false);
     setCommentOpenNonce((value) => value + 1);
@@ -1141,7 +1140,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
             onSelect={(commit) => { commentJump.done(); chooseCommit(commit); }} onRefresh={() => void commitComparison.refresh()} />
         )}
         {visible && mode === 'pr' && <>
-          <PullRequestComparisonSelector mobile key={JSON.stringify([ownerKey, currentDirectory, currentBranch])} comparison={prComparison} />
+          <PullRequestComparisonSelector mobile key={JSON.stringify([ownerKey, currentDirectory, currentBranch])} comparison={{ ...prComparison, select: (pr) => { clearPendingTab(); prComparison.select(pr); } }} />
           {!reviewContext && selectedPr && <Button variant="ghost" size="sm" disabled={comparison.loading} aria-label={t('session.githubIssuePicker.actions.refresh')}
             onClick={() => void comparison.refresh()}><Icon name="refresh" className="size-4" /></Button>}
         </>}
@@ -1262,7 +1261,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         <ChangeRequestReviewContext.Provider value={changeRequestReview}>
           <React.Suspense fallback={null}>
             <MobilePullRequestReview
-              key={comparison.key} visible={visible} context={reviewContext} sourceRepo={selectedPr.sourceRepo}
+              key={comparison.key} visible={visible} context={reviewContext} sourceRepo={selectedPr.sourceRepo} activeTab={prActiveTab} onActiveTabChange={setPrActiveTab}
               number={selectedPr.number} retryBinding={binding.retry} onSubmitted={onSubmitted} comparisonHead={comparison.headSha}
               files={prFilesState.shownFiles} totalVisibleCount={visibleComparisonFiles?.length ?? 0}
               reviewedVisibleCount={prFilesState.reviewedCount} reviewedPaths={comparisonReviewedPaths}
