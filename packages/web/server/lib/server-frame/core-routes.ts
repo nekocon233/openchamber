@@ -18,6 +18,7 @@ import { registerHealthRoute } from './health-route.js';
 import { registerBrowserAuthRoutes } from './browser-auth-routes.js';
 import { SELF_AUTHENTICATED_API_PATHS, enforceCoreExternalRequestAuth, isPublicApiReadOrCallback, requestPathname, routedApiPathname, trackingClientStream } from './external-request-auth.js';
 import { serverCompatibility } from './server-compatibility.js';
+import { readServerId, readServerIdentity, type ServerIdentity } from './server-identity.js';
 import type { Application, ExpressFactory, NextFunction, Request, RequestHandler, Response } from '../shared/http-contracts.js';
 import type { DiagnosticJournal, OpenCodeLoad } from '../diagnostics/contracts.js';
 import type { createRemoteClientAuthRuntime } from '../client-auth/remote-clients.js';
@@ -111,24 +112,12 @@ interface RouteInput extends ClientInput, PairingInput, RedemptionInput, Account
   theme?: unknown;
 }
 
-interface ServerIdentity {
-  serverId?: string;
-}
-
 type ServerInfo = Pick<ServerStatusDependencies, 'openchamberVersion' | 'containerInstanceId'> &
   { runtime: string; pid: number; startedAt: string; port?: number | null; tunnelUrl?: string | null };
 
 const hasRouteInput = (value: unknown): value is RouteInput => value != null;
 const readBody = (req: Request) => hasRouteInput(req.body) ? req.body : undefined;
 const hasErrorDetails = (value: unknown): value is { message?: unknown; statusCode?: unknown } => value != null;
-
-const readServerId = async (getServerId: () => Promise<string | null>) => {
-  try {
-    return (await getServerId())?.trim() || null;
-  } catch {
-    return null;
-  }
-};
 
 export const registerHttpResponseDiagnostics = (app: Application, journal: DiagnosticJournal = serverDiagnosticJournal) => {
   app.use((req, res, next) => {
@@ -156,7 +145,7 @@ const parseLoopbackUrl = (rawUrl: RouteInput['url']) => {
   }
 
   const host = url.hostname;
-  if (host !== 'localhost' && host !== '127.0.0.1' && host !== '::1' && host !== '0.0.0.0') {
+  if (host !== 'localhost' && host !== '127.0.0.1' && host !== '[::1]' && host !== '0.0.0.0') {
     return null;
   }
 
@@ -357,15 +346,13 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
         await handler({ type: 'session' });
         return;
       }
-      if (uiAuthController.resolveAuthContext) {
-        const context = await uiAuthController.resolveAuthContext(req, res, {
-          allowClientAuth: true,
-          allowUrlToken: false,
-        });
-        if (context?.type === 'session' || context?.type === 'client') {
-          await handler(context);
-          return;
-        }
+      const context = await uiAuthController.resolveAuthContext(req, res, {
+        allowClientAuth: true,
+        allowUrlToken: false,
+      });
+      if (context?.type === 'session' || context?.type === 'client') {
+        await handler(context);
+        return;
       }
 
       await requireBrowserSession(req, res, () => handler({ type: 'session' }));
@@ -383,23 +370,21 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
         await run({ type: 'session' });
         return;
       }
-      if (uiAuthController.resolveAuthContext) {
-        const context = await uiAuthController.resolveAuthContext(req, res, {
-          allowClientAuth: true,
-          allowUrlToken: false,
-        });
-        if (context?.type === 'session') {
-          await run(context);
+      const context = await uiAuthController.resolveAuthContext(req, res, {
+        allowClientAuth: true,
+        allowUrlToken: false,
+      });
+      if (context?.type === 'session') {
+        await run(context);
+        return;
+      }
+      if (context?.type === 'client') {
+        const client = await clientRecordFromAuthContext(context);
+        if (client?.clientKind === 'desktop-local') {
+          await run({ ...context, client });
           return;
         }
-        if (context?.type === 'client') {
-          const client = await clientRecordFromAuthContext(context);
-          if (client?.clientKind === 'desktop-local') {
-            await run({ ...context, client });
-            return;
-          }
-          return res.status(403).json({ error: 'Client tokens cannot create remote clients' });
-        }
+        return res.status(403).json({ error: 'Client tokens cannot create remote clients' });
       }
 
       await requireBrowserSession(req, res, () => run({ type: 'session' }));
@@ -554,8 +539,9 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
       if (!creation.ok) return res.status(creation.status).json(creation.answer);
       const authMethod = authContext.type === 'client' ? 'desktop' : uiAuthController.enabled ? 'password' : 'open';
       const result = await remoteClientAuthRuntime.createClient({ label: readBody(req)?.label, clientKind: creation.clientKind, dedupeKey: creation.dedupeKey, authMethod });
+      const identity = await readServerIdentity(getServerId);
       res.setHeader('Cache-Control', 'no-store');
-      res.status(201).json(result);
+      res.status(201).json({ ...result, ...identity });
     }, { issuesCredential: true });
   });
 
@@ -650,10 +636,8 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
           void 0;
         }
       }
-      const serverId = await readServerId(getServerId);
+      const identity = await readServerIdentity(getServerId);
       res.setHeader('Cache-Control', 'no-store');
-      const identity: ServerIdentity = {};
-      if (serverId) identity.serverId = serverId;
       res.json({ label: getServerLabel(), ...identity, candidates });
     });
   });
@@ -693,7 +677,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
     requestOrigin,
     removeClientPushDevices: removeAndInvalidateClientPushDevices,
     reconcileRelay,
-    getServerLabel,
+    getServerLabel, getServerId,
   });
 
   registerAccountGrantRoutes(app, {

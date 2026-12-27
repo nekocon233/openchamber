@@ -16,7 +16,6 @@ export const createTestRuntimeAPIs = ({
     get nativeAgents() { return unavailable(); },
     files: { listDirectory: unavailable, search: unavailable, createDirectory: unavailable },
     get settings() { return unavailable(); },
-    get permissions() { return unavailable(); },
     get notifications() { return unavailable(); },
     get sourceControl() { return unavailable(); },
 });
@@ -25,7 +24,7 @@ const theme = getDefaultTheme(false);
 export const testThemeContext: ThemeContextValue = {
     currentTheme: theme, availableThemes: [theme], customThemeIds: [], customThemesLoading: false,
     setTheme: unavailable, reloadCustomThemes: unavailable, importTheme: unavailable,
-    deleteImportedTheme: unavailable, isSystemPreference: false, setSystemPreference: unavailable,
+    deleteImportedTheme: unavailable,
     themeMode: 'light', setThemeMode: unavailable, lightThemeId: theme.metadata.id, darkThemeId: getDefaultTheme(true).metadata.id,
     setLightThemePreference: unavailable, setDarkThemePreference: unavailable,
 };

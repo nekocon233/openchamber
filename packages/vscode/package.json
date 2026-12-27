@@ -2,7 +2,7 @@
   "name": "openchamber",
   "displayName": "OpenChamber",
   "description": "%extension.description%",
-  "version": "2.12.0",
+  "version": "2.12.1",
   "publisher": "fedaykindev",
   "private": true,
   "repository": {
@@ -357,13 +357,13 @@
     "watch:webview": "vite build --watch",
     "type-check": "tsc --noEmit -p tsconfig.json && tsc -b tsconfig.webview.json",
     "lint": "oxlint -c ../../oxlint.config.ts --report-unused-disable-directives src webview",
-    "test": "node ../../scripts/run-isolated-tests.mjs src webview",
+    "test": "node ../../scripts/run-isolated-tests.mjs src webview --",
     "package": "vsce package --no-dependencies"
   },
   "devDependencies": {
     "@babel/core": "7.29.20",
     "@rolldown/plugin-babel": "0.3.2",
-    "@types/vscode": "1.150.0",
+    "@types/vscode": "1.85.0",
     "@vitejs/plugin-react": "6.3.1",
     "@vscode/vsce": "4.1.1",
     "babel-plugin-react-compiler": "1.0.0",

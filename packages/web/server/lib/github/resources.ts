@@ -23,6 +23,7 @@ import {
   requireGitHubStatuses,
   requireGitHubWorkflowJobs,
   requireProviderArray,
+  sameRepositoryName,
 } from './mappers.js';
 import {
   fetchDiscussionDetail,
@@ -31,17 +32,17 @@ import {
   readPullStatusRefs,
   readReferencePeople,
   readReferenceState,
-  searchGitHubReferences,
 } from './reference-search.js';
 import { readGitHubReferencePage } from './repository-references.js';
 import { createGitHubReferencesAcross } from './reference-across.js';
 import { PULL_SEARCH_RESULT_LIMIT, pullListSearchQuery } from './pull-list-query.js';
 import { createContextCache } from './context-cache.js';
+import { createHostPause } from './host-pause.js';
 import { repositoryOfApiUrl } from './api-host.js';
 import { readAssignablePeople } from './people.js';
 import { fetchPullStack } from './pull-stack.js';
 import { referencesField } from './references.js';
-import { parseReferenceLink } from './reference-links.js';
+import { searchLinkedReference } from './linked-reference.js';
 import { selectRequestedRepository } from './repo/requested-repository.js';
 import { fetchReviewState } from './review-draft.js';
 import { readGitHubPendingReview } from './pending-reviews.js';
@@ -107,9 +108,9 @@ export function createGitHubResources({
   async function resolveRepoForRequest(octokit: Octokit, directory: string, requestedRepo: null, remoteName: string): Promise<DiscoveryRepository>;
   async function resolveRepoForRequest(octokit: Octokit, directory: string, requestedRepo: DiscoveryRepository | null, remoteName: string, options?: { linked?: boolean | undefined }): Promise<DiscoveryRepository | null>;
   async function resolveRepoForRequest(octokit: Octokit, directory: string, requestedRepo: DiscoveryRepository | null, remoteName: string, { linked = false }: { linked?: boolean | undefined } = {}) {
+    if (linked && requestedRepo) return requestedRepo;
     const { repo } = await resolveRepo(directory, remoteName);
     if (!repo) throw new Error(`Unable to resolve GitHub repo from git remote "${remoteName}"`);
-    if (linked && requestedRepo) return requestedRepo;
     const network = requireGitHubRepoNetwork(await resolveNetwork(octokit, directory, remoteName, { strictErrors: true }), repo);
     return selectRequestedRepository(repo, network, requestedRepo);
   }
@@ -253,9 +254,12 @@ export function createGitHubResources({
     return error;
   };
 
-  const pickerRead = async <Result>(operation: () => Promise<Result>) => {
+  const isAnswer = (error: GitHubEnvelope['data']) => Boolean(errorField(error, 'sourceControlResponse') || errorField(error, 'sourceControlAccountUnavailable'));
+  const pausingHost = createHostPause(load, isAnswer, () => responseError(503, { error: 'GitHub rate limited' }));
+
+  const pickerRead = async <Result>(host: string | null | undefined, operation: () => Promise<Result>) => {
     try {
-      return await operation();
+      return await pausingHost(host, operation);
     } catch (error) {
       if (errorField(error, 'sourceControlResponse') || errorField(error, 'sourceControlAccountUnavailable')) throw error;
       if (errorField(error, 'code') === 'INVALID_REFERENCES_CURSOR') throw responseError(400, { error: error instanceof Error ? error.message : 'Invalid references cursor' });
@@ -265,7 +269,7 @@ export function createGitHubResources({
       }
       const { summaries, rateLimit } = await load();
       if (summaries.isGraphqlRateLimitError(error) || rateLimit.isGitHubRateLimitError(error)) {
-        rateLimit.noteGitHubRateLimit(error);
+        rateLimit.noteGitHubRateLimit(error, host || GITHUB_COM);
         throw responseError(503, { error: 'GitHub rate limited' });
       }
       throw error;
@@ -337,9 +341,7 @@ export function createGitHubResources({
           if (!isPlainObject(item) || !Number.isSafeInteger(item.number) || item.number <= 0) {
             throw invalidProviderPayload('GitHub returned an invalid pull request search item');
           }
-          const match = (isProviderString(item.repository_url) ? item.repository_url : '').match(/\/repos\/([^/]+)\/([^/]+)$/);
-          if (!match) throw invalidProviderPayload('GitHub returned invalid pull request repository metadata');
-          const repoRef = repos.find((entry) => entry.owner === match[1] && entry.repo === match[2]);
+          const repoRef = isProviderString(item.repository_url) ? repositoryOfApiUrl(repos, item.repository_url, identity.instance) : null;
           if (!repoRef) throw invalidProviderPayload('GitHub returned pull request outside the bound repository network');
           return { number: item.number, repoRef };
         });
@@ -529,7 +531,7 @@ export function createGitHubResources({
           }
         }));
         if (issueItems.length > 0 && failed.length === issueItems.length) throw retainedEntry(failed, 0).error;
-        const result: PageResult<ReturnType<typeof mapIssue>> = { items: results.filter((item): item is NonNullable<typeof item> => Boolean(item)), page, hasMore: (page - 1) * 50 + items.length < data.total_count };
+        const result: PageResult<ReturnType<typeof mapIssue>> = { items: results.filter((item): item is NonNullable<typeof item> => Boolean(item)), page, hasMore: (page - 1) * 50 + items.length < Math.min(data.total_count, PULL_SEARCH_RESULT_LIMIT) };
         if (failed.length > 0) result.incompleteProjectIds = [...new Set(failed.map(({ repoRef }) => `${repoRef.owner}/${repoRef.repo}`))];
         return result;
       }
@@ -593,7 +595,7 @@ export function createGitHubResources({
         for (const candidate of await git.getRemotes(directory)) {
           if (!candidate?.name) continue;
           const resolved = await resolveRepo(directory, candidate.name).catch(() => ({ repo: null }));
-          if (resolved.repo && resolved.repo.owner === upstream.owner && resolved.repo.repo === upstream.repo) {
+          if (resolved.repo && sameRepositoryName(resolved.repo, upstream)) {
             remoteName = candidate.name;
             break;
           }
@@ -647,29 +649,22 @@ export function createGitHubResources({
       return readAssignablePeople(octokit, repo, role === 'assignee');
     },
 
-    references: ({ session, context, directory, remote, kind, scope = 'network', state, people, query, labels = [], cursor }: ResourceInput<'references'> & { labels?: string[] }) => pickerRead(async () => {
+    references: ({ session, context, directory, remote, kind, scope = 'network', state, people, query, labels = [], cursor }: ResourceInput<'references'> & { labels?: string[] }) => pickerRead(session.instance, async () => {
       const text = query ?? '';
       if (scope === 'repository' && /(?:^|[\s(])-?(?:repo|org|user):/i.test(text)) {
         throw responseError(400, { error: 'Repository search is limited to this project; remove repo:, org: or user: qualifiers' });
       }
       const { octokit } = accountOf(session);
       const { rateLimit } = await load();
+      if (context?.linked && scope === 'network') {
+        if (rateLimit.isGitHubRateLimited(session.instance)) throw responseError(503, { error: 'GitHub rate limited' });
+        return searchLinkedReference({
+          octokit, instance: session.instance, link: query ?? '', kind, state: readReferenceState(state), people: readReferencePeople(people),
+        });
+      }
       const { repo } = await resolveRepo(directory, remote);
       if (rateLimit.isGitHubRateLimited(repo?.host)) throw responseError(503, { error: 'GitHub rate limited' });
       if (!repo) return { connected: true, repo: null, scope, items: [], cursor: null, hasMore: false, total: 0 };
-      if (context?.linked && scope === 'network') {
-        const link = parseReferenceLink(text, repo.host || GITHUB_COM);
-        if (!link) return { connected: true, repo, scope, items: [], cursor: null, hasMore: false, total: 0 };
-        return { connected: true, repo, scope, ...(await searchGitHubReferences({
-          octokit,
-          repos: [{ owner: retainedEntry([link.owner], 0), repo: retainedEntry([link.repo], 0), source: 'origin' }],
-          kind,
-          state: readReferenceState(state),
-          people: readReferencePeople(people),
-          text: `#${link.number}`,
-          cursor: null,
-        })) };
-      }
       const network = scope === 'network'
         ? requireGitHubRepoNetwork(await resolveNetwork(octokit, directory, remote, { strictErrors: true }), repo)
         : null;
@@ -689,19 +684,19 @@ export function createGitHubResources({
 
     referencesAcross: createGitHubReferencesAcross({ load, accountOf, resolveRepo, resolveNetwork, invalidateAccount }),
 
-    referenceDetail: ({ session, context, directory, remote, project, number, host, kind, includeReferences }: ResourceInput<'referenceDetail'>) => pickerRead(async () => {
+    referenceDetail: ({ session, context, directory, remote, project, number, host, kind, includeReferences }: ResourceInput<'referenceDetail'>) => pickerRead(String(host ?? '').trim() || session.instance, async () => {
       const { octokit: github, rateLimit } = await load();
       const requestedHost = String(host ?? '').trim().toLowerCase();
       const octokit = requestedHost ? await github.getOctokitOrNull(requestedHost) : accountOf(session).octokit;
       if (!octokit) return { connected: false };
-      const { repo: checkoutRepo } = await resolveRepo(directory, remote);
-      if (rateLimit.isGitHubRateLimited(requestedHost || checkoutRepo?.host)) throw responseError(503, { error: 'GitHub rate limited' });
+      const checkoutRepo = context?.linked && !requestedHost ? null : (await resolveRepo(directory, remote)).repo;
+      if (rateLimit.isGitHubRateLimited(requestedHost || (checkoutRepo ? checkoutRepo.host : session.instance))) throw responseError(503, { error: 'GitHub rate limited' });
       let repo;
       if (requestedHost) {
         if (!checkoutRepo) throw notInProject();
         const checkoutOctokit = await github.getOctokitOrNull(checkoutRepo.host || GITHUB_COM);
         if (!checkoutOctokit) return { connected: false };
-        const network = requireGitHubRepoNetwork(await resolveNetwork(checkoutOctokit, directory, remote, { strictErrors: true }), checkoutRepo)
+        const network = requireGitHubRepoNetwork(await pausingHost(checkoutRepo.host, () => resolveNetwork(checkoutOctokit, directory, remote, { strictErrors: true })), checkoutRepo)
           ?? [{ ...checkoutRepo, source: 'origin' }];
         if (!network.some((entry) => isNetworkRepository(entry, { owner: project.owner, repo: project.name }))) throw notInProject();
         repo = { owner: project.owner, repo: project.name };
@@ -716,7 +711,7 @@ export function createGitHubResources({
       return { connected: true, detail };
     }),
 
-    reviewState: ({ session, directory, remote, project, number }: ResourceInput<'reviewState'>) => pickerRead(async () => {
+    reviewState: ({ session, directory, remote, project, number }: ResourceInput<'reviewState'>) => pickerRead(session.instance, async () => {
       const { octokit } = accountOf(session);
       const repo = await resolveRepoForRequest(octokit, directory, { owner: project.owner, repo: project.name }, remote);
       if (!repo) throw notInProject();
@@ -744,7 +739,7 @@ export function createGitHubResources({
       }
     },
 
-    referenceStatuses: ({ context, directory, remote, pulls }: ResourceInput<'referenceStatuses'>) => pickerRead(async () => {
+    referenceStatuses: ({ context, directory, remote, pulls }: ResourceInput<'referenceStatuses'>) => pickerRead(context?.instance, async () => {
       const { octokit: github, rateLimit, summaries: summaryReads } = await load();
       const refs = readPullStatusRefs(pulls);
       if (!refs) throw responseError(400, { error: 'directory and pulls (owner/repo#number, comma separated) are required' });
@@ -754,22 +749,27 @@ export function createGitHubResources({
         if (!refsByHost.has(refHost)) refsByHost.set(refHost, []);
         refsByHost.get(refHost)?.push(ref);
       }
-      const { repo } = await resolveRepo(directory, remote);
-      if (rateLimit.isGitHubRateLimited(repo?.host)) throw responseError(503, { error: 'GitHub rate limited' });
-      if (!repo) throw notInProject();
-      const checkoutHost = String(repo.host ?? '').trim().toLowerCase() || GITHUB_COM;
-      const checkoutOctokit = await github.getOctokitOrNull(checkoutHost);
-      if (!checkoutOctokit) return { connected: false };
-      const network = requireGitHubRepoNetwork(await resolveNetwork(checkoutOctokit, directory, remote, { strictErrors: true }), repo)
-        ?? [{ ...repo, source: 'origin' }];
-      if (!context?.linked && !(refsByHost.get(checkoutHost) ?? []).every((ref) => network.some((entry) => isNetworkRepository(entry, ref)))) throw notInProject();
+      if (context?.linked) {
+        if (rateLimit.isGitHubRateLimited(context.instance)) throw responseError(503, { error: 'GitHub rate limited' });
+        if (!await github.getOctokitOrNull(context.instance)) return { connected: false };
+      } else {
+        const { repo } = await resolveRepo(directory, remote);
+        if (rateLimit.isGitHubRateLimited(repo?.host)) throw responseError(503, { error: 'GitHub rate limited' });
+        if (!repo) throw notInProject();
+        const checkoutHost = String(repo.host ?? '').trim().toLowerCase() || GITHUB_COM;
+        const checkoutOctokit = await github.getOctokitOrNull(checkoutHost);
+        if (!checkoutOctokit) return { connected: false };
+        const network = requireGitHubRepoNetwork(await pausingHost(checkoutHost, () => resolveNetwork(checkoutOctokit, directory, remote, { strictErrors: true })), repo)
+          ?? [{ ...repo, source: 'origin' }];
+        if (!(refsByHost.get(checkoutHost) ?? []).every((ref) => network.some((entry) => isNetworkRepository(entry, ref)))) throw notInProject();
+      }
       const statuses = [];
       for (const [refHost, hostRefs] of refsByHost) {
         if (rateLimit.isGitHubRateLimited(refHost)) continue;
         const octokit = await github.getOctokitOrNull(refHost);
         if (!octokit) continue;
         try {
-          const { summaries } = await summaryReads.fetchPrSummaries({ octokit, refs: hostRefs, includeClosedChecks: true });
+          const { summaries } = await pausingHost(refHost, () => summaryReads.fetchPrSummaries({ octokit, refs: hostRefs, includeClosedChecks: true }));
           for (const summary of summaries) {
             statuses.push({
               owner: summary.owner, repo: summary.repo, number: summary.number,

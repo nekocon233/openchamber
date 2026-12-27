@@ -6,6 +6,7 @@ import type { SourceControlProviderDescriptor } from '@/lib/source-control/provi
 
 // Keep the unrelated chat shell behind its font gate. The mobile root's
 // connection effects, provider registry and auth store stay real.
+mock.module('@/hooks/useNativeWindowBackground', () => ({ useNativeWindowBackground: () => {} }));
 mock.module('./useFontsReady', () => ({ useFontsReady: () => false }));
 
 class EventSourceFixture {

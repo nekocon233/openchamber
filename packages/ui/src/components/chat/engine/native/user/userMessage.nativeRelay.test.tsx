@@ -28,7 +28,7 @@ const runtimeApis: RuntimeAPIs = {
     get sidebarState() { return unavailable(); },
     get followUpQueue() { return unavailable(); },
     get nativeAgents() { return unavailable(); },
-    get permissions() { return unavailable(); },
+
     get notifications() { return unavailable(); },
     get sourceControl() { return unavailable(); },
 };

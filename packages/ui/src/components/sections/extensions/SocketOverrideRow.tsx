@@ -1,9 +1,12 @@
 import React from 'react';
+
 import { Icon } from '@/components/icon/Icon';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { SETTINGS_ICON_BUTTON_CLASS } from '@/components/sections/shared/SettingsSection';
+import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { toast } from '@/components/ui';
+import { loadGuestCatalog } from '@/lib/guests/load-catalog';
 import { setGuestServiceSocketPath } from '@/lib/guests/service';
 import type { InstalledGuest } from '@/lib/guests/types';
 import { useI18n } from '@/lib/i18n';
@@ -13,8 +16,7 @@ export const SocketOverrideRow: React.FC<{
   guest: InstalledGuest;
   binding: PublicSocketBinding;
   busy: boolean;
-  onSaved: () => Promise<void>;
-}> = ({ guest, binding, busy, onSaved }) => {
+}> = ({ guest, binding, busy }) => {
   const { t } = useI18n();
   const [value, setValue] = React.useState(binding.override ?? binding.resolved ?? '');
   const [saving, setSaving] = React.useState(false);
@@ -37,7 +39,7 @@ export const SocketOverrideRow: React.FC<{
     }
     toast.success(t('settings.extensions.toast.socketSaved', { name: guest.name }));
     setEditing(false);
-    await onSaved();
+    await loadGuestCatalog();
   };
 
   const cancel = () => {
@@ -56,38 +58,40 @@ export const SocketOverrideRow: React.FC<{
             onChange={(event) => setValue(event.target.value)}
             placeholder={t('settings.extensions.service.socket.path', { id: binding.id })}
             aria-label={t('settings.extensions.service.socket.path.aria', { id: binding.id })}
-            className="h-8 min-w-0 flex-1 rounded-md px-3"
+            className="min-w-0 flex-1"
             disabled={busy || saving}
             autoFocus
           />
-          <Button
+          <BusyButton
             type="button"
             variant="ghost"
-            size="xs"
-            disabled={busy || saving}
+            size="sm"
+            busy={saving}
+            disabled={busy}
             aria-label={t('settings.extensions.service.socket.save.aria', { id: binding.id })}
             onClick={() => void save(value.trim() || null)}
           >
             {t('settings.extensions.service.socket.save')}
-          </Button>
+          </BusyButton>
           {binding.override ? (
-            <Button
+            <BusyButton
               type="button"
               variant="ghost"
-              size="xs"
-              disabled={busy || saving}
+              size="sm"
+              busy={saving}
+              disabled={busy}
               aria-label={t('settings.extensions.service.socket.clear.aria', { id: binding.id })}
               onClick={() => void save(null)}
             >
               {t('settings.extensions.service.socket.clear')}
-            </Button>
+            </BusyButton>
           ) : null}
           {binding.resolved ? (
             <Button
               type="button"
               variant="ghost"
-              size="xs"
-              disabled={busy || saving}
+              size="sm"
+              disabled={saving || busy}
               aria-label={t('settings.extensions.service.socket.cancel.aria', { id: binding.id })}
               onClick={cancel}
             >
@@ -107,7 +111,7 @@ export const SocketOverrideRow: React.FC<{
             variant="ghost"
             size="icon"
             className={SETTINGS_ICON_BUTTON_CLASS}
-            disabled={busy || saving}
+            disabled={saving || busy}
             aria-label={t('settings.extensions.service.socket.edit.aria', { id: binding.id })}
             onClick={() => setEditing(true)}
           >

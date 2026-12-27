@@ -4,9 +4,7 @@ import { createTunnelRoutesRuntime } from './routes.js';
 import type { TunnelRoutesDependencies } from './routes.js';
 import type { Application } from '../shared/http-contracts.js';
 
-export type TunnelWiringDependencies = Omit<TunnelRoutesDependencies, 'tunnelService' | 'hasUiPassword' | 'getActivePort'> & {
-  setActiveTunnelController: (value: ReturnType<TunnelRoutesDependencies['getActiveTunnelController']>) => void;
-};
+export type TunnelWiringDependencies = Omit<TunnelRoutesDependencies, 'tunnelService' | 'hasUiPassword' | 'getActivePort'>;
 
 export const createTunnelWiringRuntime = (dependencies: TunnelWiringDependencies) => {
   const {
@@ -94,6 +92,7 @@ export const createTunnelWiringRuntime = (dependencies: TunnelWiringDependencies
       getRuntimeManagedRemoteTunnelToken,
       setRuntimeManagedRemoteTunnelToken,
       getActiveTunnelController,
+      setActiveTunnelController,
     });
 
     tunnelRoutesRuntime.registerRoutes(app);

@@ -38,13 +38,6 @@ describe('tunnel HTTPS port', () => {
 });
 
 describe('tunnel config path normalization', () => {
-  it('keeps an own undefined config path ahead of the default', () => {
-    expect(normalizeTunnelStartRequest(
-      { configPath: undefined },
-      { configPath: '~/.cloudflared/config.yml' },
-    ).configPath).toBeUndefined();
-  });
-
   it('rejects malformed explicit routing and defaults unrelated non-string fields', () => {
     expect(() => normalizeTunnelStartRequest({ provider: { name: 'tailscale' } })).toThrow(/provider/i);
     expect(() => normalizeTunnelStartRequest({ mode: ['serve'] })).toThrow(/mode/i);

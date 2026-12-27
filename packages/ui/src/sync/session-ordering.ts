@@ -244,21 +244,20 @@ export const compareSessionsByLifecycleOrder = (
   return left.id.localeCompare(right.id);
 };
 
-export const orderSessionsByLifecycleScopes = (
-  sessions: Session[],
-  pinnedSessionIds: Set<string>,
-  rankById: ReadonlyMap<string, number>,
-  hierarchy?: {
-    rootIds: readonly string[];
-    childrenByParentId: ReadonlyMap<string, readonly string[]>;
-  },
-  options?: {
-    compareRoots?: (left: Session, right: Session) => number;
-    openTurnSessionIds?: ReadonlySet<string>;
-  },
-): Session[] => {
-  countSyncPerformance('sidebarOrderBuilds');
-  const sessionIds = new Set(sessions.map((session) => session.id));
+type SessionHierarchy = {
+  rootIds: readonly string[];
+  childrenByParentId: ReadonlyMap<string, readonly string[]>;
+};
+
+type LifecycleScopes = {
+  hierarchy: SessionHierarchy | undefined;
+  roots: readonly Session[];
+  childrenByParent: ReadonlyMap<string, readonly Session[]>;
+};
+
+const scopesBySessions = new WeakMap<readonly Session[], LifecycleScopes>();
+
+const buildLifecycleScopes = (sessions: readonly Session[], hierarchy: SessionHierarchy | undefined): LifecycleScopes => {
   const sessionById = new Map(sessions.map((session) => [session.id, session]));
   const roots: Session[] = [];
   const childrenByParent = new Map<string, Session[]>();
@@ -272,7 +271,7 @@ export const orderSessionsByLifecycleScopes = (
       roots.push(session);
     }
     for (const [parentId, childIds] of hierarchy.childrenByParentId) {
-      if (!sessionIds.has(parentId)) continue;
+      if (!sessionById.has(parentId)) continue;
       const children = childIds.flatMap((sessionId) => {
         const session = sessionById.get(sessionId);
         if (!session) return [];
@@ -286,7 +285,7 @@ export const orderSessionsByLifecycleScopes = (
   for (const session of sessions) {
     if (indexedIds.has(session.id)) continue;
     const parentId = parentIdOf(session);
-    if (!parentId || !sessionIds.has(parentId)) {
+    if (!parentId || !sessionById.has(parentId)) {
       roots.push(session);
       continue;
     }
@@ -298,13 +297,35 @@ export const orderSessionsByLifecycleScopes = (
       childrenByParent.set(parentId, [session]);
     }
   }
+  return { hierarchy, roots, childrenByParent };
+};
 
-  const metadataById = new Map(sessions.map((session) => {
-    const parentId = parentIdOf(session);
+const lifecycleScopesOf = (sessions: readonly Session[], hierarchy: SessionHierarchy | undefined): LifecycleScopes => {
+  const known = scopesBySessions.get(sessions);
+  if (known && known.hierarchy?.rootIds === hierarchy?.rootIds && known.hierarchy?.childrenByParentId === hierarchy?.childrenByParentId) return known;
+  const scopes = buildLifecycleScopes(sessions, hierarchy);
+  scopesBySessions.set(sessions, scopes);
+  return scopes;
+};
+
+export const orderSessionsByLifecycleScopes = (
+  sessions: Session[],
+  pinnedSessionIds: Set<string>,
+  rankById: ReadonlyMap<string, number>,
+  hierarchy?: SessionHierarchy,
+  options?: {
+    compareRoots?: (left: Session, right: Session) => number;
+    openTurnSessionIds?: ReadonlySet<string> | undefined;
+  },
+): Session[] => {
+  countSyncPerformance('sidebarOrderBuilds');
+  const { roots, childrenByParent } = lifecycleScopesOf(sessions, hierarchy);
+  const placeById = new Map(sessions.map((session) => {
     const pinned = isSessionPinned(pinnedSessionIds, sessionDirectory(session), session.id);
     const fallback = baselineRank(session, pinned);
     return [session.id, {
-      parentId,
+      session,
+      parentId: parentIdOf(session),
       running: options?.openTurnSessionIds?.has(session.id) ?? false,
       pinned,
       fallback,
@@ -312,45 +333,37 @@ export const orderSessionsByLifecycleScopes = (
       created: baselineRank(session, true),
     }] as const;
   }));
-  countSyncPerformance('sidebarOrderMetadataEntries', metadataById.size);
-  const compare = (left: Session, right: Session): number => {
-    const leftMetadata = metadataById.get(left.id);
-    const rightMetadata = metadataById.get(right.id);
-    if (!leftMetadata || !rightMetadata) return left.id.localeCompare(right.id);
-    if (leftMetadata.running !== rightMetadata.running) return leftMetadata.running ? -1 : 1;
-    if (leftMetadata.pinned !== rightMetadata.pinned) return leftMetadata.pinned ? -1 : 1;
-    if (leftMetadata.parentId === rightMetadata.parentId) {
-      const rankDelta = rightMetadata.lifecycle - leftMetadata.lifecycle;
+  countSyncPerformance('sidebarOrderMetadataEntries', placeById.size);
+  type Place = NonNullable<ReturnType<typeof placeById.get>>;
+  const compare = (left: Place, right: Place): number => {
+    if (left.running !== right.running) return left.running ? -1 : 1;
+    if (left.pinned !== right.pinned) return left.pinned ? -1 : 1;
+    if (left.parentId === right.parentId) {
+      const rankDelta = right.lifecycle - left.lifecycle;
       if (rankDelta !== 0) return rankDelta;
     }
-    const baselineDelta = rightMetadata.fallback - leftMetadata.fallback;
+    const baselineDelta = right.fallback - left.fallback;
     if (baselineDelta !== 0) return baselineDelta;
-    const createdDelta = rightMetadata.created - leftMetadata.created;
+    const createdDelta = right.created - left.created;
     if (createdDelta !== 0) return createdDelta;
-    return left.id.localeCompare(right.id);
+    return left.session.id.localeCompare(right.session.id);
   };
-  const compareRoots = options?.compareRoots ?? compare;
-  roots.sort(compareRoots);
-  for (const siblings of childrenByParent.values()) {
-    siblings.sort(compare);
-  }
-
+  const placed = (scope: readonly Session[], sort = compare): Place[] => scope.flatMap((session) => placeById.get(session.id) ?? []).sort(sort);
+  const compareRoots = options?.compareRoots;
+  const rootOrder = compareRoots ? (a: Place, b: Place) => compareRoots(a.session, b.session) : compare;
   const ordered: Session[] = [];
   const visited = new Set<string>();
   const append = (session: Session): void => {
     if (visited.has(session.id)) return;
     visited.add(session.id);
     ordered.push(session);
-    for (const child of childrenByParent.get(session.id) ?? []) {
-      append(child);
-    }
+    const children = childrenByParent.get(session.id);
+    if (!children) return;
+    if (children.length === 1) append(children[0]);
+    else for (const child of placed(children)) append(child.session);
   };
-  for (const root of roots) {
-    append(root);
-  }
-  const remaining = sessions.filter((session) => !visited.has(session.id)).sort(compareRoots);
-  for (const session of remaining) {
-    append(session);
-  }
+  for (const root of placed(roots, rootOrder)) append(root.session);
+  if (ordered.length === sessions.length) return ordered;
+  for (const { session } of placed(sessions.filter((entry) => !visited.has(entry.id)), rootOrder)) append(session);
   return ordered;
 };

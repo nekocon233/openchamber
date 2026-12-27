@@ -163,7 +163,7 @@ export const startModelPrefsAutoSave = () => {
       return;
     }
     if (isApplyingServerSettings()) {
-      lastSent = cloneModelPrefs(next);
+      lastSent = cloneModelPrefs(state);
       return;
     }
     flush();

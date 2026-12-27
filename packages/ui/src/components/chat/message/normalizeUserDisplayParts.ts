@@ -1,3 +1,4 @@
+import { decodeDataUrlText } from '@/lib/messages/attachmentPreview';
 
 import { z } from 'zod';
 import type { FilePart, Part, TextPart } from '@/lib/opencode/model';
@@ -8,9 +9,9 @@ import { parseIssueReference } from '@/lib/source-control/issueReference';
 import { formatChangeRequestLabel } from '@/lib/source-control/providers/terminology';
 import { readSourceControlProvider, type SourceControlDescriptorOf } from '@/lib/source-control/providers/registry';
 import { sourceControlProviderIdSchema } from '@/lib/source-control/providers/descriptor';
-import { decodeDataUrlText, repositoryIssueLinkMime, trackerItemLinkMime } from '@/lib/messages/attachmentPreview';
+import { repositoryIssueLinkMime, trackerItemLinkMime } from '@/lib/messages/attachmentPreview';
 import { attachmentBasename } from '@/lib/attachmentIdentity';
-import { isPathNoteDataUrl, withRestoredPathNoteMarker, hasSavedFileNoteOpening, savedCopyNoteName, savedFileNoteName } from '@/sync/attachment-files';
+import { attachmentByteSize, fileUrlPath, pathNoteByteSize, savedFileNotePath, isPathNoteDataUrl, withRestoredPathNoteMarker, hasSavedFileNoteOpening, savedCopyNoteName, savedFileNoteName } from '@/sync/attachment-files';
 import { findWebLinks } from '../composer/referenceLinks';
 
 const LEGACY_ISSUE_PROVIDER = 'github';
@@ -129,8 +130,9 @@ const isUnnamedNativeImage = (part: FilePart): boolean => (
 
 const savedCopyResolution = (parts: Part[]) => {
     const drop = new Set<Part>();
+    const sizes = new Map<string, number>();
     const rename = new Map<Part, string>();
-    if (!parts.some(isNote)) return { drop, rename };
+    if (!parts.some(isNote)) return { drop, rename, sizes };
     const carried = new Set(parts.flatMap((part) => (
         part.type === 'file' && part.filename && !isNote(part) ? [attachmentBasename(part.filename)] : []
     )));
@@ -148,7 +150,12 @@ const savedCopyResolution = (parts: Part[]) => {
             const name = attachmentBasename(part.filename ?? '');
             if (carried.has(name)) {
                 const text = decodeDataUrlText(part.url);
-                if (text !== null && savedFileNoteName(text) === name) drop.add(part);
+                if (text !== null && savedFileNoteName(text) === name) {
+                    drop.add(part);
+                    const size = pathNoteByteSize(text);
+                    const path = savedFileNotePath(text);
+                    if (size !== undefined && path) sizes.set(path, size);
+                }
             } else if (pendingUnnamed !== null && hasSavedFileNoteOpening(part.url)) {
                 const text = decodeDataUrlText(part.url);
                 if (text !== null && savedCopyNoteName(text) === name) {
@@ -161,7 +168,7 @@ const savedCopyResolution = (parts: Part[]) => {
         }
         pendingUnnamed = null;
     }
-    return { drop, rename };
+    return { drop, rename, sizes };
 };
 
 export type InlineLinkedItem = Extract<ContextPartPayload, { kind: 'repository-issue' | 'repository-discussion' | 'change-request' }>
@@ -243,7 +250,7 @@ const displayPartOf = (part: TextPart, payload: ContextPartPayload, descriptorOf
 
 export const normalizeUserDisplayParts = (parts: Part[], descriptorOf: SourceControlDescriptorOf = readSourceControlProvider): Part[] => {
     const comments = parts.map(readContextPart).filter((payload) => payload?.kind === 'code-comment');
-    const { drop: copyNotes, rename: imageNames } = savedCopyResolution(parts);
+    const { drop: copyNotes, rename: imageNames, sizes } = savedCopyResolution(parts);
     const prompt = parts.find((part) => part.type === 'text');
     const promptLinks = prompt && !echoedReferenceHeader(prompt.text) && !readContextPart(prompt)
         && parts.some(part => part !== prompt && part.type === 'text' && echoedReferenceHeader(part.text))
@@ -257,7 +264,12 @@ export const normalizeUserDisplayParts = (parts: Part[], descriptorOf: SourceCon
         })
         .map((part) => {
             if (part.type === 'text') return linkAttachmentPart(part, descriptorOf, promptLinks) ?? part;
+            if (part.type !== 'file') return part;
             const filename = imageNames.get(part);
-            return filename === undefined ? part : { ...part, filename };
+            if (filename !== undefined) return { ...part, filename };
+            const size = part.url.startsWith('file:') && part.filename
+                ? sizes.get(fileUrlPath(part.url) ?? '')
+                : part.mime?.startsWith('video/') || isNote(part) ? attachmentByteSize(part.url) : undefined;
+            return size === undefined ? part : { ...part, size };
         });
 };

@@ -8,7 +8,7 @@ import { claimGuestUrl, guestLinkRulesOf } from '@/lib/guests/links';
 import { useGuestsStore } from '@/lib/guests/store';
 import { useI18n } from '@/lib/i18n';
 import type { AttachmentOpenTarget } from '@/lib/messages/attachmentPreview';
-import { getDirectoryForFilePath } from '@/lib/path-utils';
+import { getDirectoryForFilePath, isFilePathWithinDirectory } from '@/lib/path-utils';
 import type { TrackerItemEvent } from '@/components/sourceBoard/openTrackerItem';
 import { useUIStore } from '@/stores/useUIStore';
 import { isBuiltInLink, runGuestLink } from '../markdown/guestLinkClick';
@@ -35,6 +35,11 @@ export function useOpenAttachment(onShowPopup: ShowToolPopup | undefined) {
             return;
         }
         if (target.kind === 'popup') {
+            const { video } = target.popup;
+            if (runtime?.editor && video && 'path' in video && !isFilePathWithinDirectory(video.path, effectiveDirectory)) {
+                void runtime.editor.openFile(video.path);
+                return;
+            }
             onShowPopup?.(target.popup, trigger);
             return;
         }

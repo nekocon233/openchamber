@@ -1,4 +1,5 @@
-import { createPortal } from 'react-dom';
+import { useSessionUIStore } from '@/sync/session-ui-store';
+import { useSync } from '@/sync/use-sync';
 import React from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useDefaultContextZone, useIsEditorWorkspaceLayout } from './workspaceLayout';
@@ -11,10 +12,10 @@ import { CiRunsView } from '@/components/views/CiRunsView';
 import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
 import { BrowserPane } from '@/components/browser/BrowserPane';
 import { ChatView } from '@/components/views/ChatView';
+import { BeforeChatLeaves } from './BeforeChatLeaves';
 import { SideChatSessionLine } from './SideChatSessionLine';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
-import { useGuestFullscreen } from '@/hooks/useGuestFullscreen';
 import { useReportBrowserPagesZone } from '@/hooks/useReportBrowserPagesZone';
 import { useGuestTabsInScope } from '@/hooks/useGuestSurfaces';
 import { isSameUpstream } from '@/lib/locations/location';
@@ -47,23 +48,27 @@ import { DESKTOP_GUEST_ID, DESKTOP_PANEL_MODE, getEditorDesktopTabState, getEdit
 import { normalizeContextPanelDirectoryKey, useUIStore, type PendingDiffScope } from '@/stores/useUIStore';
 import type { ContextPanelTab } from '@/stores/ui/types';
 import { markSessionViewed } from '@/sync/notification-store';
+import { useSessionUnreadReply } from '@/sync/session-unread';
 import { setExternallyViewedSession } from '@/sync/sync-context';
-import { ContextPanelHeaderSlotProvider, ContextPanelHeaderToolbar } from './contextPanelHeaderSlot';
-import { GuestHeaderControls } from './GuestHeaderControls';
+import { ContextPanelHeaderSlotProvider } from './contextPanelHeaderSlot';
 import { useWorkspaceHosts } from './workspaceHosts';
-import type { GuestStatusControlBinding } from '@/lib/guests/status-controls';
 import { getSessionIDFromDedupeKey } from './contextPanelSessionTitles';
 import { SharedPageBody } from '@/components/chat/sharePages/inbox/SharedPageBody';
 import { parseSharedPageTarget } from '@/components/chat/sharePages/pageRoute';
-import { ZonePane } from './ZonePane';
 import { EditorTreeColumn } from './EditorTreeColumn';
 import { startZoneDragGesture } from './zoneDrag';
 import { ZoneSurfaceDragContext } from './zoneSurfaceDragContext';
 import { useZoneHostsStore } from './zoneHosts';
 import { useChatCoverageStore } from './chatCoverage';
 import { useOpenUntilSettled, useOpenWhenSettled } from '@/hooks/useOpenUntilSettled';
+import { useMountedSideChat } from '@/hooks/useMountedSideChat';
+import { useTrueFor } from '@/hooks/useTrueFor';
 import { useClosingZoneTab } from './useClosingZoneTab';
+import { RemoteDesktopPane } from './RemoteDesktopPane';
+import { useVisitedRepositoryTabs } from './useVisitedRepositoryTabs';
+import { useKeptFileEditors } from './useKeptFileEditors';
 import { isZoneDisplaced } from './zoneFitWatch';
+import { ZonePane } from './ZonePane';
 import { isZoneExposed } from './zoneInteractiveContext';
 import { guestPaneVisibility } from './guestPaneVisibility';
 import { PauseClock } from '@/components/ui/pause-clock';
@@ -72,45 +77,6 @@ const GitView = lazyWithChunkRecovery(() => import('@/components/views/GitView')
 const WalkthroughView = lazyWithChunkRecovery(() => import('@/components/views/walkthrough/WalkthroughView').then((m) => ({ default: m.WalkthroughView })));
 const DiffView = lazyWithChunkRecovery(() => import('@/components/views/DiffView').then((m) => ({ default: m.DiffView })));
 const GuestPanelContent = lazyWithChunkRecovery(() => import('./GuestPanelContent').then((module) => ({ default: module.GuestPanelContent })));
-
-const PluginPane = React.lazy(() => import('./PluginPane').then((module) => ({ default: module.PluginPane })));
-
-const RemoteDesktopPane: React.FC<{
-  headerSlot: HTMLElement | null;
-  active: boolean;
-  showDockedFullscreen?: boolean;
-  onDismiss: () => void;
-}> = ({ headerSlot, active, showDockedFullscreen = true, onDismiss }) => {
-  const fullscreenHeader = useWorkspaceHosts((state) => state.fullscreenHeader);
-  const { isFullscreen, toggleFullscreen } = useGuestFullscreen(DESKTOP_GUEST_ID, 'panel', active);
-  const [controls, setControls] = React.useState<GuestStatusControlBinding | null>(null);
-  const fullscreenToggle = isFullscreen || showDockedFullscreen ? toggleFullscreen : undefined;
-
-  const toolbarContent = (
-    <GuestHeaderControls
-      controls={controls}
-      fullscreen={isFullscreen}
-      onToggleFullscreen={fullscreenToggle}
-      onClose={onDismiss}
-      className={isFullscreen ? undefined : 'py-1 pe-1'}
-    />
-  );
-
-  return (
-    <>
-      {isFullscreen ? (
-        fullscreenHeader ? createPortal(toolbarContent, fullscreenHeader) : null
-      ) : headerSlot && (controls || fullscreenToggle) ? (
-        <ContextPanelHeaderSlotProvider value={headerSlot}>
-          <ContextPanelHeaderToolbar preserveTitle>
-            {toolbarContent}
-          </ContextPanelHeaderToolbar>
-        </ContextPanelHeaderSlotProvider>
-      ) : null}
-      <PluginPane mode={DESKTOP_PANEL_MODE} onStatusControls={setControls} onDismiss={onDismiss} />
-    </>
-  );
-};
 
 /** A browser tab with the project it belongs to, which may not be the one on screen. */
 type PanelBrowserTab = {
@@ -123,22 +89,8 @@ type PanelBrowserTab = {
 
 const browserTabRenderKey = (directory: string, tabId: string): string => `${directory}\u0000${tabId}`;
 const AGENT_TAB_IDLE_SWEEP_MS = 60_000;
+const CLOSED_CHAT_RELEASE_MS = 30_000;
 
-function useVisitedRepositoryTabs<Tab extends { key: string }>(
-  tabs: readonly Tab[], runtimeKey: string, pullKey: string | null, issueKey: string | null, ciKey: string | null,
-) {
-  const isActive = (key: string) => key === pullKey || key === issueKey || key === ciKey;
-  const [visited, setVisited] = React.useState(() => ({ runtimeKey, keys: new Set<string>() }));
-  React.useEffect(() => {
-    setVisited(previous => {
-      const keys = new Set(tabs.filter(({ key }) => key === pullKey || key === issueKey || key === ciKey
-        || (previous.runtimeKey === runtimeKey && previous.keys.has(key))).map(tab => tab.key));
-      if (previous.runtimeKey === runtimeKey && previous.keys.size === keys.size && [...keys].every(key => previous.keys.has(key))) return previous;
-      return { runtimeKey, keys };
-    });
-  }, [ciKey, issueKey, pullKey, runtimeKey, tabs]);
-  return tabs.filter(({ key }) => isActive(key) || (visited.runtimeKey === runtimeKey && visited.keys.has(key)));
-}
 export const ContextSurfacePanes: React.FC = () => {
   const editorLayout = useIsEditorWorkspaceLayout();
   const editorStatsOpen = useUIStore((state) => editorLayout && state.isEditorUsageStatsOpen);
@@ -340,6 +292,15 @@ export const ContextSurfacePanes: React.FC = () => {
   // tree never hides alongside it, so a hidden tree forces the editor back.
   const showsEditor = !editorLayout && hasOpenEditorFile && (contextEditorVisible || !contextEditorTreeVisible);
   const isFileTabActive = fileZone.activeTab?.mode === 'file';
+  const fileEditors = useKeptFileEditors(directoryKey, effectiveDirectory, contentDirectory);
+  const showsFileEditor = hasOpenEditorFile && !spacePreparing && !folderGonePane;
+  const mountedFileEditors = [
+    ...(showsFileEditor && (editorLayout || paneReady('file') || fileEditors.shownSlot.holdsLiveEditor) ? [fileEditors.shownSlot] : []),
+    ...fileEditors.keptSlots.filter((slot) => (
+      contextPanelByDirectory[slot.directoryKey]?.tabs.some((tab) => tab.mode === 'file' && tab.targetPath)
+    )),
+    // A frame that changes its place in the document reloads, so the order never follows the selection.
+  ].sort((a, b) => a.id - b.id);
 
   const chatActiveTab = chatZone.isOpen && chatZone.activeTab?.mode === 'chat' ? chatZone.activeTab : null;
   const activeChatSessionID = chatActiveTab ? getSessionIDFromDedupeKey(chatActiveTab.dedupeKey) : null;
@@ -347,10 +308,36 @@ export const ContextSurfacePanes: React.FC = () => {
     const own = chatActiveTab?.targetDirectory ? normalizeContextPanelDirectoryKey(chatActiveTab.targetDirectory) : '';
     return own || directoryKey || null;
   }, [chatActiveTab?.targetDirectory, directoryKey]);
-  const activeChatPinnedSession = React.useMemo(
-    () => (activeChatSessionID ? { sessionId: activeChatSessionID, directory: activeChatDirectory } : null),
-    [activeChatSessionID, activeChatDirectory],
+  const lastChatTab = chatZone.activeTab?.mode === 'chat' ? chatZone.activeTab : null;
+  const lastChatSessionID = lastChatTab ? getSessionIDFromDedupeKey(lastChatTab.dedupeKey) : null;
+  const unreadReply = useSessionUnreadReply(lastChatSessionID ?? '');
+  const missedReply = unreadReply !== null && contentHidden(chatZone.zone);
+  const chatReleased = useTrueFor(!chatZone.isOpen, missedReply ? 0 : CLOSED_CHAT_RELEASE_MS);
+  const heldByMainChat = useSessionUIStore((state) => (
+    !chatZone.isOpen && lastChatSessionID !== null && state.currentSessionId === lastChatSessionID
+  ));
+  const { prefetchSession } = useSync();
+  const chatMounted = useMountedSideChat({
+    sessionId: lastChatSessionID,
+    directory: (lastChatTab?.targetDirectory ? normalizeContextPanelDirectoryKey(lastChatTab.targetDirectory) : '') || directoryKey || null,
+    unreadReply,
+    isOpen: chatZone.isOpen,
+    released: chatReleased,
+    shownElsewhere: heldByMainChat,
+    load: prefetchSession,
+  });
+  const mountedChatTab = chatMounted ? lastChatTab : null;
+  const mountedChatSessionID = mountedChatTab ? lastChatSessionID : null;
+  const mountedChatDirectory = React.useMemo(() => (
+    mountedChatTab?.targetDirectory ? normalizeContextPanelDirectoryKey(mountedChatTab.targetDirectory) : ''
+  ) || directoryKey || null, [directoryKey, mountedChatTab?.targetDirectory]);
+  const mountedChatPinnedSession = React.useMemo(
+    () => (mountedChatSessionID ? { sessionId: mountedChatSessionID, directory: mountedChatDirectory } : null),
+    [mountedChatSessionID, mountedChatDirectory],
   );
+
+  const saveSideChatPlaceRef = React.useRef<(() => void) | null>(null);
+  const saveSideChatPlace = React.useCallback(() => saveSideChatPlaceRef.current?.(), []);
 
   React.useEffect(() => {
     if (!activeChatDirectory || !activeChatSessionID || typeof window === 'undefined') {
@@ -515,7 +502,7 @@ export const ContextSurfacePanes: React.FC = () => {
 
   return (
     <>
-      {hasFileTabs ? (
+      {hasFileTabs || mountedFileEditors.length > 0 ? (
         <ZonePane
           zone={fileZone.zone}
           interactive={interactive[fileZone.zone]}
@@ -542,6 +529,9 @@ export const ContextSurfacePanes: React.FC = () => {
         </ZonePane>
       ) : null}
       <FileEditorPane
+        slots={mountedFileEditors}
+        editors={fileEditors}
+        interactive={editorLayout || interactive[fileZone.zone]}
         directoryKey={directoryKey}
         classicHost={classicEditorHost}
         classicVisible={!contentHidden(fileZone.zone) && isFileTabActive && showsEditor}
@@ -551,22 +541,26 @@ export const ContextSurfacePanes: React.FC = () => {
         onDesktopHostChange={setEditorDesktopHost}
         onDesktopHeaderSlotChange={setEditorDesktopHeaderSlot}
       />
-      {chatActiveTab && activeChatSessionID && activeChatPinnedSession ? (
-        <ZonePane key={chatActiveTab.id} zone={chatZone.zone} interactive={interactive[chatZone.zone]} isOpen={chatZone.isOpen} hidden={contentHidden(chatZone.zone)} className="absolute inset-0 bg-background">
+      <BeforeChatLeaves chatId={mountedChatTab?.id ?? null} onBeforeLeave={saveSideChatPlace}>
+      {mountedChatTab && mountedChatSessionID && mountedChatPinnedSession ? (
+        <ZonePane key={mountedChatTab.id} zone={chatZone.zone} interactive={interactive[chatZone.zone]} isOpen={chatZone.isOpen} hidden={contentHidden(chatZone.zone)} className="absolute inset-0 bg-background">
           <section
-            aria-label={t('contextPanel.iframe.sessionChatTitle', { sessionID: activeChatSessionID })}
+            aria-label={t('contextPanel.iframe.sessionChatTitle', { sessionID: mountedChatSessionID })}
             className="flex h-full flex-col"
           >
-            <SideChatSessionLine sessionId={activeChatSessionID} directory={activeChatDirectory} />
+            <SideChatSessionLine sessionId={mountedChatSessionID} directory={mountedChatDirectory} />
             <div className="min-h-0 flex-1">
               <ChatView
-                pinnedSession={activeChatPinnedSession}
-                readOnly={chatActiveTab.readOnly}
+                active={chatZone.isOpen}
+                pinnedSession={mountedChatPinnedSession}
+                readOnly={mountedChatTab.readOnly}
+                savePlaceRef={saveSideChatPlaceRef}
               />
             </div>
           </section>
         </ZonePane>
       ) : null}
+      </BeforeChatLeaves>
       {loadedBrowserTabs.map((tab) => {
         const shown = tab.directory === directoryKey && browserZone.activeTab?.id === tab.id;
         const siteDirectory = tab.directory === directoryKey ? draftSpaceDirectory ?? tab.directory : tab.directory;

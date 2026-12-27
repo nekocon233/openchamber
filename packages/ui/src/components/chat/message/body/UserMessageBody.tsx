@@ -6,6 +6,7 @@ import type { FilePart, Part } from '@/lib/opencode/model';
 import { sessionMentionChipsOf } from '../parts/sessionMentionChips';
 import { useReferenceLinkChips } from '../parts/referenceLinkChips';
 import { readContextPart } from '@/lib/messages/contextParts';
+import { attachmentVideoSource, onlyAttachmentCitations } from '@/lib/messages/attachmentPreview';
 import UserTextPart from '../parts/UserTextPart';
 import { MessageFilesDisplay } from '../../FileAttachment';
 import type { ToolPopupContent, AgentMentionInfo } from '../types';
@@ -113,8 +114,14 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
     const linkedIssues = React.useMemo(() => parseLinkedIssues(rawLinkedIssues), [rawLinkedIssues]);
     const referenceLinkChips = useReferenceLinkChips(userTexts, parts, linkedIssues);
     const inlineParts = React.useMemo(() => new Set([...referenceLinkChips.values()].flatMap(({ part }) => part ? [part] : [])), [referenceLinkChips]);
-    const userContentParts = React.useMemo(() => inlineParts.size ? textParts.filter((part) => !inlineParts.has(part)) : textParts,
-        [textParts, inlineParts]);
+    const attachmentFiles = React.useMemo(() => parts.filter((part): part is FilePart => (
+        part.type === 'file' && Boolean(part.url)
+    )), [parts]);
+    const userContentParts = React.useMemo(() => {
+        const citationsOnly = onlyAttachmentCitations(userTexts, attachmentFiles.filter(file => !inlineParts.has(file)));
+        if (!citationsOnly && !inlineParts.size) return textParts;
+        return textParts.filter(part => !inlineParts.has(part) && (!citationsOnly || readContextPart(part)));
+    }, [textParts, userTexts, attachmentFiles, inlineParts]);
     const contextPartsToHide = React.useMemo(() => {
         let textLines = 0;
         for (const lines of textLinesByPartIndex.values()) textLines += lines;
@@ -128,14 +135,10 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
     const { textContainerRef, covered } = useAttachmentTileVisibility(parts);
     const attachmentRowParts = React.useMemo(() => {
         if (!referenceLinkChips.size && !covered.size) return parts;
-        return parts.filter((part) => !inlineParts.has(part) && (part.type !== 'file' || !covered.has(part)));
+        return parts.filter((part) => !inlineParts.has(part) && (part.type !== 'file' || !covered.has(part) || attachmentVideoSource(part)));
     }, [parts, referenceLinkChips, inlineParts, covered]);
     const attachmentFilenames = React.useMemo(() => parts.flatMap((part) => (
         part.type === 'file' && part.filename ? [attachmentBasename(part.filename)] : []
-    )), [parts]);
-
-    const attachmentFiles = React.useMemo(() => parts.filter((part): part is FilePart => (
-        part.type === 'file' && Boolean(part.url)
     )), [parts]);
 
     const mentionToken = agentMention?.token;
@@ -286,7 +289,7 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
                         type="button"
                         variant="ghost"
                         size="icon"
-                        className="h-6 w-6 text-muted-foreground bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring"
+                        className="h-6 w-6"
                         aria-label={t('chat.messageBody.actions.moreActions')}
                         onPointerDown={(event) => event.stopPropagation()}
                         onClick={(event) => {
@@ -331,7 +334,7 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
                                 type="button"
                                 variant="ghost"
                                 size="icon"
-                                className="h-6 w-6 text-muted-foreground bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring"
+                                className="h-6 w-6"
                                 aria-label={t('chat.messageBody.actions.revertAria')}
                                 onPointerDown={(event) => event.stopPropagation()}
                                 onClick={(event) => {
@@ -353,7 +356,7 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
                                 variant="ghost"
                                 size="icon"
                                 data-visible={copyHintVisible || isMessageCopied ? 'true' : undefined}
-                                className="h-6 w-6 text-muted-foreground bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring"
+                                className="h-6 w-6"
                                 aria-label={t('chat.messageBody.actions.copyMessageAria')}
                                 onPointerDown={(event) => event.stopPropagation()}
                                 onClick={handleCopyButtonClick}
@@ -383,7 +386,7 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
                                         type="button"
                                         size="icon"
                                         variant="ghost"
-                                        className="h-6 w-6 text-muted-foreground bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring"
+                                        className="h-6 w-6"
                                         aria-label={t('chat.messageBody.actions.moreActions')}
                                         onPointerDown={(event) => event.stopPropagation()}
                                     >

@@ -85,7 +85,7 @@ export interface NativeGoalSessions {
 
 type GoalStatusLookup = NonNullable<Awaited<ReturnType<ReturnType<typeof createSessionActivityProbe>['fetchActiveSessionStatuses']>>>;
 
-interface GoalRuntimeOptions extends Pick<SessionActivityOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders'>, GoalAuditOptions {
+interface GoalRuntimeOptions extends Pick<SessionActivityOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'knownWalkLink'>, GoalAuditOptions {
   emitGoalNotification?: (notification: GoalSession & { status: SettledGoalStatus }) => void;
   nativeSessions?: NativeGoalSessions | null;
   isEnabled?: () => boolean;
@@ -157,7 +157,7 @@ const AUDIT_FAIL_LIMIT = 2;
 const isArchivedGoalSession = (session: GoalSessionData) => isRecord(session) && isRecord(session.time) && Boolean(session.time.archived);
 export const createSessionGoalRuntime = ({
   buildOpenCodeUrl,
-  getOpenCodeAuthHeaders,
+  getOpenCodeAuthHeaders, knownWalkLink,
   getSmallModelService,
   classifierEndpoint = async () => null,
   jev = null,
@@ -266,7 +266,7 @@ export const createSessionGoalRuntime = ({
   const activityProbe = createSessionActivityProbe({
     buildOpenCodeUrl,
     getOpenCodeAuthHeaders,
-    timeoutMs: FETCH_TIMEOUT_MS,
+    timeoutMs: FETCH_TIMEOUT_MS, knownWalkLink,
   });
 
   const fetchOwnRunningShells = async (session: GoalSessionData, sessionId: string, directory: string) => {

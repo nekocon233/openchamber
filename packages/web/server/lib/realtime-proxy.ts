@@ -1,15 +1,19 @@
 import { GUEST_SERVICE_SOCKET_FRAME_MAX, GUEST_SERVICE_SOCKET_BUFFER_MAX } from '@openchamber/sdk';
 import { WebSocket, WebSocketServer } from 'ws';
+import { z } from 'zod';
 import type { IncomingHttpHeaders, IncomingMessage, OutgoingHttpHeader, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import type { Application, Query, Request } from './shared/http-contracts.js';
 import type { RawData, WebSocket as WsSocket } from './shared/websocket-contracts.js';
+import { openWindowConnection, withoutCredentials } from './nodes/transport.js';
+import { asMessage, joinSockets, type UpstreamSocket } from './nodes/upstream-socket.js';
+import { isProxiedByEnv } from './outbound-proxy.js';
 import { trackRequestClientConnection } from './client-auth/client-connections.js';
-import { sendableCloseCode } from './nodes/upstream-socket.js';
 
 export interface DesktopRuntimeConfig {
   apiBaseUrl?: unknown;
   requestHeaders?: unknown;
+  serverId?: unknown;
 }
 
 type RuntimeConfigReader = () => DesktopRuntimeConfig | null;
@@ -40,13 +44,17 @@ const isAllowedSsePath = (pathname: string) => {
 };
 
 const SPACE_WS_PATH = /^\/api\/spaces\/[0-9a-f]{12}\/(?:terminal\/ws|event\/ws|global\/event\/ws)$/;
+const GUEST_SERVICE_WS_PATH = /^\/api\/guests\/[a-z][a-z0-9-]*\/service\/ws$/;
+const GUEST_SURFACE_WS_PATH = /^\/api\/guests\/[a-z][a-z0-9-]*\/surface\/ws$/;
 
 const isAllowedWebSocketPath = (pathname: string) => {
   return pathname === '/api/event/ws'
     || pathname === '/api/global/event/ws'
     || pathname === '/api/terminal/ws'
-    || /^\/api\/guests\/[a-z][a-z0-9-]*\/service\/ws$/.test(pathname)
-    || SPACE_WS_PATH.test(pathname);
+    || GUEST_SERVICE_WS_PATH.test(pathname)
+    || pathname === '/api/dictation/ws'
+    || SPACE_WS_PATH.test(pathname)
+    || GUEST_SURFACE_WS_PATH.test(pathname);
 };
 
 const normalizeBaseUrl = (value: string | undefined) => {
@@ -119,9 +127,12 @@ const resolveProxyTarget = (req: ProxyRequest, getDesktopRuntimeConfig: RuntimeC
   if (!target || !apiBaseUrl || !hasHeaders(requestHeaders)) return null;
   if (!protocolMatchesProxyType(target, type)) return null;
   if (!pathMatchesProxyType(target, type)) return null;
+  if (GUEST_SERVICE_WS_PATH.test(target.pathname) && !target.searchParams.get('path')?.startsWith('/')) return null;
   if (!urlsMatchRuntime(target, apiBaseUrl)) return null;
-  return { target, requestHeaders };
+  return { target, requestHeaders, serverId: isHeaderString(config?.serverId) ? config.serverId : '' };
 };
+
+type ProxyTarget = NonNullable<ReturnType<typeof resolveProxyTarget>>;
 
 const safeHeader = (headers: IncomingHttpHeaders, name: string) => {
   const value = headers?.[name.toLowerCase()];
@@ -136,6 +147,30 @@ const buildSseRequestHeaders = (req: Request, requestHeaders: Record<string, str
   if (accept) headers.Accept = accept;
   if (lastEventId) headers['Last-Event-ID'] = lastEventId;
   return { ...headers, ...requestHeaders };
+};
+
+const MAX_QUEUED_BYTES = 32 * 1024 * 1024;
+const healthSchema = z.object({ serverId: z.string() });
+
+const confirmServer = async (target: URL, headers: Record<string, string>, serverId: string, signal: AbortSignal) => {
+  for (const asked of [{}, withoutCredentials(headers)]) {
+    const answer = await fetch(new URL('/health', target), { headers: asked, redirect: 'manual', cache: 'no-store', signal });
+    const named = answer.ok ? healthSchema.safeParse(await answer.json().catch(() => null)).data?.serverId : undefined;
+    if (named === serverId) return;
+    if (named !== undefined) break;
+  }
+  throw new Error('A different server answers at this address now');
+};
+
+const openEventStream = async ({ target, requestHeaders, serverId }: ProxyTarget, headers: Record<string, string>, signal: AbortSignal) => {
+  if (!serverId || isProxiedByEnv(target)) {
+    if (serverId) await confirmServer(target, requestHeaders, serverId, signal);
+    return fetch(target.toString(), { headers, redirect: serverId ? 'manual' : 'follow', signal });
+  }
+  const connection = openWindowConnection({ url: target.origin, headers: requestHeaders, serverId });
+  const { status, headers: answered, body } = await connection.request({ path: `${target.pathname}${target.search}`, headers, signal });
+  body.once('close', connection.close);
+  return { ok: status >= 200 && status < 300, status, headers: new Headers({ 'content-type': answered['content-type'] ?? '', 'cache-control': answered['cache-control'] ?? '' }), body };
 };
 
 const rejectWebSocketUpgrade = (socket: Duplex, statusCode: number, message: string) => {
@@ -197,10 +232,7 @@ export const attachRealtimeProxy = ({ app, server, getDesktopRuntimeConfig, getU
     req.on('close', () => abort.abort());
     res.once('close', trackRequestClientConnection(req, () => res.destroy()));
     try {
-      const response = await fetch(resolved.target.toString(), {
-        headers: buildSseRequestHeaders(req, resolved.requestHeaders),
-        signal: abort.signal,
-      });
+      const response = await openEventStream(resolved, buildSseRequestHeaders(req, resolved.requestHeaders), abort.signal);
       if (!response.ok || !response.body) {
         res.status(response.status || 502).end();
         return;
@@ -225,16 +257,10 @@ export const attachRealtimeProxy = ({ app, server, getDesktopRuntimeConfig, getU
     }
   });
 
-  const serviceUpstreams = new WeakMap<IncomingMessage, WsSocket>();
-  const pendingServiceUpstreams = new Map<WsSocket, Duplex>();
+  const serviceUpstreams = new WeakMap<IncomingMessage, UpstreamSocket>();
   const pendingProxyUpgrades = new Set<Duplex>();
   let stopped = false;
   const serviceClients = new Set<WsSocket>();
-  const rawDataSize = (data: RawData): number => (
-    Array.isArray(data)
-      ? data.reduce((total, chunk) => total + chunk.byteLength, 0)
-      : data.byteLength
-  );
   const wsServer = new WebSocketServer({
     noServer: true,
     handleProtocols: (offered, request) => (serviceUpstreams.has(request)
@@ -249,73 +275,30 @@ export const attachRealtimeProxy = ({ app, server, getDesktopRuntimeConfig, getU
       return;
     }
 
-    const upstream = serviceUpstreams.get(request) ?? new WebSocket(resolved.target.toString(), {
-      headers: resolved.requestHeaders,
-      origin: `${resolved.target.protocol === 'wss:' ? 'https:' : 'http:'}//${resolved.target.host}`,
-    });
-    const controlled = serviceUpstreams.has(request);
-    if (controlled) {
+    const service = serviceUpstreams.get(request);
+    if (service) {
       serviceClients.add(client);
       client.once('close', () => serviceClients.delete(client));
+      client.on('error', () => undefined);
+      joinSockets(client, service, { maxQueuedBytes: GUEST_SERVICE_SOCKET_BUFFER_MAX, maxFrameBytes: GUEST_SERVICE_SOCKET_FRAME_MAX });
+      return;
     }
-    const forward = (source: WsSocket, target: WsSocket, data: RawData, binary: boolean) => {
-      const size = rawDataSize(data);
-      if (controlled && (size > GUEST_SERVICE_SOCKET_FRAME_MAX || target.bufferedAmount + size > GUEST_SERVICE_SOCKET_BUFFER_MAX)) {
-        if (client.readyState === WebSocket.OPEN) client.close(1009, 'Service socket buffer exceeded');
-        upstream.close(1009, 'Service socket buffer exceeded');
-        return;
-      }
-      if (controlled && !process.versions.bun) source.pause();
-      target.send(data, { binary }, (error) => {
-        if (error) {
-          client.terminate();
-          upstream.terminate();
-        } else if (controlled && !process.versions.bun && source.readyState === WebSocket.OPEN) {
-          source.resume();
+
+    const early: [RawData, boolean][] = [];
+    const keep = (data: RawData, isBinary: boolean) => { early.push([data, isBinary]); };
+    client.on('message', keep);
+    client.on('error', () => undefined);
+    openWindowConnection({ url: resolved.target.origin.replace(/^ws/, 'http'), headers: resolved.requestHeaders, serverId: resolved.serverId })
+      .openSocket({ pathWithQuery: `${resolved.target.pathname}${resolved.target.search}`, protocols: [], sendOrigin: true, headers: {}, compress: true })
+      .then((upstream) => {
+        client.off('message', keep);
+        if (client.readyState !== WebSocket.OPEN) {
+          upstream.close(1001, 'The client left');
+          return;
         }
-      });
-    };
-    const pending: [RawData, boolean][] = [];
-
-    const flush = () => {
-      while (pending.length > 0 && upstream.readyState === WebSocket.OPEN) {
-        const frame = pending.shift();
-        if (!frame) break;
-        const [data, isBinary] = frame;
-        forward(client, upstream, data, isBinary);
-      }
-    };
-
-    client.on('message', (data, isBinary) => {
-      if (upstream.readyState === WebSocket.OPEN) {
-        forward(client, upstream, data, isBinary);
-        return;
-      }
-      if (upstream.readyState === WebSocket.CONNECTING) {
-        pending.push([data, isBinary]);
-      }
-    });
-    upstream.on('open', flush);
-    upstream.on('message', (data, isBinary) => {
-      if (client.readyState === WebSocket.OPEN) {
-        forward(upstream, client, data, isBinary);
-      }
-    });
-    upstream.on('close', (code, reason) => {
-      if (client.readyState === WebSocket.OPEN || client.readyState === WebSocket.CONNECTING) {
-        client.close(sendableCloseCode(code), reason);
-      }
-    });
-    upstream.on('error', () => {
-      if (client.readyState === WebSocket.OPEN || client.readyState === WebSocket.CONNECTING) {
-        client.close(1011, 'Realtime proxy upstream error');
-      }
-    });
-    client.on('close', (code, reason) => {
-      if (upstream.readyState === WebSocket.OPEN || upstream.readyState === WebSocket.CONNECTING) {
-        upstream.close(code === 1005 ? 1000 : code === 1006 ? 1011 : code || 1000, reason);
-      }
-    });
+        for (const [data, binary] of early) void upstream.send(asMessage(data, binary)).catch(() => undefined);
+        joinSockets(client, upstream, { maxQueuedBytes: MAX_QUEUED_BYTES });
+      }, () => client.close(1011, 'Realtime proxy upstream error'));
   });
 
   const upgradeHandler = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
@@ -339,27 +322,26 @@ export const attachRealtimeProxy = ({ app, server, getDesktopRuntimeConfig, getU
           return;
         }
         const resolved = resolveProxyTarget(req, getDesktopRuntimeConfig, 'ws');
-        if (resolved && /^\/api\/guests\/[a-z][a-z0-9-]*\/service\/ws$/.test(resolved.target.pathname)) {
+        if (resolved && GUEST_SERVICE_WS_PATH.test(resolved.target.pathname)) {
           const offered = req.headers['sec-websocket-protocol'];
-          const protocols = isHeaderString(offered) ? offered.split(',').map((value) => value.trim()) : undefined;
-          const upstream = new WebSocket(resolved.target.toString(), protocols, { headers: resolved.requestHeaders,
-            origin: `${resolved.target.protocol === 'wss:' ? 'https:' : 'http:'}//${resolved.target.host}`,
-            perMessageDeflate: false, maxPayload: GUEST_SERVICE_SOCKET_FRAME_MAX, handshakeTimeout: 15_000 });
-          pendingServiceUpstreams.set(upstream, socket);
-          socket.once('close', () => { if (pendingServiceUpstreams.delete(upstream)) upstream.terminate(); });
-          upstream.on('error', () => {
-            if (pendingServiceUpstreams.delete(upstream) && !socket.destroyed) rejectWebSocketUpgrade(socket, 502, 'Service upgrade failed');
-          });
-          upstream.once('open', () => {
-            pendingServiceUpstreams.delete(upstream);
-            if (stopped || socket.destroyed) { upstream.terminate(); return; }
-            serviceUpstreams.set(req, upstream);
-            wsServer.handleUpgrade(req, socket, head, (ws) => {
-              pendingProxyUpgrades.delete(socket);
-              ws.once('close', trackRequestClientConnection(req, () => ws.terminate()));
-              wsServer.emit('connection', ws, req);
+          const protocols = isHeaderString(offered) ? offered.split(',').map((value) => value.trim()) : [];
+          const connection = openWindowConnection({ url: resolved.target.origin.replace(/^ws/, 'http'), headers: resolved.requestHeaders, serverId: resolved.serverId });
+          socket.once('close', connection.close);
+          void connection.openSocket({ pathWithQuery: resolved.target.pathname + resolved.target.search, protocols, headers: {}, sendOrigin: true })
+            .then((upstream) => {
+              if (stopped || socket.destroyed) { upstream.terminate(); return; }
+              serviceUpstreams.set(req, upstream);
+              const abortUpgrade = () => upstream.terminate();
+              socket.once('close', abortUpgrade);
+              wsServer.handleUpgrade(req, socket, head, (ws) => {
+                socket.off('close', abortUpgrade);
+                pendingProxyUpgrades.delete(socket);
+                ws.once('close', trackRequestClientConnection(req, () => ws.terminate()));
+                wsServer.emit('connection', ws, req);
+              });
+            }, () => {
+              if (!socket.destroyed) rejectWebSocketUpgrade(socket, 502, 'Service upgrade failed');
             });
-          });
           return;
         }
         wsServer.handleUpgrade(req, socket, head, (ws) => {
@@ -382,8 +364,6 @@ export const attachRealtimeProxy = ({ app, server, getDesktopRuntimeConfig, getU
       stopped = true;
       for (const socket of pendingProxyUpgrades) socket.destroy();
       pendingProxyUpgrades.clear();
-      for (const [upstream, socket] of pendingServiceUpstreams) { socket.destroy(); upstream.terminate(); }
-      pendingServiceUpstreams.clear();
       for (const client of serviceClients) client.terminate();
       serviceClients.clear();
       server.off('upgrade', upgradeHandler);

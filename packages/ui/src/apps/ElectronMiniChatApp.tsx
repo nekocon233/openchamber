@@ -15,6 +15,7 @@ import { usePushVisibilityBeacon } from '@/hooks/usePushVisibilityBeacon';
 import { usePartLoadFailedNotice } from '@/hooks/usePartLoadFailedNotice';
 import { useWindowTitle } from '@/hooks/useWindowTitle';
 import { useWebNotificationStream } from '@/hooks/useWebNotificationStream';
+import { useEnterprisePolicySync } from '@/hooks/useEnterprisePolicySync';
 import { useRoutingSync } from '@/hooks/useRoutingSync';
 import { useTrackerProviderSync } from '@/hooks/useTrackerProviderSync';
 import { useRootScrollLock } from '@/hooks/useRootScrollLock';
@@ -334,6 +335,7 @@ export function ElectronMiniChatApp({ apis }: ElectronMiniChatAppProps) {
   useWebNotificationStream({ deliverNotifications: false });
   useWindowTitle();
   useRoutingSync();
+  useEnterprisePolicySync();
   useRootScrollLock();
   useRecentSessions();
   usePartLoadFailedNotice();
@@ -342,7 +344,7 @@ export function ElectronMiniChatApp({ apis }: ElectronMiniChatAppProps) {
     <ErrorBoundary>
       <SyncProvider sdk={opencodeClient.getSdkClient()} directory={currentDirectory || config.directory || ''}>
         <RuntimeAPIProvider apis={apis}>
-          <TooltipProvider delayDuration={300} skipDelayDuration={150}>
+          <TooltipProvider skipDelayDuration={150}>
             <div className="h-full text-foreground bg-background">
               <ElectronMiniChatContent config={config} />
               <ThemeStateAttributes />

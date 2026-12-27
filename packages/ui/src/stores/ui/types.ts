@@ -184,6 +184,7 @@ export interface UIStore {
   parallelComposerRequest: { id: number; prompt: string; isolate: boolean; plan: ParallelRunPlan | null } | null;
   isSidebarOpen: boolean;
   sidebarFoldedForExpandedZone: boolean;
+  sidebarFoldedForSide: 'left' | 'right' | null;
   sidebarWidth: number;
   contextPanelByDirectory: Record<string, ContextPanelDirectoryState>;
   contextZoneReturnStack: ContextZoneReturnStacks;
@@ -454,6 +455,7 @@ export interface UIStore {
   toggleSidebar: () => void;
   setSidebarOpen: (open: boolean) => void;
   setSidebarFoldedForExpandedZone: (folded: boolean) => void;
+  setSidebarFoldedForSide: (side: 'left' | 'right' | null) => void;
   setSidebarWidth: (width: number) => void;
   setContextRailOrder: (order: string[]) => void;
   toggleContextEditorTree: () => void;

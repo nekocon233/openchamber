@@ -1,13 +1,15 @@
 import { create } from 'zustand';
 import { z } from 'zod';
-import { getSafeStorage } from '@/stores/utils/safeStorage';
+import { getSafeStorage, listStorageKeys } from '@/stores/utils/safeStorage';
 import type { Session } from "@/lib/opencode/model"
+import { areHostSettingsApplied } from '@/lib/settings/appliedHostSettings';
 import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import { isNativeSessionId } from '@/lib/native-agents/ids';
 import { getBtwSessionID } from '@/lib/sessionBtwMetadata';
 import { isSessionInWork } from '@/lib/sessionWorkMetadata';
 import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
 import { isSessionPinned, isSessionPinnedInMetadata } from '@/lib/sessionPins';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useUIStore, type SessionRetentionAction } from '@/stores/useUIStore';
 import { useSessionUIStore } from './session-ui-store';
@@ -23,7 +25,8 @@ export const RETENTION_INTERVAL_MS = DAY_MS;
 
 export type RetentionAbsence = readonly [from: number, to: number];
 
-const RETENTION_CLOCK_KEY = 'openchamber.sessionRetention.clock';
+const SHARED_CLOCK_KEY = 'openchamber.sessionRetention.clock';
+const HOST_CLOCK_PREFIX = 'openchamber.sessionRetention.hostClock:';
 const timestampSchema = z.number().finite().positive();
 const retentionClockSchema = z.object({
   lastRunAt: timestampSchema.nullable(),
@@ -31,9 +34,9 @@ const retentionClockSchema = z.object({
 });
 type RetentionClock = { lastRunAt: number | null; absences: RetentionAbsence[] };
 
-const readRetentionClock = (): RetentionClock | null => {
+const readClock = (key: string): RetentionClock | null => {
   try {
-    const raw = getSafeStorage().getItem(RETENTION_CLOCK_KEY);
+    const raw = getSafeStorage().getItem(key);
     if (!raw) return null;
     const parsed = retentionClockSchema.safeParse(JSON.parse(raw));
     return parsed.success ? parsed.data : null;
@@ -42,9 +45,16 @@ const readRetentionClock = (): RetentionClock | null => {
   }
 };
 
+const readRetentionClock = (): RetentionClock | null => {
+  const own = readClock(`${HOST_CLOCK_PREFIX}${getRuntimeKey()}`);
+  if (own) return own;
+  const shared = readClock(SHARED_CLOCK_KEY);
+  return shared?.lastRunAt ? shared : null;
+};
+
 const writeRetentionClock = (clock: RetentionClock): void => {
   try {
-    getSafeStorage().setItem(RETENTION_CLOCK_KEY, JSON.stringify(clock));
+    getSafeStorage().setItem(`${HOST_CLOCK_PREFIX}${getRuntimeKey()}`, JSON.stringify(clock));
   } catch {
     return;
   }
@@ -75,7 +85,10 @@ const normalizeAbsences = (spans: readonly RetentionAbsence[], cutoffDays: numbe
 
 export function lastRetentionRunAt(storedLastRunAt: number | null): number | null {
   const clock = readRetentionClock();
-  return clock ? clock.lastRunAt : storedLastRunAt;
+  if (clock) return clock.lastRunAt;
+  const hasStoredClock = readClock(SHARED_CLOCK_KEY) !== null
+    || listStorageKeys(getSafeStorage()).some((key) => key.startsWith(HOST_CLOCK_PREFIX));
+  return hasStoredClock ? null : storedLastRunAt;
 }
 
 export function currentRetentionAbsences({ storedLastRunAt, cutoffDays, now }: {
@@ -83,9 +96,8 @@ export function currentRetentionAbsences({ storedLastRunAt, cutoffDays, now }: {
   cutoffDays: number;
   now: number;
 }): RetentionAbsence[] {
-  const clock = readRetentionClock();
-  const lastRunAt = clock ? clock.lastRunAt : storedLastRunAt;
-  const spans = [...clock?.absences ?? []];
+  const lastRunAt = lastRetentionRunAt(storedLastRunAt);
+  const spans = [...readRetentionClock()?.absences ?? []];
   if (lastRunAt && Number.isFinite(lastRunAt) && now - lastRunAt > RETENTION_INTERVAL_MS) {
     spans.push([lastRunAt + RETENTION_INTERVAL_MS, now]);
   }
@@ -113,6 +125,9 @@ const retentionTimestamp = (session: Session, onlyArchived: boolean): number => 
   onlyArchived ? session.time?.archived ?? 0 : session.time?.updated ?? session.time?.created ?? 0
 );
 const isArchived = (session: Session): boolean => Boolean(session.time?.archived);
+const isOnMachine = (session: Session | undefined): boolean => (
+  !!session && nodeIdOfLocation(resolveGlobalSessionDirectory(session)) !== null
+);
 
 const isOlderThanCutoff = (session: Session, cutoff: number, onlyArchived: boolean): boolean => {
   const timestamp = retentionTimestamp(session, onlyArchived);
@@ -150,11 +165,11 @@ export function buildSessionRetentionCandidates({
   if (!Number.isFinite(cutoffDays) || cutoffDays < 1) return [];
   const cutoff = retentionCutoff(now, cutoffDays, absences);
   const byId = new Map(sessions.map((session) => [session.id, session]));
-  const sorted = sessions.filter((session) => isArchived(session) === onlyArchived && !isNativeSessionId(session.id))
+  const sorted = sessions.filter((session) => isArchived(session) === onlyArchived && !isNativeSessionId(session.id) && !isOnMachine(session))
     .sort((a, b) => retentionTimestamp(b, onlyArchived) - retentionTimestamp(a, onlyArchived));
   const protectedIds = new Set(sorted.slice(0, RETENTION_KEEP_RECENT).map((session) => session.id));
   for (const session of sessions) {
-    if (isArchived(session) !== onlyArchived || getBtwSessionID(session) || session.id === currentSessionId
+    if (isOnMachine(session) || isArchived(session) !== onlyArchived || getBtwSessionID(session) || session.id === currentSessionId
       || activeSessionIds.has(session.id) || isKept?.(session) || !isOlderThanCutoff(session, cutoff, onlyArchived)) {
       protectedIds.add(session.id);
     }
@@ -163,6 +178,9 @@ export function buildSessionRetentionCandidates({
     for (const id of protectedIds) {
       const parentId = byId.get(id)?.parentID;
       if (parentId) protectedIds.add(parentId);
+    }
+    for (const session of sessions) {
+      if (session.parentID && isOnMachine(byId.get(session.parentID))) protectedIds.add(session.id);
     }
   }
   const candidates = sorted.filter((session) => !protectedIds.has(session.id));
@@ -203,7 +221,7 @@ export async function runSessionRetentionCleanup({ force = false } = {}): Promis
   if (useSessionRetentionRunStore.getState().isRunning) return { ...result, skippedReason: 'running' };
   if (!Number.isFinite(settings.autoDeleteAfterDays) || settings.autoDeleteAfterDays < 1
     || (!force && !settings.autoDeleteEnabled)) return { ...result, skippedReason: 'disabled' };
-  if (!force && useSessionUIStore.getState().isLoading) return { ...result, skippedReason: 'loading' };
+  if (!force && (!areHostSettingsApplied() || useSessionUIStore.getState().isLoading)) return { ...result, skippedReason: 'loading' };
   const now = Date.now();
   const lastRunAt = lastRetentionRunAt(settings.autoDeleteLastRunAt);
   if (!force && lastRunAt && now - lastRunAt < RETENTION_INTERVAL_MS) {
@@ -261,7 +279,7 @@ export async function runSessionRetentionCleanup({ force = false } = {}): Promis
       const state = useGlobalSessionsStore.getState();
       const session = state.entityById.get(id);
       if (!session) continue;
-      if (isArchived(session) !== onlyArchived || getBtwSessionID(session) || session.id === useSessionUIStore.getState().currentSessionId
+      if (isOnMachine(session) || isArchived(session) !== onlyArchived || getBtwSessionID(session) || session.id === useSessionUIStore.getState().currentSessionId
         || useGlobalSessionStatusStore.getState().activeSessionIds.has(id) || isSessionKeptByUser(session)
         || !isOlderThanCutoff(session, cutoff, onlyArchived)) continue;
       if (action === 'delete') {

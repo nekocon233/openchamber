@@ -20,8 +20,6 @@ type TerminalOptions =
     path: typeof import('node:path');
     buildAugmentedPath: () => string;
     TERMINAL_INPUT_WS_HEARTBEAT_INTERVAL_MS: number;
-    TERMINAL_INPUT_WS_REBIND_WINDOW_MS: number;
-    TERMINAL_INPUT_WS_MAX_REBINDS_PER_WINDOW: number;
     environmentRuntime: ReturnType<typeof createEnvironmentRuntime> | null;
     broadcastUiEvent: (event: { type: string; properties: object }) => void;
   };
@@ -43,11 +41,8 @@ type PipelineOptions =
   & {
     messageStreamWsClients: MessageStreamWsRuntimeOptions['wsClients'];
     terminalHeartbeatIntervalMs: number;
-    terminalRebindWindowMs: number;
-    terminalMaxRebindsPerWindow: number;
     environmentRuntime?: TerminalOptions['environmentRuntime'];
     setupProxy: (app: TerminalOptions['app']) => void;
-    scheduleOpenCodeApiDetection: () => void;
     bootstrapOpenCodeAtStartup: (beginOrphanSweeps: () => AbortSignal) => Promise<void>;
     startGuestOrphanSweep: (orphanSignal: AbortSignal) => void;
     syncExternalBridge: () => Promise<{ active: boolean }>;
@@ -91,12 +86,9 @@ export const createStartupPipelineRuntime = (dependencies: StartupPipelineDepend
       triggerHealthCheck,
       upstreamStallTimeoutMs,
       terminalHeartbeatIntervalMs,
-      terminalRebindWindowMs,
-      terminalMaxRebindsPerWindow,
       environmentRuntime = null,
       broadcastUiEvent,
       setupProxy,
-      scheduleOpenCodeApiDetection,
       bootstrapOpenCodeAtStartup,
       startGuestOrphanSweep,
       syncExternalBridge,
@@ -141,8 +133,6 @@ export const createStartupPipelineRuntime = (dependencies: StartupPipelineDepend
       isRequestOriginAllowed,
       rejectWebSocketUpgrade,
       TERMINAL_INPUT_WS_HEARTBEAT_INTERVAL_MS: terminalHeartbeatIntervalMs,
-      TERMINAL_INPUT_WS_REBIND_WINDOW_MS: terminalRebindWindowMs,
-      TERMINAL_INPUT_WS_MAX_REBINDS_PER_WINDOW: terminalMaxRebindsPerWindow,
       environmentRuntime,
       broadcastUiEvent,
     });
@@ -216,7 +206,6 @@ export const createStartupPipelineRuntime = (dependencies: StartupPipelineDepend
     });
     tunnelRuntimeContext.setActivePort(startupResult.activePort);
     if (onListenerReady) await onListenerReady();
-    scheduleOpenCodeApiDetection();
     let orphanSignal: AbortSignal | undefined;
     void bootstrapOpenCodeAtStartup(() => {
       if (!orphanSignal) {

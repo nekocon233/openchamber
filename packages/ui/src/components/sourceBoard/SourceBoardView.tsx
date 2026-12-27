@@ -1,3 +1,4 @@
+import { useRepositoryLinkFocus } from './boardRepository';
 import { SourceBoardLinkFeedback, type BoardLinkFeedbackState } from './SourceBoardLinkFeedback';
 
 import * as React from 'react';
@@ -28,7 +29,7 @@ import {
 import { branchWriteAllowed } from '@/components/references/referenceControls';
 import { itemDirectory } from '@/components/references/acrossRepositories';
 import { usePreviewReturnScroll } from '@/components/references/usePreviewReturnScroll';
-import { forgetRepositoryPullStatus, forgetRepositoryPullStatuses, refreshTrackerBoard, useTrackerItemDetail, useRepositoryHostProvider, useRepositoryReadContext } from '@/components/references/referenceSources';
+import { forgetRepositoryPullStatus, forgetRepositoryPullStatuses, refreshTrackerBoard, useReferenceReadContext, useTrackerItemDetail, useRepositoryHostProvider, useRepositoryReadContext } from '@/components/references/referenceSources';
 import { openExternalUrl } from '@/lib/url';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
@@ -118,8 +119,6 @@ export const MobileSourceBoard: React.FC<{ onLeave: () => void; onClose: () => v
 
 type SourceBoardLayout = 'desktop' | 'mobile';
 
-type SourceBoardKind = RepositoryReferenceKind | `tracker:${string}`;
-
 const SourceBoard: React.FC<{ layout: SourceBoardLayout; onLeave?: () => void; onClose?: () => void }> = ({ layout, onLeave, onClose }) => {
     const { t } = useI18n();
     const trackerTabs = useTrackerSources();
@@ -128,14 +127,13 @@ const SourceBoard: React.FC<{ layout: SourceBoardLayout; onLeave?: () => void; o
     const activeProjectId = useProjectsStore((state) => state.activeProjectId);
     const choice = useSourceBoardChoice();
     const updateChoice = useSourceBoardStore((state) => state.update);
-    const [repositoryKind, setRepositoryKind] = React.useState<RepositoryReferenceKind | undefined>(undefined);
     const desktopBoardOpen = useUIStore((state) => state.isSourceBoardOpen);
     const onScreen = layout === 'mobile' || desktopBoardOpen;
     useBoardRevalidation(onScreen);
 
     const { project, pendingRepositoryFocus, linkDiscovery } = useBoardLinkProject(projects, choice.projectId, activeProjectId, onScreen);
     const projectRoot = project ? normalizeProjectPath(project.path) : null;
-    const focusPending = pendingRepositoryFocus !== null;
+    const { focusPending, opensLink } = useRepositoryLinkFocus(project?.id ?? null);
     const storedAll = project ? choice.allRepositoriesByProject[project.id] : undefined;
     const repository = useBoardRepository(projectRoot, choiceForFocus({
         path: project ? choice.repositoryByProject[project.id] ?? null : null,
@@ -153,7 +151,7 @@ const SourceBoard: React.FC<{ layout: SourceBoardLayout; onLeave?: () => void; o
     const connectedTrackers = React.useMemo(() => trackerTabs.map((descriptor) => descriptor.id), [trackerTabs]);
     const tab = resolveBoardTab({
         chosen: choice.tab,
-        hasRepository,
+        hasRepository, opensLink,
         repositoryStatus: repository.status,
         trackers: { connected: connectedTrackers, pending: trackersPending },
     });
@@ -207,15 +205,6 @@ const SourceBoard: React.FC<{ layout: SourceBoardLayout; onLeave?: () => void; o
             />
         </>
     ) : projectScope;
-
-    const selectKind = (kind: SourceBoardKind) => {
-        if (kind.startsWith('tracker:')) {
-            updateChoice({ tab: trackerReferenceSource(kind.slice('tracker:'.length)) });
-            return;
-        }
-        setRepositoryKind(repositoryKindOfTab(kind));
-        updateChoice({ tab: 'repository' });
-    };
 
     const unresolvedManualLink = pendingRepositoryFocus?.failureBehavior === 'manual' && repository.status === 'ready' && !hasRepository;
     if (!tab || unresolvedManualLink || linkDiscovery) {
@@ -273,9 +262,8 @@ const SourceBoard: React.FC<{ layout: SourceBoardLayout; onLeave?: () => void; o
                 mapping={mapping}
                 projects={projects}
                 scopePicker={scopePicker}
-                kinds={{ repository: hasRepository ? { provider: allRepositories || hostProvider === 'none' ? null : hostProvider } : null, trackers: trackerTabs }}
-                initialRepositoryKind={repositoryKind}
-                onSelectKind={selectKind}
+                kinds={{ repository: hasRepository ? { provider: allRepositories ? null : hostProvider } : null, trackers: trackerTabs }}
+                onSelectTab={(next) => updateChoice({ tab: next })}
                 layout={layout}
                 onScreen={onScreen}
                 onLeave={onLeave}
@@ -296,13 +284,12 @@ const SourceBoardBody: React.FC<{
     projects: ProjectEntry[];
     scopePicker: React.ReactNode;
     kinds: { repository: { provider: string | null } | null; trackers: readonly TrackerDescriptor[] };
-    initialRepositoryKind?: RepositoryReferenceKind;
-    onSelectKind: (kind: SourceBoardKind) => void;
+    onSelectTab: (tab: SourceBoardTab) => void;
     layout: SourceBoardLayout;
     onScreen: boolean;
     onLeave?: () => void;
     onClose?: () => void;
-}> = ({ tab, project, directory, repositoryDiscoveryPending, allRepositories, trackerContainerId, mapping, projects, scopePicker, kinds, initialRepositoryKind, onSelectKind, layout, onScreen, onLeave, onClose }) => {
+}> = ({ tab, project, directory, repositoryDiscoveryPending, allRepositories, trackerContainerId, mapping, projects, scopePicker, kinds, onSelectTab, layout, onScreen, onLeave, onClose }) => {
     const isMobile = layout === 'mobile';
     const { t } = useI18n();
     const { sourceControl, trackers } = useRuntimeAPIs();
@@ -338,7 +325,6 @@ const SourceBoardBody: React.FC<{
         directories: tracker ? null : allRepositories,
         isMobile,
         trackerContainerId,
-        initialGitHubKind: initialRepositoryKind,
         pinnedItem,
         onScreen, crossReferences: true,
     });
@@ -418,11 +404,10 @@ const SourceBoardBody: React.FC<{
         : itemDirectory(previewItem, directory);
     const readsNestedRepository = tab === 'repository'
         && (allRepositories !== null || (actionPath !== null && readFolder !== null && readFolder !== actionPath));
-    const actionContext = useRepositoryReadContext(readFolder);
-    const boundContext: SourceControlReadContext | null = actionContext && actionContext !== 'missing' ? actionContext : null;
-    const previewLinked = previewItem?.source === 'repository' && previewItem.reference.linked === true;
-    const readContext = React.useMemo(() => (boundContext && previewLinked ? { ...boundContext, linked: true as const } : boundContext), [boundContext, previewLinked]);
-    const context = previewLinked ? null : boundContext;
+    const previewLinkedUrl = previewItem?.source === 'repository' && previewItem.reference.linked ? previewItem.reference.url : null;
+    const actionContext = useReferenceReadContext(readFolder, previewLinkedUrl);
+    const readContext: SourceControlReadContext | null = actionContext === 'missing' ? null : actionContext;
+    const context = previewLinkedUrl === null ? readContext : null;
 
     const projectOwnsDirectory = React.useCallback((candidate: string | undefined) => {
         if (!candidate || !actionProjectEntry) return false;
@@ -488,9 +473,9 @@ const SourceBoardBody: React.FC<{
             branchWriteAccess={branchWriteAllowed(browser.repositoryDetail)}
             startIn={startIn}
             onLeave={onLeave}
-            worktreeAvailable={!readsNestedRepository && !previewLinked}
+            worktreeAvailable={!readsNestedRepository && previewLinkedUrl === null}
             stack={previewItem?.source === 'repository' && browser.repositoryDetail.status === 'ready' ? browser.repositoryDetail.value.pull?.stack ?? null : null}
-            onStartOnTop={actionProject && !previewLinked ? (pull) => setWorktreeRequest({ project: actionProject, onTopOf: pull.head }) : undefined}
+            onStartOnTop={actionProject && previewLinkedUrl === null ? (pull) => setWorktreeRequest({ project: actionProject, onTopOf: pull.head }) : undefined}
             submitRequirements={latestPull?.submitRequirements}
             submitRequirementsUnreadable={previewItem?.source === 'repository' && browser.repositoryLatestDetail.status === 'error'}
             mergeable={previewPullStatus?.mergeable ?? null}
@@ -524,7 +509,7 @@ const SourceBoardBody: React.FC<{
         await refreshRepositoryItem();
     } : undefined;
     const threadActions = useThreadActions(previewItem?.source === 'repository' ? previewItem.reference : null, context, refreshRepositoryItem);
-    const commentActions: ReferenceCommentActions | undefined = writableReference && previewItem?.source === 'repository' && previewItem.reference.linked !== true ? {
+    const commentActions: ReferenceCommentActions | undefined = writableReference ? {
         update: async (comment, body) => {
             if (!comment.id) return;
             await updateRepositoryComment(sourceControl, writableReference.context, writableReference.reference, { id: comment.id }, body);
@@ -637,7 +622,7 @@ const SourceBoardBody: React.FC<{
                     onChanged={refreshRepositoryItem}
                 />
             ) : undefined}
-            assigneesControl={previewItem?.source === 'repository' && previewItem.reference.kind === 'issue' && previewItem.reference.linked !== true && context ? <SourceBoardAssignees key={referencePickerItemKey(previewItem)} issue={previewItem.reference} detail={browser.repositoryDetail} writeAccess={readyValue(browser.repositoryDetail)?.writeAccess} context={context} onChanged={refreshRepositoryItem} sheet={isMobile} /> : undefined}
+            assigneesControl={previewItem?.source === 'repository' && previewItem.reference.kind === 'issue' && context ? <SourceBoardAssignees key={referencePickerItemKey(previewItem)} issue={previewItem.reference} detail={browser.repositoryDetail} writeAccess={readyValue(browser.repositoryDetail)?.writeAccess} context={context} onChanged={refreshRepositoryItem} sheet={isMobile} /> : undefined}
             reviewersControl={previewItem?.source === 'repository' && previewItem.reference.kind === 'pull' && context ? (
                 <span className="inline-flex flex-wrap items-center gap-2">
                     <SourceBoardReviewerPicker
@@ -761,19 +746,18 @@ const SourceBoardBody: React.FC<{
             icon: <Icon name={trackerPresentation(descriptor.id).icon} className="size-3.5" />,
         })),
     ];
-    const kindSwitch = (
+    const kindSwitch = kindItems.length === 0 ? null : (
         <div className={isMobile ? 'w-full' : 'shrink-0'}>
             <SortableTabsStrip
                 items={kindItems}
                 activeId={tracker ? tab : browser.repositoryKind}
                 onSelect={(id) => {
                     if (id.startsWith('tracker:')) {
-                        onSelectKind(trackerReferenceSource(id.slice('tracker:'.length)));
+                        onSelectTab(trackerReferenceSource(id.slice('tracker:'.length)));
                         return;
                     }
-                    const kind = repositoryKindOfTab(id);
-                    if (tracker) onSelectKind(kind);
-                    else browser.selectRepositoryKind(kind);
+                    browser.selectRepositoryKind(repositoryKindOfTab(id));
+                    if (tracker) onSelectTab('repository');
                 }}
                 variant="active-pill"
                 layoutMode={isMobile ? 'fit' : 'scrollable'}
@@ -887,7 +871,7 @@ const SourceBoardBody: React.FC<{
                     className={cn(
                         'relative w-px shrink-0 cursor-col-resize bg-edge',
                         "before:absolute before:inset-y-0 before:-inset-s-1.5 before:-inset-e-1.5 before:content-['']",
-                        'hover:bg-interactive-selection focus-visible:bg-interactive-selection focus-visible:outline-none',
+                        'hover:bg-interactive-selection focus-visible:bg-[var(--oc-focus-ring)] outline-none',
                         resizing && 'bg-interactive-selection',
                     )}
                 />

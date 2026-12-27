@@ -258,9 +258,6 @@ function redactProfilesForOutput<Profile extends { token?: unknown }>(
   profiles: Profile[],
   _showSecrets = false,
 ) {
-  if (!Array.isArray(profiles)) {
-    return profiles;
-  }
   return profiles.map((entry) => redactProfileForOutput(entry));
 }
 

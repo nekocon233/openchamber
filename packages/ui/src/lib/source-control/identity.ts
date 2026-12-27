@@ -341,7 +341,6 @@ type ManagedAccountOption = {
   key: string;
   reference: SourceControlIdentity & { accountId: string };
   label: string;
-  source: SourceControlAuthAccount['source'];
 };
 
 export const isTransientSourceControlAuthStatus = (status: SourceControlAuthStatus | null | undefined) =>
@@ -380,6 +379,5 @@ export const buildManagedAccountOptions = (
     key: JSON.stringify([identity.provider, identity.instance, account.id]),
     reference: { ...identity, accountId: account.id },
     label: formatSourceControlAccountLabel(identity, descriptor.label, account, sourceLabel(account)),
-    source: account.source,
   }));
 };

@@ -46,8 +46,8 @@ const EnterpriseProvidersNotice: React.FC<{ restricted: boolean | null }> = ({ r
       className={cn(
         'mb-4 flex items-start gap-2 rounded-lg p-3',
         warning
-          ? 'bg-[var(--status-warning)]/10'
-          : 'bg-[var(--status-info-background)]/60',
+          ? 'bg-[color-mix(in_srgb,var(--status-warning)_8%,transparent)]'
+          : 'bg-[color-mix(in_srgb,var(--status-info)_8%,transparent)]',
       )}
     >
       <Icon
@@ -125,11 +125,11 @@ interface ProviderGridProps {
   reloadRevision: number;
   onSelect: (providerId: string) => void;
   onConnect: () => void;
-  onOpenClassification: (() => void) | null;
+  onOpenClassification: () => void;
   disabledProviders: DisabledProviderList;
   toggleLockReason?: string;
   requestedProviderId?: string;
-  onEnableProvider?: (providerId: string) => void;
+  onEnableProvider: (providerId: string) => void;
 }
 
 const useProjectProviderIds = (providers: readonly GridProvider[], directory: string | null): ReadonlySet<string> => {
@@ -257,7 +257,7 @@ export const ProviderGrid: React.FC<ProviderGridProps> = ({ providers, catalog, 
             onClick={onConnect}
           />
         )}
-        {!hasQuery && onOpenClassification ? <ClassificationCard onOpen={onOpenClassification} /> : null}
+        {!hasQuery ? <ClassificationCard onOpen={onOpenClassification} /> : null}
         {/* OpenChamber's own agent connections, beside the OpenCode providers. */}
         {nativeMatches.map((entry) => (
           <SettingsCard
@@ -298,7 +298,7 @@ export const ProviderGrid: React.FC<ProviderGridProps> = ({ providers, catalog, 
         })}
       </div>
 
-      {disabledProviders.ids.length > 0 && onEnableProvider ? (
+      {disabledProviders.ids.length > 0 ? (
         <SettingsSection title={t('settings.providers.disabled.title')} info={t('settings.providers.disabled.info')}>
           <div className="space-y-1">
             {disabledProviders.ids.map((providerId) => (
@@ -310,7 +310,7 @@ export const ProviderGrid: React.FC<ProviderGridProps> = ({ providers, catalog, 
               >
                 <ProviderLogo providerId={providerId} className="size-4 shrink-0 opacity-60" />
                 <span className="min-w-0 flex-1 truncate typography-ui-label text-muted-foreground">{providerId}</span>
-                <Button size="xs" variant="outline" className="!font-normal" disabled={Boolean(toggleLockReason)} title={toggleLockReason} onClick={() => onEnableProvider(providerId)}>
+                <Button size="sm" variant="outline" disabled={Boolean(toggleLockReason)} title={toggleLockReason} onClick={() => onEnableProvider(providerId)}>
                   {t('settings.providers.disabled.enable')}
                 </Button>
               </div>

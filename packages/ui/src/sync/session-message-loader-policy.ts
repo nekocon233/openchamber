@@ -1,3 +1,4 @@
+import type { SessionMessageLoadState } from "./session-message-loader-types"
 import { OpencodeApiError } from '@/lib/opencode/client';
 import { isVSCodeRuntime } from "@/lib/desktop"
 import { isMobileSurfaceRuntime } from "@/lib/runtimeSurface"
@@ -37,3 +38,18 @@ export const computeStaleRefreshRetryDelayMs = (error: Error, failures: number):
   const exponent = Math.min(Math.max(0, failures - 1), 4)
   return Math.min(STALE_HISTORY_RETRY_MAX_MS, STALE_HISTORY_RETRY_BASE_MS * 2 ** exponent)
 }
+
+export const createDefaultState = (generation = 0): SessionMessageLoadState => ({
+  status: "idle",
+  loadingKind: null,
+  error: null,
+  resolved: false,
+  limit: getInitialPageSize(),
+  cursor: undefined,
+  complete: false,
+  generation,
+  updatedAt: undefined,
+  olderCompletedReplyIds: new Set(),
+})
+
+export const EMPTY_SESSION_MESSAGE_LOAD_STATE = createDefaultState()

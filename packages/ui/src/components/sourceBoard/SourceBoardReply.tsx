@@ -149,7 +149,7 @@ export const SourceBoardReply: React.FC<{
     };
 
     const sendVotes = async () => {
-        if (!openPull || !canReview || busy || actionPending || review.model !== 'votes' || Object.keys(votes).length === 0) return;
+        if (!openPull || busy || actionPending || Object.keys(votes).length === 0) return;
         setBusy('vote');
         try {
             const input: ReviewChangeRequestInput = {

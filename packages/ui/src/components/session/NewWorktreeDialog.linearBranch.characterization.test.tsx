@@ -57,6 +57,7 @@ mock.module('@/components/ui/input', () => ({
 }));
 
 mock.module('@/components/ui/button', () => ({
+  ButtonFeedback: ({ children }: React.PropsWithChildren) => children,
   Button: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
     <button {...props}>{children}</button>
   ),

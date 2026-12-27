@@ -3117,7 +3117,7 @@ async function stageRevertToMessage(sessionId: string, messageId: string, reques
   if (!targetMessage) throw new Error(`Cannot revert session: message ${messageId} was not found`)
 
   const status = state.session_status[sessionId]
-  if (!native && status && status.type !== "idle") {
+  if (!native && files !== false && status && status.type !== "idle") {
     try {
       await opencodeClient.abortSession(sessionId, directory)
     } catch {
@@ -3145,9 +3145,9 @@ async function stageRevertToMessage(sessionId: string, messageId: string, reques
   const restoredFiles = await historyFilesForDraft(submittedFileParts)
   assertRuntime()
 
-  if (!native && !(await loadSessionChildren([sessionId]))) throw new Error("Could not load the session's subsessions")
+  if (!native && files !== false && !(await loadSessionChildren([sessionId]))) throw new Error("Could not load the session's subsessions")
   assertRuntime()
-  const descendants = native ? [] : await planRevertTree({ sessionId, messageId: revertMessageID, directory }, getDescendantSessions(sessionId),
+  const descendants = native ? [] : await planRevertTree({ sessionId, messageId: revertMessageID, directory }, files === false ? [] : getDescendantSessions(sessionId),
     descendantRevertCutoff(store.getState(), targetMessage), assertRuntime, isSessionBusyNow, files)
   const stageDescendants = () => stageDescendantReverts(descendants, assertRuntime, async (plan) => (
     await stageAndReadRevert(plan.sessionId, plan.messageId, plan.turns, plan.directory, assertRuntime)

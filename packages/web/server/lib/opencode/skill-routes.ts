@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import systemOs from 'node:os';
 import { listGitIdentitiesForResponse, registerCatalogIdentityRoute } from './catalog-git-identities.js';
 import { createSkillClientFactory, withSkillBody } from './skill-body.js';
 import { createSkillDiscovery } from './skill-discovery.js';
@@ -82,11 +84,8 @@ export type SkillRouteOptions =
   & Pick<ReturnType<typeof createProjectDirectoryRuntime>, 'resolveProjectDirectory' | 'resolveOptionalProjectDirectory'>
   & Pick<CatalogGitOptions, 'credentialResolver'>
   & {
-    fs: typeof import('node:fs');
     path: typeof import('node:path');
-    os: Pick<typeof import('node:os'), 'homedir'>;
-    refreshOpenCodeAfterConfigChange?: ReturnType<typeof createOpenCodeLifecycleRuntime>['refreshOpenCodeAfterConfigChange'];
-    clientReloadDelayMs?: number;
+    os?: typeof systemOs;
     buildOpenCodeUrl: (path: string, prefix: string) => string;
     getOpenCodeAuthHeaders: () => Record<string, string>;
     getOpenCodePort: () => number | null | undefined;
@@ -148,9 +147,7 @@ const errorMessage = (cause: unknown) => {
 
 export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOptions) => {
   const {
-    fs,
-    path,
-    os,
+    path, os = systemOs,
     resolveProjectDirectory, resolveOptionalProjectDirectory,
     readSettingsFromDisk,
     sanitizeSkillCatalogs,

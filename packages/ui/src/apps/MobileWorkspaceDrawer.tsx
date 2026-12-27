@@ -1,3 +1,4 @@
+import { Banner } from '@/components/ui/banner';
 import { MobileWorkspacePanel } from './MobileWorkspacePanel';
 import { LeadContextPanel } from '@/components/chat/column/LeadDigestRow';
 import { WorkflowsPanel } from '@/components/chat/workflows/WorkflowsPanel';
@@ -377,9 +378,7 @@ export const MobileWorkspaceDrawer: React.FC<{
       </div>
       <div role="status" className="shrink-0">
         {guestCatalogUnavailable ? (
-          <p className="mx-3 mb-2 rounded-lg bg-[var(--status-error-background)] px-3 py-2 typography-meta text-[var(--status-error-text)]">
-            {t('settings.extensions.toast.loadFailed')}
-          </p>
+          <Banner tone="error" className="mx-3 mb-2">{t('settings.extensions.toast.loadFailed')}</Banner>
         ) : null}
       </div>
       <div className="oc-below-window-top min-h-0 flex-1 overflow-hidden">

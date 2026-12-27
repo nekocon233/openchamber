@@ -1,3 +1,4 @@
+import { useOpenUntilSettled } from '@/hooks/useOpenUntilSettled';
 import { isZoneCoveredByPage } from './chatCoverage';
 import { getContextSurfaceDefaultWidth } from '@/lib/surfaces/registry';
 import React from 'react';
@@ -42,18 +43,20 @@ import { ContextPanelHeaderSlotProvider } from './contextPanelHeaderSlot';
 import { ContextPagesHeader } from './ContextPagesHeader';
 import { getDefaultContextZone, CLOSED_ZONE_VIEW, CONTEXT_ZONE_DEFAULT_WIDTH, getZoneView, isZoneShown, resolveZoneActiveTab, type ContextZone } from '@/lib/workspace/zones';
 import { registerCloseTabTarget } from '@/lib/closeTabTarget';
+import { FOCUS_REGION } from '@/lib/pointerFocus';
 import { useClosingZoneTab } from './useClosingZoneTab';
 import { closeZoneOnEscape } from './zoneEscape';
 import { ZoneMoveMenuItems } from './ZoneMoveMenuItems';
 import { useStableCallback } from '@/hooks/useStableCallback';
 import { startPointerZoneDrag, startZoneDragGesture } from './zoneDrag';
-import { setZoneBody, setZoneHeaderSlot, useZoneHostsStore } from './zoneHosts';
-import { useOpenUntilSettled, useOpenWhenSettled } from '@/hooks/useOpenUntilSettled';
-import { isZoneExposed, messageBoxKeepsFocus } from './zoneInteractiveContext';
+import { setZoneBody, setZoneHeaderSlot } from './zoneHosts';
+import { useZoneCardRest } from './useZoneCardRest';
+import { messageBoxKeepsFocus } from './zoneInteractiveContext';
 import { useContextPanelTracker } from './useContextPanelTracker';
 import { getModeLabel, getTabLabel, getTabIcon } from './contextPanelTabs';
 import { ContextZoneWindowButtons } from './ContextZoneWindowButtons';
 import { ContextPanelRevealMenuItem } from './ContextPanelRevealMenuItem';
+import { useFileReveal } from '@/hooks/useFileReveal';
 
 const CONTEXT_PANEL_MIN_WIDTH = 320;
 const CONTEXT_CHAT_MIN_WIDTH = 320;
@@ -108,8 +111,8 @@ const CONTEXT_CHAT_MIN_HEIGHT = 200;
 const ZONE_GEOMETRY = {
   right: {
     axis: 'x',
-    gutter: 'mb-2 ms-2 me-1.5',
-    gutterSize: '0.875rem',
+    gutter: 'mb-2 ms-2 me-2',
+    gutterSize: '1rem',
     editor: {
       gutter: 'mb-1 ms-0.5 me-1',
       gutterSize: '0.375rem',
@@ -120,8 +123,8 @@ const ZONE_GEOMETRY = {
   },
   left: {
     axis: 'x',
-    gutter: 'mb-2 ms-[var(--oc-sidebar-gap,0.375rem)] me-2',
-    gutterSize: 'calc(0.5rem + var(--oc-sidebar-gap, 0.375rem))',
+    gutter: 'mb-2 ms-[var(--oc-sidebar-gap,0.5rem)] me-2',
+    gutterSize: 'calc(0.5rem + var(--oc-sidebar-gap, 0.5rem))',
     editor: {
       gutter: 'mb-1 ms-1 me-0.5',
       gutterSize: '0.375rem',
@@ -561,11 +564,10 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
     return registerCloseTabTarget(() => closeTabsKeepingDrafts([shortcutClosableTabId]), panelRef);
   }, [closeTabsKeepingDrafts, shortcutClosableTabId]);
 
+  const { canReveal, revealLabelKey, handleRevealPath } = useFileReveal(effectiveDirectory);
   const renderTabContextMenu = React.useCallback(
     (args: { id: string; index: number; allIds: string[]; close: () => void }): React.ReactNode => {
-      if (!directoryKey) {
-        return null;
-      }
+      if (!directoryKey) return null;
       const { id, index, allIds, close } = args;
       const targetTab = tabs.find((tab) => tab.id === id);
       const filePath = targetTab?.mode === 'file' ? targetTab.targetPath : undefined;
@@ -598,7 +600,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
               <ContextMenuItem onClick={() => copyPath(getRelativePathLabel(filePath, effectiveDirectory), true)}>
                 <Icon name="file-copy-2" className="me-2 size-4" /> {t('filesView.tree.menu.copyRelativePath')}
               </ContextMenuItem>
-              <ContextPanelRevealMenuItem filePath={filePath} directory={effectiveDirectory} />
+              {canReveal && <ContextPanelRevealMenuItem filePath={filePath} labelKey={revealLabelKey} onReveal={handleRevealPath} />}
               <ContextMenuSeparator />
             </>
           )}
@@ -633,7 +635,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
         </>
       );
     },
-    [activeTab, closeTabsKeepingDrafts, directoryKey, effectiveDirectory, isRtl, t, tabs, variant],
+    [activeTab, canReveal, closeTabsKeepingDrafts, directoryKey, effectiveDirectory, handleRevealPath, isRtl, revealLabelKey, t, tabs, variant],
   );
 
   const handleTabDragOut = React.useCallback((tabId: string, isOutside: (point: { x: number; y: number }) => boolean) => {
@@ -739,7 +741,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
               variant="ghost"
               size="sm"
               onClick={isTree ? toggleContextEditorTree : toggleContextEditor}
-              className="h-7 w-7 p-0"
+              className="h-7 w-7 p-0 aria-pressed:text-foreground"
               aria-label={label}
               aria-pressed={shown}
             >
@@ -828,8 +830,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
     sizeFromDragRef.current = false;
   });
 
-  const contentHidden = !isZoneExposed(isOpen, useOpenWhenSettled(isOpen), activeTab?.mode);
-  const contentShown = useOpenUntilSettled(isOpen);
+  const { contentShown, isClosedAtRest, skipsRendering, panelInert, isShielded } = useZoneCardRest(zone, isOpen, variant === 'center', activeTab?.mode);
   // Expanded, and through the collapse animation, the zone floats over the
   // chat while a spacer holds its docked size in the layout, so the chat
   // never changes size under it. Back in the layout at once on collapse, the
@@ -838,10 +839,6 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
   // stayed blank until the session was reopened.
   const overlaid = useOpenUntilSettled(isExpanded);
 
-  const panelInert = isOpen ? contentHidden : !contentShown;
-  const isClosing = !isOpen && contentShown;
-  const isClosedAtRest = !isOpen && !contentShown && variant !== 'center';
-  const skipsRendering = useZoneHostsStore((state) => state.browserPagesZone !== zone) && isClosedAtRest;
   const activeNonChatContent = activeTab?.mode === 'context'
         ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><ContextPanelContent visible={contentShown} /></ContextPanelHeaderSlotProvider>
         : activeTab?.mode === 'pr'
@@ -868,6 +865,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
 
   const panelStyle: React.CSSProperties | undefined = variant === 'center' ? undefined : {
     ...(isVertical ? { height: slotSize, maxHeight: '100%' } : { width: slotSize, maxWidth: '100%' }),
+    opacity: isOpen ? 1 : 0,
     transitionDuration: coverChanged || isResizing ? '0ms' : `${layoutAnimationMs}ms`,
     transitionTimingFunction: LAYOUT_ANIMATION_EASING,
     ...(isClosedAtRest ? { clipPath: 'none', overflowClipMargin: '0px' } : null),
@@ -897,6 +895,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
       data-zone-size={size}
       data-zone-axis={variant === 'center' ? undefined : isVertical ? 'height' : 'width'}
       tabIndex={-1}
+      {...FOCUS_REGION}
       className={cn(
         // external: https://developer.mozilla.org/en-US/docs/Web/CSS/overflow A hidden axis also makes clip on the other axis compute to hidden.
         'flex min-h-0 flex-col overflow-clip',
@@ -911,7 +910,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
             : variant === 'center'
               ? 'relative min-h-0 w-full flex-1'
               : isVertical ? 'relative w-full flex-shrink-0' : 'relative h-full flex-shrink-0',
-        variant === 'center' ? null : isVertical ? 'transition-[height]' : 'transition-[width]',
+        variant === 'center' ? null : isVertical ? 'transition-[height,opacity]' : 'transition-[width,opacity]',
         'motion-reduce:transition-none',
       )}
       style={panelStyle}
@@ -945,8 +944,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
           // The dropdown's hairline ring (`oc-panel-edge`), shared with the
           // work-status card.
           'oc-panel-edge oc-workspace-panel overflow-hidden bg-background',
-          isVertical ? 'transition-[height,opacity]' : 'transition-[width,opacity,margin-inline-start]',
-          !isOpen && 'opacity-0',
+          isVertical ? 'transition-[height]' : 'transition-[width,margin-inline-start]',
           panelInert && 'pointer-events-none select-none'
         )}
         style={{
@@ -957,9 +955,9 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
           transitionDuration: isResizing ? '0ms' : `${layoutAnimationMs}ms`,
           transitionTimingFunction: LAYOUT_ANIMATION_EASING,
         }}
-        inert={contentHidden || undefined}
+        inert={panelInert || undefined}
       >
-      {isClosing ? <div className="absolute inset-0 z-50" aria-hidden="true" /> : null}
+      <div data-zone-shield={isShielded ? 'on' : 'off'} className={cn('absolute inset-0 z-50', !isShielded && 'pointer-events-none')} aria-hidden="true" />
       {header}
       <div ref={registerBody} className="relative min-h-0 flex-1 overflow-hidden">
         {activeTab?.mode === 'subagents' ? (contentShown ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><LeadContextPanel directory={effectiveDirectory || null} /></ContextPanelHeaderSlotProvider> : null)

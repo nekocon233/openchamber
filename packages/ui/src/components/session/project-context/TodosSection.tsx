@@ -26,6 +26,7 @@ import {
 } from '@/lib/projectContextApi';
 import { cn } from '@/lib/utils';
 import { hasTextSelectionWithin } from '@/lib/textSelection';
+import { generateUuid } from '@/lib/uuid';
 import { KnowledgeComposer } from './KnowledgeComposer';
 import { WorkspaceViewScope, useWorkspaceChildKey, useWorkspaceViewState } from '@/hooks/useWorkspaceViewState';
 import { useWorkspaceDraft } from '@/hooks/useWorkspaceDraft';
@@ -35,19 +36,11 @@ import { KNOWLEDGE_ICON_BUTTON_CLASS, useKnowledgeRevealClass } from './knowledg
 import { KnowledgeMenu, KnowledgeRowContextMenu, type KnowledgeMenuItem } from './KnowledgeActions';
 import { canDropTodoOn, insertTodoBeforeCompleted, moveTodoOnDrop, unfinishedDependencies, withTodoCompleted } from './todoList';
 
-const createTodoId = (): string => {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return `todo_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-};
-
 
 type SortableTodoHandleProps = {
   attributes: ReturnType<typeof useSortable>['attributes'];
   listeners: ReturnType<typeof useSortable>['listeners'];
   setActivatorNodeRef: ReturnType<typeof useSortable>['setActivatorNodeRef'];
-  isDragging: boolean;
 };
 
 const SortableTodoItem: React.FC<{
@@ -74,7 +67,7 @@ const SortableTodoItem: React.FC<{
       }}
       className={cn(isDragging && 'opacity-60')}
     >
-      {children({ attributes, listeners, setActivatorNodeRef, isDragging })}
+      {children({ attributes, listeners, setActivatorNodeRef })}
     </li>
   );
 };
@@ -195,7 +188,7 @@ export const TodosSection: React.FC<{
   };
 
   const handleAddTodo = React.useCallback((trimmed: string) => {
-    const id = createTodoId();
+    const id = generateUuid();
     const text = trimmed.slice(0, PROJECT_TODO_TEXT_MAX_LENGTH);
     return onPersistTodos(insertTodoBeforeCompleted(todos, {
       id,
@@ -411,7 +404,7 @@ export const TodosSection: React.FC<{
                               <button
                                 type="button"
                                 onClick={() => onOpenPlan(planId)}
-                                className="ms-auto min-w-12 max-w-[40%] shrink-[4] truncate typography-micro text-muted-foreground hover:text-foreground focus-visible:outline-none"
+                                className="ms-auto min-w-12 max-w-[40%] shrink-[4] truncate typography-micro text-muted-foreground hover:text-foreground oc-control-focus outline-none"
                                 data-row-tooltip={t('rightSidebar.contextNotesTodo.todo.openPlan')}
                                 dir="auto"
                               >

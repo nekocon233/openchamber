@@ -1,3 +1,5 @@
+import { canShowBeforeWindow } from './session-cold-window';
+import { windowCoverage } from './session-cold-window';
 import type { Message, Part, Session } from '@/lib/opencode/model';
 import { type OpenCodeClient, type PendingInboxMessage } from '@/lib/opencode/client';
 import { findCompletedReplyIds } from '@/lib/messages/latestReply';
@@ -24,7 +26,7 @@ import {
   getSessionPrefetch,
   setSessionPrefetch,
 } from "./session-prefetch-cache"
-import { computeStaleRefreshRetryDelayMs, getInitialPageSize, getInitialWindowMaxRecords, isConstrainedRuntime } from "./session-message-loader-policy"
+import { createDefaultState, EMPTY_SESSION_MESSAGE_LOAD_STATE, computeStaleRefreshRetryDelayMs, getInitialPageSize, getInitialWindowMaxRecords, isConstrainedRuntime } from "./session-message-loader-policy"
 import { normalizePath } from "@/lib/pathNormalization"
 import { nodeIdOfLocation } from "@/lib/locations/location"
 import { startSessionLoadPerformanceEvent } from "./session-load-performance"
@@ -89,20 +91,7 @@ const entryCoversHistory = (entry: LoaderEntry): boolean => entry.snapshot.resol
 const filterIdentifiedParts = (parts: Part[]): Part[] => parts
   .filter((part) => Boolean(part?.id))
 
-const createDefaultState = (generation = 0): SessionMessageLoadState => ({
-  status: "idle",
-  loadingKind: null,
-  error: null,
-  resolved: false,
-  limit: getInitialPageSize(),
-  cursor: undefined,
-  complete: false,
-  generation,
-  updatedAt: undefined,
-  olderCompletedReplyIds: new Set(),
-})
-
-export const EMPTY_SESSION_MESSAGE_LOAD_STATE = createDefaultState()
+export { EMPTY_SESSION_MESSAGE_LOAD_STATE } from "./session-message-loader-policy"
 
 export class SessionMessageLoader {
   private sdk: SessionMessagePageSource
@@ -955,7 +944,7 @@ export class SessionMessageLoader {
     retireDeliveredShadows(held, entry.optimistic)
     if (foreground) void readOpeningInbox(target.sessionID, entry, store, isCurrent, () => this.readInbox(target))
     const firstPage = await this.fetchPage(target, firstLimit, undefined, "initial-page", performance, wholeWindow)
-    if (!isCurrent()) return
+    if (!isCurrent() || (coldNavigation && !isConstrainedRuntime() && canShowBeforeWindow(firstPage) && !this.publishWindow(target, entry, store, firstPage, epoch, true, isCurrent))) return
     const extended = await this.extendWindow(target, firstPage, coldNavigation && !machineOpen
       ? { isSatisfied: (window) => hasInitialTurns(window.session), targetTurns: INITIAL_USER_TURNS }
       : { isSatisfied: (window) => hasUserMessage(window.session), targetTurns: 1 }, isCurrent, performance)
@@ -993,6 +982,16 @@ export class SessionMessageLoader {
         }
       })
     }
+  }
+
+  private publishWindow(target: SessionMessageTarget, entry: LoaderEntry, store: { getState: () => DirectoryStore; setState: DirectoryStoreSetter }, page: FetchedPage, epoch: number, filling: boolean, isCurrent: () => boolean): boolean {
+    const committed = this.commitPage(target, entry, store, page, "initial", isCurrent)
+    if (!committed || !isCurrent()) return false
+    entry.evicted = false
+    entry.verifiedEpoch = Math.max(entry.verifiedEpoch, epoch)
+    this.patchEntry(entry, { ...windowCoverage(page, committed.messages.length), status: filling ? entry.snapshot.status : "ready", loadingKind: filling ? entry.snapshot.loadingKind : null, error: null })
+    this.persistCoverage(target, entry.snapshot)
+    return true
   }
 
   /**

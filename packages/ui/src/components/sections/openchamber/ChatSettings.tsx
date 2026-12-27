@@ -6,6 +6,7 @@ import {
   SettingsSection,
   SettingsFieldRow,
   SettingsCheckboxRow,
+  SETTINGS_SWITCH_INSET_CLASS,
   SettingsChipGroup,
   SettingsControlGroup,
   SettingsRadioGroup,
@@ -91,7 +92,6 @@ const DOCUMENT_ATTACH_BEHAVIOR_OPTIONS: ChipOption<DocumentAttachBehavior>[] = [
   { id: 'convert', labelKey: 'settings.openchamber.visual.option.documentAttach.convert.label' },
 ];
 
-const NESTED_OPTION_CLASS = 'ps-6';
 
 const useChipOptions = <T extends string>(options: ChipOption<T>[]) => {
   const { t } = useI18n();
@@ -155,7 +155,7 @@ const MessagesTab: React.FC = () => {
               onChange={setCollapsibleThinkingBlocks}
               label={t('settings.openchamber.visual.field.collapsibleThinkingBlocks')}
               ariaLabel={t('settings.openchamber.visual.field.collapsibleThinkingBlocksAria')}
-              className={NESTED_OPTION_CLASS}
+              className={SETTINGS_SWITCH_INSET_CLASS}
             />
           ) : null}
           {showReasoningTraces && collapsibleThinkingBlocks ? (
@@ -165,25 +165,19 @@ const MessagesTab: React.FC = () => {
               label={t('settings.openchamber.visual.field.expandReasoningWhileStreaming')}
               ariaLabel={t('settings.openchamber.visual.field.expandReasoningWhileStreamingAria')}
               info={t('settings.openchamber.visual.field.expandReasoningWhileStreamingInfo')}
-              className={NESTED_OPTION_CLASS}
+              className={SETTINGS_SWITCH_INSET_CLASS}
             />
           ) : null}
           <SettingsCheckboxRow
             checked={showToolFileIcons}
-            onChange={(enabled) => {
-              setShowToolFileIcons(enabled);
-              void updateDesktopSettings({ showToolFileIcons: enabled });
-            }}
+            onChange={setShowToolFileIcons}
             label={t('settings.openchamber.visual.field.showToolFileIcons')}
             ariaLabel={t('settings.openchamber.visual.field.showToolFileIconsAria')}
             settingsItem="chat.tool-file-icons"
           />
           <SettingsCheckboxRow
             checked={showTurnChangedFiles}
-            onChange={(enabled) => {
-              setShowTurnChangedFiles(enabled);
-              void updateDesktopSettings({ showTurnChangedFiles: enabled });
-            }}
+            onChange={setShowTurnChangedFiles}
             label={t('settings.openchamber.visual.field.showTurnChangedFiles')}
             ariaLabel={t('settings.openchamber.visual.field.showTurnChangedFilesAria')}
             settingsItem="chat.changed-files"
@@ -212,40 +206,28 @@ const MessagesTab: React.FC = () => {
         <div className={SETTINGS_OPTION_STACK_CLASS}>
           <SettingsCheckboxRow
             checked={collapsibleUserMessages}
-            onChange={(enabled) => {
-              setCollapsibleUserMessages(enabled);
-              void updateDesktopSettings({ collapsibleUserMessages: enabled });
-            }}
+            onChange={setCollapsibleUserMessages}
             label={t('settings.openchamber.visual.field.collapsibleUserMessages')}
             ariaLabel={t('settings.openchamber.visual.field.collapsibleUserMessagesAria')}
             settingsItem="chat.collapsible-user-messages"
           />
           <SettingsCheckboxRow
             checked={stickyUserHeader}
-            onChange={(enabled) => {
-              setStickyUserHeader(enabled);
-              void updateDesktopSettings({ stickyUserHeader: enabled });
-            }}
+            onChange={setStickyUserHeader}
             label={t('settings.openchamber.visual.field.stickyUserHeader')}
             ariaLabel={t('settings.openchamber.visual.field.stickyUserHeaderAria')}
             settingsItem="chat.sticky-user-header"
           />
           <SettingsCheckboxRow
             checked={promptNavigatorEnabled}
-            onChange={(enabled) => {
-              setPromptNavigatorEnabled(enabled);
-              void updateDesktopSettings({ promptNavigatorEnabled: enabled });
-            }}
+            onChange={setPromptNavigatorEnabled}
             label={t('settings.openchamber.visual.field.promptNavigatorEnabled')}
             ariaLabel={t('settings.openchamber.visual.field.promptNavigatorEnabledAria')}
             settingsItem="chat.prompt-navigator"
           />
           <SettingsCheckboxRow
             checked={showSplitAssistantMessageActions}
-            onChange={(enabled) => {
-              setShowSplitAssistantMessageActions(enabled);
-              void updateDesktopSettings({ showSplitAssistantMessageActions: enabled });
-            }}
+            onChange={setShowSplitAssistantMessageActions}
             label={t('settings.openchamber.visual.field.showSplitAssistantMessageActions')}
             ariaLabel={t('settings.openchamber.visual.field.showSplitAssistantMessageActionsAria')}
             info={t('settings.openchamber.visual.field.showSplitAssistantMessageActionsTooltip')}
@@ -365,11 +347,6 @@ const ComposerTab: React.FC = () => {
     void updateDesktopSettings({ enterToSend: enabled, enterToSendConfigured: true });
   };
 
-  const handleMobileReturnKeySendsChange = (enabled: boolean) => {
-    setMobileReturnKeySends(enabled);
-    void updateDesktopSettings({ mobileReturnKeySends: enabled });
-  };
-
   const handleInputHistoryLimitChange = (value: number) => {
     const nextLimit = Math.round(value);
     if (!isInputHistoryLimit(nextLimit)) {
@@ -404,7 +381,7 @@ const ComposerTab: React.FC = () => {
           {isMobile ? (
             <SettingsCheckboxRow
               checked={mobileReturnKeySends}
-              onChange={handleMobileReturnKeySendsChange}
+              onChange={setMobileReturnKeySends}
               label={t('settings.openchamber.visual.field.mobileReturnKeySends')}
               ariaLabel={t('settings.openchamber.visual.field.mobileReturnKeySendsAria')}
               info={t('settings.openchamber.visual.field.mobileReturnKeySendsHint')}
@@ -520,10 +497,7 @@ const ComposerTab: React.FC = () => {
           {isMobile ? null : (
             <SettingsCheckboxRow
               checked={inputSpellcheckEnabled}
-              onChange={(enabled) => {
-                setInputSpellcheckEnabled(enabled);
-                void updateDesktopSettings({ inputSpellcheckEnabled: enabled });
-              }}
+              onChange={setInputSpellcheckEnabled}
               label={t('settings.openchamber.visual.field.enableSpellcheckInTextInputs')}
               ariaLabel={t('settings.openchamber.visual.field.enableSpellcheckInTextInputsAria')}
               settingsItem="chat.spellcheck"
@@ -603,10 +577,7 @@ const AssistanceTab: React.FC = () => {
       >
         <SettingsCheckboxRow
           checked={draftStartersVisible}
-          onChange={(enabled) => {
-            setDraftStartersVisible(enabled);
-            void updateDesktopSettings({ draftStartersVisible: enabled });
-          }}
+          onChange={setDraftStartersVisible}
           label={t('settings.openchamber.visual.field.draftStartersVisible')}
           ariaLabel={t('settings.openchamber.visual.field.draftStartersVisibleAria')}
           settingsItem="chat.draft-starters-visible"
@@ -656,10 +627,7 @@ const AssistanceTab: React.FC = () => {
           />
           <SettingsCheckboxRow
             checked={leadsAutoCompact}
-            onChange={(enabled) => {
-              useUIStore.setState({ leadsAutoCompact: enabled });
-              void updateDesktopSettings({ leadsAutoCompact: enabled });
-            }}
+            onChange={(enabled) => useUIStore.setState({ leadsAutoCompact: enabled })}
             label={t('settings.openchamber.tools.field.leadCompaction')}
             info={t('settings.openchamber.tools.field.leadCompactionSummary')}
             ariaLabel={t('settings.openchamber.tools.field.leadCompactionAria')}
@@ -742,9 +710,10 @@ export const ChatSettings: React.FC = () => {
             if (next) setTab(next.id);
           }}
           layoutMode="fit"
+          intrinsicWidth
           variant="active-pill"
           pillSize="form"
-          className="h-8 max-w-[28rem]"
+          className="h-8 max-w-full"
         />
       </div>
       {tab === 'messages' ? <MessagesTab /> : null}

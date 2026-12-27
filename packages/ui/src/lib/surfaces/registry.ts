@@ -204,10 +204,9 @@ export const sortContextSurfaces = (
       continue;
     }
     const surface = byId.get(id);
-    if (surface) {
-      seen.add(id);
-      ordered.push(surface);
-    }
+    if (!surface || seen.has(id)) continue;
+    seen.add(id);
+    ordered.push(surface);
   }
 
   for (const surface of all) {

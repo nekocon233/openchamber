@@ -39,6 +39,7 @@ export function createTunnelHttpRegistrar(dependencies: TunnelRoutesDependencies
     getRuntimeManagedRemoteTunnelHostname,
     getRuntimeManagedRemoteTunnelToken,
     getActiveTunnelController,
+    setActiveTunnelController,
   } = dependencies;
   const {
     assertControllerStillActive,
@@ -639,6 +640,7 @@ export function createTunnelHttpRegistrar(dependencies: TunnelRoutesDependencies
       } catch (error) {
         console.error('Failed to start tunnel:', error);
         if (!tunnelService.getPublicUrl()) {
+          setActiveTunnelController(null);
           tunnelAuthController.clearActiveTunnel();
         }
         if (error instanceof TunnelServiceError) {

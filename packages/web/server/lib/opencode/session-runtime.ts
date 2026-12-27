@@ -16,9 +16,7 @@ import {
 import { createRestartResume } from './restart-resume.js';
 
 export type { OpenCodeRequests, ReadLocalPendingRequests } from './session-events.js';
-export const createSessionRuntime = <Client>({
-  writeSseEvent,
-  getNotificationClients,
+export const createSessionRuntime = ({
   broadcastEvent,
   onWorkChanged,
   readTurnStart = null,
@@ -26,7 +24,7 @@ export const createSessionRuntime = <Client>({
   getOpenCodeAuthHeaders,
   fetchImpl = fetch,
   isNativeSessionId = () => false,
-}: SessionRuntimeDependencies<Client>) => {
+}: SessionRuntimeDependencies) => {
   const sessionActivityPhases = new Map<string, { phase: ActivityPhase; updatedAt: number }>();
   const sessionActivityCooldowns = new Map<string, ReturnType<typeof setTimeout>>();
   const sessionStates = new Map<string, SessionState>();
@@ -288,18 +286,7 @@ export const createSessionRuntime = <Client>({
   };
 
   const broadcastSessionStatus = (properties: StatusBroadcast) => {
-    const payload: SessionRuntimeEvent = { type: 'openchamber:session-status', properties };
-    if (broadcastEvent) {
-      broadcastEvent(payload);
-      return;
-    }
-    for (const res of getNotificationClients()) {
-      try {
-        writeSseEvent(res, payload);
-      } catch {
-        continue;
-      }
-    }
+    broadcastEvent?.({ type: 'openchamber:session-status', properties });
   };
 
   const readBackTurnStart = (sessionId: string) => {
@@ -325,7 +312,7 @@ export const createSessionRuntime = <Client>({
       });
   };
 
-  const updateSessionState = (sessionId: string, status: string, eventId: string, metadata: SessionStateMetadata = {}) => {
+  const updateSessionState = (sessionId: string, status: string, metadata: SessionStateMetadata = {}) => {
     if (!sessionId) return;
 
     const now = Date.now();
@@ -341,7 +328,6 @@ export const createSessionRuntime = <Client>({
       status,
       lastUpdateAt: now,
       lastEventAt: now,
-      lastEventId: eventId || `server-${now}`,
       metadata: { ...existing?.metadata, ...metadata },
     });
 
@@ -411,18 +397,7 @@ export const createSessionRuntime = <Client>({
         },
       };
 
-      if (broadcastEvent) {
-        broadcastEvent(syntheticPayload);
-      } else {
-        const clients = getNotificationClients();
-        for (const res of clients) {
-          try {
-            writeSseEvent(res, syntheticPayload);
-          } catch {
-            void 0;
-          }
-        }
-      }
+      broadcastEvent?.(syntheticPayload);
     }
   };
 
@@ -530,10 +505,9 @@ export const createSessionRuntime = <Client>({
     for (const sessionId of turnStartReads.keys()) {
       if (!isNativeSessionId(sessionId) && !isolatedSessionIds.has(sessionId)) turnStartReads.delete(sessionId);
     }
-    const eventId = `opencode-restart-${Date.now()}`;
     const autoResumeSessionIds: string[] = [];
     for (const sessionId of interruptedSessionIds) {
-      updateSessionState(sessionId, 'idle', eventId, {
+      updateSessionState(sessionId, 'idle', {
         message: 'Interrupted by OpenCode restart',
         reason: 'opencode-restart',
       });
@@ -648,7 +622,7 @@ export const createSessionRuntime = <Client>({
       settlePendingRequest('permissions', update.sessionId, '');
     }
 
-    updateSessionState(update.sessionId, update.type, update.eventId || `sse-${Date.now()}`, {
+    updateSessionState(update.sessionId, update.type, {
       attempt: update.attempt,
       message: update.message,
       next: update.next,
@@ -668,7 +642,7 @@ export const createSessionRuntime = <Client>({
       running.add(sessionId);
       if ((sessionStates.get(sessionId)?.lastEventAt ?? 0) >= readAt) continue;
       const status = sessionStates.get(sessionId)?.status;
-      if (status !== 'busy' && status !== 'retry') updateSessionState(sessionId, 'busy', `server-adopted-${Date.now()}`);
+      if (status !== 'busy' && status !== 'retry') updateSessionState(sessionId, 'busy');
       else setSessionActivityPhase(sessionId, 'busy');
       if (!turnStarts.get(sessionId)?.running) readBackTurnStart(sessionId);
     }
@@ -678,7 +652,7 @@ export const createSessionRuntime = <Client>({
       endTurn(sessionId);
       setSessionActivityPhase(sessionId, 'cooldown');
       settlePendingRequest('permissions', sessionId, '');
-      updateSessionState(sessionId, 'idle', `server-settled-${Date.now()}`);
+      updateSessionState(sessionId, 'idle');
     }
   };
 

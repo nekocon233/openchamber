@@ -6,6 +6,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { streamPerfMark } from '@/stores/utils/streamDebug';
 import { sharePwaSessionSelection } from '@/sync/pwa-session-selection';
+import { selectSession } from '@/sync/session-select';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import type { DeleteSessionConfirmState } from '../shell/ConfirmDialogs';
 import { collectSessionSubtreeIds, resolveSessionSubtreeIds, runSessionSubtreeAction } from './sessionSubtreeActions';
@@ -88,7 +89,9 @@ export const useSessionActions = (args: Args) => {
           setSessionSwitcherOpen(false);
         }
 
-        if (sessionId === useSessionUIStore.getState().currentSessionId) {
+        const { currentSessionId } = useSessionUIStore.getState();
+        if (!mobileVariant) selectSession(sessionId, sessionDirectory ?? null);
+        if (sessionId === currentSessionId) {
           sharePwaSessionSelection(sessionId);
           if (allowReselect) {
             onSessionSelected?.(sessionId);
@@ -96,7 +99,7 @@ export const useSessionActions = (args: Args) => {
           return;
         }
         streamPerfMark('navigation.session_state_set');
-        setCurrentSession(sessionId, sessionDirectory ?? null);
+        if (mobileVariant) setCurrentSession(sessionId, sessionDirectory ?? null);
         onSessionSelected?.(sessionId);
       });
     },

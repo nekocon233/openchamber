@@ -12,6 +12,7 @@ import {
   TUNNEL_PROVIDER_CLOUDFLARE,
   TUNNEL_PROVIDER_FRPC,
   TunnelServiceError,
+  isSupportedTunnelMode,
   normalizeOptionalPath,
   normalizeTunnelMode,
   normalizeTunnelProvider,
@@ -117,6 +118,7 @@ const createRuntime = ({
     getRuntimeManagedRemoteTunnelToken: () => '',
     setRuntimeManagedRemoteTunnelToken: () => undefined,
     getActiveTunnelController,
+    setActiveTunnelController: () => {},
   });
 };
 
@@ -1324,45 +1326,62 @@ describe('FRPC tunnel routes', () => {
   });
 });
 
-describe('tunnel doctor required fields', () => {
-  it('retains truthiness checks for inherited dictionary members', async () => {
+describe('a refused start', () => {
+  const start = async (publicUrl) => {
+    const cleared = [];
     const routes = new Map();
-    const provider = {
-      capabilities: {
-        provider: 'cloudflare',
-        modes: [{ key: 'quick', requires: ['constructor', 'toString', 'hostname', 'token', 'configPath'] }],
-      },
-    };
-    const runtime = createTunnelRoutesRuntime({
-      URL,
+    createTunnelRoutesRuntime({
+      hasUiPassword: true,
+      crypto: { randomUUID: () => 'id' },
       TunnelServiceError,
       TUNNEL_PROVIDER_CLOUDFLARE: 'cloudflare',
-      tunnelProviderRegistry: { get: () => provider },
-      tunnelService: { checkAvailability: async () => ({ available: true }) },
-      readSettingsFromDiskMigrated: async () => ({}),
-      readManagedRemoteTunnelConfigFromDisk: async () => ({ tunnels: [] }),
+      TUNNEL_MODE_MANAGED_REMOTE: 'managed-remote',
+      tunnelProviderRegistry: { get: () => ({ capabilities: { provider: 'cloudflare', defaults: { mode: 'quick' }, modes: [{ key: 'quick' }] } }) },
+      isSupportedTunnelMode,
       normalizeTunnelProvider,
+      normalizeTunnelMode,
       normalizeOptionalPath,
       normalizeManagedRemoteTunnelHostname: () => undefined,
+      normalizeTunnelBootstrapTtlMs: () => null,
+      normalizeTunnelSessionTtlMs: () => 1,
+      readSettingsFromDiskMigrated: async () => ({}),
+      readManagedRemoteTunnelConfigFromDisk: async () => ({ tunnels: [] }),
       resolveManagedRemoteTunnelToken: async () => '',
       getRuntimeManagedRemoteTunnelHostname: () => undefined,
       getRuntimeManagedRemoteTunnelToken: () => '',
-    });
-    runtime.registerRoutes({
+      getActiveTunnelController: () => null,
+      setActiveTunnelController: () => cleared.push('controller'),
+      tunnelAuthController: {
+        clearActiveTunnel: () => cleared.push('auth'),
+        getActiveTunnelId: () => 'running',
+        getActiveTunnelMode: () => 'quick',
+        getActiveTunnelHost: () => null,
+      },
+      tunnelService: {
+        start: async () => { throw new TunnelServiceError('validation_error', 'bad port'); },
+        getPublicUrl: () => publicUrl,
+        resolveActiveMode: () => 'quick',
+        resolveActiveProvider: () => 'cloudflare',
+      },
+    }).registerRoutes({
       get: (path, handler) => routes.set(`GET ${path}`, handler),
       post: (path, handler) => routes.set(`POST ${path}`, handler),
       put: (path, handler) => routes.set(`PUT ${path}`, handler),
     });
-    let result;
-    await routes.get('GET /api/openchamber/tunnel/doctor')(
-      { query: { provider: 'cloudflare' }, body: {} },
-      { json: (body) => { result = body; } },
-    );
-    const checks = result.modes[0].checks;
-    expect(checks.find((check) => check.id === 'requirement_constructor').status).toBe('pass');
-    expect(checks.find((check) => check.id === 'requirement_toString').status).toBe('pass');
-    expect(checks.find((check) => check.id === 'requirement_hostname').status).toBe('fail');
-    expect(checks.find((check) => check.id === 'requirement_token').status).toBe('fail');
-    expect(checks.find((check) => check.id === 'requirement_configPath').status).toBe('fail');
+    const answer = {};
+    await routes.get('POST /api/openchamber/tunnel/start')({ body: { provider: 'cloudflare', mode: 'quick' } }, {
+      status(code) { answer.status = code; return this; },
+      json(body) { answer.body = body; return this; },
+    });
+    expect(answer).toMatchObject({ status: 422, body: { error: 'bad port' } });
+    return cleared;
+  };
+
+  it('keeps the tunnel that is still running', async () => {
+    expect(await start('https://running.example')).toEqual([]);
+  });
+
+  it('forgets a tunnel that is gone', async () => {
+    expect(await start(null)).toEqual(['controller', 'auth']);
   });
 });

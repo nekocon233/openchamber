@@ -1,11 +1,12 @@
+import { Spinner } from '@/components/ui/spinner';
 import React, { useRef, useEffect } from 'react';
 import { cn } from '@/lib/utils';
 import { textareaCaretCoords } from '@/components/inline-picker/placement';
 import { isPastedInput } from '@/components/inline-picker/useTextareaInlinePicker';
 import { Icon } from '@/components/icon/Icon';
-import { Button } from '@/components/ui/button';
-import { Spinner } from '@/components/ui/spinner';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { useLatestRef } from '@/hooks/useLatestRef';
 import { useFittedCommentField } from '@/hooks/useFittedCommentField';
 import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
@@ -22,10 +23,12 @@ import { useGuestActions } from '@/hooks/useGuestSurfaces';
 import { guestActionsWhere } from '@/lib/guests/actions';
 import { runGuestAction } from '@/lib/guests/run-action';
 import { useChatGuestScope } from '@/lib/guests/machine-scope-context';
+import type { CommentImages } from '@/lib/unfinishedComments';
 
 export interface InlineCommentInputProps {
   initialText?: string;
-  onTextChange?: (text: string) => void;
+  initialImages?: CommentImages;
+  onTextChange?: (text: string, images: CommentImages) => void;
   onSave: (text: string, range?: { start: number; end: number; side?: 'additions' | 'deletions' }) => boolean | void;
   onCancel: () => void;
   fileLabel?: string;
@@ -49,6 +52,7 @@ const baseName = (path: string) => path.split('/').pop() || path;
 
 export function InlineCommentInput({
   initialText = '',
+  initialImages,
   onTextChange,
   onSave,
   onCancel,
@@ -76,12 +80,11 @@ export function InlineCommentInput({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const submitShortcut = formatShortcutForDisplay('enter');
   const addToReviewLabel = t('review.action.addToReview');
-  void isEditing;
 
   const handleTextChange = (value: string) => {
     setText(value);
     if (!value.trim()) setCloseTooltipOpen(false);
-    onTextChange?.(value);
+    onTextChange?.(value, imagePaste.snapshotPastedImages());
   };
 
   useFittedCommentField(textareaRef, text);
@@ -119,9 +122,17 @@ export function InlineCommentInput({
     const end = textarea.value.length;
     textarea.setSelectionRange(end, end);
     if (isMobile) textarea.scrollIntoView({ behavior: 'auto', block: 'nearest' });
+    if (document.activeElement === textarea) return;
+    const shown = new ResizeObserver(() => {
+      if (textarea.getClientRects().length === 0) return;
+      shown.disconnect();
+      if (document.activeElement === document.body) textarea.focus({ preventScroll: true });
+    });
+    shown.observe(textarea);
+    return () => shown.disconnect();
   }, [isMobile]);
 
-  const imagePaste = useCommentImagePaste();
+  const imagePaste = useCommentImagePaste(initialImages);
   const pendingCaretRef = useRef<number | null>(null);
   React.useLayoutEffect(() => {
     const caret = pendingCaretRef.current;
@@ -155,6 +166,16 @@ export function InlineCommentInput({
 
   const save = () => {
     if (text.trim() && !saving) {
+      const landing = isEditing ? imagePaste.landCitedImages(text) : null;
+      if (landing) {
+        if (landingRef.current) return;
+        landingRef.current = true;
+        void landing.then((landed) => {
+          landingRef.current = false;
+          if (landed) saveRef.current();
+        });
+        return;
+      }
       if (onSave(text, normalizeRange(stableRangeRef.current)) === false) return;
       void imagePaste.attachCitedImages(text);
     }
@@ -172,6 +193,8 @@ export function InlineCommentInput({
     }
   };
 
+  const landingRef = useRef(false);
+  const saveRef = useLatestRef(save);
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (isIMECompositionEvent(event)) return;
     if (fieldPicker.handleKeyDown(event)) return;
@@ -358,9 +381,12 @@ export function InlineCommentInput({
               onPointerDown={(e) => e.stopPropagation()}
               onTouchStart={(e) => e.stopPropagation()}
               disabled={!text.trim() || saving}
+              aria-busy={saving}
             >
-              {saving ? <Spinner className="size-3.5" /> : saveLabel ? null : <Icon name="attachment-2" className="size-3.5" />}
-              {compactAttach ? null : saveLabel ?? t('review.action.attach')}
+              <ButtonFeedback state={saving ? 'pending' : null}>
+                {saveLabel ? null : <Icon name="attachment-2" className="size-3.5" />}
+                {compactAttach ? null : saveLabel ?? t('review.action.attach')}
+              </ButtonFeedback>
               {!isMobile && !review ? <span className="text-[0.6875rem] opacity-70">{submitShortcut}</span> : null}
             </Button>
             {review ? (

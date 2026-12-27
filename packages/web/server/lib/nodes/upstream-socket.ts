@@ -5,7 +5,7 @@ import WebSocket from 'ws';
 import type { ClientOptions, RawData } from 'ws';
 
 import type { RelayTunnelSocket } from '../relay/tunnel-client.js';
-import { NodeError } from './errors.js';
+import { BUN_OUTDATED, NodeError } from './errors.js';
 
 export interface SocketMessage {
   data: Buffer | string;
@@ -24,6 +24,7 @@ export interface UpstreamSocket {
 }
 
 export interface SocketTarget {
+  compress?: boolean | undefined;
   pathWithQuery: string;
   protocols: string[];
   sendOrigin: boolean;
@@ -42,7 +43,7 @@ export const sendableCloseCode = (code: number) => (
   (code >= 1000 && code <= 1014 && !RESERVED_CLOSE_CODES.has(code)) || (code >= 3000 && code <= 4999) ? code : NORMAL_CLOSE
 );
 
-const asMessage = (data: RawData, binary: boolean): SocketMessage => {
+export const asMessage = (data: RawData, binary: boolean): SocketMessage => {
   const bytes = Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data instanceof ArrayBuffer ? new Uint8Array(data) : data);
   return binary ? { data: bytes, binary } : { data: bytes.toString('utf8'), binary };
 };
@@ -75,17 +76,24 @@ const createInbox = () => {
   };
 };
 
-export const openWsUpstream = ({ url, protocols, headers, createConnection, lookup }: {
+export const openWsUpstream = ({ url, protocols, headers, createConnection, lookup, compress = false }: {
   url: string;
   protocols: string[];
   headers: OutgoingHttpHeaders;
   createConnection?: (() => Duplex) | undefined;
   lookup?: ClientRequestArgs['lookup'];
-}) => new Promise<UpstreamSocket>((resolve, reject) => {
-  const options: ClientOptions = { headers, handshakeTimeout: OPEN_TIMEOUT_MS, perMessageDeflate: false, followRedirects: false };
-  if (createConnection) options.createConnection = createConnection;
+  compress?: boolean | undefined;
+}, Socket: typeof WebSocket = WebSocket) => new Promise<UpstreamSocket>((resolve, reject) => {
+  const options: ClientOptions = { headers, handshakeTimeout: OPEN_TIMEOUT_MS, perMessageDeflate: compress, followRedirects: false };
+  let handedOver = false;
+  if (createConnection) {
+    options.createConnection = () => {
+      handedOver = true;
+      return createConnection();
+    };
+  }
   if (lookup) options.lookup = lookup;
-  const ws = new WebSocket(url, protocols, options);
+  const ws = new Socket(url, protocols, options);
   const inbox = createInbox();
   ws.on('message', (data, binary) => inbox.message(asMessage(data, binary)));
   ws.on('close', (code, reason) => inbox.close(code, reason.toString('utf8')));
@@ -96,6 +104,12 @@ export const openWsUpstream = ({ url, protocols, headers, createConnection, look
     ws.terminate();
   });
   ws.once('error', failed);
+  if (createConnection && !handedOver) {
+    ws.on('error', () => undefined);
+    reject(new NodeError(BUN_OUTDATED, 'This version of Bun cannot open a terminal or preview on another machine safely. Update Bun to 1.4.4 or later'));
+    ws.terminate();
+    return;
+  }
   ws.once('open', () => {
     ws.off('error', failed);
     ws.on('error', () => undefined);
@@ -176,6 +190,7 @@ export interface ClientSocket {
 export interface JoinLimits {
   highWaterBytes?: number;
   maxQueuedBytes?: number;
+  maxFrameBytes?: number;
   stallMs?: number;
   setTimer?: (callback: () => void, ms: number) => ReturnType<typeof setTimeout>;
   clearTimer?: (timer: ReturnType<typeof setTimeout>) => void;
@@ -221,7 +236,7 @@ export interface JoinState {
   directions: Record<'toMachine' | 'toClient', DirectionState>;
 }
 
-export const joinSockets = (client: ClientSocket, upstream: UpstreamSocket, { maxQueuedBytes = MAX_QUEUED_BYTES, highWaterBytes = Math.min(RELAY_HIGH_WATER_BYTES, maxQueuedBytes), stallMs = SEND_STALL_MS, setTimer = setTimeout, clearTimer = clearTimeout }: JoinLimits = {}) => {
+export const joinSockets = (client: ClientSocket, upstream: UpstreamSocket, { maxFrameBytes = Infinity, maxQueuedBytes = MAX_QUEUED_BYTES, highWaterBytes = Math.min(RELAY_HIGH_WATER_BYTES, maxQueuedBytes), stallMs = SEND_STALL_MS, setTimer = setTimeout, clearTimer = clearTimeout }: JoinLimits = {}) => {
   const arm = (callback: () => void) => {
     const timer = setTimer(callback, stallMs);
     timer.unref?.();
@@ -332,7 +347,12 @@ export const joinSockets = (client: ClientSocket, upstream: UpstreamSocket, { ma
 
   const push = (direction: Direction, message: SocketMessage) => {
     if (direction.state !== 'open') return;
-    direction.queuedBytes += sizeOf(message);
+    const bytes = sizeOf(message);
+    if (bytes > maxFrameBytes) {
+      drop(direction.to, { code: 1009, reason: 'Service socket frame exceeded' });
+      return;
+    }
+    direction.queuedBytes += bytes;
     if (direction.queuedBytes > maxQueuedBytes) {
       drop(direction.to, { code: 1011, reason: `The ${direction.to.side} fell too far behind` });
       return;

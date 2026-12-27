@@ -32,7 +32,6 @@ export const MonitorExpandedBody: React.FC<{ parsed: ParsedMonitor; output?: str
                         code={parsed.command}
                         style={TOOL_COLLAPSED_CUSTOM_STYLE}
                         codeStyle={CODE_TAG_PROPS.style}
-                        wrap
                     />
                 </div>
             ) : null}

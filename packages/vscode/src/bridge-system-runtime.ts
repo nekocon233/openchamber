@@ -16,6 +16,7 @@ import { handleQuotaLimitResetsBridge } from './bridge-quota-limit-resets';
 import { credentialStatus, deleteCredential, importCursorCredential, normalizeCredential, readCredential, validateCredential, writeCredential, type ManagedProvider } from './quotaCredentials';
 import { getSessionActivitySnapshot } from './sessionActivityWatcher';
 import { sessionNotificationSchema } from './sessionNotifications';
+import { readUpdateCheckAnswer } from './updateCheckAnswer';
 import { getOpenCodeUpgradeStatus, upgradeManagedOpenCode } from './opencode-upgrade-runtime';
 import { normalizeWindowsDriveLetter, pathsEqualWithNormalizedDriveLetter } from './pathUtils';
 import { resolveWorkspaceFolders } from './workspaceResolver';
@@ -58,15 +59,9 @@ const getOpenChamberConfigDir = (): string => {
   return path.join(os.homedir(), '.config', 'openchamber');
 };
 
-const sanitizeInstallScope = (scope: string): 'vscode' | 'web' => {
-  if (scope === 'vscode' || scope === 'web') return scope;
-  return 'web';
-};
-
-const getOrCreateInstallId = (scope: string): string => {
+const getOrCreateInstallId = (): string => {
   const configDir = getOpenChamberConfigDir();
-  const normalizedScope = sanitizeInstallScope(scope);
-  const idPath = path.join(configDir, `install-id-${normalizedScope}`);
+  const idPath = path.join(configDir, 'install-id-vscode');
 
   try {
     const existing = fs.readFileSync(idPath, 'utf8').trim();
@@ -138,8 +133,6 @@ const createVirtualOriginalDiffUri = (modifiedPath: string, content: string, com
     query,
   });
 };
-
-const fetchFreeZenModels = async (): Promise<Array<{ id: string; owned_by?: string }>> => [];
 
 export async function handleSystemBridgeMessage(
   message: BridgeMessageInput,
@@ -237,8 +230,7 @@ export async function handleSystemBridgeMessage(
     }
 
     case 'api:zen:models': {
-      const models = await fetchFreeZenModels();
-      return { id, type, success: true, data: { models } };
+      return { id, type, success: true, data: { models: [] } };
     }
 
     case 'api:openchamber:enterprise-policy': {
@@ -272,7 +264,7 @@ export async function handleSystemBridgeMessage(
           arch: mapNodeArchToApiArch(archRaw),
           channel: 'stable',
           currentVersion,
-          ...(reportUsage ? { installId: getOrCreateInstallId('vscode') } : {}),
+          ...(reportUsage ? { installId: getOrCreateInstallId() } : {}),
           instanceMode,
           reportUsage,
         };
@@ -292,8 +284,7 @@ export async function handleSystemBridgeMessage(
           return { id, type, success: false, error: text || `Update check failed with ${response.status}` };
         }
 
-        const data = await response.json();
-        return { id, type, success: true, data };
+        return { id, type, ...await readUpdateCheckAnswer(response) };
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error);
         return { id, type, success: false, error: errorMessage };

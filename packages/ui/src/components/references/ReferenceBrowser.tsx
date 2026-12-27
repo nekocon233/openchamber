@@ -4,6 +4,7 @@ import * as React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
 import { WorkspaceProjectGroupHeading } from '@/components/layout/WorkspacePanelChrome';
+import { Banner } from '@/components/ui/banner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PICKER_SEARCH_INPUT_CLASS } from '@/components/ui/MobileSheetList';
@@ -195,7 +196,7 @@ export const ReferenceBrowserSearch: React.FC<{
                                 browser.setQuery('');
                                 searchRef.current?.focus();
                             }}
-                            className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-interactive-hover hover:text-foreground"
+                            className="flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
                             aria-label={t('references.picker.actions.clearSearch')}
                             title={t('references.picker.actions.clearSearch')}
                         >
@@ -333,10 +334,9 @@ export const ReferenceBrowserList: React.FC<{
             {notice}
             <div role={projectList ? 'list' : 'listbox'} aria-label={label} aria-multiselectable={projectList ? undefined : multiselectable} className="flex flex-col gap-1 p-1.5">
                 {error !== null ? (
-                    <div className="mb-1 flex items-center gap-2 rounded-lg bg-[var(--status-error-background)] px-2.5 py-1.5 typography-meta text-[var(--status-error-text)]">
-                        <span className="min-w-0 flex-1 break-words">{t('references.picker.error.refresh', { error })}</span>
-                        <Button size="xs" variant="ghost" onClick={list.retry}>{t('references.picker.actions.retry')}</Button>
-                    </div>
+                    <Banner tone="error" className="mb-1" action={<Button size="sm" variant="outline" onClick={list.retry}>{t('references.picker.actions.retry')}</Button>}>
+                        {t('references.picker.error.refresh', { error })}
+                    </Banner>
                 ) : null}
                 {(itemGroups?.length ?? items.length) === 0 && !hasMore ? centered(emptyText()) : null}
                 {itemGroups ? itemGroups.map(group => (

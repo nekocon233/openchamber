@@ -1,3 +1,4 @@
+import type { VideoMetadata } from "@/lib/video/metadata"
 import type { AttachedFile } from "@/stores/types/sessionTypes"
 import { fileReferenceNoteText, PATH_NOTE_MEDIA_TYPE, savedFileNoteText } from "./attachment-files"
 import { formatFileSize } from "@/lib/fileSize"
@@ -27,8 +28,8 @@ export const prepareBinaryAttachment = async (file: File, inline = true): Promis
   }
 }
 
-export const prepareFileReference = async (file: File, path: string): Promise<AttachedFile> => {
-  const note = new File([fileReferenceNoteText(path, formatFileSize(file.size))], file.name, { type: "text/plain" })
+export const prepareFileReference = async (file: File, path: string, video?: VideoMetadata): Promise<AttachedFile> => {
+  const note = new File([fileReferenceNoteText(path, formatFileSize(file.size), video)], file.name, { type: "text/plain" })
   return {
     id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
     file: note,
@@ -42,9 +43,9 @@ export const prepareFileReference = async (file: File, path: string): Promise<At
   }
 }
 
-export const prepareSavedCopyNote = async (attached: AttachedFile, path: string): Promise<AttachedFile> => {
+export const prepareSavedCopyNote = async (attached: AttachedFile, path: string, video?: VideoMetadata): Promise<AttachedFile> => {
   const note = new File(
-    [savedFileNoteText(attached.filename, path, "The same file is attached to this message.")],
+    [savedFileNoteText(attached.filename, path, "The same file is attached to this message.", video)],
     attached.filename,
     { type: "text/plain" },
   )
@@ -54,25 +55,32 @@ export const prepareSavedCopyNote = async (attached: AttachedFile, path: string)
     dataUrl: await readFileAsDataUrl(note, PATH_NOTE_MEDIA_TYPE),
     mimeType: "text/plain",
     filename: attached.filename,
-    size: note.size,
+    size: video?.sizeBytes ?? note.size,
     source: "local",
     agentPath: path,
     serverPath: path,
   }
 }
 
-export const getDataUrlByteSize = (url: string): number => {
-  if (!url.startsWith("data:")) return 0
-  const commaIndex = url.indexOf(",")
-  if (commaIndex < 0) return 0
-  const metadata = url.slice(0, commaIndex).toLowerCase()
-  const payload = url.slice(commaIndex + 1)
-  if (!metadata.endsWith(";base64")) return 0
-  let padding = 0
-  if (payload.endsWith("==")) {
-    padding = 2
-  } else if (payload.endsWith("=")) {
-    padding = 1
+const FILE_URI_PREFIX = "file://"
+const encodeFilePath = (filepath: string): string => {
+  let normalized = filepath.replace(/\\/g, "/")
+  if (/^[A-Za-z]:/.test(normalized)) {
+    normalized = `/${normalized}`
   }
-  return Math.max(0, Math.floor((payload.length * 3) / 4) - padding)
+  return normalized
+    .split("/")
+    .map((segment, index) => {
+      if (index === 1 && /^[A-Za-z]:$/.test(segment)) return segment
+      return encodeURIComponent(segment)
+    })
+    .join("/")
+}
+
+export const toFileUrl = (filepath: string): string => {
+  const normalized = filepath.replace(/\\/g, "/").trim()
+  if (normalized.toLowerCase().startsWith(FILE_URI_PREFIX)) {
+    return normalized
+  }
+  return `${FILE_URI_PREFIX}${encodeFilePath(normalized)}`
 }

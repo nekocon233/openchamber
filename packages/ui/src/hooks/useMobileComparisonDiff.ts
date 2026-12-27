@@ -5,7 +5,8 @@ import { toast } from '@/components/ui';
 import { branchPathRevisions, useRangeKeyedCache } from '@/components/views/branchDiffScope';
 import { isDocumentVersions } from '@/components/views/files/documentVersions';
 import type { ContextExpansionRequest } from '@/components/views/PierreDiffViewer';
-import { fileDiffFromPatch, isBinaryPatch } from '@/lib/diff/patchFileDiff';
+import { mobileDiffFromPatch, MOBILE_COMPARISON_ENTRY_RULES } from '@/apps/mobileComparisonDiff';
+import { fileDiffFromPatch } from '@/lib/diff/patchFileDiff';
 import { useI18n } from '@/lib/i18n';
 import { isOfficePreviewFile } from '@/lib/toolHelpers';
 import type { useGitComparison } from './useGitComparison';
@@ -32,8 +33,7 @@ export function useMobileComparisonDiff(comparison: ReturnType<typeof useGitComp
         return { status: 'ready', diff: isDocumentVersions(versions.original, versions.modified) ? versions : { original: '', modified: '', isBinary: true } };
       }
       const { diff: patch, reviewHeadSha } = await loadComparisonDiff(path);
-      const diff: MobileDiffData = { original: '', modified: '', isBinary: isBinaryPatch(patch), reviewHeadSha: reviewHeadSha ?? (pullRequest ? null : undefined) };
-      if (!diff.isBinary) diff.fileDiff = fileDiffFromPatch(path, patch);
+      const diff: MobileDiffData = { ...mobileDiffFromPatch(path, patch), reviewHeadSha: reviewHeadSha ?? (pullRequest ? null : undefined) };
       return { status: 'ready', diff };
     } catch (error) {
       return { status: 'error', message: error instanceof Error ? error.message : t('diffView.state.failedToLoadDiff') };
@@ -50,6 +50,7 @@ export function useMobileComparisonDiff(comparison: ReturnType<typeof useGitComp
     LOADING_COMPARISON_DIFF,
     JSON.stringify([pullRequest ? comparison.revision : 0, comparisonRetry]),
     branchDiffRevisions,
+    MOBILE_COMPARISON_ENTRY_RULES,
   );
   const activeComparisonDiff = activeComparisonPath ? comparisonDiffs.get(activeComparisonPath) ?? LOADING_COMPARISON_DIFF : null;
   const [contextExpansion, setContextExpansion] = React.useState<{ source: ComparisonDiff; request: ContextExpansionRequest } | null>(null);

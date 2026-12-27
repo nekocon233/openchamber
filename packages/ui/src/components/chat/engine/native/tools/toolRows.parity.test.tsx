@@ -144,7 +144,7 @@ test('native tool rows match React markup and keep tool interactions on their or
     let themeContext: ThemeContextValue = {
         currentTheme: theme, availableThemes: [theme], customThemeIds: [], customThemesLoading: false,
         setTheme: unavailable, reloadCustomThemes: unavailable, importTheme: unavailable,
-        deleteImportedTheme: unavailable, isSystemPreference: false, setSystemPreference: unavailable,
+        deleteImportedTheme: unavailable,
         themeMode: 'dark', setThemeMode: unavailable, lightThemeId: getDefaultTheme(false).metadata.id,
         darkThemeId: theme.metadata.id, setLightThemePreference: unavailable, setDarkThemePreference: unavailable,
     };
@@ -169,7 +169,7 @@ test('native tool rows match React markup and keep tool interactions on their or
         get sidebarState() { return unavailable(); },
         get followUpQueue() { return unavailable(); },
         get nativeAgents() { return unavailable(); },
-        get permissions() { return unavailable(); },
+
         get notifications() { return unavailable(); },
         get sourceControl() { return unavailable(); },
     };

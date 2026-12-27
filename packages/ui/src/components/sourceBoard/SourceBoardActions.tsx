@@ -38,6 +38,7 @@ import { useOpenSourceBoardPull, type PullLinkProps } from './useOpenSourceBoard
 import { PullRequestMergeActions } from './PullRequestMergeActions';
 import { useSourceControlCapabilities } from '@/hooks/useSourceControlCapabilities';
 import { newMutationKey } from './mutationKey';
+import { mutationTarget } from './updateItemComment';
 
 export type SourceBoardProject = { id: string; path: string };
 
@@ -264,7 +265,7 @@ export const SourceBoardActions: React.FC<SourceBoardActionsProps> = ({
 };
 
 const LINK_CLASS = cn(
-    'inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 typography-meta hover:bg-interactive-hover hover:text-foreground',
+    'inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 typography-meta transition-colors hover:text-foreground',
     REFERENCE_META_TEXT,
 );
 
@@ -275,7 +276,7 @@ export const SourceBoardPullLinks: React.FC<PullLinkWithAccessProps> = (props) =
     const mobile = useMobileAppActions();
     const diffServing = useChangeRequestDiffServing(props.context.provider);
     const open = useOpenSourceBoardPull();
-    if (diffServing === 'not-served') return null;
+    if (diffServing === 'not-served' || !props.context.primaryRemote) return null;
     const openSurface = (surface: 'diff' | 'walkthrough') => {
         rememberReviewWriteAccess(props.context, { owner: props.pull.sourceRepo.owner, name: props.pull.sourceRepo.repo }, props.pull.number, props.writeAccess);
         open(surface, props);
@@ -310,7 +311,7 @@ export const SourceBoardPullLinks: React.FC<PullLinkWithAccessProps> = (props) =
 
 
 export const SourceBoardReviewDraft: React.FC<PullLinkWithAccessProps> = (props) => {
-    const { pull, context, project } = props;
+    const { pull, context } = props;
     const { t } = useI18n();
     const open = useOpenSourceBoardPull();
     const target = React.useMemo(() => (pull.state === 'open' ? {
@@ -319,9 +320,9 @@ export const SourceBoardReviewDraft: React.FC<PullLinkWithAccessProps> = (props)
         project: { owner: pull.sourceRepo.owner, name: pull.sourceRepo.repo },
         number: pull.number,
         headSha: pull.headSha,
-        directory: context.directory ?? project.path,
+        directory: context.directory,
         writeAccess: props.writeAccess,
-    } : null), [context, project.path, pull.headSha, pull.number, pull.sourceRepo.owner, pull.sourceRepo.repo, pull.state, props.writeAccess]);
+    } : null), [context, pull.headSha, pull.number, pull.sourceRepo.owner, pull.sourceRepo.repo, pull.state, props.writeAccess]);
     const review = useChangeRequestReview(target);
     const count = reviewDraftCount(review);
     if (count === 0) return null;
@@ -363,7 +364,7 @@ const DiscussionStateMenuItems: React.FC<{
             const base = {
                 ...context,
                 idempotencyKey: newMutationKey(),
-                target: { project: { owner: discussion.sourceRepo.owner, name: discussion.sourceRepo.repo }, number: discussion.number },
+                target: mutationTarget(discussion),
             };
             await sourceControl.discussionSetState(input.state === 'closed' ? { ...base, state: 'closed', reason: input.reason } : { ...base, state: 'open' });
             forgetLabelWrite(discussion);
@@ -438,7 +439,7 @@ const ItemStateMenuItems: React.FC<{
             const payload: SetStateInput = {
                 ...context,
                 idempotencyKey: newMutationKey(),
-                target: { project: { owner: repositoryItem.sourceRepo.owner, name: repositoryItem.sourceRepo.repo }, number: repositoryItem.number },
+                target: mutationTarget(repositoryItem),
                 state: nextState,
             };
             if (repositoryItem.kind === 'pull') await sourceControl.changeRequestSetState(payload);
@@ -463,7 +464,7 @@ const ItemStateMenuItems: React.FC<{
             const payload: DraftChangeRequestInput = {
                 ...context,
                 idempotencyKey: newMutationKey(),
-                target: { project: { owner: openPull.sourceRepo.owner, name: openPull.sourceRepo.repo }, number: openPull.number },
+                target: mutationTarget(openPull),
             };
             if (draft) await sourceControl.changeRequestDraft(payload);
             else await sourceControl.changeRequestReady(payload);

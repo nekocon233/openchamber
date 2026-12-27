@@ -82,7 +82,7 @@ export interface TunnelProvider {
   resolvePublicUrl: (controller: TunnelController | null) => string | null;
   canReuse?: (controller: TunnelController, request: TunnelStartRequest) => boolean;
   getMetadata?: (controller: TunnelController | null) => TunnelProviderMetadata | null;
-  diagnose?: (request: TunnelDoctorRequest, context: { capabilities: TunnelCapabilities }) => Promise<{
+  diagnose: (request: TunnelDoctorRequest) => Promise<{
     providerChecks: TunnelDoctorCheck[];
     modes: TunnelDoctorMode[];
   }>;

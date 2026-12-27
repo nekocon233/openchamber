@@ -73,7 +73,6 @@ const runtimeApis = (
   get terminal(): never { throw new Error('terminal not available'); },
   get git(): never { throw new Error('git not available'); },
   get files(): never { throw new Error('files not available'); },
-  get permissions(): never { throw new Error('permissions not available'); },
   get notifications(): never { throw new Error('notifications not available'); },
   get sourceControl(): never { throw new Error('sourceControl not available'); },
   get sidebarState(): never { throw new Error('sidebarState not available'); },

@@ -346,11 +346,12 @@ var elements = () => [
   { selector: 'a[href="/about"]', tag: "a", label: "About", bounds: { x: 16, y: 188, width: 60, height: 20 }, inViewport: true }
 ];
 var navigate = (url) => {
+  const { host } = new URL(url);
   if (page.url !== "about:blank")
     page.history.push(page.url);
   page.forward = [];
   page.url = url;
-  page.title = `Stub page for ${new URL(url).host}`;
+  page.title = `Stub page for ${host}`;
   page.scrollY = 0;
 };
 var lastCaller = { directory: null, sessionId: null };
@@ -465,7 +466,6 @@ var surface = {
   pressed: false,
   hue: 210,
   controller: "none",
-  lastKey: "",
   clipboard: "",
   agentActiveUntil: 0,
   waiters: []
@@ -567,7 +567,6 @@ var applyInput = (events) => {
       if (event.action === "up")
         surface.pressed = false;
     } else if (event.type === "key" && event.action === "down") {
-      surface.lastKey = event.key;
       surface.hue = (surface.hue + 23) % 360;
       if ((event.modifiers.meta || event.modifiers.ctrl) && event.key.toLowerCase() === "c") {
         surface.clipboard = `Copied from the stub at ${new Date().toISOString()}`;
@@ -700,8 +699,8 @@ http.createServer((req, res) => {
         if (parsed && String(parsed.url) === parsed.url)
           target = parsed.url;
       } catch {}
-      if (!target) {
-        json(res, 400, { ok: false, error: "url is required" });
+      if (!URL.canParse(target)) {
+        json(res, 400, { ok: false, error: "a full url is required, such as https://example.com" });
         return;
       }
       navigate(target);

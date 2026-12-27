@@ -156,6 +156,7 @@ test('offers Google Gemini as a source and a field for its own key', async () =>
   expect(text).toContain('not Jev');
   expect(text).toContain(FREE_TIER);
   expect(keyField).not.toBeNull();
+  expect(keyField?.getAttribute('autocomplete')).toBe('new-password');
 });
 
 // Saving a key selects Gemini, so the free-tier note must show before there is one.

@@ -2,9 +2,6 @@ import type { JsonValue, SessionRecords } from './contracts.js';
 
 export { isString, isNumber } from '../shared/object-guards.js';
 
-export const isMissingFile = (value: unknown): value is { code: 'ENOENT' } =>
-  value !== null && typeof value === 'object' && 'code' in value && value.code === 'ENOENT';
-
 export const isJsonObject = (value: unknown): value is { [key: string]: JsonValue | undefined } =>
   value !== null && typeof value === 'object';
 

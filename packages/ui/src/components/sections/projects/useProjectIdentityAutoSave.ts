@@ -4,22 +4,23 @@ import { useI18n } from '@/lib/i18n';
 import type { ProjectIdentitySaveData, useProjectIdentityForm } from './useProjectIdentityForm';
 
 type ProjectIdentityFormState = ReturnType<typeof useProjectIdentityForm>;
-type SaveSnapshot = Pick<ProjectIdentityFormState, 'projectId' | 'prepareSaveData' | 'pendingUploadIconFile' | 'pendingRemoveImageIcon'> & {
+type SaveSnapshot = Pick<ProjectIdentityFormState, 'prepareSaveData' | 'pendingUploadIconFile' | 'pendingRemoveImageIcon'> & {
+  projectId: string;
   onSave: (data: ProjectIdentitySaveData) => void | Promise<void>;
   onError: () => void;
 };
 
 const AUTO_SAVE_DELAY_MS = 450;
-const projectSaveTails = new Map<string | null, Promise<void>>();
+const projectSaveTails = new Map<string, Promise<void>>();
 
 export const useProjectIdentityAutoSave = (
   form: ProjectIdentityFormState,
   onSave: (data: ProjectIdentitySaveData) => void | Promise<void>,
 ) => {
   const { t } = useI18n();
-  const pendingRef = React.useRef(new Map<string | null, SaveSnapshot>());
-  const savingProjectRef = React.useRef<string | null | undefined>(undefined);
-  const lastSavedRef = React.useRef<{ projectId: string | null; data: string } | null>(null);
+  const pendingRef = React.useRef(new Map<string, SaveSnapshot>());
+  const savingProjectRef = React.useRef<string | undefined>(undefined);
+  const lastSavedRef = React.useRef<{ projectId: string; data: string } | null>(null);
 
   const flushPending = React.useCallback(async (): Promise<void> => {
     if (savingProjectRef.current !== undefined || !pendingRef.current.size) return;
@@ -42,7 +43,7 @@ export const useProjectIdentityAutoSave = (
             && prepared.projectId === snapshot.projectId
             && prepared.pendingUploadIconFile === snapshot.pendingUploadIconFile
             && prepared.pendingRemoveImageIcon === snapshot.pendingRemoveImageIcon;
-          const data = await snapshot.prepareSaveData({ silent: true, skipIconChanges });
+          const data = await snapshot.prepareSaveData({ skipIconChanges });
           if (!data) continue;
           prepared = snapshot;
           const serialized = JSON.stringify(data);
@@ -64,8 +65,13 @@ export const useProjectIdentityAutoSave = (
 
   React.useEffect(() => {
     if (!form.hasChanges) lastSavedRef.current = null;
+    if (form.projectId === undefined) {
+      void flushPending();
+      return;
+    }
     if ((!form.hasChanges && savingProjectRef.current !== form.projectId) || !form.name.trim()) {
       pendingRef.current.delete(form.projectId);
+      void flushPending();
       return;
     }
     pendingRef.current.set(form.projectId, {

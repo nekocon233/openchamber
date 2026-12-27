@@ -114,7 +114,11 @@ operation contracts belong to the runtime APIs and source-control modules.
 - An unreadable repository shows Git's diagnostic and retry. Initialization is
   unavailable because failure to read a repository does not establish its
   absence. Home and disk roots also exclude initialization because a repository
-  there would cover every file.
+  there would cover every file. A readable nested repository the user picked
+  shows its own content even when the project root is unreadable, as a worktree
+  inside a bare clone does. An automatic selection keeps the root's diagnostic.
+  `repositoriesKnown` is true for such a pick once discovery has answered:
+  surfaces wait for it to open a file, and an unreadable root never answers.
 - Once a repository becomes readable again, recovery re-reads its binding so a
   `safe.directory` refusal cannot leave a stale blocker behind.
 - Failed durable-operation reads and writes retain the blocker. An immediate
@@ -281,9 +285,42 @@ through merge rows because dropping it breaks continuity between commits.
 ### Why positioned virtual rows and not flow stacking
 
 Changed-file rows use their virtual offsets because variable-height flow rows
-can drift from the computed total height before measurement. Tree actions
-replace statistics on hover to keep row geometry stable; touch layouts show
-both because hover is unavailable.
+can drift from the computed total height before measurement. The offset is
+`top` and not a transform: each transform is its own paint property node, and
+with about 45 rows Chromium spent 8 to 10 ms per frame of a panel animation
+assigning layers, 3 ms with `top` (2026-12-25). Row heights are remembered per
+kind, so a remounted list restores its offset over real heights, and a focused
+row stays mounted with the rows before and after it, so Tab reaches the next
+file after the list was scrolled away. Blur comes before the neighbor has
+focus, so the rows stay until focus has landed. A hidden panel reports a zero
+height, which the virtualizer ignores, or every row would unmount on close. A
+row that is mounted again keeps its known height without a read: the resize
+observer reports every row it starts to observe before that frame paints
+(`useChangeRowVirtualizer`). When a key press removes the focused row, by
+staging the file or marking it reviewed under the unreviewed filter, focus
+moves to the same control of the next file, or of the previous one at the end
+of the list (`useFocusAfterRemovedRow`). The narrow list does the same. Its
+focused row has more buttons than its neighbors, so the review and stage buttons
+are found by name (`data-row-control`). A row draws its review button only once
+it has focus or the pointer, so focus goes to the header first and on to the
+button before the paint. The next row can be far away after a scroll, so the
+list mounts it for the focus (`onNextRow`). It keeps the control because the next
+Space on a review button must not stage a file. A press with the pointer moves
+no focus, so a later Space does not act on a file nobody chose. Tree actions
+replace statistics on hover to keep
+row geometry stable; touch layouts show both because hover is unavailable.
+
+The file tree of Commit, Branch, Pull requests and Last turn (`FileTree` in
+`../diffView/DiffFileNavigation.tsx`) shares this window. It used to mount every
+file and folder row, and the browser walked all of them on every toggle of the
+panel: an 860-file commit was 1,022 rows and 17,000 elements.
+
+### Why a commit's file list is read once
+
+A commit cannot change, so `useGitComparison` keeps its list when the panel
+opens again. Other comparisons are read again, and keep the shown array when
+the answer is identical, so the tree is not rebuilt for nothing. A manual
+refresh always reads.
 
 ### Why retained input focus and not immediate form collapse
 

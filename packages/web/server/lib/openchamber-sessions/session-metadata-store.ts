@@ -1,6 +1,6 @@
 import { asNonEmptyString } from '../shared/guards.js';
 import fsDefault from 'node:fs';
-import pathDefault from 'node:path';
+import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 
@@ -12,6 +12,7 @@ import type { FileStoreOptions } from './contracts.js';
 import type { JsonValue } from '@opencode/client';
 import { isNativeSessionId } from '../native-agents/ids.js';
 import type { NativeAgentsRuntime } from '../native-agents/runtime.js';
+import { createKeyedSerializer } from '../shared/keyed-serializer.js';
 
 const LEGACY_FILE_NAME = 'sessions-metadata.json';
 
@@ -145,7 +146,6 @@ export const createSessionMetadataStore = ({
   prepareTakeover,
   withStoredFields = async (_sessionID, metadata) => metadata,
   fsPromises = fsDefault.promises,
-  path = pathDefault,
   now = Date.now,
 }: SessionMetadataStoreOptions) => {
   const legacyPath = path.join(dataDir, LEGACY_FILE_NAME);
@@ -153,17 +153,7 @@ export const createSessionMetadataStore = ({
   const unmigrated = new Map<string, SessionMetadata>();
   let legacyLoad: Promise<void> | null = null;
 
-  const sessionChains = new Map<string, Promise<void>>();
-  const runForSession = <Result>(id: string, work: () => Promise<Result>) => {
-    const previous = sessionChains.get(id) ?? Promise.resolve();
-    const next = previous.then(work, work);
-    const settled = next.then(() => undefined, () => undefined);
-    sessionChains.set(id, settled);
-    void settled.then(() => {
-      if (sessionChains.get(id) === settled) sessionChains.delete(id);
-    });
-    return next;
-  };
+  const runForSession = createKeyedSerializer();
 
   let fileChain = Promise.resolve();
   const runFileWrite = <Result>(work: () => Promise<Result>) => {

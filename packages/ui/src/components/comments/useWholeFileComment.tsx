@@ -1,6 +1,7 @@
 import React from 'react';
 import type { DiffCommentOrigin } from '@/lib/diffCommentOrigin';
 import { useI18n } from '@/lib/i18n';
+import type { FileCommentPlace, UnfinishedCommentStore } from '@/lib/unfinishedComments';
 import { ReviewDraftCard, ReviewThreadCard } from '@/components/review/ReviewCards';
 import { useChangeRequestReviewContext } from '@/components/review/useChangeRequestReview';
 import {
@@ -19,21 +20,25 @@ export function useWholeFileComment({
   fileLabel,
   origin,
   source = 'diff',
+  kept,
 }: {
   fileLabel: string;
   origin?: DiffCommentOrigin;
   source?: 'diff' | 'file';
+  kept?: { store: UnfinishedCommentStore; place: FileCommentPlace };
 }) {
   const controller = useInlineCommentController<{ start: number; end: number }>({
     source,
+    wholeFile: true,
     fileLabel,
     language: '',
+    kept,
     origin,
     getCodeForRange: () => '',
     toStoreRange: () => ({ startLine: 0, endLine: 0 }),
     fromDraftRange: () => WHOLE_FILE_RANGE,
   });
-  const { drafts, selection, setSelection, commentText, setCommentText, editingDraftId, saveComment, cancel, startEdit, deleteDraft } = controller;
+  const { drafts, selection, setSelection, commentText, commentImages, setCommentText, editingDraftId, hasUnfinished, saveComment, cancel, reset, startEdit, deleteDraft } = controller;
   const { t } = useI18n();
   const fileDrafts = React.useMemo(() => drafts.filter(isWholeFileComment), [drafts]);
   const review = useChangeRequestReviewContext();
@@ -46,9 +51,10 @@ export function useWholeFileComment({
     [fileLabel, review?.state],
   );
 
+  const keepsPerFile = kept !== undefined;
   React.useEffect(() => {
-    cancel();
-  }, [fileLabel, cancel]);
+    if (!keepsPerFile) reset();
+  }, [fileLabel, keepsPerFile, reset]);
 
   const toggle = React.useCallback(() => {
     if (selection) cancel();
@@ -153,7 +159,9 @@ export function useWholeFileComment({
   const editor = selection ? (
     <div className="px-3 py-2">
       <InlineCommentInput
+        key={`${fileLabel}:${editingDraftId ?? ''}`}
         initialText={commentText}
+        initialImages={commentImages}
         onTextChange={setCommentText}
         onSave={(text) => saveComment(text, WHOLE_FILE_RANGE)}
         onCancel={cancel}
@@ -166,5 +174,5 @@ export function useWholeFileComment({
     </div>
   ) : null;
 
-  return { toggle, isOpen: selection !== null, cards, editor };
+  return { toggle, isOpen: selection !== null, hasUnfinished, cards, editor };
 }

@@ -217,19 +217,19 @@ describe('ChatSettings', () => {
       expect(Boolean(host.querySelector('[data-settings-item="chat.session-review-offer"]'))).toBe(true);
       expect(Boolean(host.querySelector('[data-settings-item="chat.session-goal"]'))).toBe(true);
 
-      const recapCheckbox = host.querySelector<HTMLElement>('[data-settings-item="chat.session-recap"] [role="checkbox"]');
+      const recapSwitch = host.querySelector<HTMLElement>('[data-settings-item="chat.session-recap"] [role="switch"]');
       const leads = host.querySelector('[data-settings-item="chat.leads"]');
-      expect(leads?.querySelector('[data-settings-item="sessions.lead-auto-compact"] [role="checkbox"]')).toBeTruthy();
-      const approval = leads?.querySelector<HTMLElement>('[data-settings-item="chat.lead-model-approval"] [role="checkbox"]');
-      if (!approval) throw new Error('Missing lead model approval checkbox');
+      expect(leads?.querySelector('[data-settings-item="sessions.lead-auto-compact"] [role="switch"]')).toBeTruthy();
+      const approval = leads?.querySelector<HTMLElement>('[data-settings-item="chat.lead-model-approval"] [role="switch"]');
+      if (!approval) throw new Error('Missing lead model approval switch');
       expect(approval.getAttribute('aria-checked')).toBe('true');
       await act(async () => approval.click());
       expect(useUIStore.getState().leadModelApprovalEnabled).toBe(false);
-      const suggestionCheckbox = host.querySelector<HTMLElement>('[data-settings-item="chat.session-suggestion"] [role="checkbox"]');
-      if (!recapCheckbox || !suggestionCheckbox) throw new Error('Missing session assist checkboxes on web');
-      await act(async () => recapCheckbox.click());
+      const suggestionSwitch = host.querySelector<HTMLElement>('[data-settings-item="chat.session-suggestion"] [role="switch"]');
+      if (!recapSwitch || !suggestionSwitch) throw new Error('Missing session assist switches on web');
+      await act(async () => recapSwitch.click());
       expect(useUIStore.getState().sessionRecapEnabled).toBe(false);
-      await act(async () => suggestionCheckbox.click());
+      await act(async () => suggestionSwitch.click());
       expect(useUIStore.getState().sessionSuggestionEnabled).toBe(false);
 
       Object.assign(windowInstance, { __VSCODE_CONFIG__: { panelType: 'settings', viewMode: 'editor' } });
@@ -282,17 +282,18 @@ describe('ChatSettings', () => {
     const hideFileRow = host.querySelector<HTMLElement>('[data-settings-item="chat.transcript-hide-file-operations"]');
     expect(hideFileRow).not.toBeNull();
     expect(hideFileRow?.className).not.toContain('ps-6');
-    expect(hideFileRow?.getAttribute('aria-pressed')).toBe('false');
-    expect(hideFileRow?.getAttribute('aria-disabled')).toBeNull();
+    const hideFileControl = hideFileRow?.querySelector<HTMLElement>('[role="checkbox"], [role="switch"]');
+    expect(hideFileControl?.getAttribute('aria-checked')).toBe('false');
+    expect(hideFileControl?.getAttribute('aria-disabled')).toBeNull();
 
     await act(async () => hideFileRow?.click());
     expect(useUIStore.getState().transcriptHideFileOperations).toBe(true);
-    expect(hideFileRow?.getAttribute('aria-pressed')).toBe('true');
+    expect(hideFileControl?.getAttribute('aria-checked')).toBe('true');
 
     await act(async () => {
       useUIStore.setState({ transcriptFileChangesOnly: false });
     });
-    expect(hideFileRow?.getAttribute('aria-disabled')).toBe('true');
+    expect(hideFileControl?.getAttribute('aria-disabled')).toBe('true');
 
     const partialize = useUIStore.persist.getOptions().partialize;
     if (!partialize) throw new Error('Missing persisted slice');

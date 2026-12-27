@@ -21,6 +21,9 @@ import { useGuestsStore } from '@/lib/guests/store';
 import { useFilesViewTabsStore } from '@/stores/useFilesViewTabsStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { GuestIcon } from './GuestRailIcon';
+import { FileEditorSlotPane } from './FileEditorSlotPane';
+import type { FileEditorSlot } from './keptFileEditors';
+import type { useKeptFileEditors } from './useKeptFileEditors';
 import { MovablePane } from './MovablePane';
 import { ContextPanelHeaderSlotProvider, ContextPanelHeaderToolbar } from './contextPanelHeaderSlot';
 import { useDefaultContextZone, useIsEditorWorkspaceLayout } from './workspaceLayout';
@@ -32,6 +35,9 @@ const closeStats = () => useUIStore.getState().setUsageStatsPageOpen(false);
 
 /** One editor instance moves between the classic file panel and the fixed workspace column. */
 export const FileEditorPane: React.FC<{
+  slots: FileEditorSlot[];
+  editors: ReturnType<typeof useKeptFileEditors>;
+  interactive: boolean;
   directoryKey: string;
   classicHost: HTMLElement | null;
   classicVisible: boolean;
@@ -40,7 +46,7 @@ export const FileEditorPane: React.FC<{
   onDiffHostChange: (host: HTMLDivElement | null) => void;
   onDesktopHostChange: (host: HTMLDivElement | null) => void;
   onDesktopHeaderSlotChange: (slot: HTMLDivElement | null) => void;
-}> = ({ directoryKey, classicHost, classicVisible, classicSearchSlot, searchDirectory, onDiffHostChange, onDesktopHostChange, onDesktopHeaderSlotChange }) => {
+}> = ({ slots, editors, interactive, directoryKey, classicHost, classicVisible, classicSearchSlot, searchDirectory, onDiffHostChange, onDesktopHostChange, onDesktopHeaderSlotChange }) => {
   const { t, direction } = useI18n();
   const editorLayout = useIsEditorWorkspaceLayout();
   const isVSCode = useIsVSCodeRuntime();
@@ -65,9 +71,6 @@ export const FileEditorPane: React.FC<{
     || (tab.mode === 'diff' && diffState !== 'closed')
     || (tab.mode === DESKTOP_PANEL_MODE && desktopState !== 'closed')
   ) ?? [];
-  const [loaded, setLoaded] = React.useState(files.length > 0);
-  if (files.length > 0 && !loaded) setLoaded(true);
-
   const search = useWorkspaceSearchLauncher({
     directory: searchDirectory,
     panelDirectory: directoryKey,
@@ -204,8 +207,26 @@ export const FileEditorPane: React.FC<{
         <div className="relative min-h-0 flex-1">
           <div ref={onDiffHostChange} data-editor-diff-host="" className={cn('absolute inset-0', !showsDiff && 'hidden')} />
           <div ref={onDesktopHostChange} data-editor-desktop-host="" className={cn('absolute inset-0', !showsDesktop && 'hidden')} />
-          {loaded && <div {...search.editorKeyHandlers} className={cn('absolute inset-0', (files.length === 0 || showsDiff || showsDesktop || showsStats) && 'hidden')}>
-            <React.Suspense fallback={null}><FilesView editorRef={editorRef} mode="editor-only" visible={files.length > 0 && !showsDiff && !showsDesktop && !showsStats && (editorLayout || classicVisible)} onCloseFile={onCloseFile} /></React.Suspense>
+          {slots.length > 0 && <div {...search.editorKeyHandlers} className={cn('absolute inset-0', (files.length === 0 || showsDiff || showsDesktop || showsStats) && 'hidden')}>
+            {slots.map((slot) => {
+              const shown = slot === editors.shownSlot;
+              return (
+                <FileEditorSlotPane key={slot.id} shown={shown} interactive={interactive}>
+                  <React.Suspense fallback={null}>
+                    <FilesView
+                      editorRef={shown ? editorRef : undefined}
+                      mode="editor-only"
+                      visible={!showsDiff && !showsDesktop && !showsStats && (editorLayout || classicVisible)}
+                      place={slot.place}
+                      parked={!shown}
+                      slotId={slot.id}
+                      onLiveEditorChange={editors.onLiveEditorChange}
+                      onCloseFile={onCloseFile}
+                    />
+                  </React.Suspense>
+                </FileEditorSlotPane>
+              );
+            })}
           </div>}
           {showsStats ? <ErrorBoundary><React.Suspense fallback={null}><UsageStatsView /></React.Suspense></ErrorBoundary> : null}
           {files.length === 0 && !showsDiff && !showsDesktop && !showsStats && <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">

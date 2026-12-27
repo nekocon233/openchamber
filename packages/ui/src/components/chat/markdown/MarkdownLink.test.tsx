@@ -55,7 +55,6 @@ const runtimeApis = (overrides: Pick<RuntimeAPIs, 'runtime' | 'files'> & Partial
   get followUpQueue(): never { return unavailable('followUpQueue'); },
   get nativeAgents(): never { return unavailable('nativeAgents'); },
   get settings(): never { return unavailable('settings'); },
-  get permissions(): never { return unavailable('permissions'); },
   get notifications(): never { return unavailable('notifications'); },
   get sourceControl(): never { return unavailable('sourceControl'); },
   ...overrides,

@@ -36,7 +36,7 @@ describe('handleUiNotificationEvent', () => {
       get sidebarState(): never { return unavailable(); },
       get followUpQueue(): never { return unavailable(); },
       get nativeAgents(): never { return unavailable(); },
-      get permissions(): never { return unavailable(); },
+
       get sourceControl(): never { return unavailable(); },
       get files(): never { return unavailable(); },
       notifications: { notifyAgentCompletion: async (payload?: NotificationPayload) => { if (payload) sent.push(payload); return true; }, canNotify: () => true },
@@ -58,7 +58,6 @@ describe('handleUiNotificationEvent', () => {
       get followUpQueue(): never { return unavailable(); },
       get nativeAgents(): never { return unavailable(); },
       get settings(): never { return unavailable(); },
-      get permissions(): never { return unavailable(); },
       get sourceControl(): never { return unavailable(); },
       get files(): never { return unavailable(); },
       notifications: { notifyAgentCompletion: async (payload?: NotificationPayload) => { if (payload) sent.push(payload); return true; }, canNotify: () => true },

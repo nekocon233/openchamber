@@ -510,11 +510,11 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
           turnId: turnFileRequest.turnId, turnSessionId: turnFileRequest.sessionId, turnDirectory: turnFileRequest.directory });
         return;
       }
-      setTurnFileRequest({ ...turnFileRequest, step: 'changes' });
-      return;
+      return setTurnFileRequest({ ...turnFileRequest, step: 'changes' });
     }
     if (turnFileRequest.step === 'open' || !repository.repositoriesKnown || !currentDirectory) return;
     const holder = findFileRepository(file, repositoryDirectories);
+    if (!holder && !isFilePathWithinDirectory(file, rootDirectory)) return setTurnFileRequest({ ...turnFileRequest, step: 'open' });
     if (!holder && rootIsGitRepo === false && nestedRepos === null) return showWorkingList();
     if (holder && holder !== currentDirectory) {
       if (turnFileRequest.picked) return showWorkingList();
@@ -534,7 +534,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     }
     const listed = turnFileRequest.statusReadFailed ? undefined : closestRepoFile(file, currentDirectory, changeEntries.map((candidate) => candidate.path));
     const entry = changeEntries.find((candidate) => candidate.path === listed);
-    if (entry || turnFileRequest.statusReadFailed || !isFilePathWithinDirectory(file, sessionFolder)) {
+    if (entry || turnFileRequest.statusReadFailed) {
       showWorkingList();
       if (entry) setNavigation({ ownerKey, mode: 'working', route: { type: 'diff', repository: currentDirectory, path: entry.path, staged: isStagedStatusFile(entry) && !isUnstagedStatusFile(entry) } });
     } else setTurnFileRequest({ ...turnFileRequest, step: 'open' });
@@ -943,9 +943,9 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
       <MobileDiffDetail
         key={`${detailDirectory}:${route.staged}:${route.path}`}
         path={detail ? detailPath : route.path}
-        previousPath={selectedFileEntry?.previousPath}
         diff={selectedDiff}
         staged={route.staged}
+        directory={detail?.directory}
         fileExists={!detail || Boolean(selectedFileEntry)}
         unavailableReason={unavailablePath?.key === `${detailDirectory}\u0000${detailPath}` ? unavailablePath.reason : null}
         commentLabel={nestedLabel ? `${nestedLabel}/${detailPath}` : undefined}
@@ -1043,7 +1043,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
   const renderTurn = () => {
     if (turnDiffError) {
       return <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-        <p className="typography-ui-label font-semibold">{t('diffView.state.failedToLoadDiff')}</p>
+        <p className="typography-ui-label font-medium">{t('diffView.state.failedToLoadDiff')}</p>
         <p className="typography-meta text-muted-foreground">{turnDiffError}</p>
         <Button variant="outline" size="lg" onClick={retryTurnDiff}>{t('diffView.actions.retry')}</Button>
       </div>;
@@ -1170,7 +1170,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
           <Button
             variant="outline"
             className={cn('shrink-0', !walkthroughTarget && 'ms-auto')}
-            disabled={reviewFlow.submitting}
+            disabled={reviewFlow.submitting} aria-busy={reviewFlow.submitting}
             onClick={() => setReviewDialogOpen(true)}
             aria-label={t('diffView.actions.reviewAria')}
             style={{ touchAction: 'manipulation' }}
@@ -1277,7 +1277,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         </ChangeRequestReviewContext.Provider>
       ) : mode !== 'working' ? (
         <div className="min-h-0 flex-1">{renderComparison()}</div>
-      ) : working.lists || changeEntries.length > 0 ? (
+      ) : working.lists || working.groups.length > 0 ? (
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="min-h-0 flex-1 overflow-hidden px-2 pt-1">
             {!working.lists && changeEntries.length > 0 && fileFilter.hiddenCount === changeEntries.length ? (

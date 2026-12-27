@@ -1,3 +1,4 @@
+import { isMissingFileError } from '../shared/file-errors.js';
 import { deliverableDevices } from './registered-devices.js';
 import { pairedSessionKey } from './session-key.js';
 import { parsePushKey } from './push-seal.js';
@@ -26,7 +27,7 @@ import type { JsonValue } from './contracts.js';
 import type { PushContent } from './push-seal.js';
 import { beforePushDeadline } from './push-deadline.js';
 import type { PushDeadline } from './push-deadline.js';
-import { hasErrorProperties, isJsonObject, isMissingFile, isNumber, isString } from './inputs.js';
+import { hasErrorProperties, isJsonObject, isNumber, isString } from './inputs.js';
 
 type ApnsEnvironment = 'sandbox' | 'production';
 
@@ -224,7 +225,7 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
       return { version: APNS_TOKENS_VERSION, registrationsByIdentity };
     } catch (error) {
       if (isJsonObject(error) && error.code === UNSUPPORTED_APNS_TOKENS_VERSION) throw error;
-      if (isMissingFile(error)) {
+      if (isMissingFileError(error)) {
         return emptyStore();
       }
       console.warn('Failed to read APNs tokens file:', error);

@@ -1,9 +1,12 @@
 # Session assist
 
-The server generates a short reminder of recent work and an optional next user
-message with Small Model. Results live in `metadata.openchamber.assist` with
-`recap`, `suggestion`, `forMessageID`, and `generatedAt`. The payload shape is
-unchanged; an empty suggestion is a successful outcome.
+The server generates a short reminder of recent work and ready replies to the
+last answer with Small Model. Results live in `metadata.openchamber.assist` with
+`recap`, `replies` (up to three messages), `quote` (the sentence of the answer
+that asks or offers, verbatim), `asked` (the replies answer a question or an
+offer, even when its quote could not be found), `suggestion`, `forMessageID`, and `generatedAt`.
+`suggestion` repeats the first reply for clients older than `replies`, which put
+it in the composer. No replies and no quote is a successful outcome.
 
 ## Ownership
 
@@ -14,6 +17,7 @@ unchanged; an empty suggestion is a successful outcome.
 - `activity.ts` reduces tool parts to the short record of what ran in a turn:
   names and outcomes, never outputs.
 - `prompt.ts` owns the generation instructions and total input budget.
+- `replies.ts` decides which generated replies and quote are safe to show.
 - `../small-model/DOCUMENTATION.md` owns provider/auth resolution, generation,
   output limits, and overflow behavior.
 
@@ -219,6 +223,15 @@ runs while a cold catalog has not published the model yet.
 
 ## Decisions
 
+### Why `replies.ts` drops what the prompt already forbids
+
+A click sends a reply as it stands, so the rules that keep a click safe are code.
+A reply starting with `/` would run a command, and a cut one would send half a
+sentence, so both are dropped whole. The quote must stand in the answer, compared
+without emphasis marks because models drop them; otherwise the replies show and
+nothing is marked. A question found only inside a fenced block belongs to a draft
+for someone else and gets neither.
+
 ### Why a record of what ran and not the tool output
 
 With answer text alone, a turn whose answer could not summarize its work reads
@@ -291,9 +304,9 @@ before work and before writing. The Jev gate is a cost filter under these same
 switches, not a setting of its own: it reads the same three turns as the recap,
 so a recap still follows a closing "thanks" after real work. With both off there are no reads, model calls,
 or writes. With one on, the shared recent context is still available, but only
-that field is requested. An empty suggestion does not erase a valid recap.
+that field is requested. Empty replies do not erase a valid recap.
 
-Freshness has one rule, `getCurrentSessionAssist` in
+Turn-specific replies and sidebar previews use `getCurrentSessionAssist` in
 `packages/ui/src/lib/sessionAssistMetadata.ts`, computed from the session
 record alone so the chat and the sidebar row always agree: the payload is
 current while `generatedAt >= session.time.idle` and the session is not

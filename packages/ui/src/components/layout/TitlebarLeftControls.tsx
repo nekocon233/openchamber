@@ -11,7 +11,7 @@ import { publishTitlebarControlsWidth } from './titlebarControlsWidth';
 import { useTitlebarControlsOverSidebar } from './workspaceLayout';
 
 const ICON_BUTTON_CLASS =
-  'app-region-no-drag inline-flex h-6 w-6 items-center justify-center gap-2 rounded-md typography-ui-label font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors';
+  'app-region-no-drag inline-flex h-6 w-6 items-center justify-center gap-2 rounded-md typography-ui-label font-medium text-muted-foreground hover:text-foreground transition-colors';
 
 /**
  * Native window controls and the app menu stay at the start of the titlebar.

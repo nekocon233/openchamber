@@ -3,7 +3,6 @@ import type { NativeRelayAPI } from '@/lib/native-agents/relay-contract';
 import type {
   ClaudeConnection, ClaudeConnectionWrite, CodexConnection, CodexConnectionWrite,
 } from '@/lib/native-agents/connections';
-import type { WorktreeMetadata } from '@/types/worktree';
 import type { ContextPartMetadata } from '@/lib/messages/contextParts';
 import type { NotificationPayload } from '@/lib/notifications/notificationShapes';
 import type { DesktopSettings } from '@/lib/settings/registry';
@@ -412,22 +411,6 @@ export interface GitPushResult {
   }>;
   repo: string;
   ref: unknown;
-}
-
-export interface GitPullResult {
-  success: boolean;
-  summary: GitCommitSummary;
-  files: string[];
-  insertions: number;
-  deletions: number;
-  conflict?: boolean;
-  conflictFiles?: string[];
-}
-
-export interface GitPullOptions {
-  remote?: string;
-  branch?: string;
-  rebase?: boolean;
 }
 
 export type GitNetworkTransportMode = 'managed' | 'system' | 'anonymous';
@@ -1104,7 +1087,6 @@ interface GitWorktreeAPI {
   list(directory: string): Promise<GitWorktreeInfo[]>;
   validate?(directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeValidationResult>;
   bootstrapStatus?(directory: string): Promise<GitWorktreeBootstrapStatus>;
-  preview?(directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeCreateResult>;
   create?(directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeCreateResult>;
   remove?(directory: string, payload: RemoveGitWorktreePayload): Promise<{ success: boolean }>;
   teardown?(directory: string, payload: TeardownGitWorktreePayload): Promise<{ success: boolean }>;
@@ -1140,21 +1122,12 @@ export interface GitAPI {
   getGitUnpushedBranchCounts(directory: string, branches: string[]): Promise<GitUnpushedBranchCounts>;
   deleteGitBranch(directory: string, payload: GitDeleteBranchPayload): Promise<{ success: boolean }>;
   removeRemote(directory: string, payload: GitRemoveRemotePayload): Promise<{ success: boolean }>;
-  generateCommitMessage?(directory: string, files: string[], options?: { zenModel?: string; providerId?: string; modelId?: string }): Promise<{ message: GeneratedCommitMessage }>;
-  generatePullRequestDescription?(
-    directory: string,
-    payload: { base: string; head: string; context?: string; zenModel?: string; providerId?: string; modelId?: string }
-  ): Promise<GeneratedPullRequestDescription>;
   listGitWorktrees(directory: string): Promise<GitWorktreeInfo[]>;
   validateGitWorktree?(directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeValidationResult>;
   getGitWorktreeBootstrapStatus?(directory: string): Promise<GitWorktreeBootstrapStatus>;
-  previewGitWorktree?(directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeCreateResult>;
   createGitWorktree?(directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeCreateResult>;
   deleteGitWorktree?(directory: string, payload: RemoveGitWorktreePayload): Promise<{ success: boolean }>;
   createGitCommit?(directory: string, message: string, options?: CreateGitCommitOptions): Promise<GitCommitResult>;
-  gitPush?(directory: string, options?: { remote?: string; branch?: string; options?: string[] | Record<string, unknown> }): Promise<GitPushResult>;
-  gitPull?(directory: string, options?: GitPullOptions): Promise<GitPullResult>;
-  gitFetch?(directory: string, options?: { remote?: string; branch?: string }): Promise<{ success: boolean }>;
   planNetworkOperation(request: GitNetworkOperationRequest): Promise<GitNetworkOperationPlan>;
   issueContributorDestination(request: GitContributorDestinationRequest): Promise<GitContributorDestinationSelection>;
   listContributorDestinations(directory: string): Promise<GitContributorDestinationCandidates>;
@@ -1180,7 +1153,7 @@ export interface GitAPI {
   addChangeIdToHead?(directory: string, expectedHead: string): Promise<{ sha: string; changeId: string }>;
   getCommitFiles?(directory: string, hash: string): Promise<GitCommitFilesResponse>;
   getGitCommitDiff?(directory: string, options: GetGitCommitDiffOptions): Promise<GitDiffResponse>;
-  getCommitFileDiff?(directory: string, hash: string, filePath: string, isBinary: boolean): Promise<CommitFileDiffResponse>;
+  getCommitFileDiff?(directory: string, hash: string, filePath: string, isBinary: boolean, previousPath?: string): Promise<CommitFileDiffResponse>;
   getCurrentGitIdentity?(directory: string): Promise<GitIdentitySummary | null>;
   hasLocalIdentity?(directory: string): Promise<boolean>;
   setGitIdentity?(directory: string, profileId: string): Promise<{ success: boolean; profile: GitIdentityProfile | null }>;
@@ -1208,16 +1181,6 @@ export interface GitAPI {
     resolvedCwd: string | null;
   }>;
   resolveRepositoryPrefix?(directory: string): Promise<string>;
-  canonicalizeWorktreeState?(directory: string): Promise<{
-    worktreeRoot: string | null;
-    cwd: string | null;
-    branch: string | null;
-    headState: 'branch' | 'detached' | 'unborn';
-    worktreeStatus: 'pending' | 'ready' | 'missing' | 'invalid' | 'not-a-repo';
-    legacy: boolean;
-    degraded: boolean;
-    attentionReason?: 'merge' | 'rebase' | 'cherry-pick' | 'revert' | 'bisect' | null;
-  }>;
   worktree?: GitWorktreeAPI;
 }
 
@@ -1483,36 +1446,11 @@ export interface SettingsAPI {
   restartOpenCode?: () => Promise<{ restarted: boolean }>;
 }
 
-export interface DirectoryPermissionRequest {
-  path: string;
-}
-
-interface DirectoryPermissionResult {
-  success: boolean;
-  path?: string;
-  error?: string;
-}
-
-export interface StartAccessingResult {
-  success: boolean;
-  error?: string;
-}
-
-export interface PermissionsAPI {
-  requestDirectoryAccess(request: DirectoryPermissionRequest): Promise<DirectoryPermissionResult>;
-  startAccessingDirectory(path: string): Promise<StartAccessingResult>;
-  stopAccessingDirectory(path: string): Promise<StartAccessingResult>;
-}
-
 export type { NotificationPayload };
 
 export interface NotificationsAPI {
   notifyAgentCompletion(payload?: NotificationPayload): Promise<boolean>;
   canNotify?: () => boolean | Promise<boolean>;
-}
-
-interface DiagnosticsAPI {
-  downloadLogs(): Promise<{ fileName: string; content: string }>;
 }
 
 export interface EditorAPI {
@@ -1867,11 +1805,6 @@ export interface PendingPairingRecord {
   usesRelay?: boolean;
 }
 
-export interface RemoteClientCreateResult {
-  client: RemoteClientRecord;
-  token: string;
-}
-
 export interface RemoteClientRevokeResult {
   revoked: boolean;
   client?: RemoteClientRecord;
@@ -1890,7 +1823,6 @@ export interface PairingSessionCreateResult {
 
 export interface ClientAuthAPI extends HubAgentsAPI {
   listClients(): Promise<RemoteClientRecord[]>;
-  createClient(input?: { label?: string }): Promise<RemoteClientCreateResult>;
   createPairingSession(input?: {
     label?: string;
     clientName?: string;
@@ -2249,17 +2181,14 @@ export interface RuntimeAPIs {
   sidebarState: SidebarStateAPI;
   followUpQueue: FollowUpQueueAPI;
   nativeAgents: NativeAgentsAPI;
-  permissions: PermissionsAPI;
   notifications: NotificationsAPI;
   sourceControl: SourceControlAPI;
   trackers?: TrackerAPI;
   linear?: LinearAPI;
   push?: PushAPI;
-  diagnostics?: DiagnosticsAPI;
   clientAuth?: ClientAuthAPI;
   editor?: EditorAPI;
   vscode?: VSCodeAPI;
-  worktrees?: WorktreeMetadata[];
 }
 
 export type RuntimeAPISelector<TValue> = (apis: RuntimeAPIs) => TValue;

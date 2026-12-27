@@ -48,10 +48,6 @@ export type LinkedGuestIssue = {
   linkedAt: number;
 };
 
-const isGuestPull = (entry: { thread?: 'issue' | 'pull' }): boolean => (
-  entry.thread === 'pull'
-);
-
 type LinkedExternalItem = {
   id: string;
   kind: 'external';
@@ -147,11 +143,11 @@ const linkedIssueListSchema = z.array(z.unknown()).catch([]).transform((values) 
 
 export const isLinkedChange = (entry: LinkedIssue): boolean => (
   entry.kind === 'pull'
-  || (entry.kind === 'guest' && isGuestPull(entry))
+  || (entry.kind === 'guest' && entry.thread === 'pull')
   || (entry.kind === 'external' && entry.thread === 'change')
 );
 
-export const buildLinkedIssueId = (owner: string, repo: string, number: number): string =>
+const buildLinkedIssueId = (owner: string, repo: string, number: number): string =>
   `${owner}/${repo}#${number}`;
 
 
@@ -501,7 +497,7 @@ const buildLinkedSidebarIssues = (session: Session | null | undefined, matcher?:
       if (entry.kind === 'tracker') {
         return [{ source: 'linear', key: entry.id, identifier: entry.identifier, url: entry.url, title: entry.title }];
       }
-      if (entry.kind === 'guest' && !isGuestPull(entry)) {
+      if (entry.kind === 'guest' && entry.thread !== 'pull') {
         return [{ source: 'guest', key: entry.id, identifier: entry.identifier, url: entry.url, title: entry.title }];
       }
       if (entry.kind === 'external' && entry.thread === 'issue') {
@@ -602,9 +598,7 @@ export const withLinkedIssue = (
   linked: boolean,
 ): SessionMetadataRecord => {
   const openchamber = isRecord(metadata.openchamber) ? metadata.openchamber : {};
-  const current = Array.isArray(openchamber.linked_issues)
-    ? linkedIssueListSchema.parse(openchamber.linked_issues)
-    : [];
+  const current = linkedIssueListSchema.parse(openchamber.linked_issues);
   const replaced: LinkedIssue[] = [];
   const withoutIssue = current.filter((entry) => {
     const matched = isSameLinkedEntry(entry, issue);

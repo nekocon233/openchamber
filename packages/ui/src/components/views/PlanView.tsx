@@ -11,6 +11,7 @@ import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { OverlayScrollbar } from '@/components/ui/OverlayScrollbar';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { ActionToolbar, type ToolbarAction } from '@/components/ui/action-toolbar';
+import { Banner } from '@/components/ui/banner';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Icon } from '@/components/icon/Icon';
@@ -24,9 +25,9 @@ import { useDeviceInfo } from '@/lib/device';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { createFlexokiCodeMirrorTheme } from '@/lib/codemirror/flexokiTheme';
 import { languageByExtension } from '@/lib/codemirror/languageByExtension';
+import { proseEditing } from '@/lib/codemirror/proseEditing';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useSelectionStore } from '@/sync/selection-store';
-import { useConfigStore } from '@/stores/useConfigStore';
 import { useSessionGoalArmStore } from '@/stores/useSessionGoalArmStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useGitStore } from '@/stores/useGitStore';
@@ -89,7 +90,6 @@ type SelectedLineRange = {
 export const PlanView: React.FC<PlanViewProps> = ({ visible = true, planId = null, onNavigatedToChat, onClose }) => {
   const { t } = useI18n();
   const inPanelHeader = useInContextPanelHeader();
-  const initializeNewOpenChamberSession = useSessionUIStore((state) => state.initializeNewOpenChamberSession);
   const sendMessage = useSessionUIStore((state) => state.sendMessage);
   const setCurrentSession = useSessionUIStore((state) => state.setCurrentSession);
   const gitDirectories = useGitStore((state) => state.directories);
@@ -199,6 +199,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, planId = nul
 
   const commentController = useInlineCommentController<SelectedLineRange>({
     source: 'plan',
+    contentVersion: content,
     fileLabel: commentFileLabel,
     language: 'markdown',
     getCodeForRange: (range) => extractSelectedCode(content, normalizeLineRange(range)),
@@ -208,11 +209,12 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, planId = nul
 
   const {
     drafts: planFileDrafts,
-    commentText,
-    setCommentText,
-    editingDraftId,
     selection: lineSelection,
     setSelection: setLineSelection,
+    commentText,
+    commentImages,
+    setCommentText,
+    editingDraftId,
     saveComment,
     cancel,
     startEdit,
@@ -261,8 +263,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, planId = nul
       if (target.closest('.cm-gutterElement')) return;
       if (target.closest('[data-sonner-toast]') || target.closest('[data-sonner-toaster]')) return;
 
-      if (!commentText.trim()) {
-        setLineSelection(null);
+      if (!editingDraftId && !commentText.trim()) {
         cancel();
       }
     };
@@ -282,12 +283,10 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, planId = nul
   const editorExtensions = React.useMemo(() => {
     const extensions = [createFlexokiCodeMirrorTheme(currentTheme, { fontSize: editorFontSize })];
     const language = languageByExtension('plan.md');
-    if (language) {
-      extensions.push(language);
-    }
-    extensions.push(EditorView.lineWrapping);
+    if (language) extensions.push(language);
+    extensions.push(proseEditing(isMobile));
     return extensions;
-  }, [currentTheme, editorFontSize]);
+  }, [currentTheme, editorFontSize, isMobile]);
 
   const docRef = React.useRef<{
     key: string | null;
@@ -530,7 +529,6 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, planId = nul
           }
           sessionId = sessionResult.id;
           directoryHint = sessionResult.directory ?? sendTargetProject.path;
-          initializeNewOpenChamberSession(sessionResult.id, useConfigStore.getState().agents ?? []);
         }
 
         if (!sessionId) {
@@ -583,7 +581,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, planId = nul
         setIsPlanSendSubmitting(false);
       }
     },
-    [canCreateWorktree, content, inChat, initializeNewOpenChamberSession, loadedProjectPlanPath, pendingPlanSend, project, routeToChat, savedPlanId, sendMessage, sendPromptTitle, setCurrentSession, t]
+    [canCreateWorktree, content, inChat, loadedProjectPlanPath, pendingPlanSend, project, routeToChat, savedPlanId, sendMessage, sendPromptTitle, setCurrentSession, t]
   );
 
   const blockWidgets = React.useMemo(() => {
@@ -591,6 +589,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, planId = nul
       drafts: planFileDrafts,
       editingDraftId,
       commentText,
+      commentImages,
       onTextChange: setCommentText,
       selection: lineSelection,
       isDragging,
@@ -599,13 +598,10 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, planId = nul
       mapDraftToRange: (draft) => ({ start: draft.startLine, end: draft.endLine }),
       onSave: handleSaveComment,
       onCancel: handleCancelComment,
-      onEdit: (draft) => {
-        startEdit(draft);
-        setLineSelection({ start: draft.startLine, end: draft.endLine });
-      },
+      onEdit: startEdit,
       onDelete: deleteDraft,
     });
-  }, [commentText, deleteDraft, editingDraftId, handleCancelComment, handleSaveComment, isDragging, lineSelection, planFileDrafts, planFileLabel, setCommentText, setLineSelection, startEdit]);
+  }, [handleCancelComment, commentImages, commentText, deleteDraft, editingDraftId, handleSaveComment, isDragging, lineSelection, planFileDrafts, planFileLabel, setCommentText, setLineSelection, startEdit]);
 
   const handleRunOnSeveralModels = React.useCallback(async () => {
     if (!project || !savedPlanId || inChat) return;
@@ -677,17 +673,13 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, planId = nul
               <div className="flex min-w-0 items-center gap-2">
                 <span className="min-w-0 truncate typography-ui-label font-medium" dir="auto">{parsedTitle}</span>
                 {planLink?.progress ? <PlanProgressLabel progress={planLink.progress} /> : null}
+                {loadError || saveError ? (
+                  <span role="alert" className="flex min-w-0 shrink-[2] items-center gap-1 typography-micro text-foreground" title={[loadError, saveError].filter(Boolean).join('\n')}>
+                    <Icon name="error-warning" className="size-3.5 shrink-0 text-[var(--status-error)]" />
+                    <span className="truncate">{t(saveError ? 'planView.error.saveFailed' : 'planView.error.loadFailed')}</span>
+                  </span>
+                ) : null}
               </div>
-              {loadError ? (
-                <div className="typography-micro text-[color:var(--status-error)] truncate" title={loadError}>
-                  {t('planView.error.loadFailed')}
-                </div>
-              ) : null}
-              {saveError ? (
-                <div className="typography-micro text-[color:var(--status-error)] truncate" title={saveError}>
-                  {t('planView.error.saveFailed')}
-                </div>
-              ) : null}
             </div>
           )}
           status={hasDocument ? (
@@ -787,12 +779,9 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, planId = nul
                     />
                     <ErrorBoundary
                       fallback={
-                        <div className="rounded-md border border-destructive/20 bg-destructive/10 px-3 py-2">
-                          <div className="mb-1 font-medium text-destructive">{t('planView.error.previewUnavailable')}</div>
-                          <div className="text-sm text-muted-foreground">
-                            {t('planView.error.switchToEditMode')}
-                          </div>
-                        </div>
+                        <Banner tone="error" title={t('planView.error.previewUnavailable')}>
+                          {t('planView.error.switchToEditMode')}
+                        </Banner>
                       }
                     >
                       <SimpleMarkdownRenderer content={previewContent} documentAssets={markdownDocumentAssets} className="typography-markdown-body" frontmatter="properties" enableFileReferences={false} hostsDiagramPreview />

@@ -63,6 +63,19 @@ type OpenAiUsagePayload = {
   };
 };
 
+type QuotaDependencies = {
+  readAuth?: () => AuthFile | Promise<AuthFile>;
+  fetchImpl?: (url: string, options: RequestInit) => Promise<Response>;
+};
+
+const quotaRequestError = (error: unknown, timeoutSignal: AbortSignal): string => {
+  const isTimeout = error instanceof DOMException
+    && (error.name === 'TimeoutError' || (error.name === 'AbortError' && timeoutSignal.aborted));
+  if (isTimeout) return 'Request timed out';
+  if (error instanceof SyntaxError) return 'Invalid response from provider';
+  return error instanceof Error ? error.message : 'Request failed';
+};
+
 type ZaiLimit = {
   type?: string;
   number?: number;
@@ -79,7 +92,7 @@ const formatZaiCreditAmount = (value: number): string => {
   return `${Math.round(value / 100) / 10}k`;
 };
 
-const formatZaiCreditValueLabel = (limit: ZaiLimit | ZhipuaiLimit): string | null => {
+const formatZaiCreditValueLabel = (limit: ZaiLimit): string | null => {
   const used = toNumber(limit.currentValue);
   const total = toNumber(limit.usage);
   if (used === null || total === null) return null;
@@ -115,28 +128,7 @@ type ZaiGiftResetUsePayload = {
   success?: boolean;
 };
 
-type ZhipuaiLimit = {
-  type?: string;
-  unit?: number;
-  number?: number;
-  usage?: number;
-  currentValue?: number;
-  remaining?: number;
-  percentage?: number;
-  nextResetTime?: number;
-};
-
-type ZhipuaiPayload = {
-  code?: number | null;
-  msg?: string | null;
-  success?: boolean;
-  data?: {
-    limits?: ZhipuaiLimit[];
-    level?: string;
-  };
-};
-
-const zaiCreditAmounts = (limit: ZaiLimit | ZhipuaiLimit): UsageWindow['credits'] => {
+const zaiCreditAmounts = (limit: ZaiLimit): UsageWindow['credits'] => {
   const used = toNumber(limit.currentValue);
   const total = toNumber(limit.usage);
   const remaining = toNumber(limit.remaining);
@@ -144,7 +136,7 @@ const zaiCreditAmounts = (limit: ZaiLimit | ZhipuaiLimit): UsageWindow['credits'
   return remaining === null || remaining < 0 ? { used, limit: total } : { used, limit: total, remaining };
 };
 
-const resolveZhipuaiUsedPercent = (limit: ZhipuaiLimit): number | null => {
+const resolveZhipuaiUsedPercent = (limit: ZaiLimit): number | null => {
   const percentage = toNumber(limit.percentage);
   if (percentage !== null) {
     return percentage;
@@ -155,7 +147,7 @@ const resolveZhipuaiUsedPercent = (limit: ZhipuaiLimit): number | null => {
   return Math.round((used / total) * 100);
 };
 
-const zhipuaiEnvelopeError = (payload: ZhipuaiPayload): string | null => {
+const zhipuaiEnvelopeError = (payload: ZaiPayload): string | null => {
   const code = payload?.code;
   if (payload?.success !== false && !(code !== undefined && code !== null && code !== 200)) {
     return null;
@@ -303,7 +295,8 @@ const toTimestamp = (value: unknown): number | null => {
     return value < 1_000_000_000_000 ? value * 1000 : value;
   }
   if (typeof value === 'string') {
-    const parsed = Date.parse(value);
+    // Cursor sends its billing dates as epoch milliseconds in a string.
+    const parsed = /^\d{13}$/.test(value) ? Number(value) : Date.parse(value);
     return Number.isNaN(parsed) ? null : parsed;
   }
   return null;
@@ -333,10 +326,8 @@ const openCodeZenCredential = (auth: AuthFile): OpenCodeZenCredential | null => 
   if (consoleCredential) {
     return { accessToken: consoleCredential.accessToken, orgID: consoleCredential.orgID };
   }
-  const entry = normalizeAuthEntry(getAuthEntry(auth, ['opencode']));
-  if (!entry || entry.type === 'oauth') return null;
-  const key = asNonEmptyString(entry.key) ?? asNonEmptyString(entry.token);
-  return key ? { apiKey: key } : null;
+  const key = openCodeGoKey(auth, 'opencode');
+  return key ? { apiKey: key.apiKey } : null;
 };
 
 const formatResetTime = (timestamp: number) => {
@@ -428,7 +419,6 @@ const resolveXaiAuth = (auth: AuthFile): XaiAuthEntry | null => {
     type: 'oauth',
     ...(access ? { access } : {}),
     ...(refresh ? { refresh } : {}),
-    ...(entry.expires !== undefined ? { expires: entry.expires } : {}),
   };
 };
 
@@ -446,11 +436,11 @@ const jwtExpiryMilliseconds = (accessToken: string): number | null => {
   }
 };
 
-const xaiAccessExpired = (entry: XaiAuthEntry, now = Date.now()): boolean => {
+const xaiAccessExpired = (entry: XaiAuthEntry): boolean => {
   const access = asNonEmptyString(entry.access);
   if (!access) return true;
 
-  const expiryDeadline = now + XAI_ACCESS_EXPIRY_SKEW_MS;
+  const expiryDeadline = Date.now() + XAI_ACCESS_EXPIRY_SKEW_MS;
   const storedExpiry = Number(entry.expires);
   if (Number.isFinite(storedExpiry) && storedExpiry <= expiryDeadline) {
     return true;
@@ -1196,11 +1186,6 @@ const fetchCopilotAddonQuota = async (): Promise<ProviderResult> => {
   }
 };
 
-type KimiQuotaDependencies = {
-  readAuth?: () => AuthFile | Promise<AuthFile>;
-  fetchImpl?: (url: string, options: RequestInit) => Promise<Response>;
-};
-
 const MOONSHOT_BALANCE_URL = 'https://api.moonshot.ai/v1/users/me/balance';
 
 const kimiRequestSignal = (refreshSignal: AbortSignal): AbortSignal => {
@@ -1249,7 +1234,7 @@ const fetchMoonshotBalanceWindows = async (
   }
 };
 
-export const fetchKimiQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetch }: KimiQuotaDependencies = {}): Promise<ProviderResult> => {
+export const fetchKimiQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetch }: QuotaDependencies = {}): Promise<ProviderResult> => {
   const apiKeys = collectKimiApiKeys(await readAuth());
 
   if (apiKeys.length === 0) {
@@ -1477,7 +1462,7 @@ const OLLAMA_ME_URL = 'https://ollama.com/api/me';
 
 const fetchOllamaCloudUsage = async (
   apiKey: string,
-  fetchImpl: (url: string, init: RequestInit) => Promise<Response> = fetch,
+  fetchImpl: (url: string, init: RequestInit) => Promise<Response>,
 ): Promise<Record<string, UsageWindow>> => {
   const response = await fetchImpl(OLLAMA_BALANCE_URL, {
     method: 'GET',
@@ -1527,7 +1512,7 @@ const fetchOllamaCloudUsage = async (
 
 const fetchOllamaCloudPlan = async (
   apiKey: string,
-  fetchImpl: (url: string, init: RequestInit) => Promise<Response> = fetch,
+  fetchImpl: (url: string, init: RequestInit) => Promise<Response>,
 ): Promise<string | null> => {
   const response = await fetchImpl(OLLAMA_ME_URL, {
     method: 'POST',
@@ -1679,7 +1664,7 @@ const fetchCursorQuota = async (): Promise<ProviderResult> => {
       const planName = (plan?.planInfo as Record<string, unknown> | undefined)?.planName;
       return buildResult({ providerId: 'cursor', providerName: planName ? `Cursor ${String(planName)}` : 'Cursor', ok: true, configured: true, usage: { windows } });
     }
-    const planUsage = (usage.planUsage as Record<string, unknown> | undefined) ?? {};
+    const planUsage = usage.planUsage as Record<string, unknown>;
     const usedPercent = toNumber(planUsage.totalPercentUsed);
     return buildResult({ providerId: 'cursor', providerName: 'Cursor', ok: true, configured: true, usage: { windows: { billing_cycle: toUsageWindow({ usedPercent, windowSeconds: null, resetAt: toTimestamp(usage.billingCycleEnd) }) } } });
   } catch (error) { return buildResult({ providerId: 'cursor', providerName: 'Cursor', ok: false, configured: true, error: error instanceof Error ? error.message : 'Request failed' }); }
@@ -1849,18 +1834,12 @@ const fetchOpenRouterQuota = async (): Promise<ProviderResult> => {
       usage: { windows },
     });
   } catch (error) {
-    const isTimeout = error instanceof DOMException && (error.name === 'TimeoutError' || (error.name === 'AbortError' && timeoutSignal.aborted));
-    const isParseError = error instanceof SyntaxError;
     return buildResult({
       providerId: 'openrouter',
       providerName: 'OpenRouter',
       ok: false,
       configured: true,
-      error: isTimeout
-        ? 'Request timed out'
-        : isParseError
-          ? 'Invalid response from provider'
-          : error instanceof Error ? error.message : 'Request failed',
+      error: quotaRequestError(error, timeoutSignal),
     });
   }
 };
@@ -2131,7 +2110,7 @@ const fetchZhipuaiCodingPlanQuota = async (): Promise<ProviderResult> => {
       });
     }
 
-    const payload = await response.json() as ZhipuaiPayload;
+    const payload = await response.json() as ZaiPayload;
 
     const failure = zhipuaiEnvelopeError(payload);
     if (failure) {
@@ -2417,18 +2396,12 @@ const fetchWaferQuota = async (): Promise<ProviderResult> => {
       usage: { windows },
     });
   } catch (error) {
-    const isTimeout = error instanceof DOMException && error.name === 'AbortError' && timeoutSignal.aborted;
-    const isParseError = error instanceof SyntaxError;
     return buildResult({
       providerId: 'wafer',
       providerName: 'Wafer.ai',
       ok: false,
       configured: true,
-      error: isTimeout
-        ? 'Request timed out'
-        : isParseError
-          ? 'Invalid response from provider'
-          : (error instanceof Error ? error.message : 'Request failed'),
+      error: quotaRequestError(error, timeoutSignal),
     });
   }
 };
@@ -2563,18 +2536,12 @@ const fetchNeuralwattQuota = async (): Promise<ProviderResult> => {
       usage: { windows },
     });
   } catch (error) {
-    const isTimeout = error instanceof DOMException && error.name === 'AbortError' && timeoutSignal.aborted;
-    const isParseError = error instanceof SyntaxError;
     return buildResult({
       providerId: 'neuralwatt',
       providerName: 'NeuralWatt',
       ok: false,
       configured: true,
-      error: isTimeout
-        ? 'Request timed out'
-        : isParseError
-          ? 'Invalid response from provider'
-          : (error instanceof Error ? error.message : 'Request failed'),
+      error: quotaRequestError(error, timeoutSignal),
     });
   }
 };
@@ -2587,12 +2554,7 @@ const CLINE_WINDOW_KINDS = new Map<string, ClineWindowKind>([
   ['monthly', { key: 'monthly', windowSeconds: null }],
 ]);
 
-type ClineQuotaDependencies = {
-  readAuth?: () => AuthFile | Promise<AuthFile>;
-  fetchImpl?: (url: string, options: RequestInit) => Promise<Response>;
-};
-
-export const fetchClinePassQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetch }: ClineQuotaDependencies = {}): Promise<ProviderResult> => {
+export const fetchClinePassQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetch }: QuotaDependencies = {}): Promise<ProviderResult> => {
   const auth = await readAuth();
   const entry = normalizeAuthEntry(getAuthEntry(auth, ['cline-pass']));
   const apiKey = asNonEmptyString(entry?.key) ?? asNonEmptyString(entry?.token);
@@ -2670,32 +2632,20 @@ export const fetchClinePassQuota = async ({ readAuth = readOpenCodeCredentials, 
       usage: { windows },
     });
   } catch (error) {
-    const isTimeout = error instanceof DOMException && (
-      error.name === 'TimeoutError' || (error.name === 'AbortError' && timeoutSignal.aborted)
-    );
-    const isParseError = error instanceof SyntaxError;
     return buildResult({
       providerId: 'cline-pass',
       providerName: 'ClinePass',
       ok: false,
       configured: true,
-      error: isTimeout
-        ? 'Request timed out'
-        : isParseError
-          ? 'Invalid response from provider'
-          : (error instanceof Error ? error.message : 'Request failed'),
+      error: quotaRequestError(error, timeoutSignal),
     });
   }
 };
 
 const DEEPINFRA_ME_URL = 'https://api.deepinfra.com/v1/me?checklist=true';
 
-type DeepinfraQuotaDependencies = {
-  readAuth?: () => AuthFile | Promise<AuthFile>;
-};
-
-const fetchDeepinfraQuota = async ({ readAuth = readOpenCodeCredentials }: DeepinfraQuotaDependencies = {}): Promise<ProviderResult> => {
-  const auth = await readAuth();
+const fetchDeepinfraQuota = async (): Promise<ProviderResult> => {
+  const auth = await readOpenCodeCredentials();
   const entry = normalizeAuthEntry(getAuthEntry(auth, ['deepinfra', 'deep-infra', 'deep_infra'])) as Record<string, unknown> | null;
   const apiKey = (entry?.key as string | undefined) ?? (entry?.token as string | undefined);
 
@@ -2769,20 +2719,12 @@ const fetchDeepinfraQuota = async ({ readAuth = readOpenCodeCredentials }: Deepi
       usage: { windows },
     });
   } catch (error) {
-    const isTimeout = error instanceof DOMException && (
-      error.name === 'TimeoutError' || (error.name === 'AbortError' && timeoutSignal.aborted)
-    );
-    const isParseError = error instanceof SyntaxError;
     return buildResult({
       providerId: 'deepinfra',
       providerName: 'DeepInfra',
       ok: false,
       configured: true,
-      error: isTimeout
-        ? 'Request timed out'
-        : isParseError
-          ? 'Invalid response from provider'
-          : (error instanceof Error ? error.message : 'Request failed'),
+      error: quotaRequestError(error, timeoutSignal),
     });
   }
 };
@@ -2872,20 +2814,12 @@ const fetchDeepseekQuota = async (): Promise<ProviderResult> => {
       usage: { windows },
     });
   } catch (error) {
-    const isTimeout = error instanceof DOMException && (
-      error.name === 'TimeoutError' || (error.name === 'AbortError' && timeoutSignal.aborted)
-    );
-    const isParseError = error instanceof SyntaxError;
     return buildResult({
       providerId: 'deepseek',
       providerName: 'DeepSeek',
       ok: false,
       configured: true,
-      error: isTimeout
-        ? 'Request timed out'
-        : isParseError
-          ? 'Invalid response from provider'
-          : (error instanceof Error ? error.message : 'Request failed'),
+      error: quotaRequestError(error, timeoutSignal),
     });
   }
 };
@@ -2922,12 +2856,7 @@ const getHyperApiKey = (auth: AuthFile) => {
   return asNonEmptyString(entry?.key) ?? asNonEmptyString(entry?.token);
 };
 
-type HyperQuotaDependencies = {
-  readAuth?: () => AuthFile | Promise<AuthFile>;
-  fetchImpl?: (url: string, options: RequestInit) => Promise<Response>;
-};
-
-export const fetchHyperQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetch }: HyperQuotaDependencies = {}): Promise<ProviderResult> => {
+export const fetchHyperQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetch }: QuotaDependencies = {}): Promise<ProviderResult> => {
   const apiKey = getHyperApiKey(await readAuth());
 
   if (!apiKey) {
@@ -3003,20 +2932,12 @@ export const fetchHyperQuota = async ({ readAuth = readOpenCodeCredentials, fetc
       usage: { windows },
     });
   } catch (error) {
-    const isTimeout = error instanceof DOMException && (
-      error.name === 'TimeoutError' || (error.name === 'AbortError' && timeoutSignal.aborted)
-    );
-    const isParseError = error instanceof SyntaxError;
     return buildResult({
       providerId: 'hyper',
       providerName: 'Charm Hyper',
       ok: false,
       configured: true,
-      error: isTimeout
-        ? 'Request timed out'
-        : isParseError
-          ? 'Invalid response from provider'
-          : (error instanceof Error ? error.message : 'Request failed'),
+      error: quotaRequestError(error, timeoutSignal),
     });
   }
 };
@@ -3110,20 +3031,12 @@ export const fetchZenmuxQuota = async ({
       usage: { windows },
     });
   } catch (error) {
-    const isTimeout = error instanceof DOMException && (
-      error.name === 'TimeoutError' || (error.name === 'AbortError' && timeoutSignal.aborted)
-    );
-    const isParseError = error instanceof SyntaxError;
     return buildResult({
       providerId: 'zenmux',
       providerName: 'ZenMux',
       ok: false,
       configured: true,
-      error: isTimeout
-        ? 'Request timed out'
-        : isParseError
-          ? 'Invalid response from provider'
-          : (error instanceof Error ? error.message : 'Request failed'),
+      error: quotaRequestError(error, timeoutSignal),
     });
   }
 };
@@ -3251,27 +3164,14 @@ export const fetchKiloQuota = async ({
       usage: { windows },
     });
   } catch (error) {
-    const isTimeout = error instanceof DOMException && (
-      error.name === 'TimeoutError' || (error.name === 'AbortError' && timeoutSignal.aborted)
-    );
-    const isParseError = error instanceof SyntaxError;
     return buildResult({
       providerId: 'kilo',
       providerName: 'Kilo Code',
       ok: false,
       configured: true,
-      error: isTimeout
-        ? 'Request timed out'
-        : isParseError
-          ? 'Invalid response from provider'
-          : (error instanceof Error ? error.message : 'Request failed'),
+      error: quotaRequestError(error, timeoutSignal),
     });
   }
-};
-
-type XaiQuotaDependencies = {
-  readAuth?: () => AuthFile | Promise<AuthFile>;
-  fetchImpl?: (url: string, options: RequestInit) => Promise<Response>;
 };
 
 const fetchOpenCodeGoQuota = async (): Promise<ProviderResult> => {
@@ -3302,7 +3202,7 @@ const fetchOpenCodeGoQuota = async (): Promise<ProviderResult> => {
   }
 };
 
-export const fetchXaiQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetch }: XaiQuotaDependencies = {}): Promise<ProviderResult> => {
+export const fetchXaiQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetch }: QuotaDependencies = {}): Promise<ProviderResult> => {
   try {
     const entry = resolveXaiAuth(await readAuth());
     if (!entry) {

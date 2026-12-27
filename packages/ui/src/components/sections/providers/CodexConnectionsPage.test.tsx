@@ -94,7 +94,7 @@ const advanceDebounce = async () => {
 };
 
 const checkbox = () => {
-  const node = container?.querySelector('[data-settings-item="providers.codex-background-wakeup"] button, [data-settings-item="providers.codex-background-wakeup"] [role="checkbox"], [data-settings-item="providers.codex-background-wakeup"] input');
+  const node = container?.querySelector('[data-settings-item="providers.codex-background-wakeup"] :is([role="checkbox"], [role="switch"])');
   return node instanceof browser.HTMLElement || node instanceof HTMLElement ? node : null;
 };
 

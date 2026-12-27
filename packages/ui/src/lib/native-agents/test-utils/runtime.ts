@@ -91,7 +91,6 @@ export const createTestRuntimeAPIs = (
   get git() { return untouchable(); },
   get files() { return untouchable(); },
   get settings() { return untouchable(); },
-  get permissions() { return untouchable(); },
   get notifications() { return untouchable(); },
   get sourceControl() { return untouchable(); },
   get sidebarState() { return others.sidebarState ?? disabledSidebarState; },

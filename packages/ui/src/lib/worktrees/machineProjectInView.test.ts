@@ -40,7 +40,7 @@ const apis: RuntimeAPIs = {
   get files() { return unavailable(); }, get settings() { return unavailable(); },
   get sidebarState() { return unavailable(); }, get followUpQueue() { return unavailable(); },
   get nativeAgents() { return unavailable(); },
-  get permissions() { return unavailable(); }, get notifications() { return unavailable(); },
+  get notifications() { return unavailable(); },
   get sourceControl() { return unavailable(); },
 };
 

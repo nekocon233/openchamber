@@ -616,6 +616,7 @@ describe('ui auth client credential seam', () => {
     const auth = createUiAuth({
       password: 'secret',
       sessionTtlMs: 123_000,
+      getServerId: async () => 'server-1',
       clientAuthController: {
         createClient: async (input) => {
           createClientInput = input;
@@ -649,6 +650,7 @@ describe('ui auth client credential seam', () => {
     await auth.handleSessionCreate(req, res);
 
     expect(res.body.clientToken).toBe('client-token');
+    expect(res.body.serverId).toBe('server-1');
     expect(createClientInput.fallbackLabel).toBe('OpenChamber Desktop');
     const expiresAt = Date.parse(createClientInput.expiresAt);
     expect(expiresAt).toBeGreaterThanOrEqual(before + 122_000);
@@ -804,7 +806,7 @@ describe('ui auth login rate limit', () => {
         ip: forwardedFor,
         socket: { remoteAddress: '::ffff:192.168.1.50' },
         headers: { host: '127.0.0.1:3000', 'x-forwarded-for': forwardedFor },
-        body: { password: 'wrong' },
+        body: { password: '' },
       };
       const res = createResponse();
       await auth.handleSessionCreate(req, res);
@@ -829,7 +831,7 @@ describe('ui auth login rate limit', () => {
         ip: forwardedFor,
         socket: { remoteAddress: '127.0.0.1' },
         headers: { host: '127.0.0.1:3000', 'x-forwarded-for': forwardedFor },
-        body: { password: 'wrong' },
+        body: { password: '' },
       };
       const res = createResponse();
       await auth.handleSessionCreate(req, res);
@@ -853,7 +855,7 @@ describe('ui auth login rate limit', () => {
         ip: forwardedFor,
         socket: { remoteAddress: 'fe80::1' },
         headers: { host: '127.0.0.1:3000', 'x-forwarded-for': forwardedFor },
-        body: { password: 'wrong' },
+        body: { password: '' },
       };
       const res = createResponse();
       await auth.handleSessionCreate(req, res);
@@ -879,7 +881,7 @@ describe('ui auth login rate limit', () => {
         ip: forwardedFor ?? '127.0.0.1',
         socket: { remoteAddress: '127.0.0.1' },
         headers: { host: '127.0.0.1:3000', ...headers },
-        body: { password: 'wrong' },
+        body: { password: '' },
       };
       consumeRelayProof(req);
       const res = createResponse();
@@ -916,7 +918,7 @@ describe('ui auth login rate limit', () => {
           ip: forwardedFor,
           socket: { remoteAddress: peer },
           headers: { host: '127.0.0.1:3000', 'x-forwarded-for': forwardedFor },
-          body: { password: 'wrong' },
+          body: { password: '' },
         };
         const res = createResponse();
         await auth.handleSessionCreate(req, res);
@@ -951,7 +953,7 @@ describe('ui auth login rate limit', () => {
           headers: { host: '127.0.0.1:3000' },
           body: index % 2 === 0
             ? { response: { id: 'invalid-passkey-credential' } }
-            : { password: 'wrong' },
+            : { password: '' },
         };
         const res = createResponse();
         if (index % 2 === 0) {

@@ -1,13 +1,28 @@
 import { GLOBAL_EVENT_SOURCE_NATIVE, GLOBAL_EVENT_SOURCE_OPENCODE } from './global-hub.js';
 import { sendMessageStreamWsFrame, sendMessageStreamWsHeartbeat, sendSerializedMessageStreamWsFrame, serializeMessageStreamWsEvent } from './protocol.js';
 import type { BridgeOptions, GlobalReadyFrame, InitialStreamError, StreamSocket, WsHeartbeat } from './contracts.js';
-import type { GlobalMessageStreamHub, ReplayEntry } from './global-hub.js';
+import type { GlobalMessageStreamHub, GlobalStreamEvent, ReplayEntry } from './global-hub.js';
+import { startAlignedInterval } from './aligned-interval.js';
+import { createDeltaHold } from './delta-hold.js';
+import { isJsonObject } from './guards.js';
+import { z } from 'zod';
 import type { UpstreamResponse } from './upstream-reader.js';
 
 interface GlobalBridgeOptions extends BridgeOptions {
   globalHub: GlobalMessageStreamHub;
   ownsGlobalHub: boolean;
 }
+
+const reasoningMessageSchema = z.object({ type: z.literal('reasoning'), live: z.boolean() });
+
+const readReasoningMessage = (data: Buffer | ArrayBuffer | Buffer[]) => {
+  try {
+    const parsed = reasoningMessageSchema.safeParse(JSON.parse(String(data)));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+};
 
 function shouldTriggerUpstreamHealthCheck(upstream: UpstreamResponse | null) {
   if (!upstream) {
@@ -33,12 +48,45 @@ export function createGlobalMessageStreamWsBridge({
   const clientLastEventIds = new Map<StreamSocket, string>();
   const scopedGapClients = new WeakSet<StreamSocket>();
   const readyClients = new Set<StreamSocket>();
+  const deltaHolds = new Map<StreamSocket, ReturnType<typeof createDeltaHold>>();
 
   const removeClient = (socket: StreamSocket) => {
     clients.delete(socket);
     clientLastEventIds.delete(socket);
     readyClients.delete(socket);
     wsClients.delete(socket);
+    const hold = deltaHolds.get(socket);
+    deltaHolds.delete(socket);
+    hold?.flush();
+  };
+
+  const sharedFrames = new WeakMap<object, () => string>();
+
+  const sendEvent = (socket: StreamSocket, event: GlobalStreamEvent) => {
+    const hold = deltaHolds.get(socket);
+    if (hold) {
+      if (isJsonObject(event.payload)) sharedFrames.set(event.payload, event.serialize);
+      hold.push(event, event.visibility);
+      return;
+    }
+    if (!sendSerializedMessageStreamWsFrame(socket, event.serialize())) removeClient(socket);
+  };
+
+  const holdDeltas = (socket: StreamSocket, reasoningLive: boolean) => {
+    const hold = createDeltaHold({
+      reasoningLive,
+      emit: ({ payload, directory, eventId }) => {
+        if (!deltaHolds.has(socket)) return;
+        const shared = isJsonObject(payload) ? sharedFrames.get(payload) : undefined;
+        const frame = shared?.() ?? serializeMessageStreamWsEvent(payload, { directory: directory ?? null, eventId });
+        if (!sendSerializedMessageStreamWsFrame(socket, frame)) removeClient(socket);
+      },
+    });
+    deltaHolds.set(socket, hold);
+    socket.on('message', (data) => {
+      const message = readReasoningMessage(data);
+      if (message) hold.setReasoningLive(message.live);
+    });
   };
 
   const replayEvents = (socket: StreamSocket, entries: ReplayEntry[]) => {
@@ -113,7 +161,7 @@ export function createGlobalMessageStreamWsBridge({
 
   const unsubscribeEvent = globalHub.subscribeEvent((event) => {
     const { payload } = event;
-    broadcastSerialized(event.serialize());
+    for (const socket of Array.from(readyClients)) sendEvent(socket, event);
 
     processForwardedEventPayload(payload, (syntheticPayload) => {
       if (readyClients.size === 0) return;
@@ -129,6 +177,7 @@ export function createGlobalMessageStreamWsBridge({
           continue;
         }
 
+        deltaHolds.get(socket)?.flush();
         const sent = sendMessageStreamWsFrame(socket, {
           type: 'ready',
           scope: 'global',
@@ -174,9 +223,11 @@ export function createGlobalMessageStreamWsBridge({
     requestedLastEventId = '',
     scopedGaps = false,
     heartbeat = { intervalMs: heartbeatIntervalMs, upstreamAware: false },
-  }: { requestedLastEventId?: string; heartbeat?: WsHeartbeat; scopedGaps?: boolean } = {}) => {
+    heldDeltas = null,
+  }: { requestedLastEventId?: string; heartbeat?: WsHeartbeat; scopedGaps?: boolean; heldDeltas?: { reasoningLive: boolean } | null } = {}) => {
     if (scopedGaps) scopedGapClients.add(socket);
-    const heartbeatInterval = setInterval(() => {
+    if (heldDeltas) holdDeltas(socket, heldDeltas.reasoningLive);
+    const stopHeartbeat = startAlignedInterval(() => {
       if (globalHub.isConnected()) {
         sendMessageStreamWsHeartbeat(socket);
       } else if (heartbeat.upstreamAware) {
@@ -185,7 +236,7 @@ export function createGlobalMessageStreamWsBridge({
     }, heartbeat.intervalMs);
 
     socket.on('close', () => {
-      clearInterval(heartbeatInterval);
+      stopHeartbeat();
       removeClient(socket);
       stopHubIfUnused();
     });

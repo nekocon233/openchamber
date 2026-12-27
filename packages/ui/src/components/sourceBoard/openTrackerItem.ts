@@ -29,6 +29,7 @@ import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUISto
 import { useWorkspaceViewStateStore, workspaceViewKey } from '@/stores/useWorkspaceViewStateStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { joinProjectPath } from '@/lib/source-control/projectPath';
+import { getZoneView, isZoneShown, zoneOfMode, type ContextZone } from '@/lib/workspace/zones';
 
 type TrackerTarget =
     | { source: 'repository'; kind: RepositoryReferenceKind }
@@ -103,11 +104,21 @@ export const trackerItemLabel = (url: string, urls: RepositoryUrlMatcher, tracke
         : `${descriptor.terminology.issuePrefix}${item.number}`;
 };
 
-const requestedTabs = new Set<string>();
+const requestedTabs = new Map<string, { openedZone: ContextZone | null }>();
 const requestKey = (panelDirectory: string, tabId: string) => `${normalizeContextPanelDirectoryKey(panelDirectory)}\u0000${tabId}`;
 export const wasTrackerItemRequested = (panelDirectory: string, tabId: string): boolean => requestedTabs.has(requestKey(panelDirectory, tabId));
 export const settleTrackerItemRequest = (panelDirectory: string, tabId: string): void => {
     requestedTabs.delete(requestKey(panelDirectory, tabId));
+};
+
+export const closeUnavailableTrackerItem = (panelDirectory: string, tabId: string): void => {
+    const openedZone = requestedTabs.get(requestKey(panelDirectory, tabId))?.openedZone ?? null;
+    const ui = useUIStore.getState();
+    const panel = ui.contextPanelByDirectory[normalizeContextPanelDirectoryKey(panelDirectory)];
+    const onScreen = openedZone !== null && panel !== undefined && getZoneView(panel, openedZone).activeTabId === tabId;
+    settleTrackerItemRequest(panelDirectory, tabId);
+    ui.closeContextPanelTab(panelDirectory, tabId);
+    if (onScreen) ui.closeContextZone(panelDirectory, openedZone);
 };
 
 export function useShowTrackerItem({ returnToChat }: { returnToChat?: true } = {}) {
@@ -136,7 +147,10 @@ export function useShowTrackerItem({ returnToChat }: { returnToChat?: true } = {
             if (project && target.source === 'repository' && target.kind === 'pull' && useUIStore.getState().workspaceLayout === 'editor'
                 && showWorkspacePullRequest(url, panelDirectory, directory ?? project.path, 'automatic')) return true;
             const panelProject = resolveProjectForSessionDirectory(projects, worktreesByProject, panelDirectory);
-            const tabId = useUIStore.getState().openTrackerItem(panelDirectory, {
+            const ui = useUIStore.getState();
+            const zone = zoneOfMode(ui.contextSurfaceZones, 'pr');
+            const wasOpen = isZoneShown(ui.contextPanelByDirectory[normalizeContextPanelDirectoryKey(panelDirectory)], ui.contextSurfaceZones, zone);
+            const tabId = ui.openTrackerItem(panelDirectory, {
                 url,
                 key: target.source === 'tracker'
                     ? `${target.provider}:${target.instance.toLowerCase()}:${target.identifier}`
@@ -144,7 +158,7 @@ export function useShowTrackerItem({ returnToChat }: { returnToChat?: true } = {
                 label: trackerItemLabel(url, urls, trackerUrls) ?? url,
                 targetDirectory: project && project.id !== panelProject?.id ? normalizeProjectPath(project.path) : null,
             });
-            if (tabId) requestedTabs.add(requestKey(panelDirectory, tabId));
+            if (tabId) requestedTabs.set(requestKey(panelDirectory, tabId), { openedZone: wasOpen ? null : zone });
             return true;
         }
 

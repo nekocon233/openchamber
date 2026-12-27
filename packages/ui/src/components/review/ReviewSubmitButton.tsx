@@ -2,13 +2,13 @@ import { Popover } from '@base-ui/react/popover';
 import * as React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { dropdownMenuPopupClass } from '@/components/ui/dropdown-menu.styles';
 import { GlassRedrawGuard } from '@/components/ui/glass-redraw-guard';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
-import { Textarea } from '@/components/ui/textarea';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useWorkspaceDraft } from '@/hooks/useWorkspaceDraft';
 import { useDeviceInfo } from '@/lib/device';
@@ -76,12 +76,12 @@ export const ReviewSubmitForm: React.FC<{
         }
     };
     const sendLabel = count > 1 ? t('review.submit.send.other', { count }) : t('review.submit.send.one');
-    const busyIcon = (kind: typeof busy) => (busy === kind ? <Spinner className="size-3.5" /> : null);
+    const feedback = (kind: ReviewVerdict | 'votes' | 'discard') => (busy === kind ? 'pending' as const : null);
 
     return (
         <div className="flex flex-col gap-2">
             {canSubmit ? (
-                <Textarea
+                <ProseTextarea
                     value={text}
                     onChange={(event) => setText(event.target.value)}
                     placeholder={t('review.submit.placeholder')}
@@ -101,7 +101,7 @@ export const ReviewSubmitForm: React.FC<{
                         <Tooltip>
                             <TooltipTrigger asChild>
                                 <span className="inline-flex shrink-0">
-                                    <Button size="icon" variant="ghost" className="size-8 shrink-0 text-muted-foreground" disabled={blocked} aria-label={t('review.discard.button')} onClick={() => void discard()}>
+                                    <Button size="icon" variant="destructive" className="size-8 shrink-0" disabled={blocked} aria-busy={busy === 'discard'} aria-label={t('review.discard.button')} onClick={() => void discard()}>
                                         {busy === 'discard' ? <Spinner className="size-4" /> : <Icon name="delete-bin" className="size-4" />}
                                     </Button>
                                 </span>
@@ -114,36 +114,31 @@ export const ReviewSubmitForm: React.FC<{
             {olderDraft && canSubmit && labels.model === 'verdict' && canJudge ? (
                 <p className="rounded-md bg-[var(--status-warning-background)] px-2.5 py-1.5 typography-meta text-[var(--status-warning-text)]">{t('pendingReview.older')}</p>
             ) : null}
-            {review.readFailed ? <p className="typography-meta text-[var(--status-warning)]">{t('review.submit.readFailed')}</p> : null}
+            {review.readFailed ? <p className="flex items-start gap-1.5 typography-meta text-foreground"><Icon name="alert" className="mt-0.5 size-3.5 shrink-0 text-[var(--status-warning)]" /><span className="min-w-0">{t('review.submit.readFailed')}</span></p> : null}
             {review.state?.truncated ? <p className="typography-meta text-muted-foreground">{t('review.submit.truncated')}</p> : null}
             <div className="flex flex-wrap items-center justify-end gap-2">
                 {count > 0 && !isMobile && review.canWrite ? (
                     <Button size="sm" variant="ghost" className="me-auto text-muted-foreground" disabled={blocked} onClick={() => void discard()}>
-                        {busyIcon('discard')}
-                        {t('review.discard.button')}
+                        <ButtonFeedback state={feedback('discard')}>{t('review.discard.button')}</ButtonFeedback>
                     </Button>
                 ) : null}
                 {labels.model === 'verdict' && canJudge && canSubmit ? (
                     <>
                         <Button size="sm" variant="outline" className={buttonClass} disabled={blocked} onClick={() => void send('request-changes')}>
-                            {busyIcon('request-changes')}
-                            {t('sourceBoard.reply.requestChanges')}
+                            <ButtonFeedback state={feedback('request-changes')}>{t('sourceBoard.reply.requestChanges')}</ButtonFeedback>
                         </Button>
                         <Button size="sm" variant="outline" className={buttonClass} disabled={blocked || olderDraft} onClick={() => void send('approve')}>
-                            {busyIcon('approve')}
-                            {t('sourceBoard.reply.approve')}
+                            <ButtonFeedback state={feedback('approve')}>{t('sourceBoard.reply.approve')}</ButtonFeedback>
                         </Button>
                     </>
                 ) : null}
                 {canSubmit && labels.model === 'votes' ? (
                     <Button size="sm" disabled={blocked || (Object.keys(votes).length === 0 && !body && count === 0)} onClick={() => void send('votes')}>
-                        {busyIcon('votes')}
-                        {sendLabel}
+                        <ButtonFeedback state={feedback('votes')}>{sendLabel}</ButtonFeedback>
                     </Button>
                 ) : canSubmit ? (
                     <Button size="sm" className={buttonClass} disabled={blocked || (!body && count === 0)} onClick={() => void send('comment')}>
-                        {busyIcon('comment')}
-                        {sendLabel}
+                        <ButtonFeedback state={feedback('comment')}>{sendLabel}</ButtonFeedback>
                     </Button>
                 ) : null}
             </div>
@@ -195,7 +190,7 @@ export const ReviewSubmitButton: React.FC<{
             <Tooltip>
                 <TooltipTrigger asChild>
                     <span className="inline-flex flex-shrink-0">
-                        <Popover.Trigger render={<Button size="sm" className={cn('h-7 flex-shrink-0 gap-1.5 px-2', className)} aria-label={label} />}>
+                        <Popover.Trigger render={<Button size="sm" variant="outline" className={cn('flex-shrink-0', className)} aria-label={label} />}>
                             {content}
                         </Popover.Trigger>
                     </span>

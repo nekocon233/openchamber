@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { toast } from '@/components/ui';
 import { ModelSelector } from '@/components/sections/agents/ModelSelector';
 import { AgentSelector } from '@/components/sections/commands/AgentSelector';
@@ -20,19 +20,18 @@ import { useI18n } from '@/lib/i18n';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { cn } from '@/lib/utils';
 import { Icon } from '@/components/icon/Icon';
-import type { useProjectIdentityForm } from './useProjectIdentityForm';
+import type { ProjectIdentityFormState } from './useProjectIdentityForm';
 import type { ProjectSetupState } from './useProjectSetup';
 import { ProjectSetupUnavailable } from './ProjectSettingsBits';
 import { ProjectRepositorySection } from './ProjectRepositorySection';
 
-type ProjectIdentityFormState = ReturnType<typeof useProjectIdentityForm>;
 
 const ChatDefaultsSection: React.FC<{ form: ProjectIdentityFormState }> = ({ form }) => {
   const { t } = useI18n();
   const { parsedDefaultModel, defaultVariant } = form;
   const providers = useConfigStore((state) => selectProvidersForDirectory(state, form.project?.path));
   const modelUnavailableNote = useConfigStore((state) => {
-    const directory = form.project?.path;
+    const directory = form.project.path;
     if (!selectIsModelMissingFromCatalog(state, directory, parsedDefaultModel.providerId, parsedDefaultModel.modelId)) return null;
     const global = parseModelIdentifier(state.settingsDefaultModel);
     const globalRuns = global !== null
@@ -158,7 +157,7 @@ const TeamFileSection: React.FC<{ projectRef: ProjectRef; setupState: ProjectSet
                 'flex max-w-[40rem] items-center gap-3 rounded-lg p-3',
                 setup.trust.trusted
                   ? 'oc-tile'
-                  : 'bg-[var(--status-warning)]/10',
+                  : 'bg-[color-mix(in_srgb,var(--status-warning)_8%,transparent)]',
               )}
             >
               <Icon
@@ -169,13 +168,13 @@ const TeamFileSection: React.FC<{ projectRef: ProjectRef; setupState: ProjectSet
                 {setup.trust.trusted ? t('settings.projects.team.trust.allowed') : t('settings.projects.team.trust.waiting')}
               </p>
               {setup.trust.trusted ? (
-                <Button type="button" size="xs" variant="ghost" className="shrink-0 !font-normal" disabled={busy} onClick={() => void forgetTrust()}>
+                <BusyButton type="button" size="sm" variant="ghost" className="shrink-0" busy={busy} onClick={() => void forgetTrust()}>
                   {t('settings.projects.team.trust.revoke')}
-                </Button>
+                </BusyButton>
               ) : (
-                <Button type="button" size="xs" variant="outline" className="shrink-0" disabled={busy} onClick={() => void reviewTrust()}>
+                <BusyButton type="button" size="sm" variant="outline" className="shrink-0" busy={busy} onClick={() => void reviewTrust()}>
                   {t('settings.projects.team.trust.review')}
-                </Button>
+                </BusyButton>
               )}
             </div>
           ) : null}

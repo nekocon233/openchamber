@@ -16,6 +16,8 @@ import { tags } from '@lezer/highlight';
 
 import { AttachedOverlayScrollbar } from '@/components/ui/AttachedOverlayScrollbar';
 import { useWorkspaceScroll } from '@/hooks/useWorkspaceViewState';
+import { proseEditing } from '@/lib/codemirror/proseEditing';
+import { useUIStore } from '@/stores/useUIStore';
 
 
 const HIDDEN_MARKS = new Set(['HeaderMark', 'EmphasisMark', 'CodeMark', 'StrikethroughMark', 'LinkMark', 'URL', 'QuoteMark']);
@@ -119,7 +121,8 @@ const livePreview = ViewPlugin.fromClass(class {
   }
 
   update(update: ViewUpdate) {
-    if (update.docChanged || update.viewportChanged || update.selectionSet || update.focusChanged) {
+    if (update.docChanged || update.viewportChanged || update.selectionSet || update.focusChanged
+      || syntaxTree(update.startState) !== syntaxTree(update.state)) {
       this.decorations = buildDecorations(update.view);
     }
   }
@@ -130,7 +133,7 @@ const noteHighlight = HighlightStyle.define([
   { tag: tags.strong, fontWeight: '600' },
   { tag: tags.emphasis, fontStyle: 'italic' },
   { tag: tags.strikethrough, textDecoration: 'line-through' },
-  { tag: tags.link, color: 'var(--primary)', textDecoration: 'underline' },
+  { tag: tags.link, color: 'var(--primary-text)', textDecoration: 'underline' },
   { tag: tags.url, color: 'var(--muted-foreground)' },
   { tag: tags.monospace, fontFamily: 'var(--font-mono)', fontSize: '0.9em' },
   { tag: tags.processingInstruction, color: 'var(--muted-foreground)' },
@@ -141,9 +144,9 @@ const noteTheme = EditorView.theme({
   '&': { height: '100%', color: 'inherit', backgroundColor: 'transparent', fontSize: 'inherit' },
   '&.cm-focused': { outline: 'none' },
   '.cm-scroller': { fontFamily: 'inherit', lineHeight: '1.6', overflow: 'auto' },
-  '.cm-content': { padding: '0 0 2rem', caretColor: 'var(--foreground)' },
+  '.cm-content': { padding: '0 0 2rem', caretColor: 'var(--primary-base, var(--primary))' },
   '.cm-line': { padding: '0' },
-  '.cm-cursor': { borderLeftColor: 'var(--foreground)' },
+  '.cm-cursor': { borderLeftColor: 'var(--primary-base, var(--primary))' },
   '.cm-note-h1': { fontSize: '1.5em', fontWeight: '600', paddingTop: '0.4em' },
   '.cm-note-h2': { fontSize: '1.3em', fontWeight: '600', paddingTop: '0.3em' },
   '.cm-note-h3': { fontSize: '1.15em', fontWeight: '600', paddingTop: '0.2em' },
@@ -166,7 +169,6 @@ const noteTheme = EditorView.theme({
     borderInlineStart: '2px solid var(--interactive-border)',
     paddingInlineStart: '0.75em',
   },
-  '.cm-placeholder': { color: 'var(--muted-foreground)' },
 });
 
 export const NoteEditor: React.FC<{
@@ -203,7 +205,7 @@ export const NoteEditor: React.FC<{
           syntaxHighlighting(noteHighlight),
           livePreview,
           noteTheme,
-          EditorView.lineWrapping,
+          proseEditing(useUIStore.getState().isMobile),
           EditorView.contentAttributes.of({ 'aria-label': ariaLabel, spellcheck: 'true' }),
           EditorState.changeFilter.of((transaction) => transaction.newDoc.length <= maxLength),
           EditorView.updateListener.of((update) => {

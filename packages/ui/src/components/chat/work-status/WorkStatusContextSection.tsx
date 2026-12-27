@@ -36,7 +36,7 @@ import type { ProjectPlanLink } from '@/lib/projectContextApi';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useOutsideRepository } from '@/components/sourceBoard/useOutsideRepository';
 import { useOpenTrackerItem } from '@/components/sourceBoard/openTrackerItem';
-import { useCopyReferenceLink } from '@/components/references/useCopyReferenceLink';
+import { CopyLinkedReferenceButton } from './CopyLinkedReferenceButton';
 import { WorkStatusCollapsibleSection, WorkStatusRow, WorkStatusValue } from './WorkStatusPrimitives';
 import { useReportWorkStatusPresence } from './presenceContext';
 import { resolveDraftPinnedKnowledge } from './draftKnowledge';
@@ -314,7 +314,6 @@ const OpenCodeContextSection: React.FC<Props> = ({ sessionId, directory }) => {
     return looks;
   }, [branchPrSummary, changeSummaries, linkedTrackerEntries, linkedWorkItemStates, repositoryChanges, repositoryIssueRefs, repositoryIssueStates, t, urlMatcher]);
   const openTrackerItem = useOpenTrackerItem({ returnToChat: true });
-  const copyLink = useCopyReferenceLink();
   const trackerDescriptors = useTrackerDescriptors();
   const mcpCount = React.useMemo(
     () => Object.values(mcpStatus ?? {}).filter((entry) => entry?.status.status === 'connected').length,
@@ -479,22 +478,7 @@ const OpenCodeContextSection: React.FC<Props> = ({ sessionId, directory }) => {
           className="group/linked"
           value={(
             <>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label={t('references.link.copy')}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      copyLink(entry.url);
-                    }}
-                    className="hidden shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground group-focus-within/linked:block group-hover/linked:block pointer-coarse:block pointer-coarse:p-2"
-                  >
-                    <Icon name="link" className="size-[0.8125rem]" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="top" sideOffset={4}>{t('references.link.copy')}</TooltipContent>
-              </Tooltip>
+              <CopyLinkedReferenceButton url={entry.url} />
               <Tooltip>
                 <TooltipTrigger asChild>
                   <span className="pointer-events-auto inline-flex shrink-0">

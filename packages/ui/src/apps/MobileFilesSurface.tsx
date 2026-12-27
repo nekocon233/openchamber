@@ -21,6 +21,8 @@ import { Icon } from '@/components/icon/Icon';
 import { useFileTreeUpload } from '@/components/views/files/useFileTreeUpload';
 import { AUTO_RELIST_MAX_ENTRIES, useFileTreeChanges, type FileTreeChangeBatch } from '@/components/views/files/useFileTreeChanges';
 import type { FileEditorHandle } from '@/components/views/FilesView';
+import { rebaseMovedPath } from '@/lib/filePathMoves';
+import { useFilePathMoves } from '@/hooks/useFilePathMoves';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useWorkspaceSearchLauncher } from '@/hooks/useWorkspaceSearchLauncher';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
@@ -355,6 +357,17 @@ const MobileFilesSurfaceForRoot: React.FC<MobileFilesSurfaceProps & { root: stri
     if (pendingFileFocusPath) useUIStore.getState().setPendingFileFocusPath(null);
   }, [pendingFileFocusPath, pendingFileNavigation, root, setSelectedPath]);
 
+  useFilePathMoves((from, to) => {
+    setRoute((current) => {
+      const path = current.type === 'file' ? rebaseMovedPath(current.path, from, to) : null;
+      return current.type === 'file' && path ? { ...current, path } : current;
+    });
+  });
+
+  const showReturnDirectory = () => {
+    setRoute((current) => (current.type === 'file' ? { type: 'browser', directory: current.returnDirectory } : current));
+  };
+
   const list = mobileFilesList({
     runtimeKey: getRuntimeKey(), route, query, entriesDirectory, directoryError, searchResultsFor, isSearching,
   });
@@ -372,7 +385,7 @@ const MobileFilesSurfaceForRoot: React.FC<MobileFilesSurfaceProps & { root: stri
             type="button"
             className={MOBILE_HEADER_BUTTON_CLASS}
             aria-label={t('header.actions.backAria')}
-            onClick={() => setRoute({ type: 'browser', directory: route.returnDirectory })}
+            onClick={showReturnDirectory}
             style={{ touchAction: 'manipulation' }}
           >
             <Icon name="arrow-left" className="size-5" />
@@ -385,7 +398,7 @@ const MobileFilesSurfaceForRoot: React.FC<MobileFilesSurfaceProps & { root: stri
         <div {...search.editorKeyHandlers} className="min-h-0 flex-1 overflow-hidden">
           <ErrorBoundary>
             <React.Suspense fallback={<MobileFilesState loading message={t('filesView.state.loading')} />}>
-              <LazyFilesEditor visible={visible} editorRef={editorRef} />
+              <LazyFilesEditor visible={visible} editorRef={editorRef} onFileDeleted={showReturnDirectory} />
             </React.Suspense>
           </ErrorBoundary>
         </div>
@@ -577,7 +590,7 @@ const MobileFilesSurfaceForRoot: React.FC<MobileFilesSurfaceProps & { root: stri
   );
 };
 
-const FILES_ACTION_CLASS = '-my-1 flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground touch-manipulation focus:outline-none active:bg-interactive-hover disabled:opacity-50';
+const FILES_ACTION_CLASS = '-my-1 flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground touch-manipulation transition-colors hover:text-foreground active:text-foreground focus:outline-none disabled:opacity-50';
 
 type MobileFileActions = { root: string; entries: GuestActionEntry[] };
 
@@ -723,7 +736,7 @@ const MobileFilesState: React.FC<{ message: string; loading?: boolean }> = ({ me
   <div className="flex h-full items-center justify-center px-6 text-center">
     <div className="flex max-w-sm flex-col items-center gap-2">
       {loading ? <RiLoader4Line className="size-5 animate-spin text-muted-foreground" /> : <RiFolderOpenFill className="size-6 text-muted-foreground" />}
-      <p className="typography-ui-label font-semibold text-foreground">{message}</p>
+      <p className="typography-ui-label font-medium text-foreground">{message}</p>
     </div>
   </div>
 );

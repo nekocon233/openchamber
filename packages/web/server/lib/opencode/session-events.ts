@@ -56,7 +56,6 @@ export interface SessionState {
   status: string;
   lastUpdateAt: number;
   lastEventAt: number;
-  lastEventId: string;
   metadata: SessionStateMetadata;
 }
 
@@ -97,9 +96,7 @@ export type SessionRuntimeEvent =
   | { type: 'openchamber:session-activity'; properties: { sessionId: string; phase: ActivityPhase } }
   | { type: 'session.error'; properties: { sessionID: string; error: { name: string; message: string } } };
 
-export interface SessionRuntimeDependencies<Client> {
-  writeSseEvent: (client: Client, payload: SessionRuntimeEvent) => void;
-  getNotificationClients: () => Iterable<Client>;
+export interface SessionRuntimeDependencies {
   broadcastEvent?: (payload: SessionRuntimeEvent) => void;
   onWorkChanged?: () => void;
   readTurnStart?: ((sessionId: string) => Promise<number | null>) | null;
@@ -182,7 +179,6 @@ export const extractSessionStatusUpdate = (input: JsonValue | undefined) => {
     sessionId,
     type,
     turnStartedAt: isFiniteNumber(properties.turnStartedAt) ? properties.turnStartedAt : null,
-    eventId: isString(payload.id) ? payload.id : '',
     attempt: isNumber(status.attempt)
       ? status.attempt
       : (isNumber(info.attempt) ? info.attempt : undefined),

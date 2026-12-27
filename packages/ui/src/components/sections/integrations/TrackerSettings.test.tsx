@@ -74,7 +74,7 @@ describe('TrackerSettings', () => {
     // `useDirectoryStore` writes the home directory once on import, debounced;
     // that write can land during any test, so settings saves are accepted.
     settings: { load: unexpected, save: async () => ({}) },
-    get permissions() { return unexpected(); }, get notifications() { return unexpected(); },
+    get notifications() { return unexpected(); },
     // Background stores read whether these exist while their modules load; the settings use neither.
     sidebarState: { supported: false, load: async () => null, mutate: async () => null },
     followUpQueue: { supported: false, load: async () => null, mutate: async () => null },

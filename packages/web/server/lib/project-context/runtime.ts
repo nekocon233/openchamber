@@ -7,7 +7,7 @@ import { withJsonTargets, writeJsonAtomic } from '../shared/atomic-json.js';
 import { z } from 'zod';
 import type { KnowledgeContext, NoteInput, PlanInput, ProjectContextDependencies, ProjectNote, ProjectTodo, PublicPlan, ReadPlan, StoredContext, StoredContextInput, TodoInput } from './contracts.js';
 import {
-  isContextInput, isTodoInput, isText, isBoolean, hasErrorCode, isNoteSource, hasRandomUuid, PROJECT_CONTEXT_VERSION,
+  isContextInput, isTodoInput, isText, isBoolean, hasErrorCode, isNoteSource, PROJECT_CONTEXT_VERSION,
   PROJECT_NOTE_BODY_MAX_LENGTH, PROJECT_NOTE_MAX_ITEMS, PROJECT_TODO_TEXT_MAX_LENGTH, PROJECT_PLAN_BODY_MAX_LENGTH, PROJECT_TODO_MAX_ITEMS, PROJECT_PLAN_MAX_ITEMS,
 } from './contracts.js';
 import { withLinks, withoutKey, parsePlanMarkdown, optionalTextInput, completedInput, planIdInput, dependsOnInput, clampLength, noteOriginInput, notesInput, todosInput, planTitleInput, formatPlanMarkdown, slugifyPlanTitle, planLinksInput, planSessionsInput, withoutRemovedDependencies, withPlanUnlinked } from './stored-inputs.js';
@@ -90,9 +90,7 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
 
   const planSummaries = createPlanSummaryCache({ fsPromises, parseTitle: (raw) => parsePlanMarkdown(raw).title });
 
-  const idFactory = createId ?? (() => (hasRandomUuid(globalThis.crypto)
-    ? crypto.randomUUID()
-    : `plan_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`));
+  const idFactory = createId ?? (() => crypto.randomUUID());
 
   const listeners = new Set<(hint?: { origin: 'user' }) => void>();
   const subscribe = (listener: (hint?: { origin: 'user' }) => void) => {

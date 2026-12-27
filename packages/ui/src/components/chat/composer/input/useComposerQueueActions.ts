@@ -37,7 +37,7 @@ import { holdForDraft, takeOwnPendingParts } from '@/stores/useHeldQueuedSendSto
 import { useSelectionStore } from '@/sync/selection-store';
 import { isSessionModelChosen } from '@/sync/session-selection';
 import { prepareUserMessageResume } from '@/sync/user-message-resume';
-import { attachedFilesForModel, AttachmentPathSaveError } from '@/sync/model-attachment-paths';
+import { attachedFilesForModel, AttachmentPathSaveError, directAttachmentInputs } from '@/sync/model-attachment-paths';
 import { useInputStore, type SyntheticContextPart } from '@/sync/input-store';
 import { withContextIds } from '@/sync/synthetic-context-part';
 import { useInlineCommentDraftStore, type InlineCommentDraftTarget } from '@/stores/useInlineCommentDraftStore';
@@ -63,6 +63,9 @@ import { blockedSharedPage } from '../../sharePages/received/takeShareLink';
 import { collectInlineSkillMentions } from './composerMentionTokens';
 import { recordLinkedReferences } from './recordLinkedReferences';
 import { saveAttachmentsHeldForSend } from './saveAttachmentsHeldForSend';
+import { isShownDraft } from './keepPresetText';
+import { saveCommentEditsForSend } from '@/components/comments/openCommentEdits';
+import { pendingVideoOffer, videoDraftKey } from './useComposerFileIntake';
 import { isAutoModel } from '@/lib/routing/autoModel';
 
 type QueuedContextOwner = {
@@ -124,6 +127,7 @@ export function useComposerQueueActions({
     const { isMobile } = preferences;
     const { holdSend } = mobile.mobileShell;
 
+    const queueComposerRef = React.useRef<(end: () => void, draft: string | null, asked: boolean) => Promise<void>>(async () => {});
     const queueComposer = React.useCallback(async (
         endPreparation: () => void,
         startedInDraft?: string | null,
@@ -132,12 +136,16 @@ export function useComposerQueueActions({
             originalMessage?: string;
             selection?: QueuedMessage['sendConfig'];
         },
+        panelAsked = false,
     ) => {
         if (isChatActionUnavailable() || isMobileCommentOpen()) return;
         const draftKey = chatDraftIdentity ? getChatDraftIdentityKey(chatDraftIdentity) : null;
         if (startedInDraft !== undefined && startedInDraft !== draftKey) return;
-        if (largeTextPasteOffer) return;
+        if (largeTextPasteOffer || pendingVideoOffer(composerRef, videoDraftKey(chatDraftIdentity, null))) return;
         const pendingPartsAtStart = useInputStore.getState().getPendingSyntheticParts(mailboxTarget) ?? [];
+        const edits = hasDrafts ? await saveCommentEditsForSend({ target: inlineDraftTarget, attachments: chatDraftIdentity, t, panelAsked }) : 'ready';
+        if (edits === 'held' || (edits === 'waited' && !isShownDraft(chatDraftIdentity, currentChatDraftIdentityRef.current))) return;
+        if (edits === 'waited') return queueComposerRef.current(endPreparation, draftKey, true);
         if (!captured) {
             const composer = composerRef.current;
             if (isMobile && composer) holdSend(true);
@@ -155,7 +163,7 @@ export function useComposerQueueActions({
             }
             if (isChatActionUnavailable()) return;
             const sent = attachmentsToSend(getCurrentInputSnapshot().message);
-            const held = await saveAttachmentsHeldForSend(chatDraftIdentity, messageQueueTarget?.directory ?? undefined, sent, t, selection.currentModelMetadata?.modalities?.input);
+            const held = await saveAttachmentsHeldForSend(chatDraftIdentity, messageQueueTarget?.directory ?? undefined, sent, t, directAttachmentInputs(selection.currentModelMetadata));
             if (held === 'stopped') return;
             if (held === 'saved') {
                 endPreparation();
@@ -263,8 +271,8 @@ export function useComposerQueueActions({
         const linked = referencesLinkedIn(messageToQueue, connectedComposerReferences(linkedReferences));
         const linkedToQueue = markSharedPages(withReferencesFromText(linked, referenceLinksIn(messageToQueue)));
         const markedMessage = withSharedPageMarkers(messageToQueue, linkedToQueue);
-        const { sanitizedText, mention } = parseAgentMentions(markedMessage, mentionableAgents());
-        const { attachments: extractedMentionAttachments } = extractInlineFileMentions(sanitizedText, readOnSendMentions.prepared, composerAttachments);
+        const agentMention = parseAgentMentions(markedMessage, mentionableAgents());
+        const { attachments: extractedMentionAttachments } = extractInlineFileMentions(markedMessage, readOnSendMentions.prepared, composerAttachments);
         // external: #3898 OpenCode rejects the entire prompt when an inline file mention does not exist.
         const { sendable: mentionAttachments } = await filterMissingInlineAttachments(
             extractedMentionAttachments,
@@ -288,14 +296,14 @@ export function useComposerQueueActions({
         const availableSkillNames = new Set(
             availableSkills.map((skill) => skill.name),
         );
-        const skillNames = collectInlineSkillMentions(sanitizedText, availableSkillNames);
+        const skillNames = collectInlineSkillMentions(markedMessage, availableSkillNames);
         const expandSnippetText = async (text: string) => {
             if (!isQueueRuntime()) return text;
             return useSnippetsStore.getState().expandText(text, queueTarget.directory);
         };
-        const textToQueue = await expandSnippetText(sanitizedText).catch((error) => {
+        const textToQueue = await expandSnippetText(markedMessage).catch((error) => {
             console.warn('[queue] Failed to expand snippets, queueing original text:', error);
-            return sanitizedText;
+            return markedMessage;
         });
 
         const syntheticParts = takeOwnPendingParts(pendingPartsAtStart, consumePendingSyntheticParts(mailboxTarget, pendingPartsAtStart), draftKey);
@@ -350,7 +358,7 @@ export function useComposerQueueActions({
             if (!isServerOwnedMessageQueue(queueTarget)) {
                 await addToQueue(queueTarget, {
                     content: textToQueue,
-                    agentMentionName: mention?.name,
+                    agentMentionName: agentMention,
                     skills,
                     attachments,
                     additionalParts: queuedContextToParts(context),
@@ -363,7 +371,7 @@ export function useComposerQueueActions({
                 await addToQueue(queueTarget, {
                     content: markedMessage,
                     text: textToQueue,
-                    agentMention: mention?.name,
+                    agentMention,
                     skills,
                     attachments,
                     context: context.length > 0 ? context : undefined,
@@ -399,6 +407,7 @@ export function useComposerQueueActions({
         if (currentSessionId) actionsNote?.commit(currentSessionId);
     }, [selection.currentModelMetadata, getCurrentInputSnapshot, currentSessionId, messageQueueTarget, inputMode, hasDrafts, guestCommands, attachmentsToSend, sanitizeAttachmentsForSend, prepareReadOnSendMentions, extractInlineFileMentions, mentionableAgents, availableSkills, consumePendingSyntheticParts, mailboxTarget, inlineDraftTarget, consumeDrafts, linkedReferences, clearAttachedFiles, chatDraftIdentity, runtime, setLinkedReferencesFor, updateLinkedReferencesFor, isMobile, isMobileCommentOpen, addToQueue, currentProviderId, currentModelId, currentAgentName, currentVariant, t, readSessionMentionsBeforeSend, sessionMentionsIn, referenceLinksIn, restoreDraft, clearDraft, waitForPendingAttachments, largeTextPasteOffer, projectActionsRef, handleSubmitRef, handleQueueMessageRef, sendHeldByMissingFolderRef, composerRef]);
 
+    queueComposerRef.current = (end, draft, asked) => queueComposer(end, draft, undefined, asked);
     const handleQueueMessage = React.useCallback(async (...args: Parameters<typeof queueComposer> extends [unknown, ...infer Rest] ? Rest : never) => {
         const key = chatDraftIdentity ? getChatDraftIdentityKey(chatDraftIdentity) : null;
         if (preparationsRef.current.has(key)) return;

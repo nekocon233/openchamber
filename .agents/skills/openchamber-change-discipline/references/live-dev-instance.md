@@ -68,4 +68,4 @@ Take click coordinates from the page (`getBoundingClientRect`), never from a scr
 
 ## Stop
 
-Kill the dev server by its process group and Chrome by its own handle, then delete `D`.
+`node scripts/dev-instance.mjs stop <D>` stops the instance and deletes `D`. Kill Chrome by its own handle. A server started by hand is killed by its process group; then delete `D`.

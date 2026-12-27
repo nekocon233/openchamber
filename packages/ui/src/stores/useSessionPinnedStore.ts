@@ -78,8 +78,10 @@ function sharedPins(runtimeKey: string): LegacyPin[] {
   return pins;
 }
 
+let derivedForRuntime: string | null = null;
 const derivePinnedIds = (): Set<string> => {
   const runtimeKey = getRuntimeKey();
+  derivedForRuntime = runtimeKey;
   const ids = new Set<string>();
   const { activeSessions, archivedSessions } = useGlobalSessionsStore.getState();
   for (const session of [...activeSessions, ...archivedSessions]) {
@@ -114,8 +116,24 @@ useSidebarStateStore.subscribe((state, previous) => {
   if (state.snapshot !== previous.snapshot || state.runtimeKey !== previous.runtimeKey) publishPinnedIds();
 });
 
+const samePins = (left: readonly Session[], right: readonly Session[]): boolean => (
+  left === right || (left.length === right.length && left.every((session, index) => {
+    const other = right[index];
+    return session === other || (
+      session.id === other.id
+      && session.directory === other.directory
+      && isPinnedInMetadata(session) === isPinnedInMetadata(other)
+    );
+  }))
+);
+
 useGlobalSessionsStore.subscribe((state, previous) => {
-  if (state.activeSessions !== previous.activeSessions || state.archivedSessions !== previous.archivedSessions) publishPinnedIds();
+  if (
+    derivedForRuntime === getRuntimeKey()
+    && samePins(state.activeSessions, previous.activeSessions)
+    && samePins(state.archivedSessions, previous.archivedSessions)
+  ) return;
+  publishPinnedIds();
 });
 
 export const setPendingPin = (key: string, pinned: boolean | null): void => {

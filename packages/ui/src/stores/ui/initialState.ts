@@ -40,6 +40,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'parallelComposerRequest'
   | 'isSidebarOpen'
   | 'sidebarFoldedForExpandedZone'
+  | 'sidebarFoldedForSide'
   | 'sidebarWidth'
   | 'contextPanelByDirectory'
   | 'contextZoneReturnStack'
@@ -311,6 +312,7 @@ export const createInitialUIState = (): Pick<UIStore,
   parallelComposerRequest: null,
   isSidebarOpen: true,
   sidebarFoldedForExpandedZone: false,
+  sidebarFoldedForSide: null,
   sidebarWidth: LEFT_SIDEBAR_DEFAULT_WIDTH,
   contextPanelByDirectory: {},
   contextZoneReturnStack: {},

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createSessionAssistRuntime } from './runtime.js';
+import { createSessionAssistRuntime, sessionAssistPatch } from './runtime.js';
+import { mergeMetadataPatch } from '../openchamber-sessions/session-metadata-store.js';
 import { createSessionLineage } from '../session-lineage.js';
 
 /**
@@ -59,6 +60,29 @@ afterEach(() => {
 });
 
 describe('session assist runtime', () => {
+  it('retires replies but keeps the last recap until a new recap arrives', () => {
+    const first = { recap: 'First', generatedAt: 123 };
+    let metadata = { openchamber: { assist: { ...first, replies: ['Yes'] } } };
+    const save = (assist) => { metadata = mergeMetadataPatch(metadata, sessionAssistPatch(assist)(metadata)); };
+    save(null);
+    expect(metadata.openchamber).toEqual({ lastRecap: first });
+    save({ recap: '', replies: ['Next'] });
+    expect(metadata.openchamber.lastRecap).toEqual(first);
+    save(null);
+    expect(metadata.openchamber).toEqual({ lastRecap: first });
+    save({ recap: 'Second', replies: [] });
+    expect(metadata.openchamber).toEqual({ assist: { recap: 'Second', replies: [] } });
+    save({ recap: '', replies: ['Third'] });
+    expect(metadata.openchamber.lastRecap.recap).toBe('Second');
+    const { runtime } = makeRuntime({
+      persistSessionAssist: (_id, _dir, assist, reason) => {
+        metadata = mergeMetadataPatch(metadata, sessionAssistPatch(assist, reason)(metadata));
+      },
+    });
+    runtime.onRevertCommitted('ses_1', '/repo');
+    expect(metadata.openchamber).toEqual({});
+  });
+
   it('does no work and reaches no service while no assist store is injected', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const { runtime, buildOpenCodeUrl, getSmallModelService } = makeRuntime();
@@ -133,7 +157,7 @@ describe('session assist runtime', () => {
     const records = [
       { id: 'msg_switch', type: 'model-switched', model: { providerID: 'p', id: 'm' } },
       { id: 'msg_idle', type: 'idle', outcome: 'succeeded' },
-      { id: 'msg_a', type: 'assistant', content: [{ type: 'text', text: 'All done.' }], finish: 'stop', time: { completed: 2 }, model: { providerID: 'p', id: 'm' } },
+      { id: 'msg_a', type: 'assistant', content: [{ type: 'text', text: 'All done. Shall I verify it?' }], finish: 'stop', time: { completed: 2 }, model: { providerID: 'p', id: 'm' } },
       { id: 'msg_u', type: 'user', text: 'Do the thing' },
     ];
     const fetchMock = vi.fn(async (input) => {
@@ -155,7 +179,7 @@ describe('session assist runtime', () => {
       isSessionArchived: async () => false,
       getSmallModelService: async () => ({
         describeSmallModel: async () => ({ inputCharBudget: 20_000, inputTokenCap: null }),
-        generateSmallModelText: async () => ({ text: '{"recap":"Did the thing.","suggestion":"Verify it."}' }),
+        generateSmallModelText: async () => ({ text: '{"recap":"Did the thing.","quote":"Shall I verify it?","replies":["Verify it.","Leave it."]}' }),
       }),
     });
 
@@ -164,7 +188,9 @@ describe('session assist runtime', () => {
     await finished();
 
     expect(persistSessionAssist).toHaveBeenCalledTimes(1);
-    expect(persistSessionAssist.mock.calls[0][2]).toMatchObject({ recap: 'Did the thing.', suggestion: 'Verify it.', forMessageID: 'msg_a' });
+    expect(persistSessionAssist.mock.calls[0][2]).toMatchObject({
+      recap: 'Did the thing.', suggestion: 'Verify it.', replies: ['Verify it.', 'Leave it.'], quote: 'Shall I verify it?', asked: true, forMessageID: 'msg_a',
+    });
     // The pre-write re-check must see past the idle marker as well.
     expect(listLimits.at(-1)).toBeGreaterThan(2);
 
@@ -451,6 +477,34 @@ describe('session assist runtime', () => {
     expect(buildOpenCodeUrl).not.toHaveBeenCalled();
   });
 
+  it('starts on the replies at once and leaves a recap alone to the quiet window', async () => {
+    const starts = [];
+    const start = (targets) => {
+      const { runtime } = makeRuntime({
+        persistSessionAssist: vi.fn(async () => undefined), quietMs: 60_000, evaluateTurn: async () => targets,
+        buildOpenCodeUrl: () => { starts.push(targets); throw new Error('stop here'); },
+      });
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      runtime.processPayload(idle());
+      return runtime;
+    };
+    const withReplies = { recap: true, suggestion: true };
+    const recapOnly = { recap: true, suggestion: false };
+    const runtime = start(withReplies);
+    start(recapOnly);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(starts).toEqual([withReplies]);
+
+    // OpenCode can close one turn twice: the buttons under the pointer stay as they are.
+    runtime.processPayload(idle());
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(starts).toEqual([withReplies]);
+
+    await vi.advanceTimersByTimeAsync(56_000);
+    expect(starts).toEqual([withReplies, recapOnly]);
+  });
+
   it('arms generation again as soon as a store is injected', async () => {
     const persistSessionAssist = vi.fn(async () => undefined);
     const getSmallModelService = vi.fn(async () => {
@@ -505,6 +559,39 @@ describe('session assist runtime', () => {
       '/repo',
       expect.objectContaining({ recap: 'Did the thing.', suggestion: 'Check the diff', forMessageID: 'asst-1', generatedAt: expect.any(Number) }),
     );
+  });
+
+  it('preserves the last native recap on the next turn and removes it on rewind', async () => {
+    const id = 'ncv_15904795-9a69-414d-b0b7-60df45416bc5';
+    const records = [
+      { info: { id: 'u', role: 'user', time: { created: 1 } }, parts: [{ type: 'text', text: 'Review this' }] },
+      { info: { id: 'a', role: 'assistant', finish: 'stop', providerID: 'codex-native', modelID: 'm', time: { created: 2, completed: 3 } },
+        parts: [{ type: 'text', text: 'All good. Ship now?' }] },
+    ];
+    let metadata = { openchamber: { note: 'keep' } };
+    const { runtime } = makeRuntime({
+      nativeSessions: {
+        isNativeSessionId: (session) => session === id,
+        getSession: async () => ({ id, directory: '/repo' }),
+        loadMessages: async (_id, _dir, { limit }) => ({ records: records.slice(-limit), cursor: null }),
+        setSessionAssist: async (_id, _dir, assist) => { metadata.openchamber.assist = assist; },
+      },
+      getSmallModelService: async () => ({
+        describeSmallModel: async () => ({ inputCharBudget: 20_000 }),
+        generateSmallModelText: async () => ({ text: JSON.stringify({ recap: 'Ready', quote: 'Ship now?', replies: ['Ship it', 'Wait'] }) }),
+      }),
+      persistSessionAssist: async (_id, _dir, assist, reason) => {
+        const patch = sessionAssistPatch(assist, reason)(metadata);
+        if (patch) metadata = mergeMetadataPatch(metadata, patch);
+      },
+    });
+    runtime.processPayload(idle(id), '/repo');
+    await vi.waitFor(() => expect(metadata.openchamber.assist?.replies).toEqual(['Ship it', 'Wait']));
+    runtime.processPayload({ type: 'session.status', properties: { sessionID: id, status: { type: 'busy' } } }, '/repo');
+    expect(metadata.openchamber.lastRecap?.recap).toBe('Ready');
+    expect(metadata.openchamber.assist).toBeUndefined();
+    runtime.onRevertCommitted(id, '/repo');
+    expect(metadata.openchamber).toEqual({ note: 'keep' });
   });
 
   it('logs the status, code and message of a generation failure', async () => {

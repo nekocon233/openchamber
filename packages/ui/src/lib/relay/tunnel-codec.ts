@@ -229,18 +229,14 @@ const DEFAULT_BATCH_MAX_FRAMES = 32;
 
 interface OutboundFrameBatcherOptions {
   windowMs?: number;
-  maxBatchBytes?: number;
-  maxBatchFrames?: number;
+  defer?: (flush: () => void) => void;
   sendBatch: (plaintext: Uint8Array) => void;
   now?: () => number;
-  setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
-  clearTimer?: (handle: ReturnType<typeof setTimeout>) => void;
 }
 
 export interface OutboundFrameBatcher {
   readonly bufferedAmount: number;
   enqueue(frame: Uint8Array): void;
-  flush(): void;
   dispose(): void;
 }
 
@@ -248,22 +244,19 @@ export const createOutboundFrameBatcher = (
   options: OutboundFrameBatcherOptions,
 ): OutboundFrameBatcher => {
   const windowMs = options.windowMs ?? DEFAULT_BATCH_WINDOW_MS;
-  const maxBatchBytes = options.maxBatchBytes ?? DEFAULT_BATCH_MAX_BYTES;
-  const maxBatchFrames = options.maxBatchFrames ?? DEFAULT_BATCH_MAX_FRAMES;
   const now = options.now ?? (() => Date.now());
-  const setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
-  const clearTimer = options.clearTimer ?? ((handle) => clearTimeout(handle));
 
   let buffer: Uint8Array[] = [];
   let bufferedBytes = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let lastFlushAt = 0;
   let lastBodyStreamId: number | undefined;
+  let flushDeferred = false;
   let disposed = false;
 
   const clearPendingTimer = (): void => {
     if (timer !== null) {
-      clearTimer(timer);
+      clearTimeout(timer);
       timer = null;
     }
   };
@@ -291,17 +284,28 @@ export const createOutboundFrameBatcher = (
     }
     buffer.push(frame);
     bufferedBytes += frameCost;
-    if (immediate || bufferedBytes >= maxBatchBytes || buffer.length >= maxBatchFrames) {
+    if (bufferedBytes >= DEFAULT_BATCH_MAX_BYTES || buffer.length >= DEFAULT_BATCH_MAX_FRAMES) {
       flush();
       return;
     }
-    if (timer === null) timer = setTimer(flush, windowMs);
+    if (immediate) {
+      if (!options.defer) {
+        flush();
+      } else if (!flushDeferred) {
+        flushDeferred = true;
+        options.defer(() => {
+          flushDeferred = false;
+          flush();
+        });
+      }
+      return;
+    }
+    if (timer === null) timer = setTimeout(flush, windowMs);
   };
 
   return {
     get bufferedAmount() { return buffer.length > 0 ? 1 + bufferedBytes : 0; },
     enqueue,
-    flush,
     dispose(): void {
       disposed = true;
       clearPendingTimer();

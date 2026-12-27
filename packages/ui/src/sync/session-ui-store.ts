@@ -1,4 +1,4 @@
-import { admitUnlistedSession } from "./unlisted-session"
+import { openSessionOnceAdmitted } from "./session-opening"
 import { isSpaceDirectoryClosedToNewSessions } from "@/lib/spaces/spaces-store"
 
 import type { ContextPartMetadata } from "@/lib/messages/contextParts"
@@ -22,7 +22,7 @@ import { useSessionDisplayStore } from "@/stores/useSessionDisplayStore"
 import { syncSessionKnowledge } from "@/lib/sessionKnowledgeApi"
 import { fetchResponseStyleInstruction } from "@/lib/responseStyle"
 import { useGlobalSessionsStore, resolveGlobalSessionDirectory } from "@/stores/useGlobalSessionsStore"
-import { isDirectoryUnknown, useDirectoryStore } from "@/stores/useDirectoryStore"
+import { isDirectoryOfAnotherRuntime, isDirectoryUnknown, useDirectoryStore } from "@/stores/useDirectoryStore"
 import { fileDraftSessionInFolder } from "./draft-folder-target"
 import { useSessionTabsStore } from "@/stores/useSessionTabsStore"
 import {
@@ -60,7 +60,7 @@ import { resolveProjectForSessionDirectory } from "@/lib/projectResolution"
 import { resolveDraftProjectForDirectory, resolveLastUsedMachine } from "./draft-project"
 import { isCheckoutRoot } from "@/lib/worktrees/integrateCheckouts"
 import type { ReadOnlySessionAssociation } from "@/lib/worktrees/readOnlySessionAssociation"
-import { admitSession, confirmNestedSessionTrust, isMachineWorktreeOfProject, isSessionAdmitted, nestedLineageProject, resolveAdmittedSessionProject, resolveProjectRefForWorktreeDirectory, withAdmittedLineage } from "./session-admission"
+import { confirmNestedSessionTrust, isMachineWorktreeOfProject, isSessionAdmitted, nestedLineageProject, resolveAdmittedSessionProject, resolveProjectRefForWorktreeDirectory, withAdmittedLineage } from "./session-admission"
 import { isSessionDirectoryAdmitted } from "./session-admission-rule"
 import { revertAndReportFiles } from "./revert-outcome"
 import {
@@ -326,7 +326,6 @@ export type SessionUIState = {
   clearError: () => void
   markSessionAsOpenChamberCreated: (sessionId: string) => void
   isOpenChamberCreatedSession: (sessionId: string) => boolean
-  initializeNewOpenChamberSession: (sessionId: string, agents: unknown[]) => void
   setWorktreeMetadata: (sessionId: string, metadata: WorktreeMetadata | null, directoryOverride?: string | null) => void
   overrideNewSessionDraftTarget: (options: Record<string, unknown>) => void
   resolvePendingDraftWorktreeTarget: (requestId: string, directory: string | null, options?: Record<string, unknown>) => void
@@ -935,7 +934,6 @@ const saveDraftSessionSelection = (sessionId: string, selection: DraftSessionSel
     useSelectionStore.getState().saveAgentModelVariantForSession(sessionId, effectiveDraftAgent, selection.providerID, selection.modelID, variantOverride)
   }
 
-  useSessionUIStore.getState().initializeNewOpenChamberSession(sessionId, configState.agents ?? [])
   return effectiveDraftAgent
 }
 
@@ -1117,7 +1115,6 @@ export function materializeOpenDraftSession(selection: {
       useSelectionStore.getState().saveAgentModelVariantForSession(created.id, effectiveDraftAgent, selection.providerID, selection.modelID, variantOverride)
     }
 
-    store.initializeNewOpenChamberSession(created.id, configState.agents ?? [])
 
     // Native sessions approve every tool themselves; no policy to apply.
     if (!nativeBackend) await applyDraftPermissions(created.id, draftPermissionMode, operationRuntime)
@@ -1354,13 +1351,11 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
         if (transition === "restored") return
         const isCurrentRuntime = captureRuntimeInstance()
         const stillSelected = () => navigationRevision === admissionNavigationRevision && isCurrentRuntime()
-        void (async () => {
-          if (!directory && isNativeSessionId(id)) return
-          const admitted = directory
-            ? await admitSession(id, directory, true, stillSelected)
-            : await admitUnlistedSession(id, { activeDirectory: get().currentSessionDirectory ?? opencodeClient.getDirectory() }, stillSelected)
-          if (admitted && stillSelected()) void get().setCurrentSession(id, admitted, options)
-        })().catch((error) => console.warn('[session-admission] Could not open the session:', error))
+        if (!directory && isNativeSessionId(id)) return
+        openSessionOnceAdmitted({
+          sessionId: id, directory, activeDirectory: get().currentSessionDirectory ?? opencodeClient.getDirectory(), stillSelected,
+          select: (admitted) => get().setCurrentSession(id, admitted, options),
+        })
         return
       }
       directoryHint = directory
@@ -1518,7 +1513,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     if (restoredDirectory && (!rememberedSessionId || restoredSessionId)) {
       useDirectoryStore.getState().setDirectory(restoredDirectory, { showOverlay: false })
       opencodeClient.setDirectory(restoredDirectory)
-    } else if (previousRuntimeKey && previousRuntimeKey !== key && !isTransientRuntimeKey(previousRuntimeKey)) {
+    } else if (previousRuntimeKey && isDirectoryOfAnotherRuntime(previousRuntimeKey, key)) {
       // Nothing is remembered here and the directory was in use on the host
       // just left, so it is forgotten instead of carried over. Coming from no
       // host (a cold launch that connects through a switch) the directory is
@@ -1887,10 +1882,6 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     }),
 
   isOpenChamberCreatedSession: (sessionId) => get().webUICreatedSessions.has(sessionId),
-
-  initializeNewOpenChamberSession: () => {
-    // Stub — was a no-op in old store
-  },
 
   setWorktreeMetadata: (sessionId, metadata, directoryOverride) => {
     // Write to authoritative session-worktree-store

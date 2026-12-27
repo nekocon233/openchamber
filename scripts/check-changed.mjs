@@ -24,13 +24,12 @@
 // TypeScript lint and declaration pairs still fail outright in that mode.
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { constants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import * as nodeModule from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { gateCache, lintIncrementally } from './lib/fast-gate.mjs';
 import { resolveBunExecutable } from './lib/bun-executable.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -43,7 +42,7 @@ const SIZE_EXEMPT = /(\.(test|spec|vitest|fixture|test-support|bench)\.|\/(__tes
 // Checked-in SDK example bundles are build output of the `.ts` beside them; `scripts/examples.test.ts` keeps them in step.
 const SIZE_EXEMPT_BUILT = /^packages\/sdk\/examples\/.*\.js$/;
 
-const git = (args, root = REPO_ROOT) => execFileSync('git', args, {
+const git = (args, root = REPO_ROOT) => execFileSync('git', ['-c', 'core.quotePath=false', ...args], {
   cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
 });
 
@@ -341,167 +340,57 @@ const checkRatchet = (bun, bases, files) => {
   return findRatchetViolations(mergeFindingBaselines(findings), current);
 };
 
-/**
- * Knip 5.80 applies gitignore patterns to absolute package-entry paths:
- * `*.local` then matches the .local ancestor of an OpenCode worktree.
- * Analyze an independent source snapshot so ignores stay inside the checkout.
- * A root symlink is insufficient: resolvers canonicalize it back to .local.
- */
-const isStringValue = (value) => Object.prototype.toString.call(value) === '[object String]';
-const isPlainObjectValue = (value) => value !== null && Object.prototype.toString.call(value) === '[object Object]';
-
-/**
- * Runtime entry paths (relative to a package directory) its package.json
- * publishes for Node resolution: `main` and the root `exports["."]` runtime
- * conditions. Wildcard subpath exports are not root entries and `types` is not
- * a runtime entry. Paths are normalized to POSIX and dropped when they escape
- * the package directory.
- */
-const primaryEntryRelPaths = (root, dir) => {
-  let manifest;
-  try {
-    manifest = JSON.parse(readFileSync(path.join(root, dir, 'package.json'), 'utf8'));
-  } catch {
-    return [];
-  }
-  const entries = [];
-  if (isStringValue(manifest.main)) entries.push(manifest.main);
-  const collectRuntimeEntries = (value) => {
-    if (isStringValue(value)) {
-      entries.push(value);
-    } else if (Array.isArray(value)) {
-      value.forEach(collectRuntimeEntries);
-    } else if (isPlainObjectValue(value)) {
-      for (const condition of ['default', 'import', 'require', 'node']) {
-        if (Object.hasOwn(value, condition)) collectRuntimeEntries(value[condition]);
-      }
-    }
-  };
-  collectRuntimeEntries(manifest.exports?.['.']);
-
-  const packageAbs = path.resolve(root, dir);
-  const rels = new Set();
-  for (const raw of entries) {
-    const normalized = raw.split('?')[0].split('#')[0].replace(/\\/g, '/').replace(/^\.\//, '');
-    if (!normalized) continue;
-    const relative = path.relative(packageAbs, path.resolve(packageAbs, normalized));
-    const relPosix = relative.split(path.sep).join('/');
-    if (relPosix === '' || relPosix === '..' || relPosix.startsWith('../') || path.isAbsolute(relative)) continue;
-    rels.add(relPosix);
-  }
-  return [...rels];
-};
-
-/**
- * Knip 5.80 applies gitignore patterns to absolute package-entry paths:
- * `*.local` then matches the .local ancestor of an OpenCode worktree.
- * Analyze an independent source snapshot so ignores stay inside the checkout.
- * A root symlink is insufficient: resolvers canonicalize it back to .local.
- */
-export const withKnipSnapshot = (root, analyze) => {
-  if (!path.resolve(root).split(path.sep).some((segment) => segment.startsWith('.'))) return analyze(root);
-  const files = [...new Set(execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], {
-    cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
-  }).split('\0').filter(Boolean))];
-  const tempRoot = process.platform === 'win32' ? tmpdir() : '/tmp';
-  const temp = mkdtempSync(path.join(tempRoot, 'oc-check-dead-code-'));
-  const snapshot = path.join(temp, 'repo');
-  try {
-    mkdirSync(snapshot);
-    for (const file of files) {
-      const source = path.join(root, file);
-      const stat = lstatSync(source, { throwIfNoEntry: false });
-      if (!stat || (!stat.isFile() && !stat.isSymbolicLink())) continue;
-      const target = path.join(snapshot, file);
-      mkdirSync(path.dirname(target), { recursive: true });
-      cpSync(source, target, { recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true });
-    }
-    const packageDirs = new Set(['.', ...files.filter((file) => path.basename(file) === 'package.json').map((file) => path.dirname(file))]);
-    for (const dir of packageDirs) {
-      const packageRoot = path.join(root, dir);
-      const snapshotPackage = path.join(snapshot, dir);
-      for (const entryRel of primaryEntryRelPaths(root, dir)) {
-        const entrySource = path.join(packageRoot, entryRel);
-        const entryTarget = path.join(snapshotPackage, entryRel);
-        // A tracked/non-ignored entry (e.g. ui's src/main.tsx) is already staged by
-        // the Git copy loop; skip so a source tree is not recopied without ignore
-        // filtering. Only an entry missing from the snapshot is a build artifact.
-        if (existsSync(entryTarget) || !existsSync(entrySource)) continue;
-        const parentRel = path.dirname(entryRel);
-        if (parentRel === '.') {
-          mkdirSync(path.dirname(entryTarget), { recursive: true });
-          cpSync(entrySource, entryTarget, { mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true });
-          continue;
-        }
-        const sourceDir = path.join(packageRoot, parentRel);
-        const targetDir = path.join(snapshotPackage, parentRel);
-        if (!existsSync(sourceDir)) continue;
-        // A tracked symlink/file can already occupy the target path; remove that
-        // snapshot-only link/file before copying the real directory over it.
-        const targetStat = lstatSync(targetDir, { throwIfNoEntry: false });
-        if (targetStat && !targetStat.isDirectory()) rmSync(targetDir, { force: true });
-        mkdirSync(path.dirname(targetDir), { recursive: true });
-        cpSync(sourceDir, targetDir, { recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true });
-      }
-    }
-    for (const dir of packageDirs) {
-      const modules = path.join(root, dir, 'node_modules');
-      if (existsSync(modules)) {
-        const target = path.join(snapshot, dir, 'node_modules');
-        mkdirSync(path.dirname(target), { recursive: true });
-        symlinkSync(modules, target, process.platform === 'win32' ? 'junction' : 'dir');
-      }
-    }
-    return analyze(snapshot);
-  } finally {
-    rmSync(temp, { recursive: true, force: true });
-  }
-};
-
 export function typeCheckEnvironment(fast, platform, env) {
   if (!fast || platform !== 'darwin' || env.CI || env.GITHUB_ACTIONS) return env;
   return { ...env, OPENCHAMBER_FAST_GATE: '1' };
 }
 
-const runStep = (label, command, args, cwd = REPO_ROOT, env = process.env) => {
-  console.log(`\n▶ ${label}`);
-  const result = spawnSync(command, args, { cwd, env, stdio: 'inherit', windowsHide: true });
-  if (result.error) console.error(result.error.message);
-  return result.status === 0;
+// Steps run together and report in turn: output is held until the step's turn
+// comes, then passed on as it arrives, unless the whole text gets summarized.
+const startStep = (label, command, args, { env = process.env, summarize } = {}) => {
+  const child = spawn(command, args, { cwd: REPO_ROOT, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  let output = [];
+  let live = false;
+  const receive = (data) => { if (live) process.stdout.write(data); else output.push(data); };
+  child.stdout.on('data', receive);
+  child.stderr.on('data', receive);
+  const finished = new Promise((resolve) => {
+    child.once('error', (error) => { receive(`${error.message}\n`); resolve(false); });
+    child.once('close', (code) => resolve(code === 0));
+  });
+  return {
+    label,
+    async report() {
+      console.log(`\n▶ ${label}`);
+      if (summarize) {
+        const passed = await finished;
+        const text = Buffer.concat(output.map((data) => Buffer.from(data))).toString();
+        process.stdout.write(passed ? summarize(text) : text);
+        return passed;
+      }
+      live = true;
+      for (const data of output) process.stdout.write(data);
+      output = [];
+      return finished;
+    },
+  };
 };
 
-function canSplitLint(ui) {
-  const manifest = (dir) => JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
-  // Only split the exact scripts we can reproduce. Bun still discovers all
-  // other workspaces, including ones added after this optimization.
-  try {
-    const scripts = manifest(REPO_ROOT).scripts;
-    const pkg = manifest(ui);
-    return scripts.lint === "bun run --filter '*' lint" && !scripts.prelint && !scripts.postlint
-      && pkg.name === '@openchamber/ui' && !pkg.scripts.prelint && !pkg.scripts.postlint
-      && pkg.scripts.lint === 'oxlint -c ../../oxlint.config.ts --report-unused-disable-directives src';
-  } catch {
+/** Lint warnings do not fail the gate: list those in changed files, count the rest. */
+export const summarizeUiWarnings = (text, files) => {
+  const changed = new Set(files);
+  let hidden = 0;
+  const lines = text.split('\n').filter((line) => {
+    const file = /^@openchamber\/ui lint: (src\/.+?):\d+:\d+: warning /.exec(line)?.[1];
+    if (!file || changed.has(`packages/ui/${file}`)) return true;
+    hidden += 1;
     return false;
-  }
-}
-
-async function lint(bun, env) {
-  const cache = env !== process.env && gateCache(REPO_ROOT);
-  const ui = path.join(REPO_ROOT, 'packages/ui');
-  if (!cache || !canSplitLint(ui)) return runStep('lint', bun, ['run', 'lint']);
-  console.log('\n▶ lint');
-  const rest = spawn(bun, ['run', '--filter', '*', '--filter', '!@openchamber/ui', 'lint'],
-    { cwd: REPO_ROOT, env, stdio: 'inherit' });
-  const finished = new Promise((resolve) => {
-    rest.once('error', (error) => { console.error(error.message); resolve(false); });
-    rest.once('exit', (code) => resolve(code === 0));
   });
-  const status = lintIncrementally(cache, REPO_ROOT, ui, bun, path.join(REPO_ROOT, 'oxlint.config.ts'), ['src'], 'ui.json');
-  const passed = status === null ? runStep('UI lint', bun, ['run', '--cwd', ui, 'lint']) : status === 0;
-  return await finished && passed;
-}
+  if (hidden) lines.splice(-1, 0, `${hidden} warning(s) in UI files this change does not touch. \`bun run lint:ui\` lists them.`);
+  return lines.join('\n');
+};
 
-export const runChangedChecks = async ({ queued = false } = {}) => {
+export const runChangedChecks = async () => {
   const argv = process.argv.slice(2);
   const refs = findComparisonBases(REPO_ROOT, readBase(argv));
   const [base] = refs;
@@ -512,17 +401,16 @@ export const runChangedChecks = async ({ queued = false } = {}) => {
   const bun = resolveBunExecutable();
   console.log(`Base ${base.slice(0, 9)}; ${files.length} changed source file(s)${fast ? '; --fast: no dead code' : ''}.`);
 
+  const steps = [startStep('i18n key parity', bun, ['scripts/check-i18n-keys.mjs'])];
+  if (ratchetOnly) {
+    steps.push(startStep('server TypeScript lint and declaration pairs', bun, ['run', '--cwd', 'packages/web', 'lint:server']));
+  } else {
+    steps.push(startStep('type-check', bun, ['run', 'type-check'], { env: typeCheckEnvironment(fast, process.platform, process.env) }));
+    steps.push(startStep('lint', process.execPath, ['scripts/lib/gate-lint.mjs'], { summarize: (text) => summarizeUiWarnings(text, files) }));
+    if (!fast) steps.push(startStep('dead code', bun, ['run', 'dead-code']));
+  }
   const failed = [];
-  if (!runStep('i18n key parity', bun, ['scripts/check-i18n-keys.mjs'])) failed.push('i18n key parity');
-  if (!ratchetOnly) {
-    const typeEnv = typeCheckEnvironment(fast, process.platform, process.env);
-    if (!runStep('type-check', bun, ['run', 'type-check'], REPO_ROOT, typeEnv)) failed.push('type-check');
-    if (!await lint(bun, typeEnv)) failed.push('lint');
-    if (!fast && !withKnipSnapshot(REPO_ROOT, (cwd) => runStep('dead code', bun, ['run', 'dead-code'], cwd))) failed.push('dead code');
-  }
-  if (ratchetOnly && !runStep('server TypeScript lint and declaration pairs', bun, ['run', '--cwd', 'packages/web', 'lint:server'])) {
-    failed.push('server TypeScript lint and declaration pairs');
-  }
+  for (const step of steps) if (!await step.report()) failed.push(step.label);
 
   console.log('\n▶ ratchet');
   const violations = checkRatchet(bun, bases, files);
@@ -550,7 +438,6 @@ export const runChangedChecks = async ({ queued = false } = {}) => {
 
   if (failed.length > 0) {
     console.log(`\n✗ Failed: ${failed.join(', ')}`);
-    if (!queued) process.exit(1);
     process.exitCode = 1;
     return;
   }

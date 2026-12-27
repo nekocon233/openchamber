@@ -94,7 +94,7 @@ const serverSnapshotSchema = z.object({
     sessions: z.array(serverSessionSchema),
 });
 
-export const serverSessionResponseSchema = z.object({
+const serverSessionResponseSchema = z.object({
     revision: z.number(),
     session: serverSessionSchema,
     itemId: z.string().min(1).nullable().optional(),

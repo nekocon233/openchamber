@@ -21,11 +21,11 @@ export function createGitHubReferencesAcross({
     if (input.scope === 'repository' && /(?:^|[\s(])-?(?:repo|org|user):/i.test(text)) {
       throw responseError(400, { error: 'Repository search is limited to the selected projects; remove repo:, org:, or user: qualifiers' });
     }
-    if (rateLimit.isGitHubRateLimited()) throw responseError(503, { error: 'GitHub rate limited' });
+    if (input.contexts.some(({ instance }) => rateLimit.isGitHubRateLimited(instance))) throw responseError(503, { error: 'GitHub rate limited' });
     const isRateLimit = (error: GitHubEnvelope['data']) => summaries.isGraphqlRateLimitError(error) || rateLimit.isGitHubRateLimitError(error);
-    const folderFailure = async (error: GitHubEnvelope['data']): Promise<FolderStatus> => {
+    const folderFailure = async (error: GitHubEnvelope['data'], host: string | undefined): Promise<FolderStatus> => {
       if (isRateLimit(error)) {
-        rateLimit.noteGitHubRateLimit(error);
+        rateLimit.noteGitHubRateLimit(error, host || 'github.com');
         throw error;
       }
       if (errorStatus(error) === 401 && !errorField(error, 'sourceControlAccountUnavailable')) {
@@ -58,7 +58,7 @@ export function createGitHubReferencesAcross({
             : requireGitHubRepoNetwork(await resolveNetwork(octokit, directory, trusted.primaryRemote, { strictErrors: true }), repo) ?? [primary];
           return { directory, status: 'included', repo, repos, octokit, trusted };
         } catch (error) {
-          return { directory, status: await folderFailure(error) };
+          return { directory, status: await folderFailure(error, context.instance) };
         }
       });
       const accounts = new Map<string, AccountGroup>();
@@ -66,7 +66,7 @@ export function createGitHubReferencesAcross({
         if (folder.status !== 'included') continue;
         const { accountId, instance } = folder.trusted;
         const groupKey = JSON.stringify([instance ?? '', accountId]);
-        if (!accounts.has(groupKey)) accounts.set(groupKey, { accountId, octokit: folder.octokit, folders: [], authority: [], repositories: new Map() });
+        if (!accounts.has(groupKey)) accounts.set(groupKey, { accountId, host: instance, octokit: folder.octokit, folders: [], authority: [], repositories: new Map() });
         const group = accounts.get(groupKey);
         if (!group) throw new Error('Missing reference account group');
         group.folders.push(folder);
@@ -86,7 +86,7 @@ export function createGitHubReferencesAcross({
         text,
         cursor: input.cursor || null,
         onGroupError: async (group, error) => {
-          const status = await folderFailure(error);
+          const status = await folderFailure(error, group.host ?? group.authority[0]?.instance);
           for (const folder of group.folders) folder.status = status;
         },
       });

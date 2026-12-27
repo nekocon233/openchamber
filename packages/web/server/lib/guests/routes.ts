@@ -73,7 +73,6 @@ import {
 import {
   GuestOAuthError,
   consumeGuestAuthorization,
-  disconnectGuestAuth,
   saveGuestOAuthClient,
   guestRedirectUri,
   saveGuestAccessToken,
@@ -647,7 +646,7 @@ export const registerGuestRoutes = (app: Application, {
         return res.status(404).json({ error: 'not-found' });
       }
       await disconnectHostGuest(guest.integration, trackers);
-      await disconnectGuestAuth(guest.id, authPath);
+      await dropGuestTokens(guest.id, authPath);
       const stored = await getGuestAuth(guest.id, authPath);
       res.json(await toGuestAuthResponse(guest.integration, stored, trackers, guest.settings));
     } catch (error) {

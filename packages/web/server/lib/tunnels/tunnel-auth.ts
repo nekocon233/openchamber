@@ -17,10 +17,8 @@ export { hubBearerCheck, type HubBearerCheck } from './hub-bearer-check.js';
 type TunnelScopeRequest = Pick<Request, 'headers'> & Partial<Pick<Request, 'socket' | 'connection' | 'hostname'>>;
 
 interface BootstrapRecord {
-  id: string;
   tunnelId: string;
   tokenHash: string;
-  issuedAt: number;
   expiresAt: number | null;
   usedAt: number | null;
   revokedAt: number | null;
@@ -446,10 +444,8 @@ export const createTunnelAuth = ({ authenticateHubBearer, subscribeClientRevoked
     const expiresAt = Number.isFinite(ttlMs) && ttlMs !== null && ttlMs > 0 ? issuedAt + ttlMs : null;
 
     bootstrapRecord = {
-      id: crypto.randomUUID(),
       tunnelId: activeTunnelId,
       tokenHash: hashToken(token),
-      issuedAt,
       expiresAt,
       usedAt: null,
       revokedAt: null,

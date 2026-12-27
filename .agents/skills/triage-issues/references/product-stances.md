@@ -17,6 +17,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - No live sync with other agent apps.
 - External tools act on OpenChamber through files it watches, such as `settings.json`.
 - The desktop window on its own local server never asks for the UI password: the password guards the server against browsers and other devices on the network, and the main process that starts the server already holds it. Remote hosts, the web and mobile keep the password and wait for it before showing cached data.
+- Every secret card, a machine session's in the hub's window included, takes a typed secret only from a window that reaches its server over HTTPS, through the relay, or on localhost, so a secret never crosses the network in plain text. Anywhere else the card stays with its value fields locked, says what to do, and Decline still works ([#8962](https://github.com/openchamber/openchamber/pull/8962), [#9603](https://github.com/openchamber/openchamber/pull/9603)). A phone or desktop app on a plain-HTTP address whose saved connection has the relay sends the typed value over the relay alone, never over plain HTTP, and without a setting for it.
 - An optional server capability never hardcodes a nonstandard endpoint, unless the maintainer names the path; the speech-server voice list is the one exception (#6482).
 - A custom speech server's voices are read from `<base URL>/audio/voices` only, the path Kokoro-FastAPI, Speaches and LocalAI share; other servers keep the text field, and Custom… takes any voice. No speaker choice for now (#6482).
 - The desktop server runs as its own process and keeps working after the app quits, by default and with no idle shutdown: defining idle while background jobs wake each other is a trap. Quitting never asks about it, not even the first time: the app just quits and the server follows the setting. Users stop it with Quit and Stop Server or Settings; administrators turn background off with `desktopBackgroundServer: false` in the policy file. Start at login starts only the server. Native notifications come from a separate notifier, on macOS for every notification. A user-started update restarts the server even while an agent works (decided in the server-process plan).
@@ -47,6 +48,8 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - A model that can't read images always gets images as saved files and their paths, with no setting. `savePastedImagesAsFiles` only adds the saved copy for models that read images (Discord report on browser annotation screenshots, 2026-11). The inserted link confirms a successful path-only save.
 - Send goes to the model the composer shows. When the session's recorded model is gone from the live catalog (a disabled provider), Send uses the shown model and the session leaves Auto mode ([#7867](https://github.com/openchamber/openchamber/pull/7867)).
 - Pasted and attached PR, issue, discussion, and tracker links send only the link to the model by default, while keeping inline reference chips and session `linked_issues` metadata; change-request context and diff are sent only when "Also send the diff" is explicitly checked (decided in session, 2026-12-23).
+- **An attached video stays a chip in the composer**, with no thumbnail above the input; a click opens the player, and the sent message shows a poster ([#9454](https://github.com/openchamber/openchamber/pull/9454)).
+- **Compressing a large video on the device is offered in the composer**: above the upload limit, and from 20 to 100 MB for models that take video directly ([#9457](https://github.com/openchamber/openchamber/pull/9457)).
 
 ## Chat
 
@@ -54,6 +57,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - A compaction summary stays folded in the transcript, native sessions included, with no summary text on the folded marker, and the session Markdown export writes it under its own Compaction summary heading for OpenCode and native sessions alike (decided by the maintainer, 2026-12-16).
 - A plan opens by default only while it waits for the user's decision. Once it is approved, kept planning on or dismissed, it folds to its row and opens on a click. The row names the plan by its title (decided by the maintainer, 2026-12-16).
 - Chat width has three values, Default, Wider and Full. Full was retired in 2026-11 and brought back in 2026-12 because users missed it; it re-wraps once per panel toggle like the others.
+- Rewinding only the conversation is allowed after a subagent ran: it changes that chat alone, keeps subagent conversations and files, and does not stop running subagents ([#9470](https://github.com/openchamber/openchamber/pull/9470)).
 
 ## Sessions and sidebar
 
@@ -103,6 +107,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - A board control that depends on the host's permission waits for the item's detail read instead of appearing and vanishing. A failed read keeps the controls, and only an explicit denial hides one; an issue's author without write access gets the single Close, without close reasons ([#7721](https://github.com/openchamber/openchamber/pull/7721)).
 - The pull request picker filters on the host: status, people and up to 20 labels go to the host, with a hint at the cap. All stays the first status option ([#7722](https://github.com/openchamber/openchamber/pull/7722)).
 - A pending review draft started on an older commit can be submitted as a comment or request for changes; only approving stays blocked until the draft is sent as a comment, with an older-commit notice in review forms (decided in session, 2026-12-16).
+- The file menus in the tree and of an open file share their actions. Opening in the default app lives in the "Open in desktop app" submenu, and an open file can be revealed, renamed and deleted from its menu ([#8992](https://github.com/openchamber/openchamber/pull/8992), [#8993](https://github.com/openchamber/openchamber/pull/8993)).
 
 ## Agent tools
 

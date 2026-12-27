@@ -122,11 +122,11 @@ describe('review flow for native sessions', () => {
     stored.set(CLAUDE_REVIEW, nativeSession(CLAUDE_REVIEW, { metadata: { openchamber: { kind: 'review', originalSessionID: ORIGINAL } } }));
     stored.set(ORIGINAL, nativeSession(ORIGINAL, { metadata: { openchamber: { reviewSessionID: CLAUDE_REVIEW } } }));
 
-    await startReviewFlow({ originalSessionID: ORIGINAL, directory: DIRECTORY, providerID: 'claude-native', modelID: 'opus', generateHandoff: false });
+    await startReviewFlow({ originalSessionID: ORIGINAL, directory: DIRECTORY, providerID: 'claude-native', modelID: 'opus', generateHandoff: false, autoReview: false });
     expect(created).toEqual([]);
     expect(prompts.map((prompt) => prompt.sessionId)).toEqual([CLAUDE_REVIEW]);
 
-    await startReviewFlow({ originalSessionID: ORIGINAL, directory: DIRECTORY, providerID: 'codex-native', modelID: 'gpt-5.5', generateHandoff: false });
+    await startReviewFlow({ originalSessionID: ORIGINAL, directory: DIRECTORY, providerID: 'codex-native', modelID: 'gpt-5.5', generateHandoff: false, autoReview: false });
     expect(created).toEqual([{ backend: 'codex', title: 'Review: Work' }]);
     expect(prompts.map((prompt) => prompt.sessionId)).toEqual([CLAUDE_REVIEW, CODEX_REVIEW]);
     expect(stored.get(ORIGINAL)?.metadata).toEqual({ openchamber: { reviewSessionID: CODEX_REVIEW } });

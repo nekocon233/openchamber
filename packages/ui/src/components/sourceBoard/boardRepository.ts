@@ -1,3 +1,4 @@
+import { useSourceBoardStore } from '@/stores/useSourceBoardStore';
 import * as React from 'react';
 import { trackerOfSource, trackerReferenceSource } from '@/components/references/referencePickerItems';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
@@ -66,20 +67,28 @@ export const shouldRememberAll = (resolution: BoardRepository, storedAll: boolea
     focusPending && resolution.all && storedAll !== true
 );
 
+export function useRepositoryLinkFocus(projectId: string | null) {
+    const focusPending = useSourceBoardStore((state) => state.repositoryFocus !== null);
+    const [linkProjectId, setLinkProjectId] = React.useState<string | null>(null);
+    if (focusPending && linkProjectId !== projectId) setLinkProjectId(projectId);
+    return { focusPending, opensLink: projectId !== null && linkProjectId === projectId };
+}
+
 export function resolveBoardTab(options: {
     chosen: SourceBoardTab;
     hasRepository: boolean;
+    opensLink: boolean;
     repositoryStatus: BoardRepository['status'];
     trackers: {
         connected: readonly string[];
         pending: boolean;
     };
 }): SourceBoardTab | null {
-    const { chosen, hasRepository, repositoryStatus, trackers } = options;
+    const { chosen, hasRepository, opensLink, repositoryStatus, trackers } = options;
     const chosenTracker = trackerOfSource(chosen);
     if (chosenTracker && trackers.connected.includes(chosenTracker)) return chosen;
     if (chosenTracker && trackers.pending) return null;
-    if (hasRepository) return 'repository';
+    if (hasRepository || (opensLink && repositoryStatus === 'ready')) return 'repository';
     if (repositoryStatus === 'pending' || trackers.pending) return null;
     const first = trackers.connected[0];
     return first === undefined ? null : trackerReferenceSource(first);
@@ -198,6 +207,6 @@ export function useFolderOfRepository(candidates: readonly string[]): (repositor
             return { directory, remotes: binding?.status === 'error' ? [] : null };
         });
         const identities = [...knownIdentities, ...defaultSourceControlIdentities(descriptors)];
-        return (repositoryUrl) => (folders.length === 0 ? 'none' : folderOfRepository(repositoryUrl, folders, identities, descriptors));
+        return (repositoryUrl) => folderOfRepository(repositoryUrl, folders, identities, descriptors);
     }, [bindings, candidates, descriptors, knownIdentities]);
 }

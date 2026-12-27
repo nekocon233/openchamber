@@ -144,7 +144,7 @@ export const KnowledgeComposer: React.FC<{
       />
       {emojiPicker}
       {showCounter ? (
-        <span className="flex h-6 flex-shrink-0 items-center typography-micro text-muted-foreground" dir="auto">
+        <span className="flex h-6 flex-shrink-0 items-center typography-micro tabular-nums text-muted-foreground" dir="auto">
           {text.length}/{maxLength}
         </span>
       ) : null}
@@ -172,8 +172,8 @@ export const KnowledgeComposer: React.FC<{
         disabled={!canSend}
         className={cn(
           'inline-flex h-6 flex-shrink-0 items-center rounded-md px-1.5 typography-ui-label font-medium transition-colors',
-          'focus-visible:outline-none disabled:cursor-not-allowed',
-          canSend ? 'text-[var(--primary-text)] hover:bg-interactive-hover' : 'text-muted-foreground opacity-50',
+          'oc-control-focus outline-none disabled:cursor-not-allowed',
+          canSend ? 'text-foreground' : 'text-muted-foreground opacity-50',
         )}
         aria-label={addLabel}
       >

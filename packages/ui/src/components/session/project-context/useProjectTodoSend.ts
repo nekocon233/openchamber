@@ -1,3 +1,4 @@
+import { useConfigStore } from '@/stores/useConfigStore';
 import React from 'react';
 
 import { toast } from '@/components/ui';
@@ -8,7 +9,6 @@ import { useI18n } from '@/lib/i18n';
 import { loadMagicPrompts } from '@/lib/magicPrompts';
 import { getRuntimeEndpointGeneration, getRuntimeKey } from '@/lib/runtime-switch';
 import { createWorktreeSessionForNewBranch } from '@/lib/worktreeSessionCreator';
-import { useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
 import * as sessionActions from '@/sync/session-actions';
 import { useSelectionStore } from '@/sync/selection-store';
@@ -38,7 +38,6 @@ export const useProjectTodoSend = (options: {
 
   const { sessionId: currentSessionId, directory: currentSessionDirectory } = useChatSessionSelection();
   const { pinned } = useChatColumnActions();
-  const initializeNewOpenChamberSession = useSessionUIStore((state) => state.initializeNewOpenChamberSession);
   const sendMessage = useSessionUIStore((state) => state.sendMessage);
   const setCurrentSession = useSessionUIStore((state) => state.setCurrentSession);
   const setSessionSwitcherOpen = useUIStore((state) => state.setSessionSwitcherOpen);
@@ -184,8 +183,8 @@ export const useProjectTodoSend = (options: {
 
         routeToChat();
 
-        let sessionId: string | null = null;
-        let directoryHint: string | null = directory;
+        let sessionId: string;
+        let directoryHint: string;
         let execution = dialogExecution;
 
         if (pendingSendTarget.kind === 'worktree') {
@@ -208,11 +207,6 @@ export const useProjectTodoSend = (options: {
           }
           sessionId = session.id;
           directoryHint = session.directory ?? directory;
-          initializeNewOpenChamberSession(session.id, useConfigStore.getState().agents ?? []);
-        }
-
-        if (!sessionId) {
-          return;
         }
 
         const selectionState = useSelectionStore.getState();
@@ -256,7 +250,7 @@ export const useProjectTodoSend = (options: {
         setSendingTodoId(null);
       }
     },
-    [canCreateWorktree, chat, initializeNewOpenChamberSession, onActionComplete, pendingSendTarget, directory, routeToChat, sendMessage, setCurrentSession, t]
+    [canCreateWorktree, chat, onActionComplete, pendingSendTarget, directory, routeToChat, sendMessage, setCurrentSession, t]
   );
 
   const closeDialog = React.useCallback(() => {

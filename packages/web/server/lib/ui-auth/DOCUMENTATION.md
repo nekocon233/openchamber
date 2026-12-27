@@ -9,6 +9,7 @@ Pairing v2 is implemented by `packages/web/server/lib/client-auth/pairing.js`. I
 
 ## Entrypoints and structure
 - `packages/web/server/lib/ui-auth/ui-auth.ts`: UI auth controller runtime, cookie/session issuance, rate limiting, and auth route handlers.
+- `packages/web/server/lib/ui-auth/session-answer.ts`: the answer of a password or passkey sign-in, with the client token it issued.
 - `packages/web/server/lib/ui-auth/login-rate-limit.ts`: the shared password and passkey attempt budget (`admitLoginAttempt`, `recordFailedAttempt`, `clearRateLimit`).
 - `packages/web/server/lib/ui-auth/channel-auth.ts`: shared WebSocket authorization and established-channel expiry/revocation tracking. Channel runtimes receive the tracker through explicit composition-root injection. Source imports retain the `.js` specifier.
 - `packages/web/server/lib/ui-auth/account-login.ts`: `GET /auth/account/start` and `GET /auth/account/callback`, sign-in with the OpenChamber account the server itself is signed in to (*Account sign-in*, below). Registered by `server-frame/bootstrap-runtime.ts` when an `AccountLogin` (`openchamber-account/server.ts`) is wired.
@@ -39,6 +40,12 @@ Pairing v2 is implemented by `packages/web/server/lib/client-auth/pairing.js`. I
 - Explicit bearer authentication decides session status on its own. Falling
   back to an ambient session cookie would hide a revoked native-client token
   while bearer-only API requests fail.
+- A password or passkey sign-in that issues a client token,
+  `POST /api/client-auth/clients` and a redeemed pairing link answer with this
+  server's `serverId` once it is known. A tunnel's local port can pass to another machine between two
+  requests, so an id asked for separately may name a server that did not issue
+  the token. The desktop apps save the token by the id in the answer and ask
+  `/health` only when the answer has none.
 - An empty passkey label restores its registration-time generated name, so
   clearing a custom name does not erase the device's identifiable label.
 - WebSocket upgrades reject an opaque browser origin. Passwordless mode
@@ -215,7 +222,7 @@ returns 503 with `Retry-After: 2`.
 
 ## Public exports (ui-auth.js)
 - `readSessionTtlMs(raw, unitMs, fallbackMs)`: parses a positive session lifetime from an environment value, else the fallback. Defaults come from `OPENCHAMBER_UI_SESSION_TTL_HOURS` (12) and `OPENCHAMBER_UI_TRUSTED_SESSION_TTL_DAYS` (180, used when the user ticks "trust this device").
-- `createUiAuth({ password, cookieName, sessionTtlMs, trustedSessionTtlMs, readSettingsFromDiskMigrated, accountLogin })`: creates UI auth controller with methods:
+- `createUiAuth({ password, cookieName, sessionTtlMs, trustedSessionTtlMs, readSettingsFromDiskMigrated, accountLogin, getServerId })`: creates UI auth controller with methods:
   - Standard sessions expire 12 hours after issuance. Sessions requested with `trustDevice: true`, and client tokens issued from those sessions, expire 180 days after issuance. These are fixed, non-sliding expirations.
   - `enabled`
   - `accountLoginStatus()`: `{ available }`, whether account sign-in can start.
@@ -246,7 +253,7 @@ Passwordless notification generations are process-scoped, so restart or enabling
 Externally-originated WebSocket upgrades (managed/public tunnel scope or the Private Relay marker) require a valid allowlisted `oc_url_token` and the normal origin check even when UI password auth is disabled. Direct local passwordless sockets intentionally remain cookie/token-free. Established authenticated channels retain only the opaque descriptor and close immediately on identity invalidation or descriptor expiry.
 
 ## Public exports (ui-passkeys.js)
-- `createUiPasskeys({ passwordBinding, readSettingsFromDiskMigrated, storeFile, rpName, challengeTtlMs })`: creates passkey runtime with methods:
+- `createUiPasskeys({ passwordBinding, readSettingsFromDiskMigrated, storeFile })`: creates passkey runtime with methods:
   - `enabled`
   - `getStatus(req)`
   - `listPasskeys(req)`

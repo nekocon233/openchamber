@@ -228,7 +228,8 @@ export const __testing = {
   clearSchemaRefusalMemory: () => schemaRefusedBy.clear(),
 };
 
-async function loadCurrentDiff(directory: string, source: WalkthroughSource, deps: WalkthroughDependencies, readContext: ReadContext | undefined) {
+async function loadCurrentDiff(directory: string, source: WalkthroughSource, deps: WalkthroughDependencies, trusted: ReadContext | undefined) {
+  const readContext = trusted && source.kind === 'pr' && source.linked ? { ...trusted, linked: true } : trusted;
   const { sections } = await loadSourceSections(directory, source, { ...deps, readContext });
   const built = buildDigest(sections);
   return built;
@@ -543,7 +544,6 @@ async function runGeneration({ directory, source, repoRoot, key, force, explicit
     prompt: options.prompt,
     system: options.system,
     directory,
-    sessionID: `openchamber-walkthrough-${cacheKey}`,
     model: `${model.providerID}/${model.modelID}`,
     variant: model.variant,
     responseSchema: options.responseSchema,

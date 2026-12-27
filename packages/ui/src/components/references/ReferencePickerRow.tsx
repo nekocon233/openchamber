@@ -16,7 +16,7 @@ import {
     repositoryStateLook,
     labelColor,
     REFERENCE_META_TEXT,
-    relativeTimeOf,
+    relativeLabel,
     type ReferencePickerItem,
     referenceNumberLabel,
     TRACKER_PRIORITY_KEYS,
@@ -193,7 +193,7 @@ export const ReferencePickerRow = React.memo(function ReferencePickerRow({
     const conflict = showChecks && item.source === 'repository' && hasRepositoryPullConflict(item.reference, pullStatus);
     const title = item.source === 'repository' ? item.reference.title : item.item.title;
     const id = item.source === 'repository' ? referenceNumberLabel(item.reference, descriptor) : item.item.identifier;
-    const updated = relativeTimeOf(item.source === 'repository' ? item.reference.updatedAt : item.item.updatedAt, now);
+    const updated = relativeLabel(t, item.source === 'repository' ? item.reference.updatedAt : item.item.updatedAt, now);
     const labels = toLabels(item.source === 'repository' ? item.reference.labels : (capabilities.labels ? item.item.labels : undefined));
     const titleClass = cn('typography-ui-header font-semibold line-clamp-2 break-words', !highlighted && 'text-foreground');
     const rowRef = React.useRef<HTMLDivElement>(null);
@@ -249,9 +249,7 @@ export const ReferencePickerRow = React.memo(function ReferencePickerRow({
                     {tracker?.assignee ? (
                         <RowPerson name={tracker.assignee.name || '—'} avatarUrl={tracker.assignee.avatarUrl} />
                     ) : null}
-                    {updated ? (
-                        <span>{updated.key === 'common.relative.justNow' ? t(updated.key) : t(updated.key, { count: updated.count })}</span>
-                    ) : null}
+                    {updated ? <span>{updated}</span> : null}
                     {item.source === 'repository' && item.reference.commentCount > 0 ? (
                         <span className="inline-flex items-center gap-0.5">
                             <Icon name="chat-1" className="size-3.5" />

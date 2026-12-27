@@ -411,7 +411,9 @@ async function mountMobilePwaPrReview() {
   const prOption = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
     .find((node) => node.textContent === 'Pull Requests');
   await click(prOption, 'Pull Requests option');
-  await flush(6);
+  for (let tick = 0; tick < 100 && !container.querySelector('[data-mobile-pr-review]'); tick += 1) {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+  }
 
   return {
     container,

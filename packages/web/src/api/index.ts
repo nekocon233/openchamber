@@ -11,7 +11,6 @@ import { createWebTerminalAPI } from './terminal';
 import { createWebGitAPI } from './git';
 import { createWebFilesAPI } from './files';
 import { createWebSettingsAPI } from './settings';
-import { createWebPermissionsAPI } from './permissions';
 import { createWebNotificationsAPI } from './notifications';
 import { createWebPushAPI } from './push';
 import { createWebTrackerAPI } from './trackers';
@@ -52,7 +51,6 @@ export const createWebAPIs = (options: WebAPIsOptions = {}): RuntimeAPIs => {
   sidebarState: createWebSidebarStateAPI(),
   followUpQueue: createWebFollowUpQueueAPI(),
   nativeAgents: createWebNativeAgentsAPI(),
-  permissions: createWebPermissionsAPI(),
   notifications: createWebNotificationsAPI(),
   sourceControl: createWebSourceControlAPI(),
   trackers: createWebTrackerAPI(),

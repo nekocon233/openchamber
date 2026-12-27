@@ -15,6 +15,10 @@ interface ContextExpansionInput {
   onExpandContextRequest: ((request: ContextExpansionRequest) => void) | undefined;
   pendingContextExpansion: ContextExpansionRequest | null;
   persistenceRef: { readonly current: { whenRestored(data: FileDiffMetadata): Promise<boolean> } | null };
+  unfinishedLine: number | null;
+  unfinishedSide: 'additions' | 'deletions';
+  original: string;
+  modified: string;
 }
 
 export const useContextExpansion = ({
@@ -28,6 +32,10 @@ export const useContextExpansion = ({
   onExpandContextRequest,
   pendingContextExpansion,
   persistenceRef,
+  unfinishedLine,
+  unfinishedSide,
+  original,
+  modified,
 }: ContextExpansionInput): void => {
   useEffect(() => {
     requestTrailingExpansionRef.current = () => {
@@ -96,4 +104,13 @@ export const useContextExpansion = ({
     });
     return () => { cancelled = true; release(); };
   }, [diffContainerRef, diffInstanceRef, fileDiff, pendingContextExpansion, persistenceRef, suspended]);
+
+  useEffect(() => {
+    const container = diffContainerRef.current;
+    if (!container || suspended || unfinishedLine === null || fileDiff?.isPartial) return;
+    return waitForDiffReady(container, () => {
+      const instance = diffInstanceRef.current;
+      if (!fileDiff || instance?.fileDiff === fileDiff) instance?.revealLine(unfinishedLine, unfinishedSide);
+    });
+  }, [diffContainerRef, diffInstanceRef, fileDiff, modified, original, suspended, unfinishedLine, unfinishedSide]);
 };

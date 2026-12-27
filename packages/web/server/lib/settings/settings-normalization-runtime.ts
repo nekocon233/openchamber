@@ -146,10 +146,7 @@ export const createSettingsNormalizationRuntime = (dependencies: SettingsNormali
     return processLike.platform === 'win32' ? finalResolved.replace(/\//g, '\\') : finalResolved;
   }
 
-  const areStringArraysEqual = (a: SettingsDocument[string], b: SettingsDocument[string]) => {
-    if (!Array.isArray(a) || !Array.isArray(b)) {
-      return false;
-    }
+  const areStringArraysEqual = (a: readonly unknown[], b: readonly unknown[]) => {
     if (a.length !== b.length) {
       return false;
     }
@@ -529,8 +526,8 @@ export const createSettingsNormalizationRuntime = (dependencies: SettingsNormali
     normalizeManagedRemoteTunnelPresets,
     normalizeManagedRemoteTunnelPresetTokens,
     isUnsafeSkillRelativePath,
-    sanitizeTypographySizesPartial,
     normalizeStringArray,
+    sanitizeTypographySizesPartial,
     sanitizeModelRefs,
     sanitizeSkillCatalogs,
     sanitizeProjects,

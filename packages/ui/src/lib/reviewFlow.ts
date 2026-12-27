@@ -45,10 +45,8 @@ type SessionModelContext = {
 type StartReviewFlowInput = SessionModelContext & {
   originalSessionID: string;
   directory: string;
-  agentMentionName?: string;
-  generateHandoff?: boolean;
-  returnAfterHandoffRequest?: boolean;
-  autoReview?: boolean;
+  generateHandoff: boolean;
+  autoReview: boolean;
 };
 
 type AssistantTextMessage = {
@@ -548,7 +546,7 @@ const startAutoReview = async (input: StartReviewFlowInput, selection: SessionMo
     assertAutoReviewRuntimeStillCurrent(runtimeKey);
     await opencodeClient.switchSessionAgent(reviewSession.id, selection.agent, input.directory);
   }
-  const withHandoff = input.generateHandoff ?? true;
+  const withHandoff = input.generateHandoff;
   assertAutoReviewRuntimeStillCurrent(runtimeKey);
   await useAutoReviewStore.getState().startRun({
     originalSessionID: input.originalSessionID,
@@ -583,7 +581,7 @@ export const startReviewFlow = async (input: StartReviewFlowInput): Promise<void
     return startAutoReview(input, reviewSelection, prompts);
   }
 
-  if (input.generateHandoff ?? true) {
+  if (input.generateHandoff) {
     const visibleText = await renderMagicPrompt('session.reviewHandoff.visible');
     const instructionsText = await renderMagicPrompt('session.reviewHandoff.instructions');
     const startedAt = Date.now();
@@ -618,14 +616,9 @@ export const startReviewFlow = async (input: StartReviewFlowInput): Promise<void
       }
     };
 
-    if (input.returnAfterHandoffRequest) {
-      void continueFromHandoff().catch((error) => {
-        console.error('[review-flow] failed to finish background review flow', error);
-      });
-      return;
-    }
-
-    await continueFromHandoff();
+    void continueFromHandoff().catch((error) => {
+      console.error('[review-flow] failed to finish background review flow', error);
+    });
     return;
   }
 

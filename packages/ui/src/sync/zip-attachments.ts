@@ -77,6 +77,7 @@ type PromptFilePart = {
   mime: string
   url: string
   filename: string
+  size?: number
 }
 
 const toPromptFilePart = (attachment: AttachedFile): PromptFilePart => ({
@@ -84,6 +85,7 @@ const toPromptFilePart = (attachment: AttachedFile): PromptFilePart => ({
   mime: attachment.mimeType,
   url: attachment.dataUrl,
   filename: attachmentWireName(attachment),
+  ...(attachment.dataUrl.startsWith("file:") && { size: attachment.size }),
 })
 
 /**

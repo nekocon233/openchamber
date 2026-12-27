@@ -138,10 +138,12 @@ describe('session assist runtime', () => {
     state.session.parentID = 'parent';
     status('idle');
     await vi.waitFor(() => expect(state.gets).toBe(1));
+    status('busy');
     delete state.session.parentID;
     state.session.revert = { messageID: 'user' };
     status('idle');
     await vi.waitFor(() => expect(state.gets).toBe(2));
+    status('busy');
     delete state.session.revert;
     state.session.time.archived = 1;
     status('idle');
@@ -157,11 +159,14 @@ describe('session assist runtime', () => {
     await vi.waitFor(() => expect(state.patches).toHaveLength(1));
     expect(state.calls[0].prompt).toContain('Зміст зробленого');
     expect(state.calls[0].system).not.toContain('suggestion');
+    status('busy');
+    expect(state.patches.at(-1).metadata.openchamber.assist).toBeNull();
+    const writes = state.patches.length;
     state.targets = { recap: false, suggestion: true };
     status('idle');
     await vi.waitFor(() => expect(state.calls).toHaveLength(2));
     await pause();
-    expect(state.patches).toHaveLength(1);
+    expect(state.patches).toHaveLength(writes);
   });
 
   it('does not write a stale result when the tail moves during generation', async () => {
@@ -261,7 +266,7 @@ describe('session assist generation', () => {
     status('idle');
     await vi.waitFor(() => expect(state.patches).toHaveLength(1));
     expect(state.calls).toHaveLength(1);
-    expect(state.calls[0].system).toContain('"suggestion"');
+    expect(state.calls[0].system).toContain('"replies"');
     expect(state.patches[0].metadata.openchamber.assist).toMatchObject({ recap: recap ? 'Plan ready' : '', suggestion: 'go ahead' });
     expect(state.targets.suggestion).toBe(true);
   });
@@ -319,7 +324,7 @@ describe('session assist generation', () => {
     });
     expect(state.calls[0].prompt).toContain('请修复登录失败时把列表清空的问题。');
     expect(state.calls[0].system).toContain('"recap"');
-    expect(state.calls[0].system).toContain('"suggestion"');
+    expect(state.calls[0].system).toContain('"replies"');
     expect(state.patches[0].metadata).toMatchObject({
       concurrent: 'kept',
       openchamber: {

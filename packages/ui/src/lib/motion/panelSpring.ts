@@ -107,7 +107,6 @@ type FrameJob = (dt: number) => boolean;
 
 interface FrameEntry {
   job: FrameJob;
-  read: (() => void) | undefined;
   active: boolean;
   next: FrameEntry | undefined;
 }
@@ -122,17 +121,14 @@ export const createFrameLoop = (schedule: FrameSchedule = onNextFrame) => {
   let hasPrevious = false;
   let running = false;
   let dirty = false;
-  let readers = 0;
 
   const compact = () => {
     dirty = false;
-    readers = 0;
     let node = head;
     let last: FrameEntry | undefined;
     head = undefined;
     while (node) {
       if (node.active) {
-        if (node.read) readers += 1;
         if (last) last.next = node;
         head ??= node;
         last = node;
@@ -158,21 +154,6 @@ export const createFrameLoop = (schedule: FrameSchedule = onNextFrame) => {
     const end = tail;
 
     try {
-      if (readers > 0) {
-        for (let node = head; node; node = node.next) {
-          if (node.active && node.read) {
-            try {
-              node.read();
-            } catch (error) {
-              node.active = false;
-              dirty = true;
-              throw error;
-            }
-          }
-          if (node === end) break;
-        }
-      }
-
       for (let node = head; node; node = node.next) {
         if (node.active) {
           try {
@@ -196,9 +177,8 @@ export const createFrameLoop = (schedule: FrameSchedule = onNextFrame) => {
     }
   };
 
-  const add = (job: FrameJob, read?: () => void): (() => void) => {
-    const entry: FrameEntry = { job, read, active: true, next: undefined };
-    if (read) readers += 1;
+  const add = (job: FrameJob): (() => void) => {
+    const entry: FrameEntry = { job, active: true, next: undefined };
     if (tail) tail.next = entry;
     head ??= entry;
     tail = entry;
@@ -218,10 +198,7 @@ export const createFrameLoop = (schedule: FrameSchedule = onNextFrame) => {
     };
   };
 
-  return {
-    add,
-    addMeasured: (read: () => void, write: FrameJob) => add(write, read),
-  };
+  return { add };
 };
 
 export const panelFrameLoop = createFrameLoop();

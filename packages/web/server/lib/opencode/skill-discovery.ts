@@ -16,7 +16,9 @@ interface WireSkill {
   description?: unknown;
   content?: unknown;
 }
-type SkillDiscoveryOptions = Pick<SkillRouteOptions, 'fs' | 'path' | 'os' | 'SKILL_SCOPE' | 'getOpenCodePort' | 'isManagedSkillPath'> & {
+type SkillDiscoveryOptions = Pick<SkillRouteOptions, 'path' | 'SKILL_SCOPE' | 'getOpenCodePort' | 'isManagedSkillPath'> & {
+  fs: typeof import('node:fs');
+  os: Pick<typeof import('node:os'), 'homedir'>;
   openCodeClient: ReturnType<typeof createSkillClientFactory>;
 };
 

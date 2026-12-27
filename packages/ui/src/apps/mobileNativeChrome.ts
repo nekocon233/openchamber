@@ -1,7 +1,8 @@
-import { registerPlugin } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import React from 'react';
 
 import { isNativeAppActive, setNativeAppActive } from '@/lib/appActivity';
+import { useNativeWindowBackground } from '@/hooks/useNativeWindowBackground';
 import { observeNativeKeyboardHeight, resetHardwareKeyboardDetection, startHardwareKeyboardBridge } from '@/lib/hardwareKeyboard';
 import { hasOpenBackLayer, subscribeBackLayers } from '@/lib/mobileBackLayers';
 import { KEYBOARD_EASING_CSS, KEYBOARD_HIDE_MS, KEYBOARD_SHOW_MS, keyboardKeyframes } from '@/lib/mobileKeyboardTiming';
@@ -9,6 +10,8 @@ import { writeMobileKeyboardVar } from '@/lib/mobileKeyboardInsets';
 import { isBackGuardEntry, pushBackGuard, replaceBackGuardWorkspaceTab } from '@/lib/router/backGuard';
 import type { RepositoryContextPanelMode } from '@/lib/surfaces/modes';
 import { useUIStore } from '@/stores/useUIStore';
+
+import type { NativeWindowBackground } from './nativeWindowBackground';
 
 export const isCapacitorMobileApp = (): boolean => {
   if (typeof window === 'undefined') return false;
@@ -21,11 +24,15 @@ export const isCapacitorMobileApp = (): boolean => {
 
 interface WindowLayoutPlugin {
   get(): Promise<{ edgeToEdge: boolean }>;
+  setBackground(background: NativeWindowBackground): Promise<void>;
 }
 
 const WindowLayout = registerPlugin<WindowLayoutPlugin>('WindowLayout');
+const setWindowBackground = (background: NativeWindowBackground) => WindowLayout.setBackground(background);
 
 export const useNativeMobileChrome = (): void => {
+  useNativeWindowBackground(Capacitor.getPlatform() === 'android' ? setWindowBackground : null);
+
   React.useEffect(() => {
     if (!isCapacitorMobileApp()) return;
 

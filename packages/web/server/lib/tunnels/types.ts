@@ -98,10 +98,6 @@ const SUPPORTED_TUNNEL_PROVIDERS = new Set([
 const getPathApiForPlatform = (platform: NodeJS.Platform) => (platform === 'win32' ? path.win32 : path);
 
 export function isPathWithinDirectory(candidatePath: string, directoryPath: string, platform: NodeJS.Platform = process.platform) {
-  if (!isText(candidatePath) || !isText(directoryPath)) {
-    return false;
-  }
-
   const pathApi = getPathApiForPlatform(platform);
   const resolvedCandidate = pathApi.resolve(candidatePath);
   const resolvedDirectory = pathApi.resolve(directoryPath);
@@ -220,11 +216,7 @@ export function normalizeTunnelStartRequest(input: TunnelStartInput = {}, defaul
   const intentValue = input.intent ?? defaults.intent;
   const explicitIntent = normalizeTunnelIntent(isText(intentValue) ? intentValue : undefined);
   const intent = explicitIntent ?? modeIntentFallback(mode);
-  const configPathValue = Object.prototype.hasOwnProperty.call(input, 'configPath')
-    ? input.configPath
-    : defaults.configPath;
-  const configPath = normalizeOptionalPath(isText(configPathValue) || configPathValue === null ? configPathValue : undefined);
-
+  const configPath = normalizeOptionalPath(isText(input.configPath) || input.configPath === null ? input.configPath : undefined);
   const tokenValue = input.token ?? defaults.token;
   const token = isText(tokenValue)
     ? tokenValue.trim()
@@ -292,13 +284,7 @@ export function normalizeTunnelStartRequest(input: TunnelStartInput = {}, defaul
 
 export type TunnelStartRequest = ReturnType<typeof normalizeTunnelStartRequest>;
 
-const isRequestObject = (value: unknown): value is TunnelStartInput => Boolean(value) && typeof value === 'object';
-
-export function validateTunnelStartRequest(request: TunnelStartRequest, capabilities: TunnelCapabilities | null | undefined) {
-  if (!isRequestObject(request)) {
-    throw new TunnelServiceError('validation_error', 'Tunnel start request must be an object');
-  }
-
+export function validateTunnelStartRequest(request: TunnelStartRequest, capabilities: TunnelCapabilities) {
   if (!request.provider) {
     throw new TunnelServiceError('validation_error', 'Tunnel provider is required');
   }
@@ -307,12 +293,8 @@ export function validateTunnelStartRequest(request: TunnelStartRequest, capabili
     throw new TunnelServiceError('mode_unsupported', `Unsupported tunnel mode: ${request.mode}`);
   }
 
-  if (!capabilities || capabilities.provider !== request.provider) {
+  if (capabilities.provider !== request.provider) {
     throw new TunnelServiceError('provider_unsupported', `Unsupported tunnel provider: ${request.provider}`);
-  }
-
-  if (!Array.isArray(capabilities.modes)) {
-    throw new TunnelServiceError('mode_unsupported', `Provider '${request.provider}' does not declare tunnel modes`);
   }
 
   const modeDescriptor = capabilities.modes.find((entry) => entry?.key === request.mode);
@@ -320,16 +302,11 @@ export function validateTunnelStartRequest(request: TunnelStartRequest, capabili
     throw new TunnelServiceError('mode_unsupported', `Provider '${request.provider}' does not support mode '${request.mode}'`);
   }
 
-  if (isText(request.intent) && request.intent.length > 0) {
-    if (!SUPPORTED_TUNNEL_INTENTS.has(request.intent)) {
-      throw new TunnelServiceError('validation_error', `Unsupported tunnel intent: ${request.intent}`);
-    }
-    if (modeDescriptor.intent !== request.intent) {
-      throw new TunnelServiceError(
-        'validation_error',
-        `Tunnel intent '${request.intent}' does not match mode '${request.mode}' (expected '${modeDescriptor.intent}')`
-      );
-    }
+  if (request.intent && modeDescriptor.intent !== request.intent) {
+    throw new TunnelServiceError(
+      'validation_error',
+      `Tunnel intent '${request.intent}' does not match mode '${request.mode}' (expected '${modeDescriptor.intent}')`
+    );
   }
 
   if (request.httpsPort !== undefined) {

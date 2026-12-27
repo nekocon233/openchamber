@@ -48,10 +48,6 @@ export function createTunnelService({
   onQuickTunnelWarning,
   pendingStartSettleTimeoutMs = TUNNEL_PENDING_START_SETTLE_TIMEOUT_MS,
 }: TunnelServiceDependencies) {
-  if (!registry) {
-    throw new Error('Tunnel service requires a provider registry');
-  }
-
   const resolveActiveMode = () => {
     const controller = getController();
     if (!controller || controller.mode === undefined) {
@@ -231,8 +227,8 @@ export function createTunnelService({
         if (startAbortController.signal.aborted) {
           throw new TunnelServiceError('startup_cancelled', 'Tunnel start was cancelled');
         }
-        if (!availability?.available) {
-          const missingDependencyMessage = availability?.message && availability.message.trim().length > 0
+        if (!availability.available) {
+          const missingDependencyMessage = availability.message && availability.message.trim().length > 0
             ? availability.message
             : (request.provider === TUNNEL_PROVIDER_CLOUDFLARE
               ? getTunnelDependencyInstallInfo(TUNNEL_PROVIDER_CLOUDFLARE).message

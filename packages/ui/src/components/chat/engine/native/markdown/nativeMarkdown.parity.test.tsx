@@ -528,7 +528,7 @@ test('a desktop file download link in a native row saves through the runtime fil
     get sidebarState(): never { return unavailable('sidebarState'); },
     get followUpQueue(): never { return unavailable('followUpQueue'); },
     get nativeAgents(): never { return unavailable('nativeAgents'); },
-    get permissions(): never { return unavailable('permissions'); },
+
     get notifications(): never { return unavailable('notifications'); },
     get sourceControl(): never { return unavailable('sourceControl'); },
     files: {

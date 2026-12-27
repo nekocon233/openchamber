@@ -20,6 +20,8 @@ import { syncDebug } from "./debug"
 import { readUpstreamStream, type UpstreamStream } from "./upstream-stream"
 import { countSyncPerformance } from "./performance-diagnostics"
 import { createEventFlushClock } from "./event-flush-clock"
+import { publishTextOnceShown, urgencyOf } from "./text-urgency"
+import { wsFrameSchema } from "./ws-frame-schema"
 import { coalesceKey as baseCoalesceKey, mergeCoalesced as baseMergeCoalesced } from "./event-coalescing"
 import { globalEventWsQuery, messageStreamHeartbeatIntervalMs } from "./message-stream-heartbeat"
 import { acquireEventStreamWsAuthToken } from "./ws-auth-token"
@@ -48,6 +50,7 @@ type EventPipelineDelivery = {
 export type EventPipelineInput = {
   sdk: OpenCodeClient
   routeDirectory?: (directory: string, payload: SyncEvent) => string
+  isTextShown?: (directory: string, sessionID: string) => boolean
   onReconnect?: (details: { replayReset: boolean; replayed: boolean }) => void
   onDisconnect?: (reason: string) => void
   onTransportSwitch?: () => void
@@ -66,17 +69,6 @@ export type EventPipeline = {
   cleanup: () => void
   reconnect: (reason?: string) => void
 }
-
-const wsFrameSchema = z.object({
-  type: z.enum(["ready", "event", "error", "backpressure", "replay-gap", "upstream-unavailable"]),
-  replayReset: z.boolean().optional(),
-  replayed: z.boolean().optional(),
-  cursor: z.string().optional(),
-  payload: z.unknown().optional(),
-  eventId: z.string().optional(),
-  directory: z.string().optional(),
-  message: z.string().optional(),
-})
 
 const openchamberStatusSchema = z.object({
   type: z.literal("openchamber:session-status"),
@@ -321,8 +313,8 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     onSpaceSetup,
     onStreamActivity,
     routeDirectory,
+    isTextShown = () => true,
     transport = "auto",
-    heartbeatTimeoutMs = 2 * messageStreamHeartbeatIntervalMs(),
     reconnectDelayMs = DEFAULT_RECONNECT_DELAY_MS,
     wsReadyTimeoutMs = DEFAULT_WS_READY_TIMEOUT_MS,
   } = input
@@ -334,6 +326,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
   let wsOpenFailuresSinceReady = 0
 
   const directories = new Map<string, DirectoryQueue>()
+  const stopShownText = publishTextOnceShown(directories, isTextShown)
   const isStaleTurnBoundary = createTurnBoundaryOrder(syncDebug.pipeline.staleTurnBoundary)
 
   const getOrCreateDir = (directory: string): DirectoryQueue => {
@@ -468,6 +461,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
   let streamErrorLogged = false
   let attempt: AbortController | undefined
   let lastEventAt = Date.now()
+  const silenceLimitMs = () => input.heartbeatTimeoutMs ?? 2 * messageStreamHeartbeatIntervalMs()
   let heartbeat: ReturnType<typeof setTimeout> | undefined
   let activeTransport: "ws" | "sse" = transport === "ws" ? "ws" : "sse"
   let attemptAbortReason: AttemptAbortReason = null
@@ -528,6 +522,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
         d.queue[index] = mergeCoalesced(d.queue[index], event)
         countSyncPerformance("pipelineCoalescedEvents")
         syncDebug.pipeline.coalesced(event.type, key)
+        if (event.type === "message.part.delta") d.clock.schedule(urgencyOf(isTextShown, routedDirectory, event), Date.now() < backpressureUntil)
         return
       }
       d.coalesced.set(key, d.queue.length)
@@ -540,7 +535,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     }
 
     d.queue.push(event)
-    d.clock.schedule(event.type === "message.part.delta", Date.now() < backpressureUntil)
+    d.clock.schedule(urgencyOf(isTextShown, routedDirectory, event), Date.now() < backpressureUntil)
   }
 
   const enqueuePayload = (payload: unknown, frameDirectory: string | undefined) => {
@@ -572,7 +567,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     heartbeat = setTimeout(() => {
       attemptAbortReason = `${activeTransport}_heartbeat_timeout`
       attempt?.abort()
-    }, heartbeatTimeoutMs)
+    }, silenceLimitMs())
   }
 
   const clearHeartbeat = () => {
@@ -872,7 +867,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
   const probeForegroundStream = (reason: "visibility_restore" | "window_focus") => {
     if (isHidden() || isServerOffline()) return
     const ratio = activeTransport === "ws" ? FOREGROUND_PROBE_WS_RATIO : FOREGROUND_PROBE_SSE_RATIO
-    if (Date.now() - lastEventAt < Math.ceil(heartbeatTimeoutMs * ratio)) return
+    if (Date.now() - lastEventAt < Math.ceil(silenceLimitMs() * ratio)) return
     attemptAbortReason = `${activeTransport}_${reason}`
     attempt?.abort()
   }
@@ -933,6 +928,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
       globalThis.window.removeEventListener("online", onOnline)
       globalThis.window.removeEventListener("offline", onOffline)
     }
+    stopShownText()
     abort.abort()
     flushAll()
   }

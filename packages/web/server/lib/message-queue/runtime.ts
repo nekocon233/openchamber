@@ -1,3 +1,4 @@
+import { attachmentWireName } from './attachments.js';
 import { createHash } from 'node:crypto';
 import fs from 'fs';
 import path from 'path';
@@ -370,10 +371,9 @@ export function createMessageQueueRuntime({
   const resolveSlashCommand = (text: string, directory: string | undefined) =>
     resolveQueuedSlashCommand(text, directory, openCodeFetch);
 
-  const toPromptFile = (attachment: QueuedAttachment) => {
-    const file: PromptFile = { uri: attachment.dataUrl };
-    if (attachment.agentPath || attachment.filename) file.name = attachment.agentPath || attachment.filename;
-    return file;
+  const toPromptFile = (attachment: QueuedAttachment): PromptFile => {
+    const name = attachmentWireName(attachment);
+    return name ? { uri: attachment.dataUrl, name } : { uri: attachment.dataUrl };
   };
 
   const toContextMessages = (part: QueuedContextPart) => {

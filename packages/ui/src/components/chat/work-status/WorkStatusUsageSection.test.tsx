@@ -8,7 +8,6 @@ import { getBackgroundNetworkState, runBackgroundNetworkTask } from '@/lib/backg
 import { useConfigStore } from '@/stores/useConfigStore';
 import { quotaScopeKey, quotaScopeOf, useQuotaStore, type QuotaScope } from '@/stores/useQuotaStore';
 import { useUIStore } from '@/stores/useUIStore';
-import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
 import type { ProviderResult } from '@/types';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 
@@ -290,7 +289,7 @@ const tooltipOf = async (target: HTMLButtonElement) => {
       target.dispatchEvent(new window.MouseEvent('mouseover', { bubbles: true }));
       row?.dispatchEvent(new window.MouseEvent('mouseenter'));
       target.dispatchEvent(new window.MouseEvent('mousemove', { bubbles: true }));
-      jest.advanceTimersByTime(300);
+      jest.advanceTimersByTime(410);
     });
   } finally {
     jest.useRealTimers();
@@ -502,10 +501,7 @@ test('a session on a paired machine reads and spends that machine\'s limit reset
 });
 
 test('initial visible usage waits for readiness, then runs ahead of queued background metadata', async () => {
-  const dom = installHookTestDom();
-  const locationDescriptor = Object.getOwnPropertyDescriptor(window, 'location');
-  Object.defineProperty(window, 'location', { configurable: true, value: { protocol: 'http:' } });
-  const root = createRoot(dom.container);
+  const { root, close } = mountUsage();
   const WorkStatusUsageSection = await loadUsageSection();
   const previousInitialized = useConfigStore.getState().isInitialized;
   const order: string[] = [];
@@ -533,12 +529,9 @@ test('initial visible usage waits for readiness, then runs ahead of queued backg
   } finally {
     for (const resolve of release) resolve();
     await Promise.all([...occupied, metadata]);
-    await act(async () => root.unmount());
+    await close();
     load.mockRestore();
     useConfigStore.setState({ isInitialized: previousInitialized });
-    if (locationDescriptor) Object.defineProperty(window, 'location', locationDescriptor);
-    else Reflect.deleteProperty(window, 'location');
-    dom.restore();
   }
 });
 

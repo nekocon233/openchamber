@@ -1,3 +1,4 @@
+import { isSessionTextShown } from './viewed-sessions';
 /* oxlint-disable react/only-export-components */
 import React from "react"
 import { useEffect, useRef, useCallback, useMemo } from "react"
@@ -144,7 +145,7 @@ import { dormantLocations, wakeDormantLocations } from "./dormant-locations"
 import { isUiFocused } from "./surface-notifications"
 import { handleEvent } from "./sync-event-dispatch"
 import { applyControlStreamOnlyEvent } from "./sync-control-events"
-import { createDirectoryEventBatch, publishDirectoryEventBatch } from "./directory-event-batch"
+import { beginServerEventBatch, publishDirectoryEventBatch } from "./directory-event-batch"
 import { dropCachedSessionMessageRecordsSnapshots } from "./session-message-records"
 
 
@@ -654,16 +655,15 @@ export function SyncProvider(props: {
     const pipeline = createEventPipeline({
       sdk: props.sdk,
       transport: messageStreamTransport,
-      routeDirectory: (directory, payload) => {
-        return resolveDirectoryFromRoutingIndex(routingIndex, directory, payload, childStores)
-      },
+      routeDirectory: (directory, payload) => resolveDirectoryFromRoutingIndex(routingIndex, directory, payload, childStores),
+      isTextShown: (directory, sessionID) => isSessionTextShown(childStores.getChild(directory), directory, sessionID),
       onStreamActivity: () => {
         const now = Date.now()
         lastStreamActivityAtRef.current = now
         messageLoader.revalidateMountedStale(now)
       },
       onEvents: (directory, payloads) => {
-        const batch = createDirectoryEventBatch()
+        const batch = beginServerEventBatch()
         try {
           for (const payload of payloads) {
             handleSidebarStateGlobalEvent(payload, sidebarRuntimeContext)

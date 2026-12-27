@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { z } from 'zod';
 import type { JsonValue } from '../shared/json-values.js';
 import { createMessageId } from '../dispatch-results/message.js';
-import { answerInput, changes, createInput, decisionInput, enqueueInput, helpPrefix, readReport, resolutionInput, taskDefinition, type Item, type Pool, type Profile, type Task, type Usage, type Report } from './contracts.js';
+import { answerInput, changes, createInput, decisionInput, enqueueInput, helpPrefix, readReport, resolutionInput, taskDefinition, type Attempt, type Item, type Pool, type Profile, type Task, type Usage, type Report } from './contracts.js';
 import type { latest } from './knowledge.js';
 import { shownId } from './names.js';
 import { artifactPrompt } from './artifacts.js';
@@ -23,10 +23,13 @@ export function projection(pool: Pool) {
     blocked: count('blocked'), questions: tasks.flatMap(t => t.question ? [{ key: t.key, question: t.question }] : []) };
 }
 
+const verifierOf = (pool: Pool, key: string) => pool.tasks.find(t => t.verifies === key && t.state !== 'cancelled');
+
 export function dependenciesFor(pool: Pool, item: Item) {
   const keys = new Set(item.dependsOn);
   if (item.verifies) keys.add(item.verifies);
   for (const verifier of pool.tasks) {
+    if (verifier.state === 'cancelled') continue;
     if (verifier.verifies && keys.has(verifier.key)) keys.add(verifier.verifies);
     if (verifier.verifies && verifier.verifies !== item.verifies && keys.has(verifier.verifies)) keys.add(verifier.key);
   }
@@ -34,7 +37,7 @@ export function dependenciesFor(pool: Pool, item: Item) {
 }
 
 function canAnalyze(pool: Pool, task: Item) {
-  return !task.requireAcceptance && !task.verifies && !pool.tasks.some(t => t.verifies === task.key)
+  return !task.requireAcceptance && !task.verifies && !verifierOf(pool, task.key)
     && task.history?.at(-1)?.report?.state !== 'failed';
 }
 
@@ -76,7 +79,7 @@ function validate(pool: Pool) {
     for (const key of Object.keys(item.dependencyConditions ?? {})) {
       if (!item.dependsOn.includes(key)) throw new Error(`List ${key} in dependsOn before setting its condition`);
     }
-    if (item.verifies && pool.tasks.some(t => t !== item && t.verifies === item.verifies)) throw new Error(`Use one verifier for ${item.verifies}`);
+    if (item.verifies && item.state !== 'cancelled' && pool.tasks.some(t => t !== item && t.state !== 'cancelled' && t.verifies === item.verifies)) throw new Error(`Use one verifier for ${item.verifies}`);
     if (item.verifies && byKey.get(item.verifies)?.verifies) throw new Error('Verify the original work directly');
     if (item.phases && new Set(item.phases.map(p => p.name)).size !== item.phases.length) throw new Error('Phase names must be unique');
     visit(item.key);
@@ -109,7 +112,7 @@ export function enqueue(pool: Pool, tasks: Task[], source?: string) {
       const item = pool.tasks.find(t => t.key === key);
       if (!item || item.state !== 'done' || item.question || dependencyMet(pool, queued, key)) continue;
       if (item.outcome === 'fail' || item.outcome === 'partial') requestCorrection(pool, item);
-      else if (item.requireAcceptance && !pool.tasks.some(t => t.verifies === key && !t.accepted)) requestAcceptance(pool, item);
+      else if (item.requireAcceptance && !pool.tasks.some(t => t.verifies === key && t.state !== 'cancelled' && !t.accepted)) requestAcceptance(pool, item);
     }
   }
 }
@@ -180,14 +183,21 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
     const resolution = action === 'squad.resolve' ? resolutionInput.parse(raw) : undefined;
     const { key, reason } = resolution ?? decisionInput.parse(raw);
     const item = pool.tasks.find(t => t.key === key);
-    if (!item || item.state !== 'done' || pool.state === 'stopping' || pool.state === 'stopped') throw new Error('Choose a completed task');
+    if (!item) throw new Error(`No task ${key} in this squad`);
+    if (pool.state === 'stopping' || pool.state === 'stopped') throw new Error('This squad is stopping or stopped');
+    if (resolution && item.attempt) {
+      stopAttempt(pool, item, item.attempt, resolution);
+      return;
+    }
+    if (item.state !== 'done') throw new Error(`Choose a completed task. ${wayOut(item)}`);
+    if (resolution?.decision === 'finish') throw new Error('Only a running task whose worker already sent its final report can finish');
     if (resolution && (!item.escalated || resolution.attempt !== item.attempts)) throw new Error('No pending escalation for this attempt');
     if (resolution?.decision === 'cancel') {
       cancelBranch(pool, item, reason);
       return;
     }
     if (action === 'squad.accept') {
-      if (item.outcome !== 'pass' || pool.tasks.some(t => t.verifies === key && !t.accepted)) {
+      if (item.outcome !== 'pass' || pool.tasks.some(t => t.verifies === key && t.state !== 'cancelled' && !t.accepted)) {
         throw new Error('Acceptance requires passing evidence and all required checks');
       }
       item.accepted = true;
@@ -201,7 +211,7 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
     } else {
       const author = item.verifies ? pool.tasks.find(t => t.key === item.verifies) : item;
       if (!author) throw new Error('Missing author task');
-      const verifier = pool.tasks.find(t => t.verifies === author.key);
+      const verifier = verifierOf(pool, author.key);
       if (author.state !== 'done' || (verifier && verifier.state !== 'done' && verifier.state !== 'queued') ||
         pool.tasks.some(t => t !== verifier && t.state !== 'queued' && t.state !== 'cancelled' &&
           ((t.dependsOn.includes(author.key) && t.dependencyConditions?.[author.key] !== 'result') || (verifier && t.dependsOn.includes(verifier.key))))) {
@@ -287,6 +297,20 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
       break;
     default: throw new Error('Unknown squad action');
   }
+}
+
+function wayOut(item: Item) {
+  const { key, state, attempts } = item;
+  if (state === 'running') return `${key} is running attempt ${attempts}. To stop its worker use squad.resolve with squad:{key:"${key}",attempt:${attempts},decision:"retry" or "cancel",reason}.`;
+  if (state === 'blocked') return `${key} waits for squad.answer.`;
+  return `${key} is ${state}.`;
+}
+
+function stopAttempt(pool: Pool, item: Item, current: Attempt, { attempt, decision, reason }: z.infer<typeof resolutionInput>) {
+  if (attempt !== item.attempts) throw new Error(`${item.key} is running attempt ${item.attempts}, not ${attempt}`);
+  if (decision === 'finish' && !current.report) throw new Error(`The worker of ${item.key} has not sent a final report. Use decision "retry" or "cancel".`);
+  current.resolution = { decision, reason };
+  pool.outbox = pool.outbox.filter(note => note.key !== item.key);
 }
 
 function cancelBranch(pool: Pool, item: Item, reason: string) {
@@ -438,7 +462,7 @@ function requestAcceptance(pool: Pool, item: Item) {
 function requestCorrection(pool: Pool, item: Item, acceptance = false) {
   const author = item.verifies ? pool.tasks.find(t => t.key === item.verifies) : item;
   if (!author) throw new Error('Missing task for verification');
-  const verifier = pool.tasks.find(t => t.verifies === author.key);
+  const verifier = verifierOf(pool, author.key);
   const exhausted = (author.reworks ?? 0) >= (verifier?.maxRework ?? author.maxRework ?? 2);
   item.escalated = exhausted;
   const instruction = exhausted
@@ -477,6 +501,25 @@ export function validateReport(item: Item, result: Report) {
 }
 
 export function settle(pool: Pool, item: Item, text: string, failure?: string, usage?: Usage | null, idleId?: string, context?: string) {
+  const resolution = pool.state === 'stopping' ? undefined : item.attempt?.resolution;
+  if (resolution && resolution.decision !== 'finish') {
+    const { decision, reason } = resolution;
+    delete item.outcome;
+    item.accepted = false;
+    closeAttempt(pool, item, item.attempt?.report, `Stopped by the owner: ${reason}`, usage, idleId, context);
+    item.reason = reason;
+    if (decision === 'cancel') {
+      item.state = 'cancelled';
+      readdressPending(pool, item);
+      const author = item.verifies && pool.tasks.find(t => t.key === item.verifies);
+      if (author && author.outcome === 'pass') requestAcceptance(pool, author);
+      cancelBranch(pool, item, reason);
+      return;
+    }
+    requeue(item);
+    (item.decisions ??= []).push({ action: decision, by: pool.owner, at: Date.now(), attempt: item.attempts, reason });
+    return;
+  }
   let result = item.attempt?.report;
   if (!failure && pool.state !== 'stopping') {
     if (!result) {
@@ -538,7 +581,7 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
     return;
   }
   item.state = 'done';
-  item.accepted = item.outcome === 'pass' && !item.requireAcceptance && !pool.tasks.some(t => t.verifies === item.key);
+  item.accepted = item.outcome === 'pass' && !item.requireAcceptance && !verifierOf(pool, item.key);
   const author = item.verifies && pool.tasks.find(t => t.key === item.verifies);
   if (author) {
     author.accepted = item.accepted && !author.requireAcceptance;
@@ -549,7 +592,7 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
   }
   if (item.outcome !== 'pass' && (author || pool.tasks.some(t => dependenciesFor(pool, t).includes(item.key) && !dependencyMet(pool, t, item.key)))) {
     requestCorrection(pool, item);
-  } else if (item.requireAcceptance && item.outcome === 'pass' && !pool.tasks.some(t => t.verifies === item.key)) {
+  } else if (item.requireAcceptance && item.outcome === 'pass' && !verifierOf(pool, item.key)) {
     requestAcceptance(pool, item);
   }
   if (author && author.requireAcceptance && item.accepted) {

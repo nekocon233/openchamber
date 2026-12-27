@@ -1,3 +1,4 @@
+import { isMissingFileError } from '../shared/file-errors.js';
 import { deliverableDevices } from './registered-devices.js';
 import {
   type NotificationAuth,
@@ -8,7 +9,7 @@ import {
   parseNotificationRegistrationAuth,
 } from './auth-runtime.js';
 import { pairedSessionKey } from './session-key.js';
-import { hasStatusCode, isJsonObject, isMissingFile, isNumber, isString } from './inputs.js';
+import { hasStatusCode, isJsonObject, isNumber, isString } from './inputs.js';
 import type { JsonValue, PushSettings } from './contracts.js';
 import type { UpdateSettingsFromDisk } from '../settings/settings-write-queue.js';
 import { beforePushDeadline } from './push-deadline.js';
@@ -143,7 +144,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
       return { version: PUSH_SUBSCRIPTIONS_VERSION, registrationsByIdentity };
     } catch (error) {
       if (isJsonObject(error) && error.code === UNSUPPORTED_PUSH_SUBSCRIPTIONS_VERSION) throw error;
-      if (isMissingFile(error)) {
+      if (isMissingFileError(error)) {
         return emptyStore();
       }
       console.warn('Failed to read push subscriptions file:', error);

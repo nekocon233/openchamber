@@ -27,7 +27,7 @@ export function useFilePreviewRendering({ peek, draft, editor, fileComments, fil
   peek: ReturnType<typeof import('./useFileCodeNavigation').useFileCodeNavigation>['peek'];
   draft: Pick<ReturnType<typeof useFileDraft>, 'draftContent'>;
   editor: Pick<ReturnType<typeof useFileEditor>, 'wrapLines'>;
-  fileComments: Pick<ReturnType<typeof useFileComments>, 'cancel' | 'commentText' | 'deleteDraft' | 'editingDraftId' | 'filesLineDrafts' | 'handleSaveComment' | 'isDragging' | 'lineSelection' | 'markdownPreviewRef' | 'setCommentText' | 'setLineSelection' | 'startEdit'>;
+  fileComments: Pick<ReturnType<typeof useFileComments>, 'anchoredSource' | 'cancel' | 'commentImages' | 'commentText' | 'deleteDraft' | 'editingDraftId' | 'filesLineDrafts' | 'handleSaveComment' | 'isDragging' | 'lineSelection' | 'markdownPreviewRef' | 'setCommentText' | 'startEdit'>;
   fileDocument: Pick<ReturnType<typeof useFileDocument>, 'fileError' | 'fileLoading' | 'filePositionKey' | 'loadedFilePath'>;
   fileEditorExtensions: Pick<ReturnType<typeof useFileEditorExtensions>, 'editorCode' | 'pierreTheme'>;
   fileKinds: Pick<ReturnType<typeof useFileKinds>, 'canMountCanvas' | 'canUseShikiFileView' | 'hasCanvas' | 'isJson' | 'isMarkdown'>;
@@ -40,7 +40,7 @@ export function useFilePreviewRendering({ peek, draft, editor, fileComments, fil
 }) {
   const { draftContent } = draft;
   const { wrapLines } = editor;
-  const { cancel, commentText, deleteDraft, editingDraftId, filesLineDrafts, handleSaveComment, isDragging, lineSelection, markdownPreviewRef, setCommentText, setLineSelection, startEdit } = fileComments;
+  const { anchoredSource, cancel, commentImages, commentText, deleteDraft, editingDraftId, filesLineDrafts, handleSaveComment, isDragging, lineSelection, markdownPreviewRef, setCommentText, startEdit } = fileComments;
   const { fileError, fileLoading, filePositionKey, loadedFilePath } = fileDocument;
   const { editorCode, pierreTheme } = fileEditorExtensions;
   const { canMountCanvas, canUseShikiFileView, hasCanvas, isJson, isMarkdown } = fileKinds;
@@ -56,6 +56,7 @@ export function useFilePreviewRendering({ peek, draft, editor, fileComments, fil
       drafts: filesLineDrafts,
       editingDraftId,
       commentText,
+      commentImages,
       onTextChange: setCommentText,
       selection: lineSelection,
       isDragging,
@@ -63,18 +64,12 @@ export function useFilePreviewRendering({ peek, draft, editor, fileComments, fil
       newWidgetId: 'files-new-comment-input',
       mapDraftToRange: (draft) => ({ start: draft.startLine, end: draft.endLine }),
       onSave: handleSaveComment,
-      onCancel: () => {
-        setLineSelection(null);
-        cancel();
-      },
-      onEdit: (draft) => {
-        startEdit(draft);
-        setLineSelection({ start: draft.startLine, end: draft.endLine });
-      },
+      onCancel: cancel,
+      onEdit: startEdit,
       onDelete: deleteDraft,
     });
     return peek ? [...comments, peek] : comments;
-  }, [peek, cancel, commentText, deleteDraft, editingDraftId, filesLineDrafts, handleSaveComment, isDragging, lineSelection, selectedFile?.path, setCommentText, startEdit]);
+  }, [peek, anchoredSource, cancel, commentImages, commentText, deleteDraft, editingDraftId, filesLineDrafts, handleSaveComment, isDragging, lineSelection, selectedFile?.path, setCommentText, startEdit]);
 
   const mainViewVirtualizer = useFileViewVirtualizer();
   const previewReady = !fileLoading && !fileError && loadedFilePath === selectedFilePath;

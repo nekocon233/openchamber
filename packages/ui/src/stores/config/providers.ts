@@ -196,17 +196,26 @@ export const createProviderCatalog: ConfigSlice<'invalidateProviderCache' | 'loa
         const previousProviders = existingSnapshot?.providers ?? (get().activeDirectoryKey === directoryKey ? get().providers : []);
         const previousDefaults = existingSnapshot?.defaultProviders ?? (get().activeDirectoryKey === directoryKey ? get().defaultProviders : {});
         let lastError: unknown = null;
+        const ensureMetadata = () => ensureModelsMetadataFetch(
+            () => get().modelsMetadata,
+            () => {
+                const { providers, directoryScoped, settingsOnlyProviders } = get();
+                return [
+                    ...providers,
+                    ...Object.values(directoryScoped).flatMap((snapshot) => snapshot.providers),
+                    ...Object.values(settingsOnlyProviders).flat(),
+                ];
+            },
+            (metadata) => {
+                if (isConfigRuntimeContextCurrent(runtimeContext)) {
+                    set({ modelsMetadata: metadata });
+                }
+            },
+        );
 
         for (let attempt = 0; attempt < 3; attempt++) {
             try {
-                ensureModelsMetadataFetch(
-                    () => get().modelsMetadata,
-                    (metadata) => {
-                        if (isConfigRuntimeContextCurrent(runtimeContext)) {
-                            set({ modelsMetadata: metadata });
-                        }
-                    },
-                );
+                ensureMetadata();
                 const apiResult = await measureStartupTrace(
                     'loadProviders:api',
                     () => opencodeClient.getProvidersForConfig(fromDirectoryKey(directoryKey), { fresh: options?.fresh }),
@@ -369,6 +378,7 @@ export const createProviderCatalog: ConfigSlice<'invalidateProviderCache' | 'loa
                 });
 
                 if (!isCurrentProviderLoad()) return;
+                ensureMetadata();
                 const loaderEnded = typeof performance !== 'undefined' ? performance.now() : Date.now();
                 markStartupTrace('loadProviders:end', {
                     directoryKey,

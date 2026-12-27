@@ -1,3 +1,4 @@
+import { DisclosureSummary } from '@/components/ui/disclosure-summary';
 import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
@@ -90,7 +91,7 @@ export const PendingReviewSection: React.FC<{ controller: PendingReviewControlle
     <p className="typography-meta text-muted-foreground">{t('pendingReview.private')}</p>
     {olderDraft && !data.ownPull ? <p className="rounded-md bg-[var(--status-warning-background)] px-2.5 py-1.5 typography-meta text-[var(--status-warning-text)]">{t('pendingReview.older')}</p> : null}
     <details>
-      <summary className="cursor-pointer typography-ui-label">{t('pendingReview.comments', { count: review.comments.length })}</summary>
+      <DisclosureSummary className="typography-ui-label">{t('pendingReview.comments', { count: review.comments.length })}</DisclosureSummary>
       <div className="mt-2 flex flex-col gap-2">{review.comments.map(comment => <ReviewComment key={comment.id} comment={comment} controller={controller} />)}</div>
     </details>
     <Textarea value={text} rows={3} disabled={busy} aria-label={t('pendingReview.summary')} placeholder={t('pendingReview.placeholder')} onChange={event => {

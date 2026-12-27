@@ -50,7 +50,6 @@ import { recordWorktreesSeen } from './sidebar/projects/worktreeFirstSeen';
 import { useWorktreeTopologyEvents } from '@/hooks/useWorktreeTopologyEvents';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { streamPerfCount, streamPerfMark } from '@/stores/utils/streamDebug';
-import { runBackgroundNetworkTask } from '@/lib/background-network';
 import { buildKnownSessionDirectories } from './sidebar/list/sessionListDirectories';
 import { sortProjectsByOrder } from './sidebar/list/projectSort';
 import { z } from 'zod';
@@ -268,7 +267,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
         isGitRepository: async (projectPath) => useGitStore.getState().directories.get(projectPath)?.isGitRepo
           ?? checkIsGitRepository(projectPath),
         listWorktrees: listProjectWorktrees,
-        runTask: runBackgroundNetworkTask,
+        runTask: (task) => task(),
       });
 
       if (cancelled || !isCurrent() || getRuntimeKey() !== runtimeKey) return;
@@ -336,7 +335,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   const hasNoProjects = projects.length === 0;
   const emptyState = React.useMemo(() => (hasNoProjects ? (
     <div className="flex flex-col items-center py-6 text-center text-muted-foreground">
-      <p className="typography-ui-label font-semibold">{t('sessions.sidebar.empty.noProjects.title')}</p>
+      <p className="typography-ui-label font-medium">{t('sessions.sidebar.empty.noProjects.title')}</p>
       <p className="typography-meta mt-1">{t('sessions.sidebar.empty.noProjects.description')}</p>
       <Button variant="outline" size="sm" className="mt-3" onClick={() => sessionEvents.requestDirectoryDialog()}>
         <Icon name="folder-add" className="size-4" />
@@ -345,7 +344,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
     </div>
   ) : (
     <div className="py-6 text-center text-muted-foreground">
-      <p className="typography-ui-label font-semibold">{t('sessions.sidebar.empty.noSessions.title')}</p>
+      <p className="typography-ui-label font-medium">{t('sessions.sidebar.empty.noSessions.title')}</p>
       <p className="typography-meta mt-1">{t('sessions.sidebar.empty.noSessions.description')}</p>
     </div>
   )), [t, hasNoProjects]);
@@ -565,9 +564,9 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   const showInlineArchived = isVSCode && showArchivedSessions;
   const useGroupedSections = !isVSCode;
   const desktopHeaderActionButtonClass =
-    'inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md leading-none text-foreground hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed';
+    'inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md leading-none text-muted-foreground hover:text-foreground oc-control-focus outline-none disabled:cursor-not-allowed';
   const mobileHeaderActionButtonClass =
-    'inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md leading-none text-muted-foreground hover:text-foreground hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed';
+    'inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md leading-none text-muted-foreground hover:text-foreground oc-control-focus outline-none disabled:cursor-not-allowed';
   const headerActionButtonClass = mobileVariant ? mobileHeaderActionButtonClass : desktopHeaderActionButtonClass;
   const headerActionIconClass = 'h-4 w-4';
 
@@ -725,14 +724,13 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
         open={newWorktreeDialogOpen}
         onOpenChange={setNewWorktreeDialogOpen}
         project={newWorktreeProject ?? undefined}
+        guardDraftOpen={guardGuestPageLeave}
         onWorktreeCreated={(worktreePath) => {
-          guardGuestPageLeave(() => {
-            useUIStore.getState().closeMainSurfaces();
-            if (mobileVariant) {
-              setSessionSwitcherOpen(false);
-            }
-            openNewSessionDraft({ selectedProjectId: newWorktreeProject?.id, directoryOverride: worktreePath, preserveDirectoryOverride: true });
-          });
+          useUIStore.getState().closeMainSurfaces();
+          if (mobileVariant) {
+            setSessionSwitcherOpen(false);
+          }
+          openNewSessionDraft({ selectedProjectId: newWorktreeProject?.id, directoryOverride: worktreePath, preserveDirectoryOverride: true });
         }}
       /> : null}
 

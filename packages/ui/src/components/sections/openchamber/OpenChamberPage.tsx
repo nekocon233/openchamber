@@ -28,7 +28,6 @@ import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
 import type { OpenChamberSection } from './types';
 
-const GitSettings = lazyWithChunkRecovery(() => import('./GitSettings').then((m) => ({ default: m.GitSettings })));
 const NotificationSettings = lazyWithChunkRecovery(() => import('./NotificationSettings').then((m) => ({ default: m.NotificationSettings })));
 const VoiceSettings = lazyWithChunkRecovery(() => import('./VoiceSettings').then((m) => ({ default: m.VoiceSettings })));
 const TunnelSettings = lazyWithChunkRecovery(() => import('./TunnelSettings').then((m) => ({ default: m.TunnelSettings })));
@@ -59,13 +58,11 @@ export const OpenChamberPage: React.FC<OpenChamberPageProps> = ({ section }) => 
             case 'visual':
                 return <VisualSectionContent />;
             case 'chat':
-                return <ChatSectionContent />;
+                return <ChatSettings />;
             case 'sessions':
                 return <SessionsSectionContent runtimeEndpointEpoch={runtimeEndpointEpoch} />;
             case 'shortcuts':
                 return <ShortcutsSectionContent />;
-            case 'git':
-                return <GitSectionContent />;
             case 'notifications':
                 return <NotificationSectionContent />;
             case 'voice':
@@ -74,8 +71,6 @@ export const OpenChamberPage: React.FC<OpenChamberPageProps> = ({ section }) => 
                 return <TunnelSectionContent />;
             case 'spaces':
                 return <SpacesSectionContent />;
-            default:
-                return null;
         }
     };
 
@@ -85,8 +80,6 @@ export const OpenChamberPage: React.FC<OpenChamberPageProps> = ({ section }) => 
         chat: t('settings.page.chat.title'),
         sessions: t('settings.page.sessions.title'),
         shortcuts: t('settings.page.shortcuts.title'),
-        git: t('settings.page.git.title'),
-        github: t('settings.page.git.title'),
         notifications: t('settings.page.notifications.title'),
         voice: t('settings.page.voice.title'),
         tunnel: t('settings.page.tunnel.title'),
@@ -162,8 +155,6 @@ const VisualSectionContent: React.FC = () => {
     ]} />;
 };
 
-const ChatSectionContent: React.FC = () => <ChatSettings />;
-
 const SessionsSectionContent: React.FC<{ runtimeEndpointEpoch: number }> = ({ runtimeEndpointEpoch }) => {
     return (
         <>
@@ -176,10 +167,6 @@ const SessionsSectionContent: React.FC<{ runtimeEndpointEpoch: number }> = ({ ru
             <SessionContextSettings key={`context-${runtimeEndpointEpoch}`} />
         </>
     );
-};
-
-const GitSectionContent: React.FC = () => {
-    return wrapLazySection(<GitSettings />);
 };
 
 const NotificationSectionContent: React.FC = () => {

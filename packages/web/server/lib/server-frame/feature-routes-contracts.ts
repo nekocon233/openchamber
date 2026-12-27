@@ -5,7 +5,7 @@ import type { registerSessionWarmingRoutes } from '../session-warming/routes.js'
 import type { registerSessionTodosRoutes } from '../session-todos/routes.js';
 import type { registerUsageHistoryRoutes } from '../usage-history/routes.js';
 import type { registerGuestRoutes } from '../guests/routes.js';
-import type { registerMachineActivityRoutes } from './machine-activity.js';
+import type { registerDevServerRoutes } from '../dev-servers/routes.js';
 import type { registerMagicPromptRoutes } from '../magic-prompts/routes.js';
 import type { SessionFoldersStore } from '../session-folders/store.js';
 import type { createSessionDraftsStore } from '../session-drafts/routes.js';
@@ -84,10 +84,10 @@ export type RouteDependencies =
     getOpenCodePluginDelivery?: NonNullable<NonNullable<GuestOptions['opencodePlugins']>['delivery']>;
     builtInExtensionsDir?: string | undefined;
     customThemesDir?: string | null;
-    getOwnPorts: Parameters<typeof registerMachineActivityRoutes>[1]['getOwnPorts'];
+    getOwnPorts: Parameters<typeof registerDevServerRoutes>[1]['getOwnPorts'];
     getActivePort?: () => number | null;
     getActiveHost?: () => string | null;
-    devServerScanner: Parameters<typeof registerMachineActivityRoutes>[1]['scanner'];
+    devServerScanner: Parameters<typeof registerDevServerRoutes>[1]['scanner'];
     environmentStore: Parameters<typeof registerEnvironmentRoutes>[1]['store'];
     environmentRuntime: NonNullable<FsOptions['environmentRuntime']>;
     listConfiguredProjects: Parameters<typeof registerEnvironmentRoutes>[1]['listProjects'];

@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { useMinuteTickerNow } from '@/hooks/useDurationTicker';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
+import { useSourceControlAuthEntry } from '@/hooks/useSourceControlAuthEntry';
 import type {
     SourceControlAPI,
     SourceControlBindingRead,
@@ -37,6 +38,7 @@ import {
     useTrackerAuthStore,
 } from '@/stores/useTrackerAuthStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useIsGitRepo } from '@/stores/useGitStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { normalizeProjectPath, resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { useSpaceProjectDirectory } from '@/lib/spaces/spaces-store';
@@ -282,12 +284,31 @@ export async function refreshProjectPullLists(sourceControl: SourceControlAPI, c
     revalidateReferences();
 }
 
-const useReferenceReadContext = (context: SourceControlReadContext | 'missing' | null, linked: boolean): SourceControlReadContext | null => (
-    React.useMemo(() => {
-        if (!context || context === 'missing') return null;
-        return linked ? { ...context, linked: true } : context;
-    }, [context, linked])
-);
+export function useReferenceReadContext(directory: string | null, linkedUrl: string | null): SourceControlReadContext | 'missing' | null {
+    const bound = useRepositoryReadContext(directory);
+    const { binding } = useRepositoryHosts(directory);
+    const isGitRepo = useIsGitRepo(directory);
+    const link = useRepositoryUrlMatcher().match(linkedUrl ?? '');
+    const provider = link?.provider ?? null;
+    const instance = link?.instance ?? null;
+    const remoteless = bound === 'missing' && (isGitRepo === false || binding.read?.repository.remotes.length === 0);
+    const host = React.useMemo(
+        () => (remoteless && directory && provider && instance ? { provider, instance, directory } : null),
+        [directory, instance, provider, remoteless],
+    );
+    const auth = useSourceControlAuthEntry(host);
+    const authChecked = auth?.hasChecked === true;
+    const accountId = auth?.status?.status === 'connected' ? auth.status.accounts.find((account) => account.current)?.id ?? null : null;
+    return React.useMemo(() => {
+        if (linkedUrl === null || !bound) return bound;
+        if (bound !== 'missing') return { ...bound, linked: true };
+        if (!host) return 'missing';
+        if (!authChecked) return null;
+        return accountId ? { ...host, repositoryId: '', accountId, bindingRevision: 0, primaryRemote: '', linked: true } : 'missing';
+    }, [accountId, authChecked, bound, host, linkedUrl]);
+}
+
+const readableContext = (context: SourceControlReadContext | 'missing' | null): SourceControlReadContext | null => (context === 'missing' ? null : context);
 
 export function useRepositoryReferenceList(options: {
     enabled: boolean;
@@ -303,11 +324,11 @@ export function useRepositoryReferenceList(options: {
     const { enabled, active = true, scope: repositoryScope = 'network', directory, kind, filter, query, linked = false } = options;
     const { state, people, labels } = filter;
     const runtimeKey = getRuntimeKey();
-    const context = useRepositoryReadContext(enabled ? directory : null);
-    const readable = useReferenceReadContext(context, linked);
+    const text = query.trim();
+    const context = useReferenceReadContext(enabled ? directory : null, linked ? text : null);
+    const readable = readableContext(context);
     const descriptor = useSourceControlProvider(readable?.provider);
     const urls = useRepositoryUrlMatcher();
-    const text = query.trim();
     const scope = readable ? readContextCacheKey(readable) : 'missing';
     const key = enabled && directory && context
         ? JSON.stringify([runtimeKey, scope, directory, repositoryScope, kind, filter.state, filter.people, labels, text])
@@ -488,8 +509,7 @@ export function useRepositoryReferenceDetail(
     crossReferences = false,
 ) {
     const { sourceControl } = useRuntimeAPIs();
-    const context = useRepositoryReadContext(reference ? directory : null);
-    const readable = useReferenceReadContext(context, reference?.linked === true);
+    const readable = readableContext(useReferenceReadContext(reference ? directory : null, reference?.linked ? reference.url : null));
     const features = useSourceControlProvider(readable?.provider).features;
     const detailed = features.referenceDetail;
     const owner = reference?.sourceRepo.owner ?? '';
@@ -622,8 +642,7 @@ export function useRepositoryPullStatuses(
     references: readonly RepositoryReference[],
     { includeClosed = false, matchHead = false }: { includeClosed?: boolean; matchHead?: boolean } = {},
 ) {
-    const context = useRepositoryReadContext(directory);
-    const readable = useReferenceReadContext(context, references.some((reference) => reference.linked));
+    const readable = readableContext(useReferenceReadContext(directory, references.find((reference) => reference.linked)?.url ?? null));
     const listed = useSourceControlProvider(readable?.provider).features.listStatuses;
     const asked = listed ? readable : null;
     const groups = React.useMemo(

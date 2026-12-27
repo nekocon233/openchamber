@@ -1,4 +1,5 @@
-import { FileDiff, VirtualizedFileDiff, type FileDiffMetadata, type HunkExpansionRegion } from '@pierre/diffs';
+import { KeptFileDiff } from './pierreDiff/KeptFileDiff';
+import { FileDiff, type FileDiffMetadata, type HunkExpansionRegion } from '@pierre/diffs';
 import { readWorkspaceViewState, useWorkspaceViewStateStore } from '@/stores/useWorkspaceViewStateStore';
 import { flushDeferredSafeStorage } from '@/stores/utils/safeStorage';
 
@@ -10,7 +11,7 @@ export class PersistentFileDiff<T> extends FileDiff<T> {
   contextRegions() { return this.hunksRenderer.getExpandedHunksMap(); }
   restoreRegions(regions: Map<number, HunkExpansionRegion>) { this.hunksRenderer.setExpandedHunksMap(regions); }
 }
-export class PersistentVirtualizedFileDiff<T> extends VirtualizedFileDiff<T> {
+export class PersistentVirtualizedFileDiff<T> extends KeptFileDiff<T> {
   contextRegions() { return this.hunksRenderer.getExpandedHunksMap(); }
   restoreRegions(regions: Map<number, HunkExpansionRegion>) { this.hunksRenderer.setExpandedHunksMap(regions); }
 }

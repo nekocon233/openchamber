@@ -60,7 +60,7 @@ const lastUserId = (messages: readonly Message[]): string | undefined => {
 const TelemetryRow: React.FC<{ label: string; description: string; value: React.ReactNode }> = ({ label, description, value }) => (
   <Tooltip delayDuration={750}>
     <TooltipTrigger asChild>
-      <div tabIndex={0} className="min-w-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <div tabIndex={0} className="oc-control-focus min-w-0 rounded-md">
         <WorkStatusRow label={label} value={value} />
       </div>
     </TooltipTrigger>
@@ -105,6 +105,10 @@ export const WorkStatusTelemetrySection: React.FC<Props> = ({ sessionId, directo
   const historyReady = !historyRuntime.current.switched || loadState.resolved;
   const turnInProgress = status === 'busy' || status === 'retry';
   const eligibleForStats = Boolean(sessionId && historyReady && status === 'idle');
+  const oldestMessageId = useDirectorySync(
+    React.useCallback((state) => sessionId ? state.message[sessionId]?.[0]?.id ?? null : null, [sessionId]),
+    directory ?? undefined,
+  );
 
   const records = useSessionMessageRecords(
     sessionId ?? '',
@@ -136,7 +140,7 @@ export const WorkStatusTelemetrySection: React.FC<Props> = ({ sessionId, directo
     if (!sampleRunning || !runningUserId || !sessionId || (loadState.status === 'loading' && !loadState.resolved)) return null;
     const snapshot = buildSessionMessageRecordsSnapshot(store.getState(), sessionId);
     return snapshot.revertMessageID === revertMessageID ? getCompletedTurnTelemetry(snapshot.list, true) : null;
-  }, [sampleRunning, runningUserId, sessionId, store, loadState, revertMessageID]);
+  }, [sampleRunning, oldestMessageId, runningUserId, sessionId, store, loadState, revertMessageID]);
   const current = turnInProgress ? retainedForScope ?? runningSnapshot : computed;
   React.useEffect(() => {
     if (computed && computed !== retainedForScope) {
