@@ -10,6 +10,7 @@ import { afterDelay } from '@/lib/timing/afterDelay';
 import { getRuntimeUrlResolver, type RuntimeUrlQuery } from '@/lib/runtime-url';
 import { isFilePathWithinDirectory } from '@/lib/path-utils';
 import { isMarkdownDocumentReference, resolveMarkdownDocumentReference } from '@/components/views/files/previews/useMarkdownLocalAssets';
+import { rawFileParameters } from './fileDownloadLink';
 import { getPreparedMarkdownImageUrl, isLocalMarkdownImageSource, loadMessageImageBlob, loadPreparedImageAsDataUrl, prepareLocalMarkdownImages, resolveMarkdownImageSource, resolveWorkspaceMarkdownImageSource, type PreparedMarkdownImage } from './markdownImageAssets';
 
 export type MarkdownDocumentAssets = {
@@ -160,6 +161,11 @@ export class MarkdownMediaOwner {
     }
     const prepared = (await this.batch).get(source);
     this.check(signal);
+    if (!video && prepared?.status === 'missing' && rawFileParameters(source)) {
+      const url = await resolveWorkspaceMarkdownImageSource(source, directory, signal);
+      this.check(signal);
+      return url;
+    }
     if (prepared?.status !== 'ready') throw new Error('Image is unavailable');
     if (runtimeAssetsNeedFetch()) {
       if (video) return this.readVideo({

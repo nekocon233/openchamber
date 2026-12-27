@@ -19,7 +19,7 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => fs.rm(root, { recursive: true, force: true })));
 });
 
-const createFixture = async ({ sources, markdown, nativeAgentsRuntime } = {}) => {
+const createFixture = async ({ sources, markdown, nativeAgentsRuntime, alias } = {}) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-session-assets-'));
   roots.push(root);
   const outsideRoot = path.join(root, 'generated-images');
@@ -52,8 +52,8 @@ const createFixture = async ({ sources, markdown, nativeAgentsRuntime } = {}) =>
     path,
     os,
     crypto,
-    validateDirectoryPath: async (candidate) => candidate === directory
-      ? { ok: true, directory }
+    validateDirectoryPath: async (candidate) => candidate === directory || candidate === alias
+      ? { ok: true, directory, requestedDirectory: candidate }
       : { ok: false, error: 'Invalid directory' },
     buildOpenCodeUrl: (route) => `http://opencode.test${route}`,
     getOpenCodeAuthHeaders: () => ({ authorization: 'Basic test' }),
@@ -203,6 +203,72 @@ describe('session image assets', () => {
       expect.objectContaining({ source: 'clip.webm', status: 'ready' }),
       { source: 'fake.mp4', status: 'error' },
       { source: 'shot.png', status: 'error' },
+    ]);
+  });
+
+  it('prepares the image behind an authored raw-file link in a unified conversation', async () => {
+    const id = 'ncv_11111111-1111-4111-8111-111111111111';
+    const loadMessages = vi.fn();
+    const { app, directory } = await createFixture({ nativeAgentsRuntime: { loadMessages } });
+    const file = path.join(directory, 'Overview.png');
+    const encodedFile = path.join(directory, '分镜 #1 & 2+%20.png');
+    await Promise.all([file, encodedFile].map(name => fs.writeFile(name, PNG)));
+    const source = `/api/fs/raw?path=${file.replaceAll('\\', '/')}&directory=${directory.replaceAll('\\', '/')}`;
+    const encoded = `/api/fs/raw?directory=${encodeURIComponent(directory)}&path=${encodeURIComponent(encodedFile)}`;
+    loadMessages.mockResolvedValue({
+      records: [{
+        info: { id: 'ncv_m_1', role: 'assistant' },
+        parts: [{ type: 'text', text: `![Overview](${source})\n\n![Detail](${encoded})` }],
+      }],
+      cursor: null, complete: true,
+    });
+
+    const response = await request(app).post(`/api/openchamber/sessions/${id}/markdown-image-grants`)
+      .send({ directory, messageId: 'ncv_m_1', sources: [source, encoded, file] }).expect(200);
+    expect(response.body.results).toEqual([
+      { source, status: 'ready', path: file },
+      { source: encoded, status: 'ready', path: encodedFile },
+      { source: file, status: 'error' },
+    ]);
+    expect(loadMessages).toHaveBeenCalledOnce();
+  });
+
+  it('accepts a workspace opened through a symlink without following links outside it', async () => {
+    const { root } = await createFixture();
+    const alias = path.join(root, 'alias');
+    const link = (name) => '/api/fs/raw?' + new URLSearchParams({ path: path.join(alias, name), directory: alias });
+    const sources = [link('inside.png'), link('escape.png')];
+    const { app, directory, outsideRoot } = await createFixture({ sources, alias });
+    await fs.symlink(directory, alias, 'dir');
+    await fs.writeFile(path.join(directory, 'inside.png'), PNG);
+    await fs.symlink(path.join(outsideRoot, 'image.png'), path.join(directory, 'escape.png'));
+    const { body } = await prepare(app, alias, sources);
+    expect(body.results).toEqual([
+      { source: sources[0], status: 'ready', path: await fs.realpath(path.join(directory, 'inside.png')) },
+      { source: sources[1], status: 'error' },
+    ]);
+  });
+
+  it('keeps raw query boundaries and checks the selected file inside the session workspace', async () => {
+    const original = '/api/fs/raw?path=one.png%26extra%3Dtwo.png';
+    const other = '/api/fs/raw?path=one.png&extra=two.png';
+    const bad = [
+      '/api/fs/raw?path=one.png&path=two.png',
+      '/api/fs/raw?path=../generated-images/image.png&allowOutsideWorkspace=true',
+      '/api/fs/raw?path=one.png&directory=/other',
+      '/api/fs/raw?path=symlink.png',
+      '/api/fs/raw?path=spoof.png',
+      '/api/fs/raw?path=',
+    ];
+    const { app, directory, outsideRoot } = await createFixture({ sources: [original, ...bad] });
+    await fs.writeFile(path.join(directory, 'one.png&extra=two.png'), PNG);
+    await fs.writeFile(path.join(directory, 'one.png'), PNG);
+    await fs.writeFile(path.join(directory, 'spoof.png'), 'not an image');
+    await fs.symlink(path.join(outsideRoot, 'image.png'), path.join(directory, 'symlink.png'));
+    const response = await prepare(app, directory, [original, other, ...bad]);
+    expect(response.body.results).toEqual([
+      { source: original, path: path.join(directory, 'one.png&extra=two.png'), status: 'ready' },
+      ...[other, ...bad].map(source => ({ source, status: 'error' })),
     ]);
   });
 

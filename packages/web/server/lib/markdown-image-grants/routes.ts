@@ -5,7 +5,7 @@ import { fitRenderPageImages, renderPageImageSources } from '../openchamber-cont
 import { generatedImagePaths } from '../openchamber-control/generate-image.js';
 import { capturedScreenshotPaths } from '../openchamber-control/screenshots.js';
 import { asNonEmptyString, isRecord, isString } from '../shared/guards.js';
-import { inspectLocalImage } from './inspect-image.js';
+import { inspectLocalImage, rawFileParameters } from './inspect-image.js';
 import { NativeAgentError } from '../native-agents/errors.js';
 import { isNativeSessionId } from '../native-agents/ids.js';
 import type { NativeMessageRecord } from '../native-agents/records.js';
@@ -37,7 +37,7 @@ export interface MarkdownImageGrantDependencies {
   fsPromises: LocalImageInspectionOptions['fsPromises'] & NonNullable<OutsideFileGrantOptions['fsPromises']>;
   path: typeof import('node:path');
   crypto: NonNullable<OutsideFileGrantOptions['crypto']>;
-  validateDirectoryPath: (directory: string) => Promise<DirectoryValidation>;
+  validateDirectoryPath: (directory: string) => Promise<DirectoryValidation & { requestedDirectory?: string }>;
   buildOpenCodeUrl: (route: string, prefix: string) => string;
   getOpenCodeAuthHeaders: () => Record<string, string>;
   nativeAgentsRuntime?: NativeImageGrantMessageReader | undefined;
@@ -271,6 +271,11 @@ const decodeComparablePath = (value: string) => {
   } catch {
     return value;
   }
+};
+
+const referenceKey = (source: string) => {
+  const raw = rawFileParameters(source);
+  return raw ? `raw:${raw.toString()}` : `file:${decodeComparablePath(source)}`;
 };
 
 const exactPaths = (files: string[], count = '1') => (
@@ -528,6 +533,7 @@ export const registerMarkdownImageGrantRoutes = (app: Application, dependencies:
         const inspect = (source: string) => inspectLocalImage({
           source,
           directory: validatedDirectory.directory,
+          requestedDirectory: validatedDirectory.requestedDirectory,
           fsPromises,
           path,
         }).catch((): LocalImageInspection => ({ status: 'error' }));
@@ -541,9 +547,13 @@ export const registerMarkdownImageGrantRoutes = (app: Application, dependencies:
           const checked = new Map(images.map((image) => [image.source, image]));
           check = (source) => checked.get(source) ?? { status: 'error' };
         } else {
-          const referenced = new Set([...markdownImageSources(message), ...renderPageSources(message)].map(decodeComparablePath));
+          const referenced = new Set([...markdownImageSources(message), ...renderPageSources(message)].map(referenceKey));
           const generated = toolResultImageSources(message);
-          check = (source) => (referenced.has(decodeComparablePath(source)) || generated.has(comparablePath(source)) ? inspect(source) : { status: 'error' });
+          check = (source) => {
+            if (referenced.has(referenceKey(source))) return inspect(source);
+            if (!rawFileParameters(source) && generated.has(comparablePath(source))) return inspect(source);
+            return { status: 'error' };
+          };
         }
         const results = [];
         for (const source of sources) {

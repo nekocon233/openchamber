@@ -5,6 +5,13 @@ type FileDownloadLink = {
 };
 
 const FILE_DOWNLOAD_PATH = '/api/fs/raw';
+const RAW_FILE_PREFIX = FILE_DOWNLOAD_PATH + '?';
+
+export const rawFileParameters = (source: string): URLSearchParams | null => (
+  source.startsWith(RAW_FILE_PREFIX)
+    ? new URLSearchParams(source.slice(RAW_FILE_PREFIX.length).split('#', 1)[0])
+    : null
+);
 
 export const parseFileDownloadLink = (href: string, windowHref: string): FileDownloadLink | null => {
   let current: URL;

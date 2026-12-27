@@ -84,6 +84,48 @@ describe('React-owned Markdown media', () => {
     expect(host.querySelector('[src^="file:"]')).toBeNull();
     expect(host.querySelector('[src^="javascript:"], [href^="javascript:"]')).toBeNull();
   });
+  test('a raw-file link keeps the message grant and uses the real image name for the gallery', async () => {
+    const path = '/repo/分镜\\#1 & 2+%20.png';
+    const source = '/api/fs/raw?path=' + encodeURIComponent(path) + '&directory=/repo';
+    const content = '![Overview](' + source + ')';
+    let title = '';
+    globalThis.fetch = async (input, init) => {
+      if (String(input).includes('markdown-image-grants')) {
+        const body = z.object({ sources: z.array(z.string()) }).parse(JSON.parse(String(init?.body)));
+        batches.push(body.sources);
+        return Response.json({ results: [{ source, status: 'ready', path }] });
+      }
+      return Response.json({ token: 'short-lived', expiresAt: Date.now() + 60_000 });
+    };
+    await act(async () => root.render(
+      <MarkdownMediaProvider content={content} mode="assistant" sessionId="ncv_1" messageId="ncv_m_1" directory="/repo" settled
+        onShowPopup={popup => { title = popup.title; }}>
+        <Streamdown mode="static" parseIncompleteMarkdown={false} controls={false}
+          {...getMarkdownProcessingOptions(false, false)} urlTransform={value => value} components={{ img: MarkdownImage }}>
+          {content}
+        </Streamdown>
+      </MarkdownMediaProvider>,
+    ));
+    await flush(); await flush();
+    expect(batches).toEqual([[source]]);
+    const image = host.querySelector('img');
+    if (!image) throw new Error('Missing raw-file image');
+    expect(new URL(image.src).searchParams.get('path')).toBe(path);
+    Object.defineProperties(image, { naturalWidth: { value: 100 }, naturalHeight: { value: 100 } });
+    await act(async () => image.dispatchEvent(new window.Event('load')));
+    await act(async () => host.querySelector('button')?.click()); await flush();
+    expect(title).toBe('分镜\\#1 & 2+%20.png');
+  });
+
+  test('a video inside a raw-file link stays in the video player', async () => {
+    const source = '/api/fs/raw?path=%2Frepo%2Fclip.mp4&directory=/repo';
+    await act(async () => root.render(<Chat id="raw-video"><MarkdownImage src={source} alt="" /></Chat>));
+    await flush();
+    expect(host.querySelector('img')).toBeNull();
+    expect(host.querySelector('video')).not.toBeNull();
+    expect(host.textContent).toContain('clip.mp4');
+  });
+
   test('hides the incomplete-image sentinel', async () => {
     await act(async () => root.render(<Chat><MarkdownImage src="streamdown:incomplete-image" alt="pending" /></Chat>));
     expect(host.textContent).toBe('');

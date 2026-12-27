@@ -5,6 +5,7 @@ import { createWorkspaceFileNameIndex } from '../../web/server/lib/fs/workspace-
 import { getFsMimeType, normalizeFsPath, resolveFileReadPath, type FsReadPathResolution } from './bridge-fs-helpers-runtime';
 import { spawnGit } from './bridge-git-process-runtime';
 import { getGitApi } from './gitService';
+import { isPathInside } from './pathUtils';
 
 type ApiProxyResponsePayload = {
   status: number;
@@ -116,9 +117,10 @@ export const tryHandleLocalFsProxy = async (method: string, requestPath: string,
 
   const targetPath = parsed.searchParams.get('path') || '';
   const optional = parsed.searchParams.get('optional') === 'true';
+  const directory = parsed.searchParams.get('directory') || undefined;
   const resolution: FsReadPathResolution = await resolveFileReadPath(
     targetPath,
-    parsed.searchParams.get('directory') || undefined,
+    directory,
   );
   if (!resolution.ok) {
     if (fsProxyPath === '/api/fs/stat' && optional && resolution.status === 404) {
@@ -135,6 +137,16 @@ export const tryHandleLocalFsProxy = async (method: string, requestPath: string,
   }
 
   try {
+    let statPath = normalizeFsPath(resolution.resolvedPath);
+    if (parsed.searchParams.get('workspaceImage') === 'true') {
+      if (!directory || !path.isAbsolute(directory)) return buildProxyJsonError(400, 'Active workspace is required');
+      const root = await resolveFileReadPath(directory, directory);
+      if (!root.ok || !isPathInside(resolution.resolvedPath, root.resolvedPath)) {
+        return buildProxyJsonError(403, 'Access to file denied');
+      }
+      const visiblePath = path.join(directory, path.relative(root.resolvedPath, resolution.resolvedPath));
+      statPath = path.sep === '/' ? visiblePath : normalizeFsPath(visiblePath);
+    }
     const stats = await fs.promises.stat(resolution.resolvedPath);
     if (!stats.isFile()) {
       return buildProxyJsonError(400, 'Specified path is not a file');
@@ -148,7 +160,7 @@ export const tryHandleLocalFsProxy = async (method: string, requestPath: string,
           'cache-control': 'no-store',
         },
         bodyBase64: base64EncodeUtf8(JSON.stringify({
-          path: normalizeFsPath(resolution.resolvedPath),
+          path: statPath,
           isFile: true,
           size: stats.size,
           mtimeMs: stats.mtimeMs,

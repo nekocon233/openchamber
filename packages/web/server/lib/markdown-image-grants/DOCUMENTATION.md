@@ -25,6 +25,12 @@ the UI is on a different machine.
   message once and verifies every image source before reading files. Sources
   are compared percent-decoded, because the chat sends a Markdown destination
   with its non-ASCII letters encoded while the message holds them raw.
+- For a root-relative `/api/fs/raw?path=…` image, match the stored link by
+  its parsed query parameters. Decoding the entire query first would turn an
+  encoded ampersand in a filename into a parameter boundary. One path is
+  required, any directory hint must match the session workspace, and both
+  the path and its real target must stay inside that workspace. The link
+  supplies no outside-file grant or credentials for the asset request.
 - Authorization recognizes the same common inline and reference-style image
   destinations collected by the UI, including balanced parentheses, while
   excluding fenced and inline code.

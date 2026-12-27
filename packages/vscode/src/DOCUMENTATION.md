@@ -223,7 +223,10 @@ The webview build emits each worker as one self-contained file. VS Code webviews
   - `/api/fs/directory-stat` and `/api/fs/directory-stats` return 501 locally. Directory-availability probes remain unknown in VS Code rather than falling through to OpenCode.
   - `/api/fs/find-by-name` answers locally with the server's Git file-name index (`workspace-file-names.ts`), so a short file link resolves as on the web. The session folder comes from `x-opencode-directory`, decoded as OpenCode reads it. It must be absolute and pass the same workspace-root check as a file read. Like the other local fs routes, it accepts only GET and HEAD and answers 405 otherwise. Git is the binary VS Code's Git extension found, else `git` on PATH, and runs through `spawnGit`, so extension shutdown stops it. A listing that fails answers 500, never an empty list, so the click shows "Couldn't open" instead of "not found". `live=true`, sent by a click, checks the matches on disk and lists again after a cached miss, as on the server.
   - Workspace-contained Markdown gallery images use these local filesystem
-    routes without calling the server grant route. Grant requests for OpenCode
+    routes without calling the server grant route. A raw Markdown link sets
+    `workspaceImage=true` on stat and read. The bridge checks both real paths
+    and returns the resolved file under the workspace spelling the webview
+    opened, preserving literal backslashes in POSIX names. Grant requests for OpenCode
     temporary-directory images return an explicit unsupported response instead
     of being forwarded to OpenCode.
 

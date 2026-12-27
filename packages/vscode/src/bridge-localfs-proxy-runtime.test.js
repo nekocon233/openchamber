@@ -145,6 +145,33 @@ describe('bridge local fs proxy', () => {
     expect(responseText(response)).toBe('test');
   });
 
+  it.skipIf(process.platform === 'win32')('keeps POSIX image names and verifies the canonical workspace for raw previews', async () => {
+    const alias = path.join(fixtureRoot, 'alias');
+    const real = path.join(fixtureRoot, 'actual');
+    await fs.promises.mkdir(real);
+    await fs.promises.symlink(real, alias, 'dir');
+    const original = workspace.workspaceFolders;
+    workspace.workspaceFolders = [{ uri: { fsPath: alias } }];
+    const target = path.join(alias, 'a\\b.png');
+    const image = (operation, file) => tryHandleLocalFsProxy('GET', '/api/fs/' + operation + '?' + new URLSearchParams({
+      path: file, directory: alias, workspaceImage: 'true',
+    }));
+    try {
+      await fs.promises.writeFile(target, 'original');
+      const stat = await image('stat', target);
+      expect(JSON.parse(responseText(stat)).path).toBe(target);
+      expect(responseText(await image('raw', target))).toBe('original');
+      const outside = path.join(fixtureRoot, 'outside.png');
+      await fs.promises.writeFile(outside, 'outside');
+      await fs.promises.unlink(target);
+      await fs.promises.symlink(outside, target);
+      expect((await image('raw', target))?.status).toBe(403);
+      expect((await image('stat', target))?.status).toBe(403);
+    } finally {
+      workspace.workspaceFolders = original;
+    }
+  });
+
   it('refuses oversized reads and reports the full size from stat', async () => {
     const filePath = path.join(workspaceRoot, 'oversized.bin');
     await fs.promises.writeFile(filePath, '');

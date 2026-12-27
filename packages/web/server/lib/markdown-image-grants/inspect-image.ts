@@ -5,6 +5,7 @@ import type nodePath from 'node:path';
 export interface LocalImageInspectionOptions {
   source: string;
   directory: string | null | undefined;
+  requestedDirectory?: string | undefined;
   fsPromises: Pick<typeof fs, 'realpath' | 'open'>;
   path: Pick<typeof nodePath, 'relative' | 'isAbsolute'> & {
     resolve(...paths: (string | null | undefined)[]): string;
@@ -23,6 +24,14 @@ const isWithin = (target: string, root: string, path: LocalImageInspectionOption
   const relative = path.relative(root, target);
   return relative === '' || (!/^\.\.(?:[\\/]|$)/.test(relative) && !path.isAbsolute(relative));
 };
+
+const RAW_FILE_PREFIX = '/api/fs/raw?';
+
+export const rawFileParameters = (source: string): URLSearchParams | null => (
+  source.startsWith(RAW_FILE_PREFIX)
+    ? new URLSearchParams(source.slice(RAW_FILE_PREFIX.length).split('#', 1)[0])
+    : null
+);
 
 const parseFileSource = (source: string) => {
   if (/^file:\/\//i.test(source)) {
@@ -62,12 +71,21 @@ const hasInspectionErrorCode = (value: unknown): value is { code: 'ENOENT' | 'EA
   && (value.code === 'ENOENT' || value.code === 'EACCES' || value.code === 'EPERM' || value.code === 'ELOOP')
 );
 
-export const inspectLocalImage = async ({ source, directory, fsPromises, path }: LocalImageInspectionOptions): Promise<LocalImageInspection> => {
-  const parsed = parseFileSource(source);
-  if (!parsed) return { status: 'error' };
-  const sourcePath = path.isAbsolute(parsed) ? parsed : path.resolve(directory, parsed);
+export const inspectLocalImage = async ({ source, directory, requestedDirectory, fsPromises, path }: LocalImageInspectionOptions): Promise<LocalImageInspection> => {
+  const raw = rawFileParameters(source);
+  const parsed = raw ? raw.get('path') : parseFileSource(source);
+  if (!parsed || (raw && !directory)) return { status: 'error' };
   const workspaceRoot = path.resolve(directory);
-  const outsideWorkspace = !isWithin(path.resolve(sourcePath), workspaceRoot, path);
+  const sourcePath = path.isAbsolute(parsed) ? parsed : path.resolve(directory, parsed);
+  const roots = [workspaceRoot];
+  if (raw && requestedDirectory) roots.push(path.resolve(requestedDirectory));
+  const resolved = path.resolve(sourcePath);
+  const outsideWorkspace = !roots.some(root => isWithin(resolved, root, path));
+  if (raw) {
+    const hints = raw.getAll('directory');
+    if (outsideWorkspace || raw.getAll('path').length !== 1 || hints.length > 1
+      || (hints[0] && !roots.includes(path.resolve(hints[0])))) return { status: 'error' };
+  }
 
   try {
     const [canonicalRoot, canonicalPath] = await Promise.all([
@@ -87,7 +105,7 @@ export const inspectLocalImage = async ({ source, directory, fsPromises, path }:
       if (!signed(header.subarray(0, bytesRead))) return { status: 'error' };
       return {
         status: 'ready',
-        path: outsideWorkspace ? canonicalPath : path.resolve(sourcePath),
+        path: outsideWorkspace || raw ? canonicalPath : resolved,
         outsideWorkspace,
         size: stats.size,
       };
