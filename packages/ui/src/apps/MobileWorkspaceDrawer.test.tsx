@@ -567,3 +567,172 @@ test('MobileWorkspaceDrawer hides Workflows when the workflow tool is off and us
     globalThis.fetch = previousFetch;
   }
 });
+
+test('MobileWorkspaceDrawer hides and reorders Shared pages via mobile workspace tab settings and falls back on hide or policy off', async () => {
+  const { createRoot } = await import('react-dom/client');
+  const { I18nProvider } = await import('@/lib/i18n');
+  const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
+  const { registerRuntimeAPIs } = await import('@/contexts/runtimeAPIRegistry');
+  const { createWebAPIs } = await import('../../../web/src/api/index');
+  const { useDirectoryStore } = await import('@/stores/useDirectoryStore');
+  const { useGuestsStore } = await import('@/lib/guests/store');
+  const { useUIStore } = await import('@/stores/useUIStore');
+  const { useReceivedPagesStore } = await import('@/components/chat/sharePages/received/receivedPagesStore');
+  const { useSentPagesStore } = await import('@/components/chat/sharePages/sentPagesStore');
+  const { MobileWorkspaceDrawer } = await import('./MobileWorkspaceDrawer');
+  const { useMobileWorkspace } = await import('./useMobileWorkspace');
+
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
+    if (
+      url.pathname === '/api/fs/home'
+      || url.pathname === '/api/session-folders'
+      || url.pathname.includes('native')
+      || url.pathname.endsWith('/event')
+    ) {
+      return new Promise<Response>(() => {});
+    }
+    if (url.pathname === '/api/fs/git-dirs') return Response.json({ repositories: [] });
+    if (url.pathname === '/api/session-warming') return Response.json({ revision: 0, enabled: false, minutes: 30, sessions: [] });
+    if (url.pathname === '/api/git/identities') return Response.json([]);
+    if (url.pathname === '/api/git/global-identity') return Response.json({ userName: 'Test', userEmail: 'test@example.com' });
+    if (url.pathname === '/api/openchamber/received-pages' || url.pathname === '/api/openchamber/share-pages/sent') {
+      return Response.json({ pages: [] });
+    }
+    return Response.json({});
+  }, previousFetch);
+
+  useGuestsStore.setState({ guests: [] });
+  useDirectoryStore.setState({ currentDirectory: '/repo-pages' });
+  useReceivedPagesStore.setState({ pages: [], waitingForAnswer: [], error: null, turnedOff: false });
+  useSentPagesStore.setState({ pages: [], error: null, turnedOff: false });
+  useUIStore.setState({
+    agentWorkflowFeatureAvailable: false,
+    agentWorkflowToolEnabled: false,
+    mobileWorkspaceTabOrder: ['files', 'changes', 'terminal', 'notes'],
+    mobileWorkspaceHiddenTabs: [],
+  });
+
+  const apis = createWebAPIs();
+  registerRuntimeAPIs(apis);
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+
+  type MobileWorkspaceState = ReturnType<typeof useMobileWorkspace>;
+  let currentWorkspace: MobileWorkspaceState | null = null;
+  const getWorkspace = (): MobileWorkspaceState => {
+    if (!currentWorkspace) throw new Error('Expected useMobileWorkspace harness to mount');
+    return currentWorkspace;
+  };
+  const Harness: React.FC = () => {
+    const workspace = useMobileWorkspace();
+    currentWorkspace = workspace;
+    return (
+      <MobileWorkspaceDrawer
+        open={workspace.workspaceOpen}
+        onClose={workspace.closeWorkspace}
+        tab={workspace.workspaceTab}
+        onTabChange={workspace.setWorkspaceTab}
+        pendingChangesDiff={null}
+        variant="panel"
+      />
+    );
+  };
+
+  const tabLabels = () => {
+    const tablist = container.querySelector('[role="tablist"]');
+    return [...(tablist?.querySelectorAll('[role="tab"]') ?? [])].map(
+      (button) => button.getAttribute('aria-label') ?? button.textContent?.trim(),
+    );
+  };
+
+  try {
+    await act(async () => {
+      root.render(
+        <SyncProvider sdk={SYNC_SDK} directory="/repo-pages">
+          <I18nProvider>
+            <RuntimeAPIContext.Provider value={apis}>
+              <DedicatedMobileAppProvider
+                actions={{
+                  openChanges: () => {},
+                  openFiles: () => {},
+                  openSourceBoard: () => {},
+                  openWorkspaceTab: () => {},
+                  openChangeRequest: () => {},
+                  closeWorkStatusSheet: () => {},
+                  openPlan: () => {},
+                  openSharedPage: () => {},
+                }}
+              >
+                <Harness />
+              </DedicatedMobileAppProvider>
+            </RuntimeAPIContext.Provider>
+          </I18nProvider>
+        </SyncProvider>,
+      );
+    });
+
+    await act(async () => getWorkspace().openWorkspace());
+    expect(getWorkspace().workspaceTab).toBe('files');
+    expect(tabLabels()[0]).toBe('Shared pages');
+
+    // Reordering Shared pages moves it to its saved position without dragging Workflows behind it.
+    await act(async () => {
+      useUIStore.setState({ agentWorkflowFeatureAvailable: true, agentWorkflowToolEnabled: true });
+      useUIStore.getState().setMobileWorkspaceTabOrder(['files', 'changes', 'terminal', 'notes', 'pages']);
+    });
+    expect(tabLabels()[0]).toBe('Workflows');
+    expect(tabLabels()[tabLabels().length - 1]).toBe('Shared pages');
+    await act(async () => {
+      useUIStore.setState({ agentWorkflowFeatureAvailable: false, agentWorkflowToolEnabled: false });
+    });
+
+    // Hiding Shared pages while it is active falls back immediately and removes it from the strip.
+    await act(async () => getWorkspace().setWorkspaceTab('pages'));
+    expect(getWorkspace().workspaceTab).toBe('pages');
+    await act(async () => {
+      useUIStore.getState().setMobileWorkspaceTabVisible('pages', false);
+    });
+    expect(getWorkspace().workspaceTab).toBe('files');
+    expect(tabLabels()).not.toContain('Shared pages');
+
+    // Explicitly opening Shared pages while hidden shows it temporarily without unhiding it.
+    await act(async () => getWorkspace().setWorkspaceTab('pages'));
+    expect(getWorkspace().workspaceTab).toBe('pages');
+    expect(tabLabels()[tabLabels().length - 1]).toBe('Shared pages');
+    expect(useUIStore.getState().mobileWorkspaceHiddenTabs).toEqual(['pages']);
+
+    // Closing and reopening falls back away from the hidden Shared pages tab.
+    await act(async () => getWorkspace().closeWorkspace());
+    await act(async () => getWorkspace().openWorkspace());
+    expect(getWorkspace().workspaceTab).toBe('files');
+    expect(tabLabels()).not.toContain('Shared pages');
+
+    // Unhiding restores it, and enterprise policy turning sharing off falls back and unmounts PagesInbox.
+    await act(async () => {
+      useUIStore.getState().setMobileWorkspaceTabVisible('pages', true);
+    });
+    expect(tabLabels()).toContain('Shared pages');
+    await act(async () => getWorkspace().setWorkspaceTab('pages'));
+    expect(container.textContent).toContain('No pages yet.');
+    await act(async () => {
+      useReceivedPagesStore.setState({ turnedOff: true });
+      useSentPagesStore.setState({ turnedOff: true });
+    });
+    expect(getWorkspace().workspaceTab).toBe('files');
+    expect(tabLabels()).not.toContain('Shared pages');
+    expect(container.textContent).not.toContain('No pages yet.');
+  } finally {
+    await act(async () => {
+      await Promise.resolve();
+    });
+    useUIStore.setState({ mobileWorkspaceTabOrder: [], mobileWorkspaceHiddenTabs: [] });
+    useReceivedPagesStore.setState({ pages: null, waitingForAnswer: [], error: null, turnedOff: false });
+    useSentPagesStore.setState({ pages: null, error: null, turnedOff: false });
+    await act(async () => root.unmount());
+    container.remove();
+    globalThis.fetch = previousFetch;
+  }
+});

@@ -1,4 +1,5 @@
 import React from 'react';
+import { useSharedPagesSurfaceShown } from '@/components/chat/sharePages/sharedPagesShown';
 import { SettingsSection } from '@/components/sections/shared/SettingsSection';
 import { SettingsSortableVisibilityList } from '@/components/sections/shared/SettingsSortableVisibilityList';
 import { phoneGuestPanelModes } from '@/lib/guests/phone';
@@ -10,6 +11,7 @@ import { useUIStore } from '@/stores/useUIStore';
 
 const TAB_LABEL_KEYS = {
   status: 'chat.workStatus.ariaLabel',
+  pages: 'contextPanel.mode.pages',
   changes: 'mobile.menu.git',
   files: 'mobile.menu.files',
   terminal: 'mobile.menu.terminal',
@@ -25,10 +27,12 @@ export const MobileWorkspaceTabsSettings: React.FC = () => {
   const setVisible = useUIStore((state) => state.setMobileWorkspaceTabVisible);
   const guests = useGuestsStore((state) => state.guests);
   const extensions = React.useMemo(() => phoneGuestPanelModes(guests), [guests]);
+  const pagesShown = useSharedPagesSurfaceShown();
+  const tabOptions = React.useMemo(() => ({ pagesShown }), [pagesShown]);
 
   const items = React.useMemo(() => {
-    const shown = shownMobileWorkspaceTabs(order, hidden, extensions);
-    return orderMobileWorkspaceTabs(order, extensions).map((id) => ({
+    const shown = shownMobileWorkspaceTabs(order, hidden, extensions, tabOptions);
+    return orderMobileWorkspaceTabs(order, extensions, tabOptions).map((id) => ({
       id,
       label: isPluginContextPanelMode(id)
         ? guests.find((guest) => guest.id === pluginIdFromMode(id))?.name ?? pluginIdFromMode(id)
@@ -36,7 +40,7 @@ export const MobileWorkspaceTabsSettings: React.FC = () => {
       visible: shown.includes(id),
       locked: shown.length === 1 && shown.includes(id),
     }));
-  }, [extensions, guests, hidden, order, t]);
+  }, [extensions, guests, hidden, order, t, tabOptions]);
 
   return (
     <SettingsSection
@@ -48,9 +52,9 @@ export const MobileWorkspaceTabsSettings: React.FC = () => {
         items={items}
         onVisibleChange={(id, visible) => {
           const tab = items.find((item) => item.id === id)?.id;
-          if (tab) setVisible(tab, visible, extensions);
+          if (tab) setVisible(tab, visible, extensions, tabOptions);
         }}
-        onReorder={setOrder}
+        onReorder={(next) => setOrder(next, tabOptions)}
         settingsItemPrefix="layout.mobile-workspace-tabs."
         dragInstructions={t('settings.layout.general.mobileTabs.dragInstructions')}
       />

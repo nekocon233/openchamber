@@ -22,11 +22,11 @@ import { SortableTabsStrip, type SortableTabsStripItem } from '@/components/ui/s
 import { TerminalView } from '@/components/views/TerminalView';
 import { useI18n } from '@/lib/i18n';
 import {
+  leadingMobileWorkspaceAnchor,
   orderMobileWorkspaceTabs,
   shownMobileWorkspaceTabs,
   stripMobileWorkspaceTabs,
   withLeadTab,
-  withReceivedPagesTab,
   withWorkflowsTab,
   type MobileWorkspaceTab as BaseMobileWorkspaceTab,
 } from '@/lib/mobileWorkspaceTabs';
@@ -178,20 +178,24 @@ export const MobileWorkspaceDrawer: React.FC<{
   React.useEffect(() => {
     if (!open) return;
     if (isPluginContextPanelMode(tab) && !extensionTabs.includes(tab)) return;
+    if (tab === 'pages' && !receivedPagesShown) return;
     setVisitedTabs((current) => {
       if (current.has(tab)) return current;
       const next = new Set(current);
       next.add(tab);
       return next;
     });
-  }, [extensionTabs, open, tab]);
+  }, [extensionTabs, open, receivedPagesShown, tab]);
   React.useEffect(() => {
     setVisitedTabs((current) => {
-      const gone = [...current].filter((id) => isPluginContextPanelMode(id) && !extensionTabs.includes(id));
+      const gone = [...current].filter((id) => (
+        (isPluginContextPanelMode(id) && !extensionTabs.includes(id))
+        || (id === 'pages' && !receivedPagesShown)
+      ));
       if (gone.length === 0) return current;
       return new Set([...current].filter((id) => !gone.includes(id)));
     });
-  }, [extensionTabs]);
+  }, [extensionTabs, receivedPagesShown]);
   const clearGuestBadge = useGuestBadgeStore((state) => state.clearBadge);
   React.useEffect(() => {
     if (open && isPluginContextPanelMode(tab)) clearGuestBadge(pluginIdFromMode(tab));
@@ -302,31 +306,28 @@ export const MobileWorkspaceDrawer: React.FC<{
       ),
     };
   };
+  const tabOptions = { pagesShown: receivedPagesShown };
   const baseTabs: BaseMobileWorkspaceTab[] = (tab === 'pr' || tab === 'issues' || tab === 'ci')
-    ? shownMobileWorkspaceTabs(tabOrder, hiddenTabs, extensionTabs)
-    : stripMobileWorkspaceTabs(tabOrder, hiddenTabs, tab, extensionTabs);
-  const withPages = receivedPagesShown || tab === 'pages' ? withReceivedPagesTab(baseTabs) : baseTabs;
-  const withWorkflows = workflowsShown || tab === 'workflows' ? withWorkflowsTab(withPages) : withPages;
+    ? shownMobileWorkspaceTabs(tabOrder, hiddenTabs, extensionTabs, tabOptions)
+    : stripMobileWorkspaceTabs(tabOrder, hiddenTabs, tab, extensionTabs, tabOptions);
+  const withWorkflows = workflowsShown || tab === 'workflows' ? withWorkflowsTab(baseTabs) : baseTabs;
   const stripTabs: MobileWorkspaceTab[] = lead ? withLeadTab(withWorkflows) : [...withWorkflows];
   const repositoryInsertAt = (() => {
     const changesIndex = stripTabs.indexOf('changes');
     if (changesIndex >= 0) return changesIndex + 1;
     const workflowsIndex = stripTabs.indexOf('workflows');
     if (workflowsIndex >= 0) return workflowsIndex + 1;
-    const pagesIndex = stripTabs.indexOf('pages');
-    if (pagesIndex >= 0) return pagesIndex + 1;
-    const statusIndex = stripTabs.indexOf('status');
-    return statusIndex >= 0 ? statusIndex + 1 : 0;
+    return leadingMobileWorkspaceAnchor(stripTabs) + 1;
   })();
   stripTabs.splice(repositoryInsertAt, 0, 'pr', 'issues', 'ci');
   const tabItems = stripTabs.map((id) => (isPluginContextPanelMode(id) ? extensionTabItem(id) : tabDefinitions[id]));
   const soleTab = tabItems.length === 1 ? tabItems[0] : null;
   const reorderTabs = (activeId: string, overId: string) => {
-    const all = orderMobileWorkspaceTabs(tabOrder, extensionTabs);
+    const all = orderMobileWorkspaceTabs(tabOrder, extensionTabs, tabOptions);
     const from = all.findIndex((id) => id === activeId);
     const to = all.findIndex((id) => id === overId);
     if (from < 0 || to < 0) return;
-    setTabOrder(arrayMove(all, from, to));
+    setTabOrder(arrayMove(all, from, to), tabOptions);
   };
 
   const body = (

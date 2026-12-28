@@ -14,7 +14,7 @@ export const WORKSPACE_PANEL_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     page: 'general',
     titleKey: 'settings.layout.general.mobileTabs.title',
     descriptionKey: 'settings.layout.general.mobileTabs.info',
-    keywords: ['tabs', 'workspace', 'panel', 'order', 'hide', 'status', 'git', 'files', 'terminal', 'mobile'],
+    keywords: ['tabs', 'workspace', 'panel', 'order', 'hide', 'status', 'pages', 'shared pages', 'git', 'files', 'terminal', 'knowledge', 'mobile'],
     isAvailable: (ctx) => ctx.isMobile,
   },
   {

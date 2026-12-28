@@ -11,7 +11,7 @@ import type { MobileKeyboardMode } from '@/lib/mobileKeyboardMode';
 import type { TerminalShell } from '@/lib/api/types';
 import type { PermissionMode } from '../utils/permissionAutoAccept';
 import type { ContextPanelMode, PluginContextPanelMode } from '@/lib/surfaces/modes';
-import type { MobileWorkspaceTab } from '@/lib/mobileWorkspaceTabs';
+import type { MobileWorkspaceTab, MobileWorkspaceTabOptions } from '@/lib/mobileWorkspaceTabs';
 import type { ContextZone, ContextZonePlacement, MovedZoneViews, RailDock } from '@/lib/workspace/zones';
 import type { WorkStatusPanelSectionId } from '@/components/chat/work-status/sections';
 import type { CommentLocationRequest } from '@/lib/commentLocation';
@@ -507,8 +507,13 @@ export interface UIStore {
   setWorkStatusSectionOrder: (sectionIds: readonly string[]) => void;
   setContextRailSurfaceVisible: (surfaceId: string, visible: boolean) => void;
   setContextRailHiddenSurfaces: (surfaceIds: string[]) => void;
-  setMobileWorkspaceTabOrder: (order: readonly string[]) => void;
-  setMobileWorkspaceTabVisible: (tab: MobileWorkspaceTab, visible: boolean, extensions?: readonly PluginContextPanelMode[]) => void;
+  setMobileWorkspaceTabOrder: (order: readonly string[], options?: MobileWorkspaceTabOptions) => void;
+  setMobileWorkspaceTabVisible: (
+    tab: MobileWorkspaceTab,
+    visible: boolean,
+    extensions?: readonly PluginContextPanelMode[],
+    options?: MobileWorkspaceTabOptions,
+  ) => void;
   setMobileWorkStatusSectionVisible: (sectionId: string, visible: boolean) => void;
   setMobileWorkStatusHiddenSections: (sectionIds: string[]) => void;
   setSessionSwitcherOpen: (open: boolean) => void;

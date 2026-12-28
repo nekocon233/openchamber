@@ -475,12 +475,14 @@ The rail and phone workspace tab show a count of account pages still waiting
 for this person's answer, archived ones excluded.
 
 On the phone the list is a tab of the workspace drawer (`pages` in
-`lib/mobileWorkspaceTabs.ts`, never stored in the user's order), always right
-after Status (first when Status is hidden) so the strip, which scrolls past
-five tabs, never hides it; a row opens the page full screen
-(`inbox/SharedPageView.tsx`) with Back to the drawer and the same viewer actions,
-as a card's Open does from the chat. Open chat and Ask agent close the
-page and the drawer.
+`lib/mobileWorkspaceTabs.ts`), defaulting right after Status (first when Status
+is absent) so the strip, which scrolls past five tabs, keeps it in view, while
+remaining hideable and reorderable per device in Workspace panel tabs while
+sharing is available. A hidden tab still opens on demand (such as from
+`openchamber://pages`) and leaves the strip again once closed or switched away.
+A row opens the page full screen (`inbox/SharedPageView.tsx`) with Back to the
+drawer and the same viewer actions, as a card's Open does from the chat. Open
+chat and Ask agent close the page and the drawer.
 
 ## Panel header
 

@@ -538,14 +538,14 @@ export const createWorkspaceActions: UIStoreSlice<
     set({ contextRailHiddenSurfaces: [...new Set(surfaceIds)] });
   },
 
-  setMobileWorkspaceTabOrder: (order) => {
-    set((state) => ({ mobileWorkspaceTabOrder: storedMobileWorkspaceTabOrder(order, state.mobileWorkspaceTabOrder) }));
+  setMobileWorkspaceTabOrder: (order, options) => {
+    set((state) => ({ mobileWorkspaceTabOrder: storedMobileWorkspaceTabOrder(order, state.mobileWorkspaceTabOrder, options) }));
   },
 
-  setMobileWorkspaceTabVisible: (tab, visible, extensions) => {
+  setMobileWorkspaceTabVisible: (tab, visible, extensions, options) => {
     set((state) => {
       const hidden = state.mobileWorkspaceHiddenTabs;
-      const shown = new Set<string>(shownMobileWorkspaceTabs(state.mobileWorkspaceTabOrder, hidden, extensions));
+      const shown = new Set<string>(shownMobileWorkspaceTabs(state.mobileWorkspaceTabOrder, hidden, extensions, options));
       if (visible === shown.has(tab)) return state;
       if (visible) {
         return hidden.includes(tab) ? { mobileWorkspaceHiddenTabs: hidden.filter((entry) => entry !== tab) } : state;
