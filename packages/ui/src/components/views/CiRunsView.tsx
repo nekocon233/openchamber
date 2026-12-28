@@ -1,11 +1,19 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
+import { Icon } from '@/components/icon/Icon';
+import type { AcrossExclusion } from '@/components/references/acrossRepositories';
+import { SourceBoardAcrossNote } from '@/components/sourceBoard/SourceBoardAcrossNote';
+import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { repositoryLabel } from '@/lib/nestedRepositories';
+import { selectNestedRepos } from '@/stores/nestedRepoDiscovery';
 import { WorkspacePanelBackButton } from '@/components/layout/WorkspacePanelChrome';
 import { WorkspaceProjectGroups } from '@/components/layout/WorkspaceProjectGroups';
 import { SourceBoardLinkFeedback, type BoardLinkFeedbackState } from '@/components/sourceBoard/SourceBoardLinkFeedback';
 import { useLinkRepository } from '@/hooks/useLinkRepository';
 import { useWorkspaceViewState } from '@/hooks/useWorkspaceViewState';
-import { usePanelProjects } from '@/hooks/usePanelProjects';
+import { useCiProjectResult, type CiProjectResult } from '@/hooks/useProjectCiListReads';
+import { usePanelProjects, type PanelProject } from '@/hooks/usePanelProjects';
 import { useProjectContextOwner } from '@/hooks/useProjectContextOwner';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useNestedGitDirectory } from '@/hooks/useNestedGitDirectory';
@@ -132,12 +140,12 @@ function WorkspaceCiRuns({ directory, workspaceDirectory, visible = true }: CiRu
   const [filter, setFilter] = useWorkspaceViewState('ci', listOwner, 'filter');
   const [query, setQuery] = useWorkspaceViewState('ci', listOwner, 'query');
   const [workspaceDetail, setWorkspaceDetail] = useWorkspaceViewState('ci', listOwner, 'workspaceDetail');
-  const [emptyProjects, setEmptyProjects] = React.useState<ReadonlySet<string>>(() => new Set());
-  const reportEmptyProject = React.useCallback((projectId: string, empty: boolean) => {
-    setEmptyProjects(previous => {
-      if (previous.has(projectId) === empty) return previous;
-      const next = new Set(previous);
-      if (empty) next.add(projectId);
+  const [results, setResults] = React.useState<ReadonlyMap<string, CiProjectResult>>(() => new Map());
+  const reportResult = React.useCallback((projectId: string, result: CiProjectResult | null) => {
+    setResults(previous => {
+      if ((previous.get(projectId) ?? null) === result) return previous;
+      const next = new Map(previous);
+      if (result) next.set(projectId, result);
       else next.delete(projectId);
       return next;
     });
@@ -160,27 +168,28 @@ function WorkspaceCiRuns({ directory, workspaceDirectory, visible = true }: CiRu
     setHandoff({ request, checkouts: new Map(handoff.checkouts).set(requested.id, request.sourceDirectory) });
   }
   if (projects.length === 0) return <RepositoryCiRuns directory={directory} visible={visible} />;
+  const sourceOf = (project: PanelProject) => {
+    if (request && project.id === requested?.id) return request.sourceDirectory;
+    if (workspaceDetail?.projectId === project.id) return workspaceDetail.directory;
+    return handoff.checkouts.get(project.id) ?? (project.id === currentProject?.id ? directory : project.path);
+  };
   return (
     <div className="flex h-full min-h-0 flex-col" data-ci-runs-directory={directory}>
       <WorkspaceProjectGroups projects={projects} currentId={currentProject?.id ?? null}
         reveal={request && requested ? { projectId: requested.id, request } : undefined} visible={visible}
         searching={filter !== 'all' || query.trim().length > 0} listLabel={t('gitView.pullRequest.tab.ci')}
         scrollOwner={listOwner ? JSON.stringify([listOwner, 'scroll', filter, query.trim()]) : null}
-        keepListProjectsMounted includesProject={project => !emptyProjects.has(project.id)}
-        notice={projects.every(project => emptyProjects.has(project.id)) ? (
-          <p role="status" className="px-6 py-12 text-center typography-meta text-muted-foreground">{t('ciRuns.empty.filtered')}</p>
-        ) : null}
+        keepListProjectsMounted includesProject={project => results.get(project.id) === 'runs'}
+        notice={<CiListNotice projects={projects} results={results} directory={directory} sourceOf={sourceOf} />}
         detailProjectId={workspaceDetail?.projectId ?? null}
         onCloseDetail={id => setWorkspaceDetail(current => current?.projectId === id ? null : current)}
         toolbar={<CiRunsControls filter={filter} query={query} onSelect={setFilter} onChange={setQuery}
           onRefresh={() => void refresh()} refreshing={refreshing} />}>
         {(project, groupVisible, detail, listVisible) => {
           const selection = workspaceDetail?.projectId === project.id ? workspaceDetail : null;
-          const source = request && project.id === requested?.id ? request.sourceDirectory
-            : selection?.directory ?? handoff.checkouts.get(project.id) ?? (project.id === currentProject?.id ? directory : project.path);
           return (
-            <RepositoryCiRuns directory={source} workspaceDirectory={directory} visible={groupVisible}
-              group={{ detail, filter, query, registerRefresh, selection, projectId: project.id, listVisible, reportEmptyProject, workspaceDirectory,
+            <RepositoryCiRuns directory={sourceOf(project)} workspaceDirectory={directory} visible={groupVisible}
+              group={{ detail, filter, query, registerRefresh, selection, projectId: project.id, listVisible, reportResult, workspaceDirectory,
                 openRun: (context, runId) => setWorkspaceDetail({
                   projectId: project.id, directory: context.directory, repositoryIdentity: workspaceRepositoryIdentity(context), runId,
                 }),
@@ -193,14 +202,118 @@ function WorkspaceCiRuns({ directory, workspaceDirectory, visible = true }: CiRu
   );
 }
 
+function CiRepositoryPicker({ projects }: { projects: readonly PanelProject[] }) {
+  const { t } = useI18n();
+  const choices = useGitStore(useShallow(state => projects.map(({ path }) => {
+    if (state.directories.get(path)?.isGitRepo !== false) return null;
+    const repositories = selectNestedRepos(state, path);
+    return Array.isArray(repositories) && repositories.length > 1 ? repositories : null;
+  })));
+  const selected = useGitStore(state => state.nestedRepoSelection);
+  const select = useGitStore(state => state.selectNestedRepo);
+  if (!choices.some(Boolean)) return null;
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="xs" variant="ghost" className="mx-1.5 mt-1 w-fit">
+          <Icon name="git-repository" className="size-3.5" />
+          {t('contextTooltips.git.switchRepository')}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-72">
+        {choices.map((repositories, index) => {
+          if (!repositories) return null;
+          const { id, label, path } = projects[index];
+          return (
+            <React.Fragment key={id}>
+              <DropdownMenuLabel><bdi>{label}</bdi></DropdownMenuLabel>
+              <DropdownMenuRadioGroup value={selected.get(path) ?? ''} onValueChange={repository => select(path, repository)}>
+                {repositories.map(repository => (
+                  <DropdownMenuRadioItem key={repository} value={repository} closeOnClick>
+                    <bdi className="truncate">{repositoryLabel(repository, path)}</bdi>
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </React.Fragment>
+          );
+        })}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function CiListNotice({ projects, results, directory, sourceOf }: {
+  projects: readonly PanelProject[];
+  sourceOf: (project: PanelProject) => string;
+  results: ReadonlyMap<string, CiProjectResult>;
+  directory: string;
+}) {
+  const { t } = useI18n();
+  const leftOut: AcrossExclusion[] = [];
+  const errors: React.ReactNode[] = [];
+  const more: Array<Extract<CiProjectResult, { kind: 'more' }>> = [];
+  let hasRuns = false;
+  let pending = false;
+  let noBranch = 0;
+  for (const project of projects) {
+    const result = results.get(project.id);
+    if (result === 'empty') continue;
+    if (!result) pending = true;
+    else if (result === 'runs') hasRuns = true;
+    else if (result === 'noBranch') noBranch++;
+    else if (result === 'gitlab') leftOut.push({ directory: project.path, reason: 'unsupportedProvider', provider: 'gitlab' });
+    else if (result === 'missing' || result === 'disconnected') leftOut.push({ directory: project.path, reason: result });
+    else if (result.kind === 'more') more.push(result);
+    else {
+      errors.push(
+        <div key={project.id} role="alert" className="mx-1.5 mt-1 flex items-center justify-between gap-2 rounded-md bg-[var(--status-error-background)] px-3 py-2 typography-micro text-[var(--status-error-text)]">
+          <span className="min-w-0 break-words"><bdi>{project.label}</bdi> · {t('ciRuns.loadFailed', { error: result.message })}</span>
+          <Button size="xs" variant="outline" onClick={result.retry}>{t('settings.sourceControl.transport.retry')}</Button>
+        </div>,
+      );
+    }
+  }
+  const availablePages = more.filter(page => !page.loading);
+  const omitted = projects.filter(project => results.get(project.id) !== 'runs')
+    .map(project => ({ ...project, path: sourceOf(project) }));
+  const showStatus = !hasRuns && !errors.length && !more.length;
+  return (
+    <>
+      <div className="flex flex-wrap">
+        <SourceBoardAcrossNote leftOut={leftOut} root={directory} askedProvider="github" />
+        <CiRepositoryPicker projects={omitted} />
+      </div>
+      {errors}
+      {more.length ? (
+        <div className="flex justify-center py-2">
+          <Button size="sm" variant="ghost" disabled={!availablePages.length} onClick={() => availablePages.forEach(page => page.load())}>
+            {!availablePages.length ? <Icon name="loader-4" className="size-4 animate-spin" /> : null}
+            {t('ciRuns.loadMore')}
+          </Button>
+        </div>
+      ) : null}
+      {showStatus && pending ? (
+        <div role="status" className="flex justify-center py-12"><Icon name="loader-4" className="size-5 animate-spin text-muted-foreground" /></div>
+      ) : null}
+      {showStatus && !pending && leftOut.length < projects.length ? (
+        <p role="status" className="px-6 py-12 text-center typography-meta text-muted-foreground">
+          {t(noBranch + leftOut.length === projects.length ? 'ciRuns.empty.noBranch' : 'ciRuns.empty.filtered')}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
 const RepositoryCiRuns: React.FC<CiRunsViewProps & {
   workspaceDirectory?: string;
   group?: GroupedCiList;
   acceptsRequest?: boolean;
 }> = ({ directory, visible = true, workspaceDirectory = directory, group, acceptsRequest = true }) => {
+  const { t } = useI18n();
   const { git, sourceControl } = useRuntimeAPIs();
   const reading = visible || group?.listVisible === true;
-  const { rootIsGitRepo, gitDirectory, nestedRepos } = useNestedGitDirectory(directory, { enabled: reading });
+  const { rootIsGitRepo, gitDirectory, nestedRepos, repositoriesKnown } = useNestedGitDirectory(directory, { enabled: reading });
   const isGitRepo = useIsGitRepo(gitDirectory ?? null);
   const binding = useRepositoryBinding(gitDirectory, sourceControl);
   const host = useRepositoryHost(gitDirectory ?? directory);
@@ -240,7 +353,20 @@ const RepositoryCiRuns: React.FC<CiRunsViewProps & {
     context ? sourceControlReadContextParts(context) : null,
   ]);
 
-  if (directory && rootIsGitRepo === false && isGitRepo !== true) {
+  const bindingFailure = React.useMemo(() => binding.status === 'error'
+    ? { kind: 'error' as const, message: binding.error.message, retry: binding.retry }
+    : undefined, [binding.error, binding.retry, binding.status]);
+  const resolvingRepository = Boolean(directory) && rootIsGitRepo === false && isGitRepo !== true;
+  const discoveryResult = React.useMemo<CiProjectResult | null>(() => {
+    if (!resolvingRepository || !repositoriesKnown) return null;
+    if (nestedRepos === null) {
+      return { kind: 'error', message: t('gitView.empty.discoverFailed'), retry: () => void ensureNestedRepos(directory, { force: true }) };
+    }
+    return gitDirectory && gitDirectory !== directory && isGitRepo === null ? null : 'missing';
+  }, [directory, ensureNestedRepos, gitDirectory, isGitRepo, nestedRepos, repositoriesKnown, resolvingRepository, t]);
+  useCiProjectResult(group, discoveryResult);
+
+  if (resolvingRepository) {
     const resolving = <NestedRepoResolutionStates root={directory} rootIsGitRepo={rootIsGitRepo}
       resolvedIsGitRepo={isGitRepo} nestedRepos={nestedRepos} onRetryDiscovery={() => {
         void ensureNestedRepos(directory, { force: true });
@@ -274,7 +400,7 @@ const RepositoryCiRuns: React.FC<CiRunsViewProps & {
           directory={gitDirectory ?? directory}
           workspaceDirectory={workspaceDirectory}
           active={visible}
-          group={group}
+          group={group && bindingFailure ? { ...group, bindingFailure } : group}
           acceptsRequest={acceptsRequest}
         />
       </div>

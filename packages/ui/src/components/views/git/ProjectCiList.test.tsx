@@ -667,31 +667,43 @@ test('the all-projects CI list omits empty groups and can refresh them into view
   const { useUIStore } = await import('@/stores/useUIStore');
   const { getSourceControlAuthKey, useSourceControlAuthStore } = await import('@/stores/useSourceControlAuthStore');
   const { CiRunsView } = await import('../CiRunsView');
+  const { usePullRequestSelectionStore } = await import('@/stores/usePullRequestSelectionStore');
 
   const alpha = { id: 'ci-alpha', path: '/ci-alpha', label: 'Alpha' };
   const beta = { id: 'ci-beta', path: '/ci-beta', label: 'Beta' };
+  const unbound = { id: 'ci-unbound', path: '/ci-unbound', label: 'Unbound' };
+  const folder = { id: 'ci-folder', path: '/ci-folder', label: 'Folder' };
+  const projects = [alpha, beta, unbound, folder];
   const savedProjects = useProjectsStore.getState().projects;
   const savedScope = useUIStore.getState().showAllWorkspaceProjects;
-  const { directories, activeDirectory } = useGitStore.getState();
+  const { directories, activeDirectory, nestedReposByRoot, nestedRepoSelection, autoNestedRepoSelections } = useGitStore.getState();
+  const nested = ['/ci-folder/with-runs', '/ci-folder/without-remote'];
   const previousFetch = globalThis.fetch;
   globalThis.fetch = Object.assign(async () => Response.json({ repositories: [] }), originalFetch);
-  useProjectsStore.setState({ projects: [alpha, beta] });
+  useProjectsStore.setState({ projects });
   useUIStore.setState({ showAllWorkspaceProjects: true });
-  for (const project of [alpha, beta]) {
+  for (const project of projects) {
     useGitStore.getState().setActiveDirectory(project.path);
     const current = useGitStore.getState().getDirectoryState(project.path);
     if (!current) throw new Error('Expected a registered checkout');
-    useGitStore.setState(state => ({ directories: new Map(state.directories).set(project.path, { ...current, isGitRepo: true }) }));
+    useGitStore.setState(state => ({ directories: new Map(state.directories).set(project.path, { ...current, isGitRepo: project !== folder }) }));
   }
 
-  let betaResult: 'empty' | 'error' | 'hasRuns' = 'empty';
+  let finishFirstRead = () => {};
+  const firstRead = new Promise<void>(resolve => { finishFirstRead = resolve; });
+  let finishSlowPage = () => {};
+  const slowPage = new Promise<void>(resolve => { finishSlowPage = resolve; });
+  let betaResult: 'empty' | 'error' | 'more' | 'hasRuns' = 'empty';
   const base = createWebAPIs();
   const apis = {
     ...base,
     sourceControl: {
       ...base.sourceControl,
       authStatus: async () => CONNECTED,
-      repositoryBinding: async (directory: string) => ({
+      repositoryBinding: async (directory: string) => (directory === unbound.path || directory === nested[1]) ? {
+        status: 'missing' as const, binding: null, revision: 1,
+        repository: { supported: true, repositoryId: directory, configRevision: 'rev', bare: false, remotes: [] },
+      } : ({
         status: 'bound' as const,
         revision: 1,
         repository: {
@@ -705,12 +717,25 @@ test('the all-projects CI list omits empty groups and can refresh them into view
           remotes: [], auxiliary: [],
         },
       }),
-      ciRunsList: async (context: Parameters<typeof base.sourceControl.ciRunsList>[0]) => {
+      ciRunsList: async (...[context, options]: Parameters<typeof base.sourceControl.ciRunsList>) => {
+        const page = options?.page ?? 1;
         const isBeta = context.directory === beta.path;
+        if (options?.status === 'active') return { project: PROJECT, items: [], page, hasMore: false };
+        if (options?.status === 'failure') {
+          if (!isBeta && page > 1) await slowPage;
+          const items = isBeta && page === 3 ? [makeRun('61', 'completed', 'failure')] : [];
+          return { project: PROJECT, items, page, hasMore: page < (isBeta ? 3 : 2) };
+        }
+        if (isBeta) await firstRead;
         if (isBeta && betaResult === 'error') throw new Error('CI temporarily unavailable');
-        const items = !isBeta || betaResult === 'hasRuns' ? [makeRun(isBeta ? '52' : '51', 'completed', 'failure')] : [];
-        return { project: PROJECT, items, page: 1, hasMore: false };
+        const hasMore = isBeta && betaResult === 'more' && page === 1;
+        const match = !isBeta || betaResult === 'hasRuns' || (betaResult === 'more' && page === 2);
+        const items = match ? [makeRun(isBeta ? '52' : '51', 'completed', 'failure')] : [];
+        return { project: PROJECT, items, page, hasMore };
       },
+      ciRunDetail: async (...[context, runId]: Parameters<typeof base.sourceControl.ciRunDetail>) => ({
+        identity: context, project: PROJECT, run: makeRun(runId, 'completed', 'failure'), ci: null,
+      }),
       refreshProviderReads: async () => {},
     },
   };
@@ -724,6 +749,11 @@ test('the all-projects CI list omits empty groups and can refresh them into view
   const heading = (projectId: string) => container.querySelector<HTMLButtonElement>(`[data-workspace-project-group="${projectId}"]:not([hidden]) h3 button`);
   let now = Date.now();
   const clock = spyOn(Date, 'now').mockImplementation(() => now);
+  const click = async (label: string) => {
+    const button = [...container.querySelectorAll('button')].find(item => item.textContent?.trim() === label);
+    if (!button) throw new Error(`Missing button: ${label}`);
+    await act(async () => button.click());
+  };
   const refresh = async () => {
     const refreshButton = container.querySelector<HTMLButtonElement>('button[aria-label="Refresh list"]');
     expect(refreshButton).toBeTruthy();
@@ -738,16 +768,38 @@ test('the all-projects CI list omits empty groups and can refresh them into view
     ));
     expect(heading(alpha.id)).toBeTruthy();
     expect(heading(beta.id)).toBeNull();
+    await act(async () => finishFirstRead());
+    expect(heading(beta.id)).toBeNull();
+
+    expect(heading(unbound.id)).toBeNull();
+    expect(heading(folder.id)).toBeNull();
+    expect(container.textContent).toContain("2 repositories aren't included");
+
+    await click('Running');
+    expect(container.querySelector('h3')).toBeNull();
+    expect(container.querySelectorAll('[role="status"]')).toHaveLength(1);
+    expect(container.textContent).toContain('No workflow runs match the current filter.');
+    await click('Current branch');
+    expect(container.querySelector('h3')).toBeNull();
+    expect(container.textContent).toContain('Check out a branch');
+    await click('All runs');
 
     betaResult = 'error';
     await refresh();
-    expect(heading(beta.id)?.getAttribute('aria-expanded')).toBe('false');
-    await act(async () => heading(beta.id)?.click());
+    expect(heading(beta.id)).toBeNull();
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('CI temporarily unavailable');
 
-    betaResult = 'hasRuns';
-    await refresh();
+    betaResult = 'more';
+    await act(async () => container.querySelector<HTMLButtonElement>('[role="alert"] button')?.click());
+    expect(heading(beta.id)).toBeNull();
+    await click('Load more runs');
+    expect(heading(beta.id)?.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => heading(beta.id)?.click());
     expect(container.querySelector(`[data-workspace-project-group="${beta.id}"] [role="option"]`)?.textContent).toContain('Commit for 52');
+    betaResult = 'error';
+    await refresh();
+    expect(heading(beta.id)?.getAttribute('aria-expanded')).toBe('true');
+    expect(container.textContent).toContain('Commit for 52');
     await act(async () => heading(beta.id)?.click());
     expect(heading(beta.id)?.getAttribute('aria-expanded')).toBe('false');
 
@@ -758,13 +810,53 @@ test('the all-projects CI list omits empty groups and can refresh them into view
     now += 31_000;
     await act(async () => { window.dispatchEvent(new Event('focus')); });
     expect(heading(beta.id)?.getAttribute('aria-expanded')).toBe('false');
+
+    await click('Running');
+    expect(heading(beta.id)).toBeNull();
+    await act(async () => {
+      usePullRequestSelectionStore.getState().requestCiRun(alpha.path, beta.path, '77');
+    });
+    expect(container.querySelector('[data-workspace-panel-detail="ci-beta"]')?.textContent).toContain('Commit for 77');
+    await click('Back to list');
+    expect(heading(beta.id)).toBeNull();
+    expect(container.textContent).toContain('No workflow runs match the current filter.');
+
+    await click('Failed');
+    await click('Load more runs');
+    expect(container.querySelector('h3')).toBeNull();
+    await click('Load more runs');
+    expect(container.textContent).toContain('Commit for 61');
+    await act(async () => finishSlowPage());
+
+    await click('All runs');
+    await act(async () => {
+      const state = useGitStore.getState();
+      const next = new Map(state.directories);
+      const checkout = next.get(alpha.path);
+      if (!checkout) throw new Error('Missing checkout');
+      for (const path of nested) next.set(path, { ...checkout, isGitRepo: true });
+      useGitStore.setState({
+        directories: next,
+        nestedReposByRoot: new Map(state.nestedReposByRoot).set(folder.path, { repositories: nested, completeness: 'complete' }),
+      });
+    });
+    await act(async () => heading(folder.id)?.click());
+    const picker = () => container.querySelector('[data-git-header-repository]');
+    expect(picker()?.textContent).toContain('with-runs');
+    await act(async () => useGitStore.getState().selectNestedRepo(folder.path, nested[1], { persist: false }));
+    expect(heading(folder.id)).toBeNull();
+    expect(container.textContent).not.toContain('without-remote');
+    expect(container.textContent).toContain('Switch repository');
+    await act(async () => useGitStore.getState().selectNestedRepo(folder.path, nested[0], { persist: false }));
+    expect(heading(folder.id)?.getAttribute('aria-expanded')).toBe('true');
   } finally {
+    finishSlowPage();
     await act(async () => root.unmount());
     clock.mockRestore();
     registerRuntimeAPIs(null);
     useProjectsStore.setState({ projects: savedProjects });
     useUIStore.setState({ showAllWorkspaceProjects: savedScope });
-    useGitStore.setState({ directories, activeDirectory });
+    useGitStore.setState({ directories, activeDirectory, nestedReposByRoot, nestedRepoSelection, autoNestedRepoSelections });
     globalThis.fetch = previousFetch;
     container.remove();
   }

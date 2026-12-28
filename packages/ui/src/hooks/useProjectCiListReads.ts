@@ -14,16 +14,32 @@ import { runBackgroundNetworkTask } from '@/lib/background-network';
 import { useI18n } from '@/lib/i18n';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 
+export type CiProjectResult =
+  | 'runs' | 'empty' | 'noBranch' | 'missing' | 'disconnected' | 'gitlab'
+  | { kind: 'error'; message: string; retry: () => void }
+  | { kind: 'more'; loading: boolean; load: () => void };
+
 export type CiListGroupReader = {
   projectId: string;
   listVisible: boolean;
-  reportEmptyProject: (projectId: string, empty: boolean) => void;
+  reportResult: (projectId: string, result: CiProjectResult | null) => void;
   registerRefresh: (refresh: () => Promise<void>) => () => void;
 };
+
+export function useCiProjectResult(group: CiListGroupReader | undefined, result: CiProjectResult | null) {
+  const projectId = group?.projectId;
+  const report = group?.reportResult;
+  React.useLayoutEffect(() => {
+    if (!projectId || !report || !result) return;
+    report(projectId, result);
+    return () => report(projectId, null);
+  }, [projectId, report, result]);
+}
 
 interface ProjectCiListRead {
   entry: CiListEntry;
   empty: boolean;
+  groupResult: CiProjectResult | null;
   hasActiveRuns: boolean;
   refreshFromHost: () => Promise<void>;
   refreshingFromHost: boolean;
@@ -42,15 +58,24 @@ export function useProjectCiListReads(
   const empty = entry.status === 'ready' && entry.items.length === 0 && !entry.hasMore && entry.error === null;
   const hasActiveRuns = showingList && entry.items.some(run => isActiveCiRunStatus(run.status));
   const readingList = group?.listVisible ?? showingList;
-  const projectId = group?.projectId;
-  const reportEmptyProject = group?.reportEmptyProject;
   const registerRefresh = group?.registerRefresh;
 
-  React.useLayoutEffect(() => {
-    if (!projectId || !reportEmptyProject || !empty) return undefined;
-    reportEmptyProject(projectId, true);
-    return () => reportEmptyProject(projectId, false);
-  }, [empty, projectId, reportEmptyProject]);
+  const groupResult = React.useMemo<CiProjectResult | null>(() => {
+    if (!registerRefresh || !context) return null;
+    if (entry.items.length > 0) return 'runs';
+    if (entry.error !== null) {
+      return {
+        kind: 'error', message: entry.error,
+        retry: () => void useCiRunsStore.getState().ensureList(sourceControl, context, filter, true),
+      };
+    }
+    if (entry.status !== 'ready' || entry.refreshing) return null;
+    if (empty) return 'empty';
+    return {
+      kind: 'more', loading: entry.loadingMore,
+      load: () => void runBackgroundNetworkTask(() => useCiRunsStore.getState().loadMoreList(sourceControl, context, filter)),
+    };
+  }, [context, empty, entry, filter, registerRefresh, sourceControl]);
 
   React.useEffect(() => listKey ? pinCiCacheKey(listKey) : undefined, [listKey]);
 
@@ -104,5 +129,5 @@ export function useProjectCiListReads(
     };
   }, [context, filter, readingList, refreshFromHost, registerRefresh, sourceControl]);
 
-  return { entry, empty, hasActiveRuns, refreshFromHost, refreshingFromHost };
+  return { entry, empty, groupResult, hasActiveRuns, refreshFromHost, refreshingFromHost };
 }

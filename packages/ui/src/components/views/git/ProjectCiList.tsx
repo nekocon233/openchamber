@@ -11,7 +11,7 @@ import { getDropdownNavigationKey, shouldDismissDropdown } from '@/components/ui
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { useDurationTickerNow } from '@/hooks/useDurationTicker';
 import { useOpenSourceControlSettings } from '@/hooks/useOpenSourceControlSettings';
-import { useProjectCiListReads, type CiListGroupReader } from '@/hooks/useProjectCiListReads';
+import { useCiProjectResult, useProjectCiListReads, type CiListGroupReader, type CiProjectResult } from '@/hooks/useProjectCiListReads';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useWorkspaceViewOwner } from '@/hooks/useWorkspaceViewOwner';
 import { useWorkspaceScroll, useWorkspaceViewState } from '@/hooks/useWorkspaceViewState';
@@ -43,6 +43,7 @@ const normalizeCompare = (value: string): string => value.replace(/\/+$/, '');
 type CiTabFilter = 'all' | 'active' | 'failure' | 'branch';
 
 export type GroupedCiList = CiListGroupReader & {
+  bindingFailure?: Extract<CiProjectResult, { kind: 'error' }>;
   filter: CiTabFilter;
   query: string;
   detail: WorkspaceProjectDetail;
@@ -240,9 +241,19 @@ export const ProjectCiList: React.FC<{
 
   const showingDetail = group?.detail.isOpen ?? selectedRunId !== null;
   const showingList = active && !showingDetail;
-  const { entry, empty, hasActiveRuns, refreshingFromHost, refreshFromHost } = useProjectCiListReads(
+  const { entry, empty, groupResult, hasActiveRuns, refreshingFromHost, refreshFromHost } = useProjectCiListReads(
     sourceControl, missingBranchForFilter ? null : context, listFilter, showingList, group,
   );
+  const projectResult = (): CiProjectResult | null => {
+    if (query.trim() !== debouncedQuery.trim() || contextLoading) return null;
+    if (group?.bindingFailure) return group.bindingFailure;
+    if (!context) {
+      if (host?.provider === 'gitlab') return 'gitlab';
+      return sourceStatus === 'disconnected' ? 'disconnected' : 'missing';
+    }
+    return missingBranchForFilter ? 'noBranch' : groupResult;
+  };
+  useCiProjectResult(group, projectResult());
   const now = useDurationTickerNow(hasActiveRuns);
 
   React.useEffect(() => {
