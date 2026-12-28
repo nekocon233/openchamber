@@ -1,5 +1,6 @@
 import type { AttachedFile } from '@/stores/types/sessionTypes';
-import { isNativeSessionId } from '@/lib/native-agents/ids';
+import { isNativeSessionId, isUnifiedNativeSessionId } from '@/lib/native-agents/ids';
+import { NativeAgentsRequestError } from '@/lib/native-agents/errors';
 import { nativeAgentConfigurationOf, type NativeAgentModel } from '@/lib/native-agents/combinations';
 import { isNativeLocalCommand } from '@/sync/native-send';
 import { sendClaimedFollowUp } from '@/hooks/useQueuedMessageAutoSend';
@@ -7,6 +8,7 @@ import type { useComposerRuntime } from './useComposerRuntime';
 import type { useI18n } from '@/lib/i18n';
 import { isChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import type { useComposerSessionScope } from './useComposerSessionScope';
+import type { useComposerSessionLifecycle } from './useComposerSessionLifecycle';
 import type { useComposerSendAvailability } from './useComposerSendAvailability';
 import type { useComposerSelection } from './useComposerSelection';
 import type { useComposerReferenceDrafts } from './useComposerReferenceDrafts';
@@ -86,6 +88,7 @@ type Dependencies = {
     sendHandlers: Pick<ComposerSendHandlers, 'handleSubmitRef' | 'handleQueueMessageRef' | 'preparationsRef'>;
     sendAvailability: Pick<ReturnType<typeof useComposerSendAvailability>, 'getCurrentInputSnapshot'>;
     sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'currentSessionId' | 'inputMode' | 'sendHeldByMissingFolderRef' | 'consumePendingSyntheticParts' | 'projectActionsRef' | 'clearAttachedFiles' | 'chatDraftIdentity'>;
+    sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'nativeRelayRunning'>;
     queueState: Pick<ReturnType<typeof useComposerQueueState>, 'messageQueueTarget' | 'queueActionScope' | 'addToQueue' | 'popQueuedToInput'>;
     language: Pick<ReturnType<typeof useComposerLanguage>, 'guestCommands' | 'readSessionMentionsBeforeSend' | 'linkedReferences' | 'availableSkills' | 'referenceLinksIn' | 'sessionMentionsIn' | 'rememberSessionMentions' | 'setOpenSharedPageKey'>;
     selection: Pick<ReturnType<typeof useComposerSelection>, 'currentProviderId' | 'currentModelId' | 'mailboxTarget' | 'currentAgentName' | 'currentVariant' | 'currentModelMetadata'>;
@@ -97,7 +100,7 @@ type Dependencies = {
 
 export function useComposerQueueActions({
     runtime, inlineContext, attachmentWork, largePasteState, i18n, draftText, draftHistory, editorState, sendHandlers, sendAvailability,
-    sessionScope, queueState, language, selection, mentionAttachments, referenceDrafts,
+    sessionScope, sessionLifecycle, queueState, language, selection, mentionAttachments, referenceDrafts,
     preferences, mobileShell: mobile,
 }: Dependencies) {
     const { isMobileCommentOpen, hasDrafts, attachmentsToSend, inlineDraftTarget, consumeDrafts } = inlineContext;
@@ -113,6 +116,7 @@ export function useComposerQueueActions({
         currentSessionId, inputMode, sendHeldByMissingFolderRef, consumePendingSyntheticParts,
         projectActionsRef, clearAttachedFiles, chatDraftIdentity,
     } = sessionScope;
+    const { nativeRelayRunning } = sessionLifecycle;
     const { messageQueueTarget, queueActionScope, addToQueue, popQueuedToInput } = queueState;
     const {
         guestCommands, readSessionMentionsBeforeSend, linkedReferences, availableSkills,
@@ -127,7 +131,7 @@ export function useComposerQueueActions({
     const { isMobile } = preferences;
     const { holdSend } = mobile.mobileShell;
 
-    const queueComposerRef = React.useRef<(end: () => void, draft: string | null, asked: boolean) => Promise<void>>(async () => {});
+    const queueComposerRef = React.useRef<(end: () => void, draft: string | null, asked: boolean) => Promise<boolean>>(async () => false);
     const queueComposer = React.useCallback(async (
         endPreparation: () => void,
         startedInDraft?: string | null,
@@ -137,42 +141,36 @@ export function useComposerQueueActions({
             selection?: QueuedMessage['sendConfig'];
         },
         panelAsked = false,
-    ) => {
-        if (isChatActionUnavailable() || isMobileCommentOpen()) return;
+    ): Promise<boolean> => {
+        if (isChatActionUnavailable() || isMobileCommentOpen()) return false;
         const draftKey = chatDraftIdentity ? getChatDraftIdentityKey(chatDraftIdentity) : null;
-        if (startedInDraft !== undefined && startedInDraft !== draftKey) return;
-        if (largeTextPasteOffer || pendingVideoOffer(composerRef, videoDraftKey(chatDraftIdentity, null))) return;
+        if (startedInDraft !== undefined && startedInDraft !== draftKey) return false;
+        if (largeTextPasteOffer || pendingVideoOffer(composerRef, videoDraftKey(chatDraftIdentity, null))) return false;
         const pendingPartsAtStart = useInputStore.getState().getPendingSyntheticParts(mailboxTarget) ?? [];
         const edits = hasDrafts ? await saveCommentEditsForSend({ target: inlineDraftTarget, attachments: chatDraftIdentity, t, panelAsked }) : 'ready';
-        if (edits === 'held' || (edits === 'waited' && !isShownDraft(chatDraftIdentity, currentChatDraftIdentityRef.current))) return;
+        if (edits === 'held' || (edits === 'waited' && !isShownDraft(chatDraftIdentity, currentChatDraftIdentityRef.current))) return false;
         if (edits === 'waited') return queueComposerRef.current(endPreparation, draftKey, true);
         if (!captured) {
             const composer = composerRef.current;
             if (isMobile && composer) holdSend(true);
             const input = await composer?.waitForPendingInput().finally(() => { if (isMobile) holdSend(false); });
-            if (input === 'gone') return;
+            if (input === 'gone') return false;
             if (input === 'read') {
-                endPreparation();
-                void handleQueueMessageRef.current(draftKey);
-                return;
+                return queueComposerRef.current(endPreparation, draftKey, false);
             }
             if (await waitForPendingAttachments()) {
-                endPreparation();
-                void handleQueueMessageRef.current(draftKey);
-                return;
+                return queueComposerRef.current(endPreparation, draftKey, false);
             }
-            if (isChatActionUnavailable()) return;
+            if (isChatActionUnavailable()) return false;
             const sent = attachmentsToSend(getCurrentInputSnapshot().message);
             const held = await saveAttachmentsHeldForSend(chatDraftIdentity, messageQueueTarget?.directory ?? undefined, sent, t, directAttachmentInputs(selection.currentModelMetadata));
-            if (held === 'stopped') return;
+            if (held === 'stopped') return false;
             if (held === 'saved') {
-                endPreparation();
-                void handleQueueMessageRef.current(draftKey);
-                return;
+                return queueComposerRef.current(endPreparation, draftKey, false);
             }
         }
         const inputSnapshot = captured ?? getCurrentInputSnapshot();
-        if (!inputSnapshot.hasContent || !currentSessionId || !messageQueueTarget) return;
+        if (!inputSnapshot.hasContent || !currentSessionId || !messageQueueTarget) return false;
 
         const { providerID, modelID, agent, variant } = captured?.selection ?? {
             providerID: currentProviderId, modelID: currentModelId, agent: currentAgentName, variant: currentVariant,
@@ -182,7 +180,7 @@ export function useComposerQueueActions({
         if (blocked) {
             setOpenSharedPageKey(blocked);
             toast.error(t('chat.sharedPage.chip.blocked'));
-            return;
+            return false;
         }
         const command = planLocalSlashCommand(inputSnapshot.message, inputMode, hasDrafts, true);
         if (!native && command?.command.name === 'compact') {
@@ -219,16 +217,17 @@ export function useComposerQueueActions({
                 console.warn('[queue] failed to queue compaction:', error);
                 toast.error(t('chat.queuedMessage.toast.queueFailed'));
                 restoreDraft(chatDraftIdentity, inputSnapshot.message, new Set());
+                return false;
             }
-            return;
+            return true;
         }
         if ((command && (!native || isNativeLocalCommand(command.command.name, currentSessionId)))
             || (!native && routeGuestSlashCommand(inputSnapshot.message, inputMode, guestCommands))) {
             endPreparation();
             void handleSubmitRef.current({ startedInDraft: draftKey });
-            return;
+            return false;
         }
-        if (sendHeldByMissingFolderRef.current()) return;
+        if (sendHeldByMissingFolderRef.current()) return false;
         const queueRuntimeKey = getRuntimeKey();
         const isQueueRuntime = captureRuntimeInstance();
         const queueTarget = messageQueueTarget;
@@ -243,9 +242,9 @@ export function useComposerQueueActions({
                 }
             } catch {
                 toast.error(t('chat.queuedMessage.toast.queueFailed'));
-                return;
+                return false;
             }
-            if (!isQueueRuntime()) return;
+            if (!isQueueRuntime()) return false;
         }
         const keepSessionAgent = !(agent && useSelectionStore.getState().getSessionAgentPick(queueSessionId) === agent);
         const keepSessionModel = keepSessionAgent && !(providerID && modelID && isSessionModelChosen(queueSessionId, providerID, modelID));
@@ -254,7 +253,7 @@ export function useComposerQueueActions({
         );
         const resumeAfterQueue = prepareUserMessageResume(queueSessionId, queueRuntimeKey);
         const messageToQueue = withoutShareLinkKeys(inputSnapshot.message.replace(/^\n+|\n+$/g, ''));
-        if (!(await readSessionMentionsBeforeSend(messageToQueue))) return;
+        if (!(await readSessionMentionsBeforeSend(messageToQueue))) return false;
         const composerAttachments = sanitizeAttachmentsForSend(inputAttachments);
 
         const readOnSendMentions = await prepareReadOnSendMentions(
@@ -263,10 +262,10 @@ export function useComposerQueueActions({
             queueRuntimeKey,
             composerAttachments,
         );
-        if (isChatActionUnavailable() || readOnSendMentions.status === 'runtime-changed') return;
+        if (isChatActionUnavailable() || readOnSendMentions.status === 'runtime-changed') return false;
         if (readOnSendMentions.status === 'failed') {
             toast.error(t('chat.chatInput.toast.attachNamedFailed', { name: readOnSendMentions.filename }));
-            return;
+            return false;
         }
         const linked = referencesLinkedIn(messageToQueue, connectedComposerReferences(linkedReferences));
         const linkedToQueue = markSharedPages(withReferencesFromText(linked, referenceLinksIn(messageToQueue)));
@@ -278,7 +277,7 @@ export function useComposerQueueActions({
             extractedMentionAttachments,
             opencodeClient,
         );
-        if (!isQueueRuntime() || isChatActionUnavailable()) return;
+        if (!isQueueRuntime() || isChatActionUnavailable()) return false;
         let attachmentsToQueue = [...composerAttachments, ...mentionAttachments];
         try {
             if (providerID && modelID) {
@@ -287,12 +286,12 @@ export function useComposerQueueActions({
                 );
             }
         } catch (error) {
-            if (!isQueueRuntime()) return;
+            if (!isQueueRuntime()) return false;
             if (!(error instanceof AttachmentPathSaveError)) throw error;
             toast.error(t(error.toastKey, { files: error.filenames.join(', ') }));
-            return;
+            return false;
         }
-        if (!isQueueRuntime()) return;
+        if (!isQueueRuntime()) return false;
         const availableSkillNames = new Set(
             availableSkills.map((skill) => skill.name),
         );
@@ -313,7 +312,7 @@ export function useComposerQueueActions({
         if (!isQueueRuntime()) {
             if (draftTarget && drafts.length > 0) useInlineCommentDraftStore.getState().restoreDrafts(draftTarget, drafts);
             if (syntheticParts.length > 0) holdForDraft(chatDraftIdentity, { goal: null, synthetic: withContextIds(syntheticParts) });
-            return;
+            return false;
         }
         const actionsNote = currentSessionId
             ? planRunningActionsNote(currentSessionId, collectRunningActions(projectActionsRef.current))
@@ -394,7 +393,7 @@ export function useComposerQueueActions({
             if (syntheticParts.length > 0) {
                 holdForDraft(chatDraftIdentity, { goal: null, synthetic: withContextIds(syntheticParts) });
             }
-            return;
+            return false;
         }
         const usedRefs = new Set(linked.map(composerReferenceKey));
         updateLinkedReferencesFor(chatDraftIdentity, (current) => current.filter((ref) => !usedRefs.has(composerReferenceKey(ref))));
@@ -405,15 +404,16 @@ export function useComposerQueueActions({
         void resumeAfterQueue().catch(console.warn);
         recordLinkedReferences(queueSessionId, queueTarget.directory, linkedToQueue);
         if (currentSessionId) actionsNote?.commit(currentSessionId);
+        return true;
     }, [selection.currentModelMetadata, getCurrentInputSnapshot, currentSessionId, messageQueueTarget, inputMode, hasDrafts, guestCommands, attachmentsToSend, sanitizeAttachmentsForSend, prepareReadOnSendMentions, extractInlineFileMentions, mentionableAgents, availableSkills, consumePendingSyntheticParts, mailboxTarget, inlineDraftTarget, consumeDrafts, linkedReferences, clearAttachedFiles, chatDraftIdentity, runtime, setLinkedReferencesFor, updateLinkedReferencesFor, isMobile, isMobileCommentOpen, addToQueue, currentProviderId, currentModelId, currentAgentName, currentVariant, t, readSessionMentionsBeforeSend, sessionMentionsIn, referenceLinksIn, restoreDraft, clearDraft, waitForPendingAttachments, largeTextPasteOffer, projectActionsRef, handleSubmitRef, handleQueueMessageRef, sendHeldByMissingFolderRef, composerRef]);
 
     queueComposerRef.current = (end, draft, asked) => queueComposer(end, draft, undefined, asked);
-    const handleQueueMessage = React.useCallback(async (...args: Parameters<typeof queueComposer> extends [unknown, ...infer Rest] ? Rest : never) => {
+    const handleQueueMessage = React.useCallback(async (...args: Parameters<typeof queueComposer> extends [unknown, ...infer Rest] ? Rest : never): Promise<boolean> => {
         const key = chatDraftIdentity ? getChatDraftIdentityKey(chatDraftIdentity) : null;
-        if (preparationsRef.current.has(key)) return;
+        if (preparationsRef.current.has(key)) return false;
         const end = beginPreparation(preparationsRef.current, key);
         try {
-            await queueComposer(end, ...args);
+            return await queueComposer(end, ...args);
         } finally {
             end();
         }
@@ -594,9 +594,19 @@ export function useComposerQueueActions({
         // A local queue row (VS Code, native sessions) is sent under its claim,
         // so another panel's delivery of the same row cannot run beside it.
         if (!isServerOwnedMessageQueue(messageQueueTarget)) {
+            if (nativeRelayRunning && isUnifiedNativeSessionId(messageQueueTarget.sessionId)) {
+                toast.info(t('chat.nativeRelay.toast.alreadyRunning'));
+                return;
+            }
             const item = queue.getQueueForTarget(messageQueueTarget).find((message) => message.id === messageId);
             if (!item) return;
-            void sendClaimedFollowUp(messageQueueTarget, item.id, 'manual').catch(() => toast.error(t('chat.queuedMessage.sendFailed')));
+            void sendClaimedFollowUp(messageQueueTarget, item.id, 'manual').catch((error) => {
+                if (error instanceof NativeAgentsRequestError && error.code === 'NATIVE_RELAY_BUSY') {
+                    toast.info(t('chat.nativeRelay.toast.alreadyRunning'));
+                    return;
+                }
+                toast.error(t('chat.queuedMessage.sendFailed'));
+            });
             return;
         }
         const pending = queue.capturePendingQueueItem(messageQueueTarget, messageId, queueActionScope.current ?? undefined);
@@ -604,7 +614,7 @@ export function useComposerQueueActions({
             queuedOnly: true, queuedMessageId: messageId, delivery: 'steer',
             ...(pending && { pendingQueueItem: { ...pending, sendConfig: queue.getQueueForTarget(messageQueueTarget).find(({ id }) => id === messageId)?.sendConfig } }),
         });
-    }, [handleSubmitRef, messageQueueTarget, queueActionScope, t]);
+    }, [handleSubmitRef, messageQueueTarget, nativeRelayRunning, queueActionScope, t]);
 
     return {
         handleQueueMessage, handleQueuedMessageEdit, handleQueuedMessageSend, restoreQueuedToDraft,

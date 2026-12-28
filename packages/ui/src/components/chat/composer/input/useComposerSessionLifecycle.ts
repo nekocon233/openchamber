@@ -8,6 +8,10 @@ import type { useComposerDraftHistory } from './useComposerDraftHistory';
 import type { useComposerColumn } from './useComposerColumn';
 import React from 'react';
 import { selectAutoReviewRunning, useAutoReviewStore } from '@/stores/useAutoReviewStore';
+import { isUnifiedNativeSessionId } from '@/lib/native-agents/ids';
+import { isNativeRelayRunning, readNativeRelaySnapshot } from '@/lib/native-agents/relay';
+import type { Session } from '@/lib/opencode/model';
+import { useSessionSelector } from '@/sync/sync-context';
 import { useSelectionStore } from '@/sync/selection-store';
 import { useInputStore } from '@/sync/input-store';
 import { useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore';
@@ -29,6 +33,8 @@ type Dependencies = {
     preferences: Pick<ReturnType<typeof useComposerPreferences>, 'isMobile'>;
     selection: Pick<ReturnType<typeof useComposerSelection>, 'mailboxTarget' | 'shownSessionId'>;
 };
+
+const selectSessionMetadata = (session: Session | undefined) => session?.metadata;
 
 export function useComposerSessionLifecycle({
     sessionScope, draftHistory, column, editorState, mobilePanels, draftText, preferences, selection,
@@ -114,6 +120,14 @@ export function useComposerSessionLifecycle({
         [currentSessionId, autoReviewDirectory],
     ));
 
+    const relayMetadata = useSessionSelector(
+        !isBtwActive && currentSessionId && isUnifiedNativeSessionId(currentSessionId) ? currentSessionId : undefined,
+        autoReviewDirectory ?? undefined,
+        selectSessionMetadata,
+    );
+    const nativeRelaySnapshot = readNativeRelaySnapshot(relayMetadata);
+    const nativeRelayRunning = Boolean(nativeRelaySnapshot && isNativeRelayRunning(nativeRelaySnapshot.status));
+
     const handleOpenMobilePanel = React.useCallback((panel: MobileControlsPanel) => {
         if (!isMobile) {
             return;
@@ -138,6 +152,6 @@ export function useComposerSessionLifecycle({
     });
 
     return {
-        sessionPhase, autoReviewRunning, currentSessionPhase, handleExitBtw, handleOpenMobilePanel,
+        sessionPhase, autoReviewRunning, nativeRelayRunning, currentSessionPhase, handleExitBtw, handleOpenMobilePanel,
     };
 }

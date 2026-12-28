@@ -34,6 +34,8 @@ import { fileCommentKey, fileCommentStore } from '@/lib/unfinishedComments';
 import { useParallelComposer } from '../parallel/useParallelComposer';
 import { beginPreparation, type ComposerSendHandlers } from './composerSendHandlers';
 import { offerComposerVideo, useComposerVideoOffer, videoDraftKey } from './useComposerFileIntake';
+import type { Dependencies } from './composerSubmissionDependencies';
+import { createTestNativeAgentsAPI } from '@/lib/native-agents/test-utils/runtime';
 import { useComposerSubmission } from './useComposerSubmission';
 
 const DIR = '/repo';
@@ -79,6 +81,7 @@ type SentCall = {
     sessionId?: string;
     files?: string[];
     context?: string;
+    relayParticipants?: unknown;
 };
 
 let submission: ReturnType<typeof useComposerSubmission>;
@@ -94,13 +97,14 @@ const shownDraft: React.RefObject<ChatDraftIdentity | null> = { current: null };
 const awayDrafts: Array<{ sessionId: string | null | undefined; text: string }> = [];
 const takenRows = new Set<string>();
 const queuedDrafts: Array<string | null | undefined> = [];
+const capturedQueueInputs: Array<{ message: string; originalMessage?: string; selection?: unknown }> = [];
 const restoredQueuedCalls: Array<{ count: number; runtimeKey: string }> = [];
 const replyCalls: Array<{ sessionID: string; requestID: string; reply: string }> = [];
 
 const sendHandlers: ComposerSendHandlers = {
     preparationsRef: { current: new Map() },
     handleSubmitRef: { current: async () => {} },
-    handleQueueMessageRef: { current: async () => {} },
+    handleQueueMessageRef: { current: async () => true },
 };
 
 type ProbeProps = {
@@ -116,6 +120,10 @@ type ProbeProps = {
     uploadTarget?: 'btw' | 'parallel';
     spaceTarget?: SpaceTarget | null;
     commentTarget?: InlineCommentDraftTarget | null;
+    nativeRelayRunning?: boolean;
+    nativeAgents?: Dependencies['runtime']['nativeAgents'];
+    providerId?: string;
+    modelId?: string;
 };
 
 function Probe({
@@ -131,6 +139,10 @@ function Probe({
     uploadTarget,
     spaceTarget = null,
     commentTarget = null,
+    nativeRelayRunning = false,
+    nativeAgents,
+    providerId = 'prov',
+    modelId = 'mod',
 }: ProbeProps) {
     const composerText = React.useMemo(() => createComposerText(text), [text]);
     liveText = composerText;
@@ -178,6 +190,7 @@ function Probe({
                     sent.files = attachments.map((file) => file.filename);
                 }
                 if (commentTarget) sent.context = (additionalParts ?? []).map((part) => part.text).join('\n');
+                if (options?.relayParticipants) sent.relayParticipants = options.relayParticipants;
                 sentCalls.push(sent);
                 if (deliveryGate) await deliveryGate;
                 if (sendFailure) throw sendFailure;
@@ -246,7 +259,7 @@ function Probe({
             spaceTarget,
         },
         parallelRun: { parallel },
-        sessionLifecycle: { sessionPhase, autoReviewRunning: false },
+        sessionLifecycle: { sessionPhase, autoReviewRunning: false, nativeRelayRunning },
         queueState: {
             messageQueueTarget: target,
             takeForSend: async (_target, messageId) => {
@@ -257,8 +270,8 @@ function Probe({
         },
         selection: {
             effectiveBtwSelection: { model: uploadTarget === 'btw' ? { providerId: 'google', modelId: 'viewer' } : null, agent: undefined, variant: undefined },
-            currentProviderId: 'prov',
-            currentModelId: 'mod',
+            currentProviderId: providerId,
+            currentModelId: modelId,
             currentModelMetadata: undefined,
             btwModelMetadata: uploadTarget === 'btw' ? useConfigStore.getState().getModelMetadata('google', 'viewer') : undefined,
             currentAgentName: 'build',
@@ -277,7 +290,7 @@ function Probe({
         preferences: { isMobile: false },
         expansion: { setExpandedInput: () => {} },
         permissionSettings: { pendingBtwPermissionMode: undefined },
-        runtime: { runtimeTrackers: undefined },
+        runtime: { runtimeTrackers: undefined, nativeAgents },
         draftHistory: {
             handoffDraft: () => {},
             restoreDraft: () => {},
@@ -304,7 +317,14 @@ function Probe({
             sanitizeAttachmentsForSend: (attachments) => [...(attachments ?? [])],
         },
         referenceDrafts: { updateLinkedReferencesFor: () => {} },
-        queueActions: { restoreQueuedToDraft: (messages, key) => { restoredQueuedCalls.push({ count: messages.length, runtimeKey: key }); } },
+        queueActions: {
+            restoreQueuedToDraft: (messages, key) => { restoredQueuedCalls.push({ count: messages.length, runtimeKey: key }); },
+            handleQueueMessage: async (draftKey, captured) => {
+                queuedDrafts.push(draftKey);
+                if (captured) capturedQueueInputs.push(captured);
+                return true;
+            },
+        },
     });
     sendHandlers.handleSubmitRef.current = submission.handleSubmit;
     return null;
@@ -328,6 +348,7 @@ beforeEach(() => {
     sendHandlers.preparationsRef.current.clear();
     queuedDrafts.length = 0;
     restoredQueuedCalls.length = 0;
+    capturedQueueInputs.length = 0;
     replyCalls.length = 0;
 
     useConfigStore.setState({ isConnected: true, hasEverConnected: true });
@@ -339,7 +360,11 @@ beforeEach(() => {
     setSyncRefs(OpenCode.make({ baseUrl: 'https://sync.test' }), childStores, DIR);
 
     sendHandlers.handleQueueMessageRef.current = async (draftKey) => {
-        if (!sendHandlers.preparationsRef.current.has(draftKey ?? null)) queuedDrafts.push(draftKey);
+        if (!sendHandlers.preparationsRef.current.has(draftKey ?? null)) {
+            queuedDrafts.push(draftKey);
+            return true;
+        }
+        return false;
     };
 
     replySpy = spyOn(opencodeClient, 'replyToPermission').mockImplementation(async (sessionID, requestID, reply) => {
@@ -957,6 +982,196 @@ describe('useComposerSubmission overlapping send (#8939)', () => {
         } finally {
             globalThis.fetch = originalFetch;
             switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: 'url:default' });
+        }
+    });
+});
+
+describe('useComposerSubmission during multi-model relay', () => {
+    const RELAY_SESSION = 'ncv_11111111-1111-4111-8111-111111111111';
+    const PARTICIPANTS = [
+        { model: { providerID: 'antigravity-native' as const, modelID: 'gemini-4-neon' }, variant: 'xhigh' },
+        { model: { providerID: 'codex-native' as const, modelID: 'gpt-6.3-astra' }, variant: 'max' },
+    ];
+    const relayMetadata = (status: 'proposing' | 'relaying' | 'ready_to_execute') => ({
+        openchamber: {
+            native: {
+                kind: 'unified',
+                backend: 'antigravity',
+                revision: 1,
+                recordRevision: 1,
+                historyRevision: 0,
+                sourceSessionID: 'nag_source',
+                switchReady: status === 'ready_to_execute',
+                preparing: false,
+                relay: {
+                    runId: '22222222-2222-4222-8222-222222222222',
+                    status,
+                    round: 1,
+                    step: 1,
+                    activeIndex: 0,
+                    participants: PARTICIPANTS,
+                    consecutiveAgrees: 0,
+                    updatedAt: 1,
+                    revision: 1,
+                },
+            },
+        },
+    });
+    const fakeNativeAgents = (status: 'proposing' | 'relaying' | 'ready_to_execute') => createTestNativeAgentsAPI({
+        getSession: async (id: string, directory: string) => ({
+            id,
+            projectID: 'proj',
+            directory,
+            title: 'Relay',
+            cost: 0,
+            tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+            time: { created: 1, updated: 1 },
+            metadata: relayMetadata(status),
+        }),
+    });
+
+    test('queues with a notice instead of restarting when the relay is running in live state', async () => {
+        const { nativeRelayScopeKey, useNativeRelaySelectionStore } = await import('@/lib/native-agents/relay');
+        const scope = nativeRelayScopeKey(getRuntimeKey(), RELAY_SESSION, undefined, DIR)!;
+        useNativeRelaySelectionStore.getState().setParticipants(scope, PARTICIPANTS);
+        const infoMessages: unknown[] = [];
+        const info = spyOn(toast, 'info').mockImplementation((message) => {
+            infoMessages.push(message);
+            return 'toast';
+        });
+        try {
+            renderProbe({
+                sessionId: RELAY_SESSION,
+                text: 'follow-up mid relay',
+                sessionPhase: 'busy',
+                nativeRelayRunning: true,
+                nativeAgents: fakeNativeAgents('proposing'),
+                providerId: 'antigravity-native',
+                modelId: 'gemini-4-neon',
+            });
+            await act(async () => { await submission.handleSubmit(); });
+
+            expect(sentCalls).toEqual([]);
+            expect(queuedDrafts).toHaveLength(1);
+            expect(infoMessages).toEqual(['chat.nativeRelay.toast.queuedWhileRunning']);
+        } finally {
+            info.mockRestore();
+            useNativeRelaySelectionStore.getState().clearScope(scope);
+        }
+    });
+
+    test('queues with a notice when client state is stale but server reports a running relay', async () => {
+        const { nativeRelayScopeKey, useNativeRelaySelectionStore } = await import('@/lib/native-agents/relay');
+        const scope = nativeRelayScopeKey(getRuntimeKey(), RELAY_SESSION, undefined, DIR)!;
+        useNativeRelaySelectionStore.getState().setParticipants(scope, PARTICIPANTS);
+        const infoMessages: unknown[] = [];
+        const info = spyOn(toast, 'info').mockImplementation((message) => {
+            infoMessages.push(message);
+            return 'toast';
+        });
+        try {
+            renderProbe({
+                sessionId: RELAY_SESSION,
+                text: 'follow-up stale client',
+                sessionPhase: 'idle',
+                nativeRelayRunning: false,
+                nativeAgents: fakeNativeAgents('relaying'),
+                providerId: 'antigravity-native',
+                modelId: 'gemini-4-neon',
+            });
+            await act(async () => { await submission.handleSubmit(); });
+
+            expect(sentCalls).toEqual([]);
+            expect(queuedDrafts).toHaveLength(1);
+            expect(infoMessages).toEqual(['chat.nativeRelay.toast.queuedWhileRunning']);
+        } finally {
+            info.mockRestore();
+            useNativeRelaySelectionStore.getState().clearScope(scope);
+        }
+    });
+
+    test('does not toast queued when queueing fails during a running relay', async () => {
+        sendHandlers.handleQueueMessageRef.current = async () => false;
+        const info = spyOn(toast, 'info').mockImplementation(() => 'toast');
+        try {
+            renderProbe({
+                sessionId: RELAY_SESSION,
+                text: 'failed queue',
+                sessionPhase: 'busy',
+                nativeRelayRunning: true,
+                nativeAgents: fakeNativeAgents('proposing'),
+                providerId: 'antigravity-native',
+                modelId: 'gemini-4-neon',
+            });
+            await act(async () => { await submission.handleSubmit(); });
+
+            expect(sentCalls).toEqual([]);
+            expect(info).not.toHaveBeenCalled();
+        } finally {
+            info.mockRestore();
+        }
+    });
+
+    test('allows continuing a relay when the server reports ready_to_execute', async () => {
+        const { nativeRelayScopeKey, useNativeRelaySelectionStore } = await import('@/lib/native-agents/relay');
+        const scope = nativeRelayScopeKey(getRuntimeKey(), RELAY_SESSION, undefined, DIR)!;
+        useNativeRelaySelectionStore.getState().setParticipants(scope, PARTICIPANTS);
+        const info = spyOn(toast, 'info').mockImplementation(() => 'toast');
+        try {
+            renderProbe({
+                sessionId: RELAY_SESSION,
+                text: 'also handle retries',
+                sessionPhase: 'idle',
+                nativeRelayRunning: false,
+                nativeAgents: fakeNativeAgents('ready_to_execute'),
+                providerId: 'antigravity-native',
+                modelId: 'gemini-4-neon',
+            });
+            await act(async () => { await submission.handleSubmit(); });
+
+            expect(queuedDrafts).toEqual([]);
+            expect(info).not.toHaveBeenCalled();
+            expect(sentCalls).toHaveLength(1);
+            expect(sentCalls[0]?.relayParticipants).toEqual(PARTICIPANTS);
+        } finally {
+            info.mockRestore();
+            useNativeRelaySelectionStore.getState().clearScope(scope);
+        }
+    });
+
+    test('preserves presetText when queueing during a running relay without capturing relay selection', async () => {
+        const { nativeRelayScopeKey, useNativeRelaySelectionStore } = await import('@/lib/native-agents/relay');
+        const scope = nativeRelayScopeKey(getRuntimeKey(), RELAY_SESSION, undefined, DIR)!;
+        useNativeRelaySelectionStore.getState().setParticipants(scope, PARTICIPANTS);
+        const infoMessages: unknown[] = [];
+        const info = spyOn(toast, 'info').mockImplementation((message) => {
+            infoMessages.push(message);
+            return 'toast';
+        });
+        try {
+            renderProbe({
+                sessionId: RELAY_SESSION,
+                text: '',
+                sessionPhase: 'busy',
+                nativeRelayRunning: false,
+                nativeAgents: fakeNativeAgents('relaying'),
+                providerId: 'antigravity-native',
+                modelId: 'gemini-4-neon',
+            });
+            await act(async () => { await submission.handleSubmit({ presetText: 'Check retry edge cases' }); });
+
+            expect(sentCalls).toEqual([]);
+            expect(queuedDrafts).toHaveLength(1);
+            expect(capturedQueueInputs).toEqual([{
+                message: 'Check retry edge cases',
+                hasContent: true,
+                attachments: [],
+                originalMessage: '',
+            }]);
+            expect(infoMessages).toEqual(['chat.nativeRelay.toast.queuedWhileRunning']);
+        } finally {
+            info.mockRestore();
+            useNativeRelaySelectionStore.getState().clearScope(scope);
         }
     });
 });

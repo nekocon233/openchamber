@@ -9,7 +9,7 @@ import { useComposerSpaceSend } from './useComposerSpaceSend';
 import React from 'react';
 import { isChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import { isNativeSessionId, isUnifiedNativeSessionId, nativeBackendOfProviderId, nativeBackendOfSessionId, unifiedNativeSessionState } from '@/lib/native-agents/ids';
-import { resolveComposerRelayParticipants } from './composerRelaySubmission';
+import { buildCapturedQueueInput, readAuthoritativeRelayState, resolveComposerRelayParticipants } from './composerRelaySubmission';
 import { isNativeLocalCommand } from '@/sync/native-send';
 import { resolveNativeFollowUpDelivery } from '../../lib/followUpDrafts';
 import { nextPaint } from '@/lib/timing/nextPaint';
@@ -89,7 +89,7 @@ export function useComposerSubmission({
         clearAttachedFiles, btwComposerSessionId, sessionFolder, snippetDirectory,
     } = sessionScope;
     const { parallel } = parallelRun;
-    const { sessionPhase, autoReviewRunning } = sessionLifecycle;
+    const { sessionPhase, autoReviewRunning, nativeRelayRunning } = sessionLifecycle;
     const { messageQueueTarget, takeForSend } = queueState;
     const {
         effectiveBtwSelection, currentProviderId, currentModelId, currentAgentName, currentVariant,
@@ -185,7 +185,7 @@ export function useComposerSubmission({
         const capturedSendConfig = queuedOnly ? pendingQueueItem?.sendConfig ?? queuedProjection[0]?.sendConfig : undefined;
         const relayParticipants = resolveComposerRelayParticipants({
             runtimeKey: submitRuntimeKey, currentSessionId, draftId: newSessionDraftOpen ? newSessionDraft.draftId : undefined,
-            directory: currentSessionDirectoryForSync ?? currentDirectory, disabled: isBtwActive || queuedOnly || inputMode !== 'normal',
+            directory: currentSessionDirectoryForSync ?? currentDirectory, disabled: isBtwActive || queuedOnly || inputMode !== 'normal' || nativeRelayRunning,
         });
         const primaryRelay = relayParticipants?.[0];
         const providerIdToSend = primaryRelay?.model.providerID ?? capturedSendConfig?.providerID ?? (isBtwActive ? effectiveBtwSelection.model?.providerId : currentProviderId);
@@ -215,7 +215,7 @@ export function useComposerSubmission({
             }
             : getCurrentInputSnapshot();
         const takenComposerText = options?.presetText != null ? composerTextAtStart : inputSnapshot.message;
-        if (queuedOnly && autoReviewRunning) return;
+        if (queuedOnly && (autoReviewRunning || nativeRelayRunning)) return;
         if (!queuedOnly && !(await readSessionMentionsBeforeSend(inputSnapshot.message))) return;
 
         if (queuedOnly) {
@@ -226,7 +226,7 @@ export function useComposerSubmission({
 
         const originalComposerText = inputSnapshot.message;
         const composerBeforeCommand = composerText.get();
-        const command = nativeCommand?.available && !queuedOnly && !autoReviewRunning
+        const command = nativeCommand?.available && !queuedOnly && !autoReviewRunning && !nativeRelayRunning
             ? await nativeCommand.run(originalComposerText, ownsInput)
             : null;
         if (command?.kind === 'handled' || !ownsInput()) return;
@@ -249,13 +249,15 @@ export function useComposerSubmission({
                 };
             }
         }
-        const enqueueFromSubmit = async () => {
+        const enqueueFromSubmit = async (queueOptions?: { omitSelection?: boolean }): Promise<boolean> => {
             endPreparation();
-            if (command?.kind === 'continue' && handleQueueMessage) {
-                await handleQueueMessage(draftKey, queueInput);
-                return;
+            if ((command?.kind === 'continue' || options?.presetText != null) && handleQueueMessage) {
+                return (await handleQueueMessage(draftKey, buildCapturedQueueInput({
+                    queueInput, hasPresetText: options?.presetText != null, takenComposerText,
+                    originalComposerText, omitSelection: queueOptions?.omitSelection === true,
+                }))) === true;
             }
-            await handleQueueMessageRef.current(draftKey);
+            return (await handleQueueMessageRef.current(draftKey)) === true;
         };
 
         let commandPlan = !queuedOnly && inputSnapshot.hasContent
@@ -348,35 +350,43 @@ export function useComposerSubmission({
             return;
         }
 
-        if (nativeSession && !queuedOnly && inputMode === 'normal' && !commandPlan && !relayParticipants) {
+        if (nativeSession && !queuedOnly && inputMode === 'normal' && !commandPlan) {
             const directory = currentSessionDirectoryForSync ?? currentDirectory;
             let livePhase = sessionPhase;
             let execution: ReturnType<typeof unifiedNativeSessionState>;
+            let relayRunning = nativeRelayRunning;
             if (isUnifiedNativeSessionId(nativeSession) && runtime.nativeAgents) {
                 try {
-                    if (!directory) throw new Error('Missing conversation directory');
-                    execution = unifiedNativeSessionState((await runtime.nativeAgents.getSession(nativeSession, directory)).metadata);
+                    const state = await readAuthoritativeRelayState({
+                        nativeAgents: runtime.nativeAgents, sessionId: nativeSession, directory, parseExecution: unifiedNativeSessionState,
+                    });
                     if (!ownsInput()) return;
-                    if (!execution) throw new Error('Missing conversation state');
-                    nativeSource = execution.sourceSessionID ?? undefined;
-                    livePhase = execution.switchReady && !execution.preparing ? 'idle' : 'busy';
+                    relayRunning = state.relayRunning;
+                    execution = state.execution;
+                    if (!relayRunning && execution) {
+                        nativeSource = execution.sourceSessionID ?? undefined;
+                        livePhase = execution.switchReady && !execution.preparing ? 'idle' : 'busy';
+                    }
                 } catch {
                     if (ownsInput()) toast.error(t('chat.chatInput.toast.sessionStatusUnavailable'));
                     return;
                 }
             }
-            const nativeDelivery = resolveNativeFollowUpDelivery({
-                delivery: options?.delivery ?? (livePhase === 'idle' ? undefined : queueState.followUpBehavior),
-                sessionId: nativeSession, providerID: providerIdToSend, sessionPhase: livePhase,
-                forceSend: options?.delivery === 'steer', unifiedState: execution,
-            });
-            if (nativeDelivery === 'queue') {
-                await enqueueFromSubmit();
+            if (relayRunning) {
+                if (await enqueueFromSubmit({ omitSelection: true })) toast.info(t('chat.nativeRelay.toast.queuedWhileRunning'));
                 return;
             }
-            delivery = nativeDelivery;
-            interruptAntigravity = nativeDelivery === 'steer'
-                && (nativeBackendOfSessionId(nativeSession) === 'antigravity' || (execution?.backend === 'antigravity' && Boolean(nativeSource)));
+            if (!relayParticipants) {
+                const nativeDelivery = resolveNativeFollowUpDelivery({
+                    delivery: options?.delivery ?? (livePhase === 'idle' ? undefined : queueState.followUpBehavior),
+                    sessionId: nativeSession, providerID: providerIdToSend, sessionPhase: livePhase,
+                    forceSend: options?.delivery === 'steer', unifiedState: execution,
+                });
+                if (nativeDelivery === 'queue') { await enqueueFromSubmit(); return; }
+                delivery = nativeDelivery;
+                interruptAntigravity = nativeDelivery === 'steer'
+                    && (nativeBackendOfSessionId(nativeSession) === 'antigravity' || (execution?.backend === 'antigravity' && Boolean(nativeSource)));
+            }
         }
 
         let deferredQuestions: readonly FormRequest[] = [];

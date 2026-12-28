@@ -11,6 +11,7 @@ import { useDirectorySync } from '@/sync/sync-context';
 import { getRuntimeEndpointGeneration, getRuntimeKey, RuntimeContextChangedError } from '@/lib/runtime-switch';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { isNativeSessionId, isUnifiedNativeSessionId, nativeBackendOfSessionId, unifiedNativeSessionState } from '@/lib/native-agents/ids';
+import { isNativeRelayRunning, readNativeRelaySnapshot } from '@/lib/native-agents/relay';
 import { NativeAgentsRequestError } from '@/lib/native-agents/errors';
 import type { FollowUpQueueSendConfig } from '@/lib/api/types';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
@@ -258,6 +259,18 @@ export const sendClaimedFollowUp = async (
       if (isUnifiedNativeSessionId(target.sessionId)) {
         const session = await api.getSession(target.sessionId, target.directory);
         assertCurrent();
+        const relaySnapshot = readNativeRelaySnapshot(session.metadata);
+        if (relaySnapshot && isNativeRelayRunning(relaySnapshot.status)) {
+          if (mode === 'manual') {
+            throw new NativeAgentsRequestError(
+              'Multi-model relay is already running. Wait for it to finish or stop it before sending.',
+              409,
+              'NATIVE_RELAY_BUSY',
+            );
+          }
+          await useMessageQueueStore.getState().release(target, itemId, claimId, item.status ?? 'queued', context);
+          return false;
+        }
         const execution = unifiedNativeSessionState(session.metadata);
         if (!execution || execution.preparing || (mode === 'auto' && !execution.switchReady)) {
           await useMessageQueueStore.getState().release(target, itemId, claimId, item.status ?? 'queued', context);
@@ -294,8 +307,9 @@ export const sendClaimedFollowUp = async (
       await sendQueuedAutoSendPayload(target, payload, { ...config, providerID: config.providerID, modelID: config.modelID }, expectedRuntime, mode, source);
     }
   } catch (error) {
+    const relayBusy = error instanceof NativeAgentsRequestError && error.code === 'NATIVE_RELAY_BUSY';
     const refusedBusy = error instanceof NativeAgentsRequestError && error.code === 'NATIVE_SESSION_BUSY';
-    const status = mode === 'manual' || (sending && !refusedBusy) ? 'staged' : 'queued';
+    const status = relayBusy ? (item.status ?? 'queued') : mode === 'manual' || (sending && !refusedBusy) ? 'staged' : 'queued';
     await useMessageQueueStore.getState().release(target, itemId, claimId, status, context).catch(() => false);
     throw error;
   }

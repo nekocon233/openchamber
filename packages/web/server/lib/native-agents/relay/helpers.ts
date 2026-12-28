@@ -1,3 +1,5 @@
+import { isRecord, isString } from '../../shared/guards.js';
+import type { JsonObject } from '../../shared/json-values.js';
 import { nativeModelSupportsVariant } from '../catalog.js';
 import type { VariantCapableModel } from '../catalog.js';
 import { NativeAgentError, invalidRequestError } from '../errors.js';
@@ -8,6 +10,61 @@ import { extractTurnReply } from './prompts.js';
 import type { TurnReplyOutcome } from './prompts.js';
 import { isRelayRunningStatus, relayBackendOfProvider } from './types.js';
 import type { RelayParticipant, RelayRun } from './types.js';
+
+export interface PendingIdleTarget {
+  runId: string;
+  awaitingMessageId: string;
+  generation: number;
+}
+
+export const buildPausedQuestionRun = (run: RelayRun, requestId: string, properties: JsonObject, timestamp: number): RelayRun => {
+  const questions = Array.isArray(properties.questions) ? properties.questions : [];
+  const firstQuestion = isRecord(questions[0]) && isString(questions[0].question) ? questions[0].question : '';
+  return {
+    ...run,
+    status: 'paused_needs_user',
+    resumeStatus: isRelayRunningStatus(run.status) ? run.status : (run.resumeStatus ?? 'relaying'),
+    pendingQuestionId: requestId,
+    pauseReason: firstQuestion.trim().slice(0, 1000) || 'A participant asked a clarification question.',
+    updatedAt: timestamp,
+    revision: run.revision + 1,
+  };
+};
+
+export const buildResumedQuestionRun = (run: RelayRun, timestamp: number): RelayRun => {
+  const resumed: RelayRun = {
+    ...run,
+    status: run.resumeStatus ?? 'relaying',
+    updatedAt: timestamp,
+    revision: run.revision + 1,
+  };
+  delete resumed.pendingQuestionId;
+  delete resumed.pauseReason;
+  return resumed;
+};
+
+export const readRelaySessionError = (properties: JsonObject): string | null => {
+  const errorRecord = isRecord(properties.error) ? properties.error : null;
+  const errorData = errorRecord && isRecord(errorRecord.data) ? errorRecord.data : null;
+  const errorName = errorRecord && isString(errorRecord.name) ? errorRecord.name : '';
+  if (errorName === 'MessageAbortedError') return null;
+  return (errorData && isString(errorData.message) ? errorData.message : '') || 'Native turn failed during relay.';
+};
+
+export const enterpriseRelayError = (): NativeAgentError => new NativeAgentError(
+  'Multi-model relay is unavailable in enterprise mode.',
+  { status: 403, code: 'enterprise_mode' },
+);
+
+export const relayNotFoundError = (): NativeAgentError => new NativeAgentError(
+  'No multi-model relay exists for this conversation.',
+  { status: 404, code: 'NATIVE_RELAY_NOT_FOUND' },
+);
+
+export const relayBusyError = (): NativeAgentError => new NativeAgentError(
+  'Multi-model relay is already running. Wait for it to finish or stop it before starting another.',
+  { status: 409, code: 'NATIVE_RELAY_BUSY' },
+);
 
 export const buildStoppedRun = (run: RelayRun, timestamp: number): RelayRun => {
   const next: RelayRun = {

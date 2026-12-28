@@ -25,7 +25,7 @@ type Dependencies = {
     sendAvailability: Pick<ReturnType<typeof useComposerSendAvailability>, 'pendingFirstSend' | 'getCurrentInputSnapshot' | 'isPageWaiting'>;
     sendHandlers: Pick<ComposerSendHandlers, 'handleSubmitRef'>;
     sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'isBtwActive' | 'inputMode' | 'currentSessionId' | 'btwSessionId'>;
-    sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'currentSessionPhase' | 'autoReviewRunning'>;
+    sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'currentSessionPhase' | 'autoReviewRunning' | 'nativeRelayRunning'>;
     selection: Pick<ReturnType<typeof useComposerSelection>, 'currentProviderId' | 'effectiveBtwSelection' | 'unifiedState'>;
     queueState: Pick<ReturnType<typeof useComposerQueueState>, 'followUpBehavior'>;
     queueActions: Pick<ReturnType<typeof useComposerQueueActions>, 'handleQueueMessage'>;
@@ -41,7 +41,7 @@ export function useComposerSendActions({
     const { pendingFirstSend, getCurrentInputSnapshot, isPageWaiting } = sendAvailability;
     const { handleSubmitRef } = sendHandlers;
     const { isBtwActive, inputMode, currentSessionId } = sessionScope;
-    const { currentSessionPhase, autoReviewRunning } = sessionLifecycle;
+    const { currentSessionPhase, autoReviewRunning, nativeRelayRunning } = sessionLifecycle;
     const { followUpBehavior } = queueState;
     const { handleQueueMessage } = queueActions;
     const { composerRef } = editorState;
@@ -52,7 +52,7 @@ export function useComposerSendActions({
         return command || routeGuestSlashCommand(text, inputMode, language.guestCommands) ? 'local' : 'none';
     });
 
-    const followUpDelivery = autoReviewRunning ? 'queue' : resolveNativeFollowUpDelivery({
+    const followUpDelivery = autoReviewRunning || nativeRelayRunning ? 'queue' : resolveNativeFollowUpDelivery({
         sessionId: isBtwActive ? sessionScope.btwSessionId : currentSessionId,
         providerID: (isBtwActive ? selection.effectiveBtwSelection.model?.providerId : selection.currentProviderId) ?? '',
         sessionPhase: currentSessionPhase,
@@ -68,7 +68,7 @@ export function useComposerSendActions({
             return;
         }
         const inputSnapshot = getCurrentInputSnapshot();
-        const canQueue = !isBtwActive && !isPageWaiting && inputMode === 'normal' && inputSnapshot.hasContent && currentSessionId && (currentSessionPhase !== 'idle' || autoReviewRunning);
+        const canQueue = !isBtwActive && !isPageWaiting && inputMode === 'normal' && inputSnapshot.hasContent && currentSessionId && (currentSessionPhase !== 'idle' || autoReviewRunning || nativeRelayRunning);
         if (followUpDelivery === 'queue' && canQueue) {
             void handleQueueMessage();
         } else if (followUpDelivery === 'steer' && canQueue) {
@@ -76,7 +76,7 @@ export function useComposerSendActions({
         } else {
             void handleSubmitRef.current();
         }
-    }, [inputMode, getCurrentInputSnapshot, currentSessionId, currentSessionPhase, autoReviewRunning, followUpDelivery, handleQueueMessage, isBtwActive, isPageWaiting, isMobileCommentOpen, pendingFirstSend, handleSubmitRef]);
+    }, [inputMode, getCurrentInputSnapshot, currentSessionId, currentSessionPhase, autoReviewRunning, nativeRelayRunning, followUpDelivery, handleQueueMessage, isBtwActive, isPageWaiting, isMobileCommentOpen, pendingFirstSend, handleSubmitRef]);
 
     const submitPresetPrompt = React.useCallback(async (text: string, type: 'command' | 'skill') => {
         const shownDraftKey = () => (currentChatDraftIdentityRef.current ? getChatDraftIdentityKey(currentChatDraftIdentityRef.current) : null);

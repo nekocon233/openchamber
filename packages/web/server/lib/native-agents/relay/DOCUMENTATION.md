@@ -51,6 +51,11 @@ transcript projection, context handoffs, aborts, and native cleanup.
 - Persisted records write atomically (`0600`), validate through Zod, quarantine
   corrupt files instead of overwriting them, and recover in-flight runs as
   `stopped` on server restart so a crash never spends tokens automatically.
+- `start` refuses to restart a relay that is already in `proposing`,
+  `relaying`, or `synthesizing` (`409 NATIVE_RELAY_BUSY`) without canceling or
+  aborting its active turn. `session.idle` settlement binds to the observed
+  `(runId, awaitingMessageId, generation)` so an aborted or earlier turn's idle
+  event can never settle a newer run or step.
 - Enterprise mode refuses relay mutations at the server boundary (`403 enterprise_mode`).
 
 ## Decisions

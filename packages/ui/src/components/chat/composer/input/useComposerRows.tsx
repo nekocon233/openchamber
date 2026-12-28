@@ -48,7 +48,7 @@ type Dependencies = {
     draftTarget: Pick<ReturnType<typeof useComposerDraftTarget>, 'showDraftTargetSelectors' | 'messageWaitsForSpace' | 'unavailableDraftMachine'>;
     selection: Pick<ReturnType<typeof useComposerSelection>, 'currentAgentName' | 'effectiveBtwSelection' | 'agentStatus' | 'currentProviderId' | 'currentModelId'>;
     queueActions: Pick<ReturnType<typeof useComposerQueueActions>, 'handleQueuedMessageEdit' | 'handleQueuedMessageSend'>;
-    sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'sessionPhase' | 'currentSessionPhase' | 'autoReviewRunning' | 'handleOpenMobilePanel'>;
+    sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'sessionPhase' | 'currentSessionPhase' | 'autoReviewRunning' | 'nativeRelayRunning' | 'handleOpenMobilePanel'>;
     editorActions: Pick<ReturnType<typeof useComposerEditorActions>, 'handleCycleThinking' | 'handleOpenThinkingPanel' | 'handleCycleAgent'>;
     referencePicker: Pick<ReturnType<typeof useComposerReferencePicker>, 'handleOpenAgentPanel'>;
 };
@@ -73,7 +73,7 @@ export function useComposerRows({
     const { showDraftTargetSelectors, messageWaitsForSpace, unavailableDraftMachine } = draftTarget;
     const { currentAgentName, effectiveBtwSelection, agentStatus, currentProviderId, currentModelId } = selection;
     const { handleQueuedMessageEdit, handleQueuedMessageSend } = queueActions;
-    const { sessionPhase, currentSessionPhase, autoReviewRunning, handleOpenMobilePanel } = sessionLifecycle;
+    const { sessionPhase, currentSessionPhase, autoReviewRunning, nativeRelayRunning, handleOpenMobilePanel } = sessionLifecycle;
     const { handleCycleThinking, handleOpenThinkingPanel, handleCycleAgent } = editorActions;
     const { handleOpenAgentPanel } = referencePicker;
 
@@ -121,8 +121,8 @@ export function useComposerRows({
     let agentStatusText: string | undefined;
     const { promptAgent, recordedAgent, pickedAgent, reconcilingAgent, routedByAuto, catalog } = agentStatus;
     if (showAgentStatus && inputMode === 'normal' && promptAgent && recordedAgent && promptAgent !== recordedAgent && !reconcilingAgent) {
-        const queuesFollowUp = followUpBehavior === 'queue' && !isBtwActive && hasContent && !isPageWaiting
-            && !isLocalPrompt && (currentSessionPhase !== 'idle' || autoReviewRunning);
+        const queuesFollowUp = (followUpBehavior === 'queue' || nativeRelayRunning) && !isBtwActive && hasContent && !isPageWaiting
+            && !isLocalPrompt && (currentSessionPhase !== 'idle' || autoReviewRunning || nativeRelayRunning);
         if (!queuesFollowUp || (pickedAgent === promptAgent && currentProviderId && currentModelId)) {
             const agent = agentLabel(catalog.find((entry) => entry.name === promptAgent) ?? { name: promptAgent, displayName: '' }, t);
             agentStatusText = routedByAuto

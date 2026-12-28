@@ -1180,4 +1180,48 @@ describe('unified native backend contract', () => {
     expect(postRelayHandoff).not.toContain('RAW_AGY_READ_');
     expect(postRelayHandoff).not.toContain('RAW_CODEX_GREP_');
   });
+
+  it('refuses external prompt and source-bound abort while a relay is running', async () => {
+    const h = await setup();
+    const session = await h.conversation('antigravity');
+    const basePrompt = h.native.prompt;
+    const baseAbort = h.native.abort;
+    let aborts = 0;
+    h.native.prompt = async (sourceId, request, signal) => {
+      await basePrompt(sourceId, request, signal);
+    };
+    h.native.abort = async (sourceId) => {
+      aborts += 1;
+      return baseAbort(sourceId);
+    };
+
+    const agyParticipant = { model: selection('antigravity').model, variant: 'high', label: 'AGY' };
+    const codexParticipant = { model: selection('codex').model, variant: 'high', label: 'Codex' };
+    await h.api.startRelay(session.id, {
+      directory: h.directory,
+      messageID: `ncv_u_${randomUUID()}`,
+      parts: [{ type: 'text', text: 'Start relay turn' }],
+      participants: [agyParticipant, codexParticipant],
+    });
+    const activeSource = h.requests.at(-1).id;
+    const requestsBefore = h.requests.length;
+
+    await expect(h.api.prompt(session.id, {
+      directory: h.directory,
+      messageID: `ncv_u_${randomUUID()}`,
+      parts: [{ type: 'text', text: 'Competing prompt' }],
+      model: selection('antigravity').model,
+      agent: 'plan',
+      steer: true,
+    })).rejects.toMatchObject({ status: 409, code: 'NATIVE_RELAY_BUSY' });
+
+    await expect(h.api.abort(session.id, { expectedSourceSessionId: activeSource }))
+      .rejects.toMatchObject({ status: 409, code: 'NATIVE_RELAY_BUSY' });
+
+    expect(h.requests.length).toBe(requestsBefore);
+    expect(aborts).toBe(0);
+    const current = await h.api.getSession(session.id, h.directory);
+    expect(current.metadata.openchamber.native.relay?.status).toBe('proposing');
+    await h.api.stopRelay(session.id, h.directory);
+  });
 });

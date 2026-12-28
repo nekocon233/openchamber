@@ -47,7 +47,7 @@ type Dependencies = {
     historySearchState: Pick<ReturnType<typeof useComposerHistorySearchState>, 'setPromptHistorySearch'>;
     column: Pick<ReturnType<typeof useComposerColumn>, 'openTimelineDialog'>;
     parallelRun: Pick<ReturnType<typeof useComposerParallelRun>, 'parallel'>;
-    sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'sessionPhase' | 'autoReviewRunning'>;
+    sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'sessionPhase' | 'autoReviewRunning' | 'nativeRelayRunning'>;
     expansion: Pick<ReturnType<typeof useComposerExpansion>, 'setExpandedInput'>;
     permissionSettings: Pick<ReturnType<typeof useComposerPermissionSettings>, 'pendingBtwPermissionMode'>;
     runtime: Pick<ReturnType<typeof useComposerRuntime>, 'runtimeTrackers' | 'nativeAgents'>;
@@ -57,7 +57,7 @@ type Dependencies = {
 
 export function useComposerSending(dependencies: Dependencies) {
     const handleSubmitRef = React.useRef<(options?: SubmitOptions) => Promise<void>>(async () => {});
-    const handleQueueMessageRef = React.useRef<(startedInDraft?: string | null) => Promise<void>>(async () => {});
+    const handleQueueMessageRef = React.useRef<(startedInDraft?: string | null) => Promise<boolean>>(async () => false);
     const preparationsRef = React.useRef<ComposerSendHandlers['preparationsRef']['current']>(new Map());
     const sendHandlers = { handleSubmitRef, handleQueueMessageRef, preparationsRef };
     const sendMessage = React.useRef<ReturnType<typeof useSessionUIStore.getState>['sendMessage']>((...args) =>

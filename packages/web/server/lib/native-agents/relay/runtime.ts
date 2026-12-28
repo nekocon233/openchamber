@@ -1,16 +1,28 @@
 import { randomUUID } from 'node:crypto';
 
 import { isEnterpriseMode } from '../../enterprise-mode.js';
-import { isRecord, isString } from '../../shared/guards.js';
-import { NativeAgentError, invalidRequestError } from '../errors.js';
+import { isString } from '../../shared/guards.js';
+import { invalidRequestError } from '../errors.js';
 import { isUnifiedNativeSessionId } from '../ids.js';
 import type { NativeBackend } from '../ids.js';
 import { AGY_PLAN_QUESTION_PREFIX } from '../antigravity/interaction-signals.js';
 import type { NativePublishedEvent } from '../publisher.js';
 import type { NativeMessageRecord, NativeSessionRecord } from '../records.js';
 import type { ConversationPromptRequest } from '../conversations/runtime.js';
-import { buildFailedRun, buildStoppedRun, readRelayTurnOutcome, validateRelayModel, validateRelayParticipants } from './helpers.js';
-import type { RelayCatalogPartition } from './helpers.js';
+import {
+  buildFailedRun,
+  buildPausedQuestionRun,
+  buildResumedQuestionRun,
+  buildStoppedRun,
+  enterpriseRelayError,
+  readRelaySessionError,
+  readRelayTurnOutcome,
+  relayBusyError,
+  relayNotFoundError,
+  validateRelayModel,
+  validateRelayParticipants,
+} from './helpers.js';
+import type { PendingIdleTarget, RelayCatalogPartition } from './helpers.js';
 import {
   buildExecuteInstructions,
   buildExecutePrompt,
@@ -89,16 +101,6 @@ export interface NativeRelayRuntime {
   shutdown: () => Promise<void>;
 }
 
-const enterpriseError = (): NativeAgentError => new NativeAgentError(
-  'Multi-model relay is unavailable in enterprise mode.',
-  { status: 403, code: 'enterprise_mode' },
-);
-
-const notFoundError = (): NativeAgentError => new NativeAgentError(
-  'No multi-model relay exists for this conversation.',
-  { status: 404, code: 'NATIVE_RELAY_NOT_FOUND' },
-);
-
 export const createNativeRelayRuntime = ({
   filePath,
   conversations,
@@ -108,7 +110,7 @@ export const createNativeRelayRuntime = ({
   const store: NativeRelayStore = createNativeRelayStore({ filePath, now });
   const locks = new Map<string, Promise<void>>();
   const promptInFlight = new Set<string>();
-  const pendingIdleAfterPrompt = new Set<string>();
+  const pendingIdleAfterPrompt = new Map<string, PendingIdleTarget>();
   const capturedPlanText = new Map<string, string>();
   const suppressedQuestionIds = new Set<string>();
   const stoppedConversations = new Set<string>();
@@ -144,7 +146,7 @@ export const createNativeRelayRuntime = ({
   };
 
   const checkPolicy = (): void => {
-    if (isEnterpriseMode()) throw enterpriseError();
+    if (isEnterpriseMode()) throw enterpriseRelayError();
   };
 
   const assertUnified = (conversationId: string): void => {
@@ -248,8 +250,10 @@ export const createNativeRelayRuntime = ({
     }
     if (activeControllers.get(saved.conversationId) === controller) activeControllers.delete(saved.conversationId);
     promptInFlight.delete(saved.conversationId);
-    if (pendingIdleAfterPrompt.delete(saved.conversationId)) {
-      queueMicrotask(() => { void settleTurn(saved.conversationId); });
+    const pendingIdle = pendingIdleAfterPrompt.get(saved.conversationId);
+    if (pendingIdle) {
+      pendingIdleAfterPrompt.delete(saved.conversationId);
+      queueMicrotask(() => { void settleTurn(saved.conversationId, pendingIdle); });
     }
     return store.get(saved.conversationId) ?? saved;
   };
@@ -324,10 +328,12 @@ export const createNativeRelayRuntime = ({
     });
   };
 
-  const settleTurn = (conversationId: string): Promise<void> => locked(conversationId, async () => {
+  const settleTurn = (conversationId: string, expected?: PendingIdleTarget): Promise<void> => locked(conversationId, async () => {
     if (shuttingDown || stoppedConversations.has(conversationId)) return;
+    if (expected && (cancelGenerations.get(conversationId) ?? 0) !== expected.generation) return;
     const run = store.get(conversationId);
     if (!run || !run.awaitingMessageId) return;
+    if (expected && (run.runId !== expected.runId || run.awaitingMessageId !== expected.awaitingMessageId)) return;
     if (run.status === 'paused_needs_user') {
       if (run.pendingQuestionId) return;
       if (!run.resumeStatus) return;
@@ -485,14 +491,14 @@ export const createNativeRelayRuntime = ({
       checkPolicy();
       assertUnified(conversationId);
       const input = relayStartInputSchema.parse(rawInput);
-      const generation = cancelInFlightPrompt(conversationId, 'Relay restarted');
       return locked(conversationId, async () => {
         await conversations.getSession(conversationId, input.directory);
-        await validateParticipants(input.participants);
         const existing = store.get(conversationId);
         if (existing && isRelayRunningStatus(existing.status)) {
-          await conversations.abort(conversationId).catch(() => false);
+          throw relayBusyError();
         }
+        await validateParticipants(input.participants);
+        const generation = cancelInFlightPrompt(conversationId, 'Relay restarted');
         await settlePendingPlanExits(conversationId);
         const timestamp = now();
         const firstParticipant = input.participants[0];
@@ -534,7 +540,7 @@ export const createNativeRelayRuntime = ({
       const generation = cancelInFlightPrompt(conversationId, 'Relay synthesizing now');
       return locked(conversationId, async () => {
         const run = store.get(conversationId);
-        if (!run) throw notFoundError();
+        if (!run) throw relayNotFoundError();
         await conversations.getSession(conversationId, directory);
         if (run.status === 'synthesizing') return toRelaySnapshot(run);
         if (isRelayRunningStatus(run.status)) {
@@ -580,7 +586,7 @@ export const createNativeRelayRuntime = ({
       const generation = bumpCancelGeneration(conversationId);
       return locked(conversationId, async () => {
         const run = store.get(conversationId);
-        if (!run) throw notFoundError();
+        if (!run) throw relayNotFoundError();
         await conversations.getSession(conversationId, input.directory);
         if (isRelayRunningStatus(run.status)) return toRelaySnapshot(run);
         if (run.status === 'ready_to_execute') {
@@ -628,7 +634,7 @@ export const createNativeRelayRuntime = ({
       const input = relayExecuteInputSchema.parse(rawInput);
       return locked(conversationId, async () => {
         const run = store.get(conversationId);
-        if (!run) throw notFoundError();
+        if (!run) throw relayNotFoundError();
         await conversations.getSession(conversationId, input.directory);
         if (isRelayRunningStatus(run.status)) {
           throw invalidRequestError('Wait for synthesis to finish or stop the relay before executing.');
@@ -702,15 +708,7 @@ export const createNativeRelayRuntime = ({
           void locked(conversationId, async () => {
             const current = store.get(conversationId);
             if (!current || current.pendingQuestionId !== requestId) return;
-            const resumed: RelayRun = {
-              ...current,
-              status: current.resumeStatus ?? 'relaying',
-              updatedAt: now(),
-              revision: current.revision + 1,
-            };
-            delete resumed.pendingQuestionId;
-            delete resumed.pauseReason;
-            await saveAndPublish(resumed);
+            await saveAndPublish(buildResumedQuestionRun(current, now()));
           }).catch(() => undefined);
         }
         return;
@@ -723,32 +721,18 @@ export const createNativeRelayRuntime = ({
         const requestId = isString(properties.id) ? properties.id : null;
         if (!requestId || suppressedQuestionIds.has(requestId)) return;
         if (!isRelayRunningStatus(run.status)) return;
-        const questions = Array.isArray(properties.questions) ? properties.questions : [];
-        const firstQuestion = isRecord(questions[0]) && isString(questions[0].question) ? questions[0].question : '';
         void locked(conversationId, async () => {
           const current = store.get(conversationId);
           if (!current || !isRelayRunningStatus(current.status)) return;
-          const paused: RelayRun = {
-            ...current,
-            status: 'paused_needs_user',
-            resumeStatus: current.status,
-            pendingQuestionId: requestId,
-            pauseReason: firstQuestion.trim().slice(0, 1000) || 'A participant asked a clarification question.',
-            updatedAt: now(),
-            revision: current.revision + 1,
-          };
-          await saveAndPublish(paused);
+          await saveAndPublish(buildPausedQuestionRun(current, requestId, properties, now()));
         }).catch(() => undefined);
         return;
       }
 
       if (type === 'session.error') {
         if (!isRelayRunningStatus(run.status)) return;
-        const errorRecord = isRecord(properties.error) ? properties.error : null;
-        const errorData = errorRecord && isRecord(errorRecord.data) ? errorRecord.data : null;
-        const errorName = errorRecord && isString(errorRecord.name) ? errorRecord.name : '';
-        if (errorName === 'MessageAbortedError') return;
-        const message = (errorData && isString(errorData.message) ? errorData.message : '') || 'Native turn failed during relay.';
+        const message = readRelaySessionError(properties);
+        if (!message) return;
         void locked(conversationId, async () => {
           const current = store.get(conversationId);
           if (!current || !isRelayRunningStatus(current.status)) return;
@@ -758,12 +742,17 @@ export const createNativeRelayRuntime = ({
       }
 
       if (type === 'session.idle') {
-        if (stoppedConversations.has(conversationId) || !isRelayRunningStatus(run.status)) return;
+        if (stoppedConversations.has(conversationId) || !isRelayRunningStatus(run.status) || !run.awaitingMessageId) return;
+        const target: PendingIdleTarget = {
+          runId: run.runId,
+          awaitingMessageId: run.awaitingMessageId,
+          generation: cancelGenerations.get(conversationId) ?? 0,
+        };
         if (promptInFlight.has(conversationId)) {
-          pendingIdleAfterPrompt.add(conversationId);
+          pendingIdleAfterPrompt.set(conversationId, target);
           return;
         }
-        void settleTurn(conversationId).catch(() => undefined);
+        void settleTurn(conversationId, target).catch(() => undefined);
       }
     },
 

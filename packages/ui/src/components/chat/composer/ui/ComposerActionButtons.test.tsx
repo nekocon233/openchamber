@@ -112,6 +112,12 @@ describe('ComposerActionButtons', () => {
         expect(buttons[0]?.markup).toContain('#oc-arrow-up');
     });
 
+    test('shows the queue label and clock icon when queueing is forced during a brief idle gap', async () => {
+        const { buttons } = await renderActions({ canAbort: false, canQueueFollowUp: true, followUpBehavior: 'queue' });
+        expect(buttons[0]?.label).toBe('Stage message');
+        expect(buttons[0]?.markup).toContain('#oc-time');
+    });
+
     test('a run with an empty input shows Stop in the disc', async () => {
         const { buttons, aborts, primaryActions } = await renderActions({ canAbort: true, hasContent: false, click: true });
 

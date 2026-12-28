@@ -62,7 +62,7 @@ const renderPill = async (options: { hasContent: boolean; newSessionDraftOpen: b
         if (options.hasContent) {
             // While a turn runs the follow-up action takes the same path as an
             // idle send; the composer decides there whether to queue or steer.
-            const label = options.offline ? 'Reconnect to send' : options.canAbort && (options.followUpBehavior ?? 'queue') === 'queue' ? 'Stage message' : 'Send message';
+            const label = options.offline ? 'Reconnect to send' : (options.canAbort || options.canQueueFollowUp) && (options.followUpBehavior ?? 'queue') === 'queue' ? 'Stage message' : 'Send message';
             const action = container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
             expect(action).not.toBeNull();
             await act(async () => { action?.click(); });
@@ -125,6 +125,12 @@ describe('MobilePillComposer', () => {
     test('a running composer that cannot queue keeps the send arrow', async () => {
         const markup = await renderPill({ hasContent: true, newSessionDraftOpen: false, canAbort: true, canQueueFollowUp: false });
         expect(markup).toContain('#oc-arrow-up');
+    });
+
+    test('shows the queue label and clock icon when queueing is forced during a brief idle gap', async () => {
+        const markup = await renderPill({ hasContent: true, newSessionDraftOpen: false, canAbort: false, canQueueFollowUp: true, followUpBehavior: 'queue' });
+        expect(markup).toContain('aria-label="Stage message"');
+        expect(markup).toContain('#oc-time');
     });
 
     test('a run with an empty input shows Stop in the disc', async () => {

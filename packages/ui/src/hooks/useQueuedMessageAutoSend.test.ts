@@ -1194,3 +1194,84 @@ describe('auto-send in VS Code editor panels, which share one stored queue', () 
     expect(sent().map(({ text }) => text)).toEqual(['next']);
   });
 });
+
+describe('sendClaimedFollowUp during a running native relay', () => {
+  const RELAY_SESSION = 'ncv_99999999-9999-4999-8999-999999999999';
+  const DIRECTORY = '/tmp/relay-auto-send';
+
+  test('releases auto claims and refuses manual sends while a relay is running', async () => {
+    const { sendClaimedFollowUp } = await import('./useQueuedMessageAutoSend');
+    const { getRegisteredRuntimeAPIs, registerRuntimeAPIs } = await import('@/contexts/runtimeAPIRegistry');
+    const { NativeAgentsRequestError } = await import('@/lib/native-agents/errors');
+    const { createTestNativeAgentsAPI, createTestRuntimeAPIs } = await import('@/lib/native-agents/test-utils/runtime');
+    const previousAPIs = getRegisteredRuntimeAPIs();
+    const target = createMessageQueueTarget(RELAY_SESSION, DIRECTORY)!;
+    const beforeSendCount = sendMessageCalls.length;
+    registerRuntimeAPIs(createTestRuntimeAPIs(createTestNativeAgentsAPI({
+      getSession: async (id: string, directory: string) => ({
+        id,
+        projectID: 'proj',
+        directory,
+        title: 'Relay',
+        cost: 0,
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        time: { created: 1, updated: 1 },
+        metadata: {
+          openchamber: {
+            native: {
+              kind: 'unified',
+              backend: 'antigravity',
+              revision: 1,
+              recordRevision: 1,
+              historyRevision: 0,
+              sourceSessionID: 'nag_source',
+              switchReady: true,
+              preparing: false,
+              relay: {
+                runId: '33333333-3333-4333-8333-333333333333',
+                status: 'proposing',
+                round: 1,
+                step: 1,
+                activeIndex: 0,
+                participants: [
+                  { model: { providerID: 'antigravity-native', modelID: 'gemini-4-neon' } },
+                  { model: { providerID: 'codex-native', modelID: 'gpt-6.3-astra' } },
+                ],
+                consecutiveAgrees: 0,
+                updatedAt: 1,
+                revision: 1,
+              },
+            },
+          },
+        },
+      }),
+    })));
+    try {
+      await useMessageQueueStore.getState().addToQueue(target, {
+        content: 'wait for relay',
+        status: 'queued',
+        sendConfig: { providerID: 'antigravity-native', modelID: 'gemini-4-neon' },
+      });
+      const [row] = useMessageQueueStore.getState().getQueueForTarget(target);
+      if (!row) throw new Error('expected queued row');
+
+      expect(await sendClaimedFollowUp(target, row.id, 'auto')).toBe(false);
+      expect(sendMessageCalls.length).toBe(beforeSendCount);
+      expect(useMessageQueueStore.getState().getQueueForTarget(target)[0]?.status).toBe('queued');
+
+      let manualError: unknown;
+      try {
+        await sendClaimedFollowUp(target, row.id, 'manual');
+      } catch (error) {
+        manualError = error;
+      }
+      expect(manualError).toBeInstanceOf(NativeAgentsRequestError);
+      expect(manualError instanceof NativeAgentsRequestError ? manualError.code : null).toBe('NATIVE_RELAY_BUSY');
+      expect(sendMessageCalls.length).toBe(beforeSendCount);
+      expect(useMessageQueueStore.getState().getQueueForTarget(target)[0]?.status).toBe('queued');
+    } finally {
+      useMessageQueueStore.getState().clearQueue(target);
+      registerRuntimeAPIs(previousAPIs);
+    }
+  });
+});

@@ -507,4 +507,134 @@ describe('createNativeRelayRuntime', () => {
     expect(followUpFirstReview?.parts[0]?.text).not.toContain('Converge');
     expect(followUpFirstReview?.instructions).toContain('Anti-sycophancy rule');
   });
+
+  it('refuses start while a relay is running without aborting or canceling the active turn', async () => {
+    let signalAborted = false;
+    let catalogCalls = 0;
+    let relay;
+    const conversations = {
+      async getSession(id, directory) {
+        return { id, directory, title: 'Busy start test', metadata: { openchamber: { native: { backend: 'antigravity' } } } };
+      },
+      async loadMessages() {
+        return { records: [], complete: true, cursor: null, metadataComplete: true };
+      },
+      async prompt(_id, _request, signal) {
+        signal?.addEventListener('abort', () => { signalAborted = true; });
+      },
+      async abort() {
+        throw new Error('abort must not be called when start is refused');
+      },
+      async replyQuestion() {},
+      async catalogBackend(backend) {
+        catalogCalls += 1;
+        if (backend === 'antigravity') return { status: 'ok', models: [{ id: 'gemini-3.5-pro', efforts: ['high'] }] };
+        return { status: 'ok', models: [{ id: 'gpt-5.4', efforts: ['high'] }] };
+      },
+      publishSession() {},
+    };
+    relay = createNativeRelayRuntime({
+      filePath: path.join(dataDir, 'native-agents', 'relays.json'),
+      conversations,
+      settleRetryDelayMs: 0,
+    });
+
+    const first = await relay.start(CONVERSATION_ID, {
+      directory: DIRECTORY,
+      messageID: 'ncv_u_running_1',
+      parts: [{ type: 'text', text: 'First turn' }],
+      participants: [AGY, CODEX],
+    });
+    expect(first.status).toBe('proposing');
+    const callsAfterFirst = catalogCalls;
+
+    await expect(relay.start(CONVERSATION_ID, {
+      directory: DIRECTORY,
+      messageID: 'ncv_u_running_2',
+      parts: [{ type: 'text', text: 'Mid-relay message' }],
+      participants: [AGY, CODEX],
+    })).rejects.toMatchObject({ status: 409, code: 'NATIVE_RELAY_BUSY' });
+
+    const current = relay.snapshotFor(CONVERSATION_ID);
+    expect(current?.runId).toBe(first.runId);
+    expect(current?.status).toBe('proposing');
+    expect(signalAborted).toBe(false);
+    expect(catalogCalls).toBe(callsAfterFirst);
+    await relay.shutdown();
+  });
+
+  it('ignores a duplicate session.idle captured for an earlier step once the relay has advanced', async () => {
+    const records = [];
+    let promptCount = 0;
+    let loadCount = 0;
+    let markFirstLoadEntered;
+    const firstLoadEntered = new Promise((resolve) => { markFirstLoadEntered = resolve; });
+    let releaseFirstLoad;
+    const firstLoadGate = new Promise((resolve) => { releaseFirstLoad = resolve; });
+    let relay;
+    const conversations = {
+      async getSession(id, directory) {
+        return { id, directory, title: 'Idle race test', metadata: { openchamber: { native: { backend: 'antigravity' } } } };
+      },
+      async loadMessages() {
+        loadCount += 1;
+        if (loadCount === 1) {
+          markFirstLoadEntered();
+          await firstLoadGate;
+        }
+        return { records: structuredClone(records), complete: true, cursor: null, metadataComplete: true };
+      },
+      async prompt(_id, request) {
+        promptCount += 1;
+        records.push({
+          info: { id: request.messageID, sessionID: CONVERSATION_ID, role: 'user', time: { created: Date.now() }, agent: request.agent, model: request.model },
+          parts: request.parts.map((part, idx) => ({ id: `${request.messageID}_p${idx}`, sessionID: CONVERSATION_ID, messageID: request.messageID, ...part })),
+        });
+        if (promptCount === 1) {
+          // Step 1 finishes cleanly with a reply; step 2 has not replied yet.
+          records.push({
+            info: { id: 'ncv_a_step_1', sessionID: CONVERSATION_ID, role: 'assistant', parentID: request.messageID, time: { created: Date.now(), completed: Date.now() } },
+            parts: [{ id: 'ncv_a_step_1_t0', sessionID: CONVERSATION_ID, messageID: 'ncv_a_step_1', type: 'text', text: 'Initial proposal' }],
+          });
+        }
+      },
+      async abort() { return true; },
+      async replyQuestion() {},
+      async catalogBackend(backend) {
+        if (backend === 'antigravity') return { status: 'ok', models: [{ id: 'gemini-3.5-pro', efforts: ['high'] }] };
+        return { status: 'ok', models: [{ id: 'gpt-5.4', efforts: ['high'] }] };
+      },
+      publishSession() {},
+    };
+    relay = createNativeRelayRuntime({
+      filePath: path.join(dataDir, 'native-agents', 'relays.json'),
+      conversations,
+      settleRetryDelayMs: 0,
+    });
+
+    await relay.start(CONVERSATION_ID, {
+      directory: DIRECTORY,
+      messageID: 'ncv_u_step_1',
+      parts: [{ type: 'text', text: 'Start relay' }],
+      participants: [AGY, CODEX],
+    });
+    const emitIdle = (id) => relay.observeEvent(CONVERSATION_ID, {
+      directory: DIRECTORY,
+      payload: { id, type: 'session.idle', properties: { sessionID: CONVERSATION_ID } },
+    });
+
+    // First idle enters settleTurn and blocks on loadMessages while step 1 is still active.
+    emitIdle('evt_idle_1');
+    await firstLoadEntered;
+    // A second idle arrives for step 1 before step 1 commits its advance to step 2.
+    emitIdle('evt_idle_1_duplicate');
+    releaseFirstLoad();
+    await relay.shutdown();
+
+    const current = relay.snapshotFor(CONVERSATION_ID);
+    expect(promptCount).toBe(2);
+    expect(current?.status).toBe('relaying');
+    expect(current?.step).toBe(2);
+    expect(current?.activeIndex).toBe(1);
+  });
 });

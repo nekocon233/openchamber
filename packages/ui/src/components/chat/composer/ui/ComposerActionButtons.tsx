@@ -89,7 +89,7 @@ export const ComposerActionButtons = React.memo(function ComposerActionButtons(p
     const sendEnabled = !offline && (followUp
         ? canSend && Boolean(currentSessionId)
         : canSend && Boolean(currentSessionId || newSessionDraftOpen));
-    const sendText = offline ? t('connection.unavailable.reconnectToSend') : followUp
+    const sendText = offline ? t('connection.unavailable.reconnectToSend') : (followUp || (canQueueFollowUp && queuesFollowUp))
         ? t(queuesFollowUp ? 'chat.chatInput.actions.queueMessageAria' : 'chat.chatInput.actions.sendMessageAria')
         : sendLabel ?? t('chat.chatInput.actions.sendMessageAria');
     const sendButton = (

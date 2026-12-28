@@ -52,7 +52,7 @@ let root: Root;
 const sendHandlers: ComposerSendHandlers = {
     preparationsRef: { current: new Map() },
     handleSubmitRef: { current: async () => {} },
-    handleQueueMessageRef: { current: async () => {} },
+    handleQueueMessageRef: { current: async () => true },
 };
 
 // Waits like the composer does while picked files are still being read; one shared
@@ -102,6 +102,7 @@ function Probe({ session }: { session: Session }) {
             consumePendingSyntheticParts: (target, only) => useInputStore.getState().consumePendingSyntheticParts(target, only),
             projectActionsRef: { current: null }, clearAttachedFiles: () => {}, chatDraftIdentity: session.identity,
         },
+        sessionLifecycle: { nativeRelayRunning: false },
         queueState: {
             messageQueueTarget: session.target, queueActionScope: { current: null },
             addToQueue: async (target, message) => {

@@ -265,6 +265,13 @@ preferences are inputs to these owners.
   worker prompts actionable.
   BTW sends and Stop use the fork's activity while queue actions still belong
   to the parent; promoted forks explicitly retire their retained boundary text.
+- While a multi-model relay is running (`proposing`, `relaying`, or
+  `synthesizing`), ordinary sends check the live snapshot and the authoritative
+  conversation record instead of restarting `startRelay`. They enqueue the
+  message as a staged native row with a toast notice, pause claimed-row
+  auto-delivery, and refuse manual queued-row sends so an in-flight relay turn
+  cannot be aborted mid-stream. The action disc shows the queue icon and label
+  even during brief idle gaps between relay turns.
 - A stopped isolated space is rejected before catalog checks because its catalog
   cannot load. Folder probing skips container paths because host stat cannot
   establish their existence.

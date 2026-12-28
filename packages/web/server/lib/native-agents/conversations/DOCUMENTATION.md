@@ -131,8 +131,10 @@ model picker to negotiate older servers without another capability read.
 Active multi-model relays (`../relay/DOCUMENTATION.md`) project their compact
 state snapshot into `metadata.openchamber.native.relay`, store relay turn
 attribution on `sends[].relay`, suppress intermediate `*-plan-exit` prompts
-while running, and stop cleanly on abort, archive, rewind, deletion or server
-shutdown.
+while running, refuse external `prompt()` and source-bound
+`abort({ expectedSourceSessionId })` calls with `409 NATIVE_RELAY_BUSY` (while
+the relay bridge retains an internal bypass for its own turns), and stop
+cleanly on explicit abort, archive, rewind, deletion or server shutdown.
 
 Mutations serialize per conversation. Send identities have a payload
 fingerprint, a logical/native ID mapping and durable admission state. A

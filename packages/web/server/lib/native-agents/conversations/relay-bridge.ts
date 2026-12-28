@@ -1,6 +1,8 @@
 import path from 'node:path';
+import { relayBusyError } from '../relay/helpers.js';
 import { createNativeRelayRuntime } from '../relay/runtime.js';
 import type { NativeRelayConversationAdapter } from '../relay/runtime.js';
+import { isRelayRunningStatus } from '../relay/types.js';
 import type { RelayExecuteInput, RelayResumeInput, RelayStartInput } from '../relay/types.js';
 
 export interface ConversationRelayBridgeOptions {
@@ -22,8 +24,14 @@ export const createConversationRelayBridge = ({
     now,
   });
 
+  const assertIdle = (id: string): void => {
+    const active = runtime.snapshotFor(id);
+    if (active && isRelayRunningStatus(active.status)) throw relayBusyError();
+  };
+
   return {
     runtime,
+    assertIdle,
     methods: {
       async startRelay(id: string, input: RelayStartInput) { await load(); return runtime.start(id, input); },
       async synthesizeRelay(id: string, directory: string) { await load(); return runtime.synthesize(id, directory); },

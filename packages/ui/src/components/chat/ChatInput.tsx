@@ -121,7 +121,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         preferences, expansion, sessionScope, draftText, largePasteState, mobileShell,
     });
     useClaimedQueuedFollowUps(queueState.messageQueueTarget, queueState.queuedMessages,
-        active && !sessionScope.hasPendingForm && !sessionLifecycle.autoReviewRunning
+        active && !sessionScope.hasPendingForm && !sessionLifecycle.autoReviewRunning && !sessionLifecycle.nativeRelayRunning
             && sessionLifecycle.currentSessionPhase === 'idle' && selection.unifiedState?.switchReady !== false);
     const sendAvailability = useComposerSendAvailability({
         draftText, editorState, sessionScope, inlineContext, queueState, sessionLifecycle,

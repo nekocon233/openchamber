@@ -685,12 +685,9 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
   };
 
   const prompt = (
-    id: string,
-    request: ConversationPromptRequest,
-    signal?: AbortSignal,
-    automaticSource: string | null = null,
-    automaticMessageId: string | null = null,
-    approval: ConversationApprovalHook | null = null,
+    id: string, request: ConversationPromptRequest, signal?: AbortSignal,
+    automaticSource: string | null = null, automaticMessageId: string | null = null,
+    approval: ConversationApprovalHook | null = null, allowDuringRelay = false,
   ): Promise<void> => locked(id, async () => {
     checkPolicy();
     if (stopping) throw sessionBusyError();
@@ -715,6 +712,7 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
     manifest = get(id);
     const existing = replacesRevertedSend ? undefined : manifest.segments.filter((segment) => segment.ownerId === id).flatMap((segment) => segment.sends).find((send) => send.messageId === request.messageID);
     if (existing?.state === 'accepted') return;
+    if (!allowDuringRelay) relayBridge.assertIdle(id);
     const target = selectionOf(request);
     const backend = PROVIDER_BACKENDS[target.model.providerID];
     const old = activeOf(manifest);
@@ -1001,7 +999,7 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
     conversations: {
       getSession: (id, directory) => api.getSession(id, directory),
       loadMessages: (id, directory, page) => api.loadMessages(id, directory, page),
-      prompt: (id, request, signal) => prompt(id, request, signal),
+      prompt: (id, request, signal) => prompt(id, request, signal, null, null, null, true),
       abort: (id) => stopForRelay(id),
       replyQuestion: async (requestId, answers) => { await api.replyQuestion(requestId, answers); },
       catalogBackend: (backend) => (catalogBackend ? catalogBackend(backend) : native.catalog().then((result) => result.backends[backend])),
@@ -1224,6 +1222,7 @@ export const createNativeConversations = <Native extends ConversationNativeRunti
         return native.abort(id);
       }
       if (expectedSourceSessionId !== undefined) return locked(id, async () => {
+        relayBridge.assertIdle(id);
         const source = activeOf(get(id))?.sessionId;
         if (source !== expectedSourceSessionId) throw new NativeAgentError('The executing source changed before it could be stopped.', {
           status: 409, code: 'NATIVE_CONVERSATION_SOURCE_CHANGED',

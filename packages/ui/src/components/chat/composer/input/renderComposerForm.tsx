@@ -73,7 +73,7 @@ type Dependencies = {
     draftText: Pick<ReturnType<typeof useComposerDraftText>, 'composerText' | 'editorValueRevision' | 'editorHistoryRevision'>;
     mobilePanels: Pick<ReturnType<typeof useComposerMobilePanels>, 'mobileControlsPanel' | 'setMobileControlsPanel'>;
     sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'isBtwActive' | 'claimAttachmentSlot' | 'messageSelectionActive' | 'currentSessionId' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'newSessionDraftOpen' | 'inputMode' | 'btwComposerSessionId' | 'snippetDirectory'>;
-    sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'handleExitBtw' | 'currentSessionPhase' | 'autoReviewRunning'>;
+    sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'handleExitBtw' | 'currentSessionPhase' | 'autoReviewRunning' | 'nativeRelayRunning'>;
     draftHistory: Pick<ReturnType<typeof useComposerDraftHistory>, 'isPromptHistorySearchOpen' | 'historyValues'>;
     mobileActions: Pick<ReturnType<typeof useComposerMobileActions>, 'mobileCommentActive' | 'mobileComment' | 'pickPromptHistoryCandidate' | 'closePromptHistorySearch' | 'handleDictationSendStart' | 'handleDictationActiveChange'>;
     inlineContext: Pick<ReturnType<typeof useComposerInlineContext>, 'attachMobileCommentRef'>;
@@ -125,7 +125,7 @@ export function renderComposerForm({
         currentSessionDirectoryForSync, currentDirectory, newSessionDraftOpen, inputMode,
         btwComposerSessionId, snippetDirectory,
     } = sessionScope;
-    const { handleExitBtw, currentSessionPhase, autoReviewRunning } = sessionLifecycle;
+    const { handleExitBtw, currentSessionPhase, autoReviewRunning, nativeRelayRunning } = sessionLifecycle;
     const { isPromptHistorySearchOpen, historyValues } = draftHistory;
     const {
         mobileCommentActive, mobileComment, pickPromptHistoryCandidate, closePromptHistorySearch,
@@ -160,7 +160,7 @@ export function renderComposerForm({
     const { hasContent, pendingFirstSend, canAbort, canSend, isPageWaiting } = sendAvailability;
     const canQueueFollowUp = !pendingFirstSend && hasContent && Boolean(currentSessionId)
         && !isBtwActive && !isPageWaiting && inputMode === 'normal'
-        && (currentSessionPhase !== 'idle' || autoReviewRunning) && (!localCommand || queueableLocalCommand);
+        && (currentSessionPhase !== 'idle' || autoReviewRunning || nativeRelayRunning) && (!localCommand || queueableLocalCommand);
     const { isVSCode } = runtime;
     const { trackerPickers, guestAttachItems, openGuestAttach } = referenceActions;
     const { composerTopRows, contextRows, sessionContextRows, mobileModelAgentRow, videoPending } = rows;

@@ -77,7 +77,7 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
     const offline = useChatActionUnavailable();
     const stopLabel = t(offline ? 'connection.unavailable.reconnectToStop' : 'chat.chatInput.actions.stopGeneratingAria');
     const queuesFollowUp = followUpDelivery === 'queue';
-    const sendLabel = t(offline ? 'connection.unavailable.reconnectToSend' : canAbort && queuesFollowUp ? 'chat.chatInput.actions.queueMessageAria' : 'chat.chatInput.actions.sendMessageAria');
+    const sendLabel = t(offline ? 'connection.unavailable.reconnectToSend' : (canAbort || canQueueFollowUp) && queuesFollowUp ? 'chat.chatInput.actions.queueMessageAria' : 'chat.chatInput.actions.sendMessageAria');
     const dictationEnabled = useConfigStore((state) => state.dictationEnabled);
     const [dictationSupported] = useState(() => !isVSCodeRuntime() && isDictationCaptureSupported());
     const showDictation = dictationEnabled && dictationSupported;

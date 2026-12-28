@@ -31,7 +31,7 @@ type Dependencies = {
     expansion: Pick<ReturnType<typeof useComposerExpansion>, 'isDesktopExpanded' | 'setExpandedInput'>;
     mobileActions: Pick<ReturnType<typeof useComposerMobileActions>, 'handlePromptHistoryShortcut'>;
     sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'isBtwActive' | 'inputMode' | 'currentSessionId' | 'attachedFiles'>;
-    sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'handleExitBtw' | 'currentSessionPhase' | 'autoReviewRunning'>;
+    sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'handleExitBtw' | 'currentSessionPhase' | 'autoReviewRunning' | 'nativeRelayRunning'>;
     editorActions: Pick<ReturnType<typeof useComposerEditorActions>, 'handleCycleAgent'>;
     queueState: Pick<ReturnType<typeof useComposerQueueState>, 'queuedMessages' | 'followUpBehavior'>;
     queueActions: Pick<ReturnType<typeof useComposerQueueActions>, 'handleQueuedMessageEdit' | 'handleQueueMessage'>;
@@ -58,7 +58,7 @@ export function createComposerKeyHandler({
     const { isDesktopExpanded, setExpandedInput } = expansion;
     const { handlePromptHistoryShortcut } = mobileActions;
     const { isBtwActive, inputMode, currentSessionId, attachedFiles } = sessionScope;
-    const { handleExitBtw, currentSessionPhase, autoReviewRunning } = sessionLifecycle;
+    const { handleExitBtw, currentSessionPhase, autoReviewRunning, nativeRelayRunning } = sessionLifecycle;
     const { handleCycleAgent } = editorActions;
     const { queuedMessages, followUpBehavior } = queueState;
     const { handleQueuedMessageEdit, handleQueueMessage } = queueActions;
@@ -243,7 +243,7 @@ export function createComposerKeyHandler({
                 return;
             }
 
-            const canQueue = !isBtwActive && !isPageWaiting && inputMode === 'normal' && getCurrentInputSnapshot().hasContent && currentSessionId && (currentSessionPhase !== 'idle' || autoReviewRunning);
+            const canQueue = !isBtwActive && !isPageWaiting && inputMode === 'normal' && getCurrentInputSnapshot().hasContent && currentSessionId && (currentSessionPhase !== 'idle' || autoReviewRunning || nativeRelayRunning);
             if (!canQueue) {
                 void handleSubmit();
                 return;
