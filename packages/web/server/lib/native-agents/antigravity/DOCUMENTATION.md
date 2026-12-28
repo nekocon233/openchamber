@@ -90,8 +90,16 @@ completion restores the rest of the saved history.
 
 Each prompt captures the highest step already visible in SQLite or the native
 export before writing to ACP. A queued follow-up also respects the preceding
-prompt's bound user step. A resumed SQLite reader can lag the export. The
-adapter looks in both sources for the first matching step after the boundary.
+prompt's bound user step. When expected prompt metadata is supplied, binding
+reads the exported `USER_INPUT` steps and matches them against the sent prompt
+text (unwrapping one outer `<USER_REQUEST>` envelope, handling Plan `/plan`
+prefixes, native or inline truncation markers, and instruction blocks) and
+submission time so an earlier interrupted steered prompt flushed on resume
+cannot steal a resent turn's identity. Turns whose native command or inline
+image payload may rewrite text match by submission time without enforcing
+instruction-block counts. A resumed SQLite reader can lag the export; without
+expected prompt metadata, and for planner or error lookups after binding, the
+adapter checks both sources for the first matching step after the boundary.
 Assistant updates stay within their user step and the next user step. Saved
 receipts for dispatched background commands allow reconciliation
 to continue through later replies. A running command retains its task state.

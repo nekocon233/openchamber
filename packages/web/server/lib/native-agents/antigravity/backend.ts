@@ -26,6 +26,7 @@ import type { RegistrySendRecordInput } from '../registry.js';
 import { agyCommandOf } from './commands.js';
 import { createAgySessionOpener } from './session-opening.js';
 import type { AgyProcessHandle } from './process.js';
+import { buildAgyExpectedPrompt } from './acp-turn.js';
 import { resolveAgyCommand } from './command.js';
 import { agyInstructions, canReuseAntigravitySend, planAntigravityPrompt } from './prompt.js';
 import { literalChangeRequestHeaders } from './change-request-context.js';
@@ -677,12 +678,14 @@ export const createAntigravityBackend = ({
           signal?.throwIfAborted();
           if (session.process !== currentProcess || !currentProcess.acceptsInput()) throw sessionBusyError();
           let written: Promise<void>;
+          const allowTextMismatch = Boolean(request.manualCompaction || resolved?.command || prepared.images?.length);
+          const expectedPrompt = buildAgyExpectedPrompt({ nativeText, agent: request.agent, sentAt: send.sentAt, allowTextMismatch });
           if (session.turn) {
             if (!request.steer || session.abortRequested || !currentProcess.steer || !currentProcess.supportsSteering()) throw sessionBusyError();
-            written = currentProcess.steer(nativeText, prepared.images);
+            written = currentProcess.steer(nativeText, prepared.images, expectedPrompt);
             (session.queuedTurns ??= []).push(turn);
           } else {
-            currentProcess.preparePrompt?.();
+            currentProcess.preparePrompt?.(expectedPrompt);
             activateTurn(session, turn);
             publisher.status(session.directory, sessionId, 'busy');
             written = currentProcess.write(nativeText, prepared.images);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { agyProcessArgs } from './process.js';
-import { createAgyAcpTurn } from './acp-turn.js';
+import { buildAgyExpectedPrompt, createAgyAcpTurn } from './acp-turn.js';
 import { createAgyAcp } from './acp.js';
 import { createQuestionRegistry } from '../questions.js';
 
@@ -394,4 +394,339 @@ it('surfaces a native executor error even if ACP ends the turn normally', () => 
   turn.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n⚠ agent executor error: Error 403: account refused\n' } });
   turn.finish('end_turn');
   expect(frames.at(-1)?.result).toMatchObject({ status: 'ERROR', response: '', error: 'Error 403: account refused' });
+});
+
+describe('Antigravity ACP expected prompt matching', () => {
+  const entry = (index, type, fields = {}) => ({
+    step_index: index, type, status: 'DONE', truncated_fields: [], tool_calls: [], ...fields,
+  });
+
+  const makeTrace = (saved, last = 966) => ({
+    lastIndex: () => last,
+    firstIndex: (type, after) => saved.find((step) => step.step_index > after
+      && step.type === ({ user: 'USER_INPUT', planner: 'PLANNER_RESPONSE', error: 'ERROR_MESSAGE' })[type])?.step_index ?? null,
+    savedAfter: (after) => saved.filter((step) => step.step_index > after),
+    finalResponse: (userStep) => {
+      const current = saved.filter((step) => step.step_index >= userStep && step.type !== 'EPHEMERAL_MESSAGE');
+      if (current[0]?.type !== 'USER_INPUT' || current[0].step_index !== userStep
+        || current.slice(1).some((step) => step.type === 'USER_INPUT')) return null;
+      const lastEntry = current.at(-1);
+      return lastEntry?.type === 'PLANNER_RESPONSE' && lastEntry.status === 'DONE' ? lastEntry : null;
+    },
+    close: () => {},
+  });
+
+  it('skips a stale interrupted steered USER_INPUT flushed before a resent prompt on resume', () => {
+    const prompt = '1. 还有没类似的问题\n2. 谁写的';
+    const resentText = `${prompt}\n\n<openchamber-instructions>\nGlobal rules\n</openchamber-instructions>`;
+    const saved = [
+      entry(967, 'USER_INPUT', {
+        created_at: '2026-12-28T15:51:17Z',
+        content: `<USER_REQUEST>\n${prompt}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n</ADDITIONAL_METADATA>`,
+      }),
+      entry(968, 'USER_INPUT', {
+        created_at: '2026-12-28T15:51:31Z',
+        content: `<USER_REQUEST>\n${resentText}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n</ADDITIONAL_METADATA>`,
+      }),
+      entry(969, 'SYSTEM_MESSAGE', { created_at: '2026-12-28T15:51:31Z' }),
+      entry(970, 'PLANNER_RESPONSE', { created_at: '2026-12-28T15:51:31Z', content: 'PR #684 CI passed.' }),
+    ];
+    const frames = [];
+    const turn = createAgyAcpTurn({
+      sessionId: 'native-id',
+      trace: makeTrace(saved),
+      emit: (frame) => frames.push(frame),
+      expectedPrompt: buildAgyExpectedPrompt({
+        nativeText: resentText,
+        agent: 'build',
+        sentAt: Date.parse('2026-12-28T15:51:31.524Z'),
+      }),
+    });
+    turn.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'PR #684 CI passed.' } });
+    turn.finish('end_turn');
+    expect(frames.find(({ step_update }) => step_update?.step_type === 'user_input')?.step_update.step_index).toBe(968);
+    expect(frames.at(-1)?.result).toMatchObject({ status: 'SUCCESS', response: 'PR #684 CI passed.' });
+  });
+
+  it('waits past a stale USER_INPUT until the matching prompt is exported', () => {
+    const prompt = 'Same prompt';
+    const resentText = `${prompt}\n\n<openchamber-instructions>\nRules\n</openchamber-instructions>`;
+    const saved = [
+      entry(967, 'USER_INPUT', {
+        created_at: '2026-12-28T15:51:17Z',
+        content: `<USER_REQUEST>\n${prompt}\n</USER_REQUEST>`,
+      }),
+    ];
+    const frames = [];
+    const turn = createAgyAcpTurn({
+      sessionId: 'native-id',
+      trace: makeTrace(saved),
+      emit: (frame) => frames.push(frame),
+      expectedPrompt: buildAgyExpectedPrompt({
+        nativeText: resentText,
+        agent: 'build',
+        sentAt: Date.parse('2026-12-28T15:51:31.524Z'),
+      }),
+    });
+    turn.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Fresh answer' } });
+    expect(frames).toEqual([]);
+    saved.push(
+      entry(968, 'USER_INPUT', {
+        created_at: '2026-12-28T15:51:31Z',
+        content: `<USER_REQUEST>\n${resentText}\n</USER_REQUEST>`,
+      }),
+      entry(969, 'PLANNER_RESPONSE', { created_at: '2026-12-28T15:51:31Z', content: 'Fresh answer' }),
+    );
+    expect(turn.waitingForTextIndex()).toBe(false);
+    turn.finish('end_turn');
+    expect(frames.find(({ step_update }) => step_update?.step_type === 'user_input')?.step_update.step_index).toBe(968);
+    expect(frames.at(-1)?.result).toMatchObject({ status: 'SUCCESS', response: 'Fresh answer' });
+  });
+
+  it('distinguishes same-text prompts without instructions by timestamp and same-second prompts by fingerprint', () => {
+    const savedByTime = [
+      entry(11, 'USER_INPUT', { created_at: '2026-12-28T15:51:17Z', content: '<USER_REQUEST>\nRepeat\n</USER_REQUEST>' }),
+      entry(12, 'USER_INPUT', { created_at: '2026-12-28T15:51:31Z', content: '<USER_REQUEST>\nRepeat\n</USER_REQUEST>' }),
+      entry(13, 'PLANNER_RESPONSE', { created_at: '2026-12-28T15:51:31Z', content: 'By time' }),
+    ];
+    const timeFrames = [];
+    const byTime = createAgyAcpTurn({
+      sessionId: 'native-id',
+      trace: makeTrace(savedByTime, 10),
+      emit: (frame) => timeFrames.push(frame),
+      expectedPrompt: buildAgyExpectedPrompt({
+        nativeText: 'Repeat',
+        agent: 'build',
+        sentAt: Date.parse('2026-12-28T15:51:31.500Z'),
+      }),
+    });
+    byTime.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'By time' } });
+    byTime.finish('end_turn');
+    expect(timeFrames.find(({ step_update }) => step_update?.step_type === 'user_input')?.step_update.step_index).toBe(12);
+    expect(timeFrames.at(-1)?.result).toMatchObject({ status: 'SUCCESS', response: 'By time' });
+
+    const savedByFingerprint = [
+      entry(11, 'USER_INPUT', { created_at: '2026-12-28T15:51:31Z', content: '<USER_REQUEST>\nOld text\n</USER_REQUEST>' }),
+      entry(12, 'USER_INPUT', { created_at: '2026-12-28T15:51:31Z', content: '<USER_REQUEST>\nNew text\n</USER_REQUEST>' }),
+      entry(13, 'PLANNER_RESPONSE', { created_at: '2026-12-28T15:51:31Z', content: 'By fingerprint' }),
+    ];
+    const fpFrames = [];
+    const byFp = createAgyAcpTurn({
+      sessionId: 'native-id',
+      trace: makeTrace(savedByFingerprint, 10),
+      emit: (frame) => fpFrames.push(frame),
+      expectedPrompt: buildAgyExpectedPrompt({
+        nativeText: 'New text',
+        agent: 'build',
+        sentAt: Date.parse('2026-12-28T15:51:31.500Z'),
+      }),
+    });
+    byFp.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'By fingerprint' } });
+    byFp.finish('end_turn');
+    expect(fpFrames.find(({ step_update }) => step_update?.step_type === 'user_input')?.step_update.step_index).toBe(12);
+    expect(fpFrames.at(-1)?.result).toMatchObject({ status: 'SUCCESS', response: 'By fingerprint' });
+  });
+
+  it('handles truncated USER_INPUT, inline truncation markers, literal USER_REQUEST, and Plan prefix strictly', () => {
+    const truncatedSaved = [
+      entry(11, 'USER_INPUT', { created_at: '2026-12-28T15:51:30Z', content: '<USER_REQUEST>\nstale long body', truncated_fields: ['content'] }),
+      entry(12, 'USER_INPUT', { created_at: '2026-12-28T15:51:30Z', content: '<USER_REQUEST>\n<truncated 1000 bytes>\n</USER_REQUEST>', truncated_fields: ['content'] }),
+      entry(13, 'USER_INPUT', { created_at: '2026-12-28T15:51:31Z', content: 'fresh long body', truncated_fields: ['content'] }),
+      entry(14, 'PLANNER_RESPONSE', { created_at: '2026-12-28T15:51:31Z', content: 'Truncated ok' }),
+    ];
+    const truncatedFrames = [];
+    const truncated = createAgyAcpTurn({
+      sessionId: 'native-id',
+      trace: makeTrace(truncatedSaved, 10),
+      emit: (frame) => truncatedFrames.push(frame),
+      expectedPrompt: buildAgyExpectedPrompt({
+        nativeText: 'fresh long body\n\n<openchamber-instructions>\nRules\n</openchamber-instructions>',
+        agent: 'build',
+        sentAt: Date.parse('2026-12-28T15:51:31.950Z'),
+      }),
+    });
+    truncated.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Truncated ok' } });
+    truncated.finish('end_turn');
+    expect(truncatedFrames.find(({ step_update }) => step_update?.step_type === 'user_input')?.step_update.step_index).toBe(13);
+    expect(truncatedFrames.at(-1)?.result).toMatchObject({ status: 'SUCCESS', response: 'Truncated ok' });
+
+    const inlineSent = 'Check log:\nline 1\nline 2\nline 3\n\n<openchamber-instructions>\nGlobal rules\n</openchamber-instructions>';
+    const inlineSaved = [
+      entry(11, 'USER_INPUT', {
+        created_at: '2026-12-28T15:51:31Z',
+        content: '<USER_REQUEST>\nCheck log:\n<truncated 100 bytes>\n<openchamber-instructions>\nGlobal rules\n</openchamber-instructions>\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\ntime\n</ADDITIONAL_METADATA>',
+      }),
+      entry(12, 'PLANNER_RESPONSE', { created_at: '2026-12-28T15:51:31Z', content: 'Inline ok' }),
+    ];
+    const inlineFrames = [];
+    const inlineTurn = createAgyAcpTurn({
+      sessionId: 'native-id',
+      trace: makeTrace(inlineSaved, 10),
+      emit: (frame) => inlineFrames.push(frame),
+      expectedPrompt: buildAgyExpectedPrompt({
+        nativeText: inlineSent,
+        agent: 'build',
+        sentAt: Date.parse('2026-12-28T15:51:31.500Z'),
+      }),
+    });
+    inlineTurn.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Inline ok' } });
+    inlineTurn.finish('end_turn');
+    expect(inlineFrames.at(-1)?.result).toMatchObject({ status: 'SUCCESS', response: 'Inline ok' });
+
+    const literalXml = '<USER_REQUEST>\nhello\n</USER_REQUEST>';
+    const xmlSaved = [
+      entry(11, 'USER_INPUT', {
+        created_at: '2026-12-28T15:51:31Z',
+        content: `<USER_REQUEST>\n${literalXml}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\ntime\n</ADDITIONAL_METADATA>`,
+      }),
+      entry(12, 'PLANNER_RESPONSE', { created_at: '2026-12-28T15:51:31Z', content: 'XML ok' }),
+    ];
+    const xmlFrames = [];
+    const xmlTurn = createAgyAcpTurn({
+      sessionId: 'native-id',
+      trace: makeTrace(xmlSaved, 10),
+      emit: (frame) => xmlFrames.push(frame),
+      expectedPrompt: buildAgyExpectedPrompt({
+        nativeText: literalXml,
+        agent: 'build',
+        sentAt: Date.parse('2026-12-28T15:51:31.200Z'),
+      }),
+    });
+    xmlTurn.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'XML ok' } });
+    xmlTurn.finish('end_turn');
+    expect(xmlFrames.at(-1)?.result).toMatchObject({ status: 'SUCCESS', response: 'XML ok' });
+
+    const rewrittenSaved = [
+      entry(11, 'USER_INPUT', { created_at: '2026-12-28T15:51:31Z', content: '<USER_REQUEST>\nExpanded slash command\n</USER_REQUEST>' }),
+      entry(12, 'PLANNER_RESPONSE', { created_at: '2026-12-28T15:51:31Z', content: 'Slash ok' }),
+    ];
+    const rewrittenFrames = [];
+    const rewrittenTurn = createAgyAcpTurn({
+      sessionId: 'native-id',
+      trace: makeTrace(rewrittenSaved, 10),
+      emit: (frame) => rewrittenFrames.push(frame),
+      expectedPrompt: buildAgyExpectedPrompt({
+        nativeText: '/grill-me\n\n<openchamber-instructions>\nRules\n</openchamber-instructions>',
+        agent: 'build',
+        sentAt: Date.parse('2026-12-28T15:51:31.200Z'),
+        allowTextMismatch: true,
+      }),
+    });
+    rewrittenTurn.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Slash ok' } });
+    rewrittenTurn.finish('end_turn');
+    expect(rewrittenFrames.at(-1)?.result).toMatchObject({ status: 'SUCCESS', response: 'Slash ok' });
+
+    const planSaved = [
+      entry(11, 'USER_INPUT', { created_at: '2026-12-28T15:51:31Z', content: '<USER_REQUEST>\n/plan Review\n</USER_REQUEST>' }),
+      entry(12, 'PLANNER_RESPONSE', { created_at: '2026-12-28T15:51:31Z', content: 'Planned' }),
+    ];
+    const planFrames = [];
+    const planTurn = createAgyAcpTurn({
+      sessionId: 'native-id',
+      trace: makeTrace(planSaved, 10),
+      emit: (frame) => planFrames.push(frame),
+      expectedPrompt: buildAgyExpectedPrompt({
+        nativeText: 'Review',
+        agent: 'plan',
+        sentAt: Date.parse('2026-12-28T15:51:31.200Z'),
+      }),
+    });
+    planTurn.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Planned' } });
+    planTurn.finish('end_turn');
+    expect(planFrames.at(-1)?.result).toMatchObject({ status: 'SUCCESS', response: 'Planned' });
+
+    const buildFrames = [];
+    const buildTurn = createAgyAcpTurn({
+      sessionId: 'native-id',
+      trace: makeTrace(planSaved, 10),
+      emit: (frame) => buildFrames.push(frame),
+      expectedPrompt: buildAgyExpectedPrompt({
+        nativeText: 'Review',
+        agent: 'build',
+        sentAt: Date.parse('2026-12-28T15:51:31.200Z'),
+      }),
+    });
+    buildTurn.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Planned' } });
+    buildTurn.finish('end_turn');
+    expect(buildFrames.at(-1)?.result).toMatchObject({ status: 'ERROR', response: '' });
+  });
+
+  it('waits for USER_INPUT export on a tool-only turn and forwards expectedPrompt through steer', async () => {
+    const savedTool = [];
+    const toolFrames = [];
+    const toolTurn = createAgyAcpTurn({
+      sessionId: 'native-id',
+      trace: makeTrace(savedTool, 10),
+      emit: (frame) => toolFrames.push(frame),
+      expectedPrompt: buildAgyExpectedPrompt({
+        nativeText: 'Run check',
+        agent: 'build',
+        sentAt: Date.parse('2026-12-28T15:51:31.200Z'),
+      }),
+    });
+    toolTurn.update({ sessionUpdate: 'tool_call', toolCallId: 't1', name: 'read_file' });
+    expect(toolTurn.waitingForTextIndex()).toBe(true);
+    savedTool.push(
+      entry(11, 'USER_INPUT', { created_at: '2026-12-28T15:51:31Z', content: '<USER_REQUEST>\nRun check\n</USER_REQUEST>' }),
+      entry(12, 'PLANNER_RESPONSE', { created_at: '2026-12-28T15:51:31Z', tool_calls: [{ name: 'read_file', args: {} }] }),
+      entry(13, 'GENERIC', { created_at: '2026-12-28T15:51:31Z', content: 'ok' }),
+    );
+    expect(toolTurn.waitingForTextIndex()).toBe(false);
+    toolTurn.finish('end_turn');
+    expect(toolFrames.at(-1)?.result).toMatchObject({ status: 'SUCCESS' });
+
+    const sessionId = 'f1033b7a-88c5-4b77-bbec-6d63ec3a1188';
+    const saved = [];
+    const frames = [];
+    const prompts = [];
+    const receive = (message) => wire.receive(JSON.stringify({ jsonrpc: '2.0', ...message }));
+    const wire = createAgyAcp({
+      cwd: '/fixture',
+      emit: (frame) => frames.push(frame),
+      fail: (error) => { throw error; },
+      trace: () => makeTrace(saved, 966),
+      writeLine: async (line) => {
+        const request = JSON.parse(line);
+        if (request.method === 'initialize') receive({ id: request.id, result: { protocolVersion: 1, agentInfo: { version: '1.6.4' } } });
+        if (request.method === 'session/new') receive({ id: request.id, result: { sessionId } });
+        if (request.method === 'session/prompt') prompts.push(request.id);
+      },
+    });
+    const text = (value) => receive({ method: 'session/update', params: { sessionId,
+      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: value } } } });
+
+    await wire.initialize();
+    const first = 'Repeat\n\n<openchamber-instructions>\nRules\n</openchamber-instructions>';
+    wire.preparePrompt(buildAgyExpectedPrompt({
+      nativeText: first,
+      agent: 'build',
+      sentAt: Date.parse('2026-12-28T15:51:31.524Z'),
+    }));
+    await wire.prompt(first);
+    saved.push(
+      entry(967, 'USER_INPUT', { created_at: '2026-12-28T15:51:17Z', content: '<USER_REQUEST>\nRepeat\n</USER_REQUEST>' }),
+      entry(968, 'USER_INPUT', { created_at: '2026-12-28T15:51:31Z', content: `<USER_REQUEST>\n${first}\n</USER_REQUEST>` }),
+      entry(969, 'PLANNER_RESPONSE', { created_at: '2026-12-28T15:51:31Z', content: 'First reply' }),
+    );
+    text('First reply');
+    await wire.steer('Follow-up', [], buildAgyExpectedPrompt({
+      nativeText: 'Follow-up',
+      agent: 'build',
+      sentAt: Date.parse('2026-12-28T15:51:45.100Z'),
+    }));
+    await receive({ id: prompts[0], result: { stopReason: 'end_turn' } });
+    saved.push(
+      entry(970, 'USER_INPUT', { created_at: '2026-12-28T15:51:35Z', content: '<USER_REQUEST>\nStale follow-up\n</USER_REQUEST>' }),
+      entry(971, 'USER_INPUT', { created_at: '2026-12-28T15:51:45Z', content: '<USER_REQUEST>\nFollow-up\n</USER_REQUEST>' }),
+      entry(972, 'PLANNER_RESPONSE', { created_at: '2026-12-28T15:51:45Z', content: 'Second reply' }),
+    );
+    text('Second reply');
+    await receive({ id: prompts[1], result: { stopReason: 'end_turn' } });
+
+    expect(frames.filter(({ step_update: step }) => step?.step_type === 'user_input').map(({ step_update: step }) => step.step_index))
+      .toEqual([968, 971]);
+    expect(frames.filter(({ event }) => event === 'result').map(({ result }) => result))
+      .toMatchObject([{ status: 'SUCCESS', response: 'First reply' }, { status: 'SUCCESS', response: 'Second reply' }]);
+    wire.close(new Error('Test complete'));
+  });
 });

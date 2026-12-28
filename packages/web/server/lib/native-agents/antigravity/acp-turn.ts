@@ -5,6 +5,13 @@ import { agyInteractionTruncated } from './interaction-signals.js';
 import { agyTaskReceipt } from './tasks.js';
 import type { AgyResult, AgyStepUpdate, AgyStreamFrame, AgyTranscriptStep, AgyTranscriptToolCall } from './protocol.js';
 
+export interface AgyExpectedPrompt {
+  rawText?: string | undefined;
+  agent?: string | undefined;
+  instructionCount: number;
+  sentAt: number;
+}
+
 export interface AgyAcpTrace {
   lastIndex: () => number;
   firstIndex: (type: 'user' | 'planner' | 'error', after: number) => number | null;
@@ -27,6 +34,83 @@ type PendingUpdate =
   | { kind: 'usage' };
 
 const executorFailure = /^\s*⚠\uFE0F?\s+agent executor error:\s*([\s\S]+?)\s*$/;
+const INSTRUCTIONS_OPEN = '<openchamber-instructions>';
+const TRUNCATED_MARKER = /<truncated \d+ bytes>/g;
+const WRAPPED_OPEN = /^\s*<USER_REQUEST>\r?\n?/;
+const WRAPPED_CLOSE_AFTER = /^\s*(?:<(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)\b[\s\S]*)?$/;
+const MIN_PROMPT_CLOCK_SKEW_MS = 1_000;
+
+export const countAgyInstructions = (text: string): number => text.split(INSTRUCTIONS_OPEN).length - 1;
+
+export const buildAgyExpectedPrompt = ({
+  nativeText,
+  agent,
+  sentAt,
+  allowTextMismatch = false,
+}: {
+  nativeText: string;
+  agent?: string | undefined;
+  sentAt: number;
+  allowTextMismatch?: boolean | undefined;
+}): AgyExpectedPrompt => {
+  const expected: AgyExpectedPrompt = {
+    agent,
+    instructionCount: countAgyInstructions(nativeText),
+    sentAt,
+  };
+  if (!allowTextMismatch) expected.rawText = nativeText;
+  return expected;
+};
+
+const normalizePrompt = (text: string): string => text.replace(/\r\n/g, '\n').trim();
+
+const stripOuterUserRequest = (content: string) => {
+  const open = WRAPPED_OPEN.exec(content);
+  if (!open) return { body: content, closed: false };
+  const rest = content.slice(open[0].length);
+  const closeTag = '</USER_REQUEST>';
+  let searchEnd = rest.length;
+  while (searchEnd >= 0) {
+    const idx = rest.lastIndexOf(closeTag, searchEnd);
+    if (idx === -1) break;
+    if (WRAPPED_CLOSE_AFTER.test(rest.slice(idx + closeTag.length))) {
+      return { body: rest.slice(0, idx), closed: true };
+    }
+    searchEnd = idx - 1;
+  }
+  return { body: rest, closed: false };
+};
+
+const matchesTruncatedCandidate = (body: string, closed: boolean, candidate: string): boolean => {
+  const markers = [...body.matchAll(TRUNCATED_MARKER)];
+  const first = markers[0];
+  const last = markers.at(-1);
+  if (!first || !last) return !closed && body.length > 0 && candidate.startsWith(body);
+  const prefix = body.slice(0, first.index).trimEnd();
+  const suffix = closed ? body.slice(last.index + last[0].length).trimStart() : '';
+  if (!prefix && !suffix) return false;
+  if (prefix && !candidate.startsWith(prefix)) return false;
+  if (suffix && !candidate.endsWith(suffix)) return false;
+  return true;
+};
+
+const matchesExpectedPrompt = (entry: AgyTranscriptStep, expected: AgyExpectedPrompt): boolean => {
+  if (entry.type !== 'USER_INPUT') return false;
+  if (entry.created_at) {
+    const parsed = Date.parse(entry.created_at);
+    const earliest = Math.floor(expected.sentAt / 1_000) * 1_000 - MIN_PROMPT_CLOCK_SKEW_MS;
+    if (Number.isFinite(parsed) && parsed < earliest) return false;
+  }
+  if (expected.rawText === undefined) return true;
+  const { body: rawBody, closed } = stripOuterUserRequest(entry.content ?? '');
+  const body = normalizePrompt(rawBody);
+  const base = normalizePrompt(expected.rawText);
+  const candidates = expected.agent === 'plan' ? [base, base ? `/plan ${base}` : '/plan'] : [base];
+  if (candidates.includes(body)) return true;
+  const hasTruncation = entry.truncated_fields.includes('content') || /<truncated \d+ bytes>/.test(body);
+  if (!hasTruncation || countAgyInstructions(body) > expected.instructionCount) return false;
+  return candidates.some((candidate) => matchesTruncatedCandidate(body, closed, candidate));
+};
 
 const settled = (entry: AgyTranscriptStep): boolean => (
   entry.status === 'DONE' || entry.status === 'ERROR' || entry.status === 'INVALID'
@@ -59,11 +143,12 @@ const matchesSavedPassages = (text: string, final: string, readEarlier: () => re
   return false;
 };
 
-export const createAgyAcpTurn = ({ sessionId, trace, emit, afterIndex = trace.lastIndex() }: {
+export const createAgyAcpTurn = ({ sessionId, trace, emit, afterIndex = trace.lastIndex(), expectedPrompt }: {
   sessionId: string;
   trace: AgyAcpTrace;
   emit: (frame: AgyStreamFrame) => void;
   afterIndex?: number;
+  expectedPrompt?: AgyExpectedPrompt | undefined;
 }) => {
   const previousIndex = afterIndex;
   let savedThrough = previousIndex;
@@ -87,7 +172,9 @@ export const createAgyAcpTurn = ({ sessionId, trace, emit, afterIndex = trace.la
 
   const bindUser = (): boolean => {
     if (userIndex !== null) return true;
-    userIndex = trace.firstIndex('user', previousIndex);
+    userIndex = expectedPrompt
+      ? trace.savedAfter(previousIndex).find((entry) => matchesExpectedPrompt(entry, expectedPrompt))?.step_index ?? null
+      : trace.firstIndex('user', previousIndex);
     if (userIndex === null) return false;
     savedThrough = userIndex;
     lastPlanner = userIndex;
@@ -247,7 +334,8 @@ export const createAgyAcpTurn = ({ sessionId, trace, emit, afterIndex = trace.la
     },
     waitingForTextIndex(): boolean {
       drain();
-      return pending.some((update) => update.kind === 'text');
+      return (expectedPrompt !== undefined && pending.length > 0 && userIndex === null)
+        || pending.some((update) => update.kind === 'text');
     },
     finish(reason: string, error?: string): void {
       drain();

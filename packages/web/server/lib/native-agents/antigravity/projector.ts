@@ -128,10 +128,11 @@ export const resolveAntigravityBindings = async ({
     const visible = antigravityVisiblePromptText(entry.content ?? '');
     const planText = visible === '/plan' ? '' : visible.startsWith('/plan ') ? visible.slice(6) : null;
     const planFingerprint = planText !== null ? antigravityPromptFingerprint(planText) : null;
+    const sendOrder = (value: number): number => (Number.isFinite(value) ? value : Number.POSITIVE_INFINITY);
     const candidates = [...sends.values()].filter((send) => (
       send.antigravity?.stepIndex === undefined
       && !claimed.has(send.messageId)
-    ));
+    )).sort((left, right) => sendOrder(left.sentAt) - sendOrder(right.sentAt));
     const candidate = candidates.find((send) => send.antigravity?.fingerprint === fingerprint)
       ?? candidates.find((send) => send.agent === 'plan' && planFingerprint !== null && send.antigravity?.fingerprint === planFingerprint);
     if (!candidate) continue;
