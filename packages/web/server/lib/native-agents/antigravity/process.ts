@@ -6,6 +6,7 @@ import type { AgyInitFrame, AgyStreamFrame } from './protocol.js';
 import { createAgyAcp } from './acp.js';
 import type { AgyAcpOptions } from './acp.js';
 import type { AgyAcpImage } from './acp-capabilities.js';
+import type { AgyExpectedPrompt } from './acp-turn.js';
 import type { AgySkillCommand } from './commands.js';
 
 export interface AgyProcessArgsOptions {
@@ -34,12 +35,12 @@ export interface AgyProcessHandle {
   ready: Promise<AgyInitFrame>;
   exited: Promise<void>;
   acceptsInput: () => boolean;
-  preparePrompt?: () => void;
+  preparePrompt?: (expectedPrompt?: AgyExpectedPrompt) => void;
   supportsImages: () => boolean;
   supportsSteering: () => boolean;
   commands: () => Promise<readonly AgySkillCommand[]>;
   write: (text: string, images?: readonly AgyAcpImage[]) => Promise<void>;
-  steer?: (text: string, images?: readonly AgyAcpImage[]) => Promise<void>;
+  steer?: (text: string, images?: readonly AgyAcpImage[], expectedPrompt?: AgyExpectedPrompt) => Promise<void>;
   stop: (reason: 'close' | 'interrupt') => Promise<void>;
 }
 

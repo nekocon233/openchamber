@@ -14,7 +14,7 @@ import { acpElicitationRequest, parseAgyAcpElicitation } from './acp-elicitation
 import { configuredAgyAcpMcpServers } from './acp-mcp.js';
 import { startAgyMcpFormBridge, type AgyMcpFormProxy, type AgyMcpFormResult } from './mcp-form-bridge.js';
 import { createAgyAcpTurn, sessionUpdateSchema } from './acp-turn.js';
-import type { AgyAcpSessionUpdate, AgyAcpTrace } from './acp-turn.js';
+import type { AgyAcpSessionUpdate, AgyAcpTrace, AgyExpectedPrompt } from './acp-turn.js';
 
 const object = z.record(z.string(), z.json());
 const requestId = z.number();
@@ -77,6 +77,7 @@ interface ActiveTurn {
 type PromptResult = { reason: string; error?: string };
 interface QueuedPrompt {
   afterIndex: number;
+  expectedPrompt?: AgyExpectedPrompt | undefined;
   turn?: ActiveTurn;
   result?: PromptResult;
 }
@@ -225,12 +226,12 @@ export const createAgyAcp = ({
     }
   };
 
-  const openTurn = (id: string, cursor: AgyAcpTrace, afterIndex?: number): ActiveTurn => ({
-    projection: afterIndex === undefined
-      ? createAgyAcpTurn({ sessionId: id, trace: cursor, emit })
-      : createAgyAcpTurn({ sessionId: id, trace: cursor, emit, afterIndex }),
-    questionCalls: new Set(), forms: new Map(),
-  });
+  const openTurn = (id: string, cursor: AgyAcpTrace, afterIndex?: number, expectedPrompt?: AgyExpectedPrompt): ActiveTurn => {
+    const options: Parameters<typeof createAgyAcpTurn>[0] = { sessionId: id, trace: cursor, emit };
+    if (afterIndex !== undefined) options.afterIndex = afterIndex;
+    if (expectedPrompt !== undefined) options.expectedPrompt = expectedPrompt;
+    return { projection: createAgyAcpTurn(options), questionCalls: new Set(), forms: new Map() };
+  };
 
   const settle = async (active: ActiveTurn, { reason, error }: PromptResult): Promise<void> => {
     for (let attempt = 0; attempt < 5 && !closed && turn === active && active.projection.waitingForTextIndex(); attempt += 1) {
@@ -244,7 +245,7 @@ export const createAgyAcp = ({
     else active.projection.finish(reason, error);
     const next = queued.shift();
     if (!next || !sessionId || !timeline) return;
-    turn = openTurn(sessionId, timeline, Math.max(next.afterIndex, active.projection.nextTurnBoundary()));
+    turn = openTurn(sessionId, timeline, Math.max(next.afterIndex, active.projection.nextTurnBoundary()), next.expectedPrompt);
     next.turn = turn;
     if (next.result) await settle(turn, next.result);
   };
@@ -354,10 +355,10 @@ export const createAgyAcp = ({
           : { reason: turnResult.parse(message.result).stopReason });
       }
     },
-    preparePrompt(): void {
+    preparePrompt(expectedPrompt?: AgyExpectedPrompt): void {
       assertMcpPolicy();
       if (closed || !sessionId || !timeline || turn) throw new Error('Antigravity is not ready to accept a prompt');
-      turn = openTurn(sessionId, timeline);
+      turn = openTurn(sessionId, timeline, undefined, expectedPrompt);
     },
     supportsImages: () => setup?.agentCapabilities?.promptCapabilities?.image === true,
     supportsSteering: canSteer,
@@ -370,15 +371,15 @@ export const createAgyAcp = ({
       const active = turn;
       return sendPrompt(sessionId, text, images, (result) => settle(active, result));
     },
-    steer(text: string, images: readonly AgyAcpImage[] = []): Promise<void> {
+    steer(text: string, images: readonly AgyAcpImage[] = [], expectedPrompt?: AgyExpectedPrompt): Promise<void> {
       assertMcpPolicy();
       if (!sessionId || !timeline || !canSteer()) return Promise.reject(new Error('Antigravity is not ready to accept steering'));
       if (!turn) {
-        const active = openTurn(sessionId, timeline);
+        const active = openTurn(sessionId, timeline, undefined, expectedPrompt);
         turn = active;
         return sendPrompt(sessionId, text, images, (result) => settle(active, result));
       }
-      const next: QueuedPrompt = { afterIndex: timeline.lastIndex() };
+      const next: QueuedPrompt = { afterIndex: timeline.lastIndex(), expectedPrompt };
       queued.push(next);
       return sendPrompt(sessionId, text, images, async (result) => {
         next.result = result;

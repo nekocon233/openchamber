@@ -449,6 +449,30 @@ describe('Antigravity native plan prefix', () => {
     expect(bindings.get(0)?.messageId).toBe(literal.messageId);
   });
 
+  it('orders identical unbound sends by sentAt even when registry insertion order changed', async () => {
+    const fingerprint = antigravityPromptFingerprint('Repeated question');
+    const earlier = { messageId: 'earlier', agent: 'build', sentAt: 1000, antigravity: { fingerprint } };
+    const later = { messageId: 'later', agent: 'build', sentAt: 15000, antigravity: { fingerprint } };
+    const calls = [];
+    const { bindings } = await resolveAntigravityBindings({
+      sessionId: `nag_${NATIVE_ID}`,
+      entries: [
+        { step_index: 967, type: 'USER_INPUT', content: '<USER_REQUEST>\nRepeated question\n</USER_REQUEST>' },
+        { step_index: 968, type: 'USER_INPUT', content: '<USER_REQUEST>\nRepeated question\n</USER_REQUEST>' },
+      ],
+      registry: {
+        sendRecords: async () => new Map([[later.messageId, later], [earlier.messageId, earlier]]),
+        bindAntigravityMessage: async (...args) => { calls.push(args); },
+      },
+    });
+    expect(bindings.get(967)?.messageId).toBe('earlier');
+    expect(bindings.get(968)?.messageId).toBe('later');
+    expect(calls).toEqual([
+      [`nag_${NATIVE_ID}`, 'earlier', 967],
+      [`nag_${NATIVE_ID}`, 'later', 968],
+    ]);
+  });
+
   it.each([
     [
       'googleplay 框架装好了吗',
