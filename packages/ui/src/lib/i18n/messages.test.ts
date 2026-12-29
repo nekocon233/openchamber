@@ -318,4 +318,14 @@ describe('i18n dictionaries', () => {
       expect(dictionary['chat.imageViewer.loadTimedOutHint']).toContain('30');
     }
   });
+
+  test('project PR row changes action is translated with its reference placeholder', () => {
+    const key = 'references.projectPulls.viewChanges';
+    expect(enDict[key]).toBe('View {reference} changes');
+    for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
+      expect(dictionary[key]).toBeTruthy();
+      expect(dictionary[key]).toContain('{reference}');
+      if (locale !== 'en') expect(dictionary[key]).not.toBe(enDict[key]);
+    }
+  });
 });

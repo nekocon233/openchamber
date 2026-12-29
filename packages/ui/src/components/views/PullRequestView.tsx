@@ -106,11 +106,11 @@ const RepositoryPullRequestView: React.FC<{ directory: string; workspaceDirector
   const selectNestedRepo = useGitStore((state) => state.selectNestedRepo);
   const context = binding.contexts.find((candidate) => candidate.provider === 'github');
   React.useEffect(() => {
-    if (!returning || returning.tab === 'linked') return;
+    if (!returning || returning.tab === 'linked' || acrossProjects) return;
     if (host?.provider === 'gitlab' || (!returning.showList && context && !hasSameSourceControlReadContext(returning.context, context))) {
       usePullRequestSelectionStore.getState().settleReturnRequest(returning);
     }
-  }, [context, host?.provider, returning]);
+  }, [acrossProjects, context, host?.provider, returning]);
   const scopeKey = JSON.stringify([getRuntimeKey(), gitDirectory ?? directory, context ? sourceControlReadContextParts(context) : null]);
 
   if (!directory || (!acrossProjects && rootIsGitRepo === false && isGitRepo !== true)) {

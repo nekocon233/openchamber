@@ -133,11 +133,12 @@ export function useReferenceBrowser({
         savedFiltersSettled,
         savedFiltersConnected,
     });
+    const across = directories !== null;
     const stateOwner = projectList ? projectState?.owner ?? null : null;
     const [projectAllState, setProjectAllState] = useWorkspaceViewState(viewKind, stateOwner, 'allState');
     const projectStatus = projectPeople === 'any' ? projectAllState : 'open';
     const [query, setQueryState] = useWorkspaceViewState(viewKind, stateOwner, 'query');
-    const [selectionUrl, setSelectionUrl] = useWorkspaceViewState(viewKind, stateOwner, 'selectedUrl');
+    const [selectionUrl, setSelectionUrl] = useWorkspaceViewState(viewKind, across ? null : stateOwner, 'selectedUrl');
     const [loadedCount, setLoadedCount] = useWorkspaceViewState(viewKind, stateOwner, 'loadedCount');
     const debouncedQuery = useDebouncedValue(query, SEARCH_DEBOUNCE_MS);
     const [highlightedKey, setHighlightedKey] = React.useState<string | null>(null);
@@ -146,7 +147,6 @@ export function useReferenceBrowser({
     const now = useMinuteTickerNow(true);
     const searchRef = React.useRef<HTMLInputElement>(null);
 
-    const across = directories !== null;
     const projectProvider = useRepositoryReferenceProvider(across ? null : directory);
     const acrossProvider = useRepositoryAcrossProvider(across ? directories : null);
     const descriptor = useSourceControlProvider(across ? acrossProvider : projectProvider);
@@ -398,7 +398,7 @@ export function useReferenceBrowser({
         if (projectList) {
             const item = findItem(key);
             setOpenedItem(item);
-            if (item?.source === 'repository') setSelectionUrl(item.reference.url);
+            if (item?.source === 'repository' && !across) setSelectionUrl(item.reference.url);
         }
         if (isMobile || projectList) {
             setHighlightedKey(key);
@@ -419,7 +419,7 @@ export function useReferenceBrowser({
         setOpenedItem(item);
         const key = referencePickerItemKey(item);
         if (projectList) {
-            if (item.source === 'repository') setSelectionUrl(item.reference.url);
+            if (item.source === 'repository' && !across) setSelectionUrl(item.reference.url);
             setHighlightedKey(key);
             setMobilePreviewKey(key);
         } else showItem(key);
@@ -430,6 +430,7 @@ export function useReferenceBrowser({
         source,
         directory,
         across,
+        acrossReady: acrossList.contexts.ready,
         acrossContexts: acrossList.contexts.asked,
         acrossProvider: across ? acrossList.contexts.provider : null,
         discussions: descriptor.features.discussions,

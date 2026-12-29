@@ -239,25 +239,38 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     if (!search) throw new Error('Missing normal PR search');
     await fill(search, 'retained search');
     await until(() => requests.some(url => url.searchParams.get('query') === 'retained search'));
-    const rowDetails = right.querySelector<HTMLButtonElement>('button[aria-label="View PR #7 details"]');
-    if (!rowDetails) throw new Error('Missing Details in the PR list');
-    await act(async () => rowDetails.click());
+    const rowChanges = right.querySelector<HTMLButtonElement>('button[aria-label="View PR #7 changes"]');
+    if (!rowChanges) throw new Error('Missing Changes action in the PR list');
+    expect(right.querySelector('button[aria-label="View PR #7 details"]')).toBeNull();
+    const clickPrRow = async () => {
+      const row = right.querySelector<HTMLElement>('[role="listitem"]');
+      if (!row) throw new Error('Missing PR row');
+      await act(async () => row.click());
+    };
+    await clickPrRow();
     await until(() => Boolean(replyHost(right)));
     const backToList = [...right.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Back to list');
     if (!backToList) throw new Error('Missing return from PR details');
     await act(async () => backToList.click());
     await until(() => Boolean(right.querySelector('[role="listitem"]')));
-    await act(async () => right.querySelector<HTMLButtonElement>('[aria-label="View PR #7 details"]')?.click());
+    await clickPrRow();
     await sendReview(() => right, 'Approve');
     await until(() => Boolean(right.querySelector('[role="listitem"]')));
     expect(useUIStore.getState().contextPanelByDirectory['/repo']?.isOpen).toBe(true);
     expect(right.querySelector('input')?.value).toBe('retained search');
     await finishReview();
     await act(async () => useUIStore.getState().setWorkspaceLayout('editor'));
+    await clickPrRow();
+    await until(() => Boolean(replyHost(right)));
+    expect(useUIStore.getState().contextPanelByDirectory['/repo']?.editorDiffTab).not.toBe('active');
+    const backFromEditorDetails = [...right.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Back to list');
+    if (!backFromEditorDetails) throw new Error('Missing return from editor PR details');
+    await act(async () => backFromEditorDetails.click());
+    await until(() => Boolean(right.querySelector('[role="listitem"]')));
     const openRowChanges = async () => {
-      const row = right.querySelector<HTMLElement>('[role="listitem"]');
-      if (!row) throw new Error('Missing PR row');
-      await act(async () => row.click());
+      const changesButton = right.querySelector<HTMLButtonElement>('button[aria-label="View PR #7 changes"]');
+      if (!changesButton) throw new Error('Missing PR row Changes button');
+      await act(async () => changesButton.click());
       await until(() => right.textContent?.includes('project-review.txt') === true);
       expect(useUIStore.getState().contextPanelByDirectory['/repo']?.editorDiffTab).toBe('active');
     };
@@ -285,7 +298,7 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     expect(Boolean(hiddenReply && !hiddenReply.closest('[hidden], .hidden'))).toBe(false);
 
     await act(async () => useUIStore.getState().setWorkspaceLayout('classic'));
-    await act(async () => right.querySelector<HTMLButtonElement>('button[aria-label="View PR #7 details"]')?.click());
+    await clickPrRow();
     await until(() => Boolean(replyHost(right)));
     const originalReply = replyHost(right);
     if (!originalReply) throw new Error('Missing normal reply');

@@ -57,5 +57,5 @@ export function useProjectReferenceScope(directory: string, enabled: boolean, ac
       return groups.get(checkout) ?? { key: checkout, label: formatDirectoryName(checkout) };
     };
   }, [directories, directory, projects, worktrees]);
-  return { directories, groupForItem };
+  return { directories, groupForItem, ready: !enabled || matchesScope };
 }
