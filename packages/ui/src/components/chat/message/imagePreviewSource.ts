@@ -1,5 +1,5 @@
 import { fetchBypassingRuntimeBridge, runtimeFetch } from '@/lib/runtime-fetch';
-import { readAssetBlob } from '@/lib/runtime-asset';
+import { readAssetBlob, withAssetReadTimeout } from '@/lib/runtime-asset';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import type { PopupImageSource } from './types';
 
@@ -38,12 +38,11 @@ const keylessRuntimeAsset = (source: string): string | null => {
     return url.toString();
 };
 
-const loadRuntimeAsset = (url: string) => async (signal?: AbortSignal): Promise<Blob> => {
-    const abort = signal ?? new AbortController().signal;
-    const response = await runtimeFetch(url, { signal: abort });
+const loadRuntimeAsset = (url: string) => (signal?: AbortSignal): Promise<Blob> => withAssetReadTimeout(signal, async (requestSignal) => {
+    const response = await runtimeFetch(url, { signal: requestSignal });
     if (!response.ok) throw new Error(`Image read failed (${response.status})`);
-    return readAssetBlob(response, MAX_PREVIEW_BYTES, abort);
-};
+    return readAssetBlob(response, MAX_PREVIEW_BYTES, requestSignal);
+});
 
 export const pictureSourceOf = (source: string): Pick<PopupImageSource, 'url' | 'load' | 'protected'> => {
     if (/^(?:data|blob):/i.test(source)) return { url: source };

@@ -301,4 +301,21 @@ describe('i18n dictionaries', () => {
       }
     }
   });
+
+  test('image viewer timeout and failure retry hints are translated in every locale', () => {
+    const keys = [
+      'chat.imageViewer.loadTimedOut',
+      'chat.imageViewer.loadTimedOutHint',
+      'chat.imageViewer.loadFailedHint',
+    ] as const;
+    for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
+      for (const key of keys) {
+        expect(dictionary[key]).toBeTruthy();
+        if (locale !== 'en') {
+          expect(dictionary[key]).not.toBe(enDict[key]);
+        }
+      }
+      expect(dictionary['chat.imageViewer.loadTimedOutHint']).toContain('30');
+    }
+  });
 });

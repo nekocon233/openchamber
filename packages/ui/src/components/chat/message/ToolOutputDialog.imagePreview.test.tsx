@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from 'bun:test';
+import { afterAll, expect, jest, test } from 'bun:test';
 import React, { act } from 'react';
 import { installDom } from '../engine/native/testing/dom';
 
@@ -8,7 +8,7 @@ const { I18nProvider } = await import('@/lib/i18n');
 const { default: ToolOutputDialog } = await import('./ToolOutputDialog');
 const { KeepAlive } = await import('@/components/ui/KeepAlive');
 const { useUIStore } = await import('@/stores/useUIStore');
-const { AssetTooLargeError } = await import('@/lib/runtime-asset');
+const { ASSET_READ_TIMEOUT_MS, AssetTooLargeError } = await import('@/lib/runtime-asset');
 
 afterAll(() => dom.restore());
 
@@ -1097,3 +1097,213 @@ for (const phone of [false, true]) {
         }
     });
 }
+
+for (const isMobile of [false, true]) {
+    test(`a stalled protected image times out after 30s with a retry prompt and recovers on Retry (${isMobile ? 'phone' : 'desktop'})`, async () => {
+        dom.window.happyDOM.setViewport(isMobile ? { width: 390, height: 844 } : { width: 1407, height: 900 });
+        const measure = HTMLElement.prototype.getBoundingClientRect;
+        HTMLElement.prototype.getBoundingClientRect = function boundingRect(this: HTMLElement) {
+            if (this.hasAttribute('data-image-area') || this.hasAttribute('data-image-frame')) {
+                return isMobile ? new DOMRect(0, 0, 390, 844) : new DOMRect(0, 0, 1407, 900);
+            }
+            return measure.call(this);
+        };
+
+        jest.useFakeTimers();
+        const host = document.createElement('div');
+        document.body.append(host);
+        const root = createRoot(host);
+        const bytes = new Blob([Uint8Array.from(atob(badge.split(',')[1] ?? ''), (char) => char.charCodeAt(0))], { type: 'image/png' });
+        let attempts = 0;
+        let firstSignalAborted = false;
+        const picture = {
+            url: 'https://openchamber.test/api/fs/raw?path=%2Fslow.png',
+            filename: 'slow.png',
+            protected: true,
+            load: (signal?: AbortSignal) => {
+                attempts += 1;
+                if (attempts === 1) {
+                    return new Promise<Blob>((_resolve, reject) => {
+                        signal?.addEventListener('abort', () => {
+                            firstSignalAborted = true;
+                            reject(signal.reason);
+                        }, { once: true });
+                    });
+                }
+                return Promise.resolve(bytes);
+            },
+        };
+        const popup = { open: true, title: 'slow.png', content: '', image: { ...picture, gallery: [picture], index: 0 } };
+
+        try {
+            await act(async () => {
+                root.render(
+                    <I18nProvider>
+                        <ToolOutputDialog popup={popup} onOpenChange={() => {}} isMobile={isMobile} />
+                    </I18nProvider>,
+                );
+            });
+            await act(async () => { await Promise.resolve(); });
+
+            expect(attempts).toBe(1);
+            await act(async () => {
+                jest.advanceTimersByTime(ASSET_READ_TIMEOUT_MS);
+                await Promise.resolve();
+            });
+
+            expect(firstSignalAborted).toBe(true);
+            const viewerText = document.querySelector('[data-image-viewer]')?.textContent ?? '';
+            expect(viewerText).toContain('Image request timed out');
+            expect(viewerText).toContain('No response within 30 seconds. Check your connection and try again.');
+            const retryButton = [...document.querySelectorAll('button')].find((button) => button.textContent?.includes('Retry'));
+            if (!retryButton) throw new Error('Missing Retry button after timeout');
+
+            await act(async () => {
+                retryButton.click();
+                await Promise.resolve();
+            });
+            await act(async () => { await Promise.resolve(); });
+
+            expect(attempts).toBe(2);
+            const img = document.querySelector('[data-image-frame] img');
+            expect(img?.getAttribute('src')?.startsWith('blob:')).toBe(true);
+            if (!img) throw new Error('Missing retried image');
+            Object.defineProperty(img, 'naturalWidth', { value: 64 });
+            Object.defineProperty(img, 'naturalHeight', { value: 64 });
+            await act(async () => { img.dispatchEvent(new Event('load')); });
+
+            const recoveredText = document.querySelector('[data-image-viewer]')?.textContent ?? '';
+            expect(recoveredText).not.toContain('Image request timed out');
+        } finally {
+            jest.useRealTimers();
+            await act(async () => { root.unmount(); });
+            host.remove();
+            HTMLElement.prototype.getBoundingClientRect = measure;
+        }
+    });
+}
+
+test('a non-timeout load failure shows the failure hint and Retry, and a stalled remote image times out at 30s', async () => {
+    dom.window.happyDOM.setViewport({ width: 1407, height: 900 });
+    const measure = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function boundingRect(this: HTMLElement) {
+        return this.hasAttribute('data-image-area') ? new DOMRect(0, 0, 1407, 900) : measure.call(this);
+    };
+    jest.useFakeTimers();
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+
+    try {
+        const failedPicture = {
+            url: 'https://openchamber.test/api/fs/raw?path=%2Fbroken.png',
+            filename: 'broken.png',
+            protected: true,
+            load: () => Promise.reject(new Error('503 Service Unavailable')),
+        };
+        await act(async () => {
+            root.render(
+                <I18nProvider>
+                    <ToolOutputDialog popup={{ open: true, title: 'broken.png', content: '', image: { ...failedPicture, gallery: [failedPicture], index: 0 } }} onOpenChange={() => {}} isMobile={false} />
+                </I18nProvider>,
+            );
+        });
+        await act(async () => { await Promise.resolve(); });
+
+        const failedText = document.querySelector('[data-image-viewer]')?.textContent ?? '';
+        expect(failedText).toContain("Image couldn't load");
+        expect(failedText).toContain('Check your connection or try loading the image again.');
+        expect([...document.querySelectorAll('button')].some((button) => button.textContent?.includes('Retry'))).toBe(true);
+
+        const remotePicture = {
+            url: 'https://cdn.example.test/stalled.png',
+            filename: 'stalled.png',
+        };
+        await act(async () => {
+            root.render(
+                <I18nProvider>
+                    <ToolOutputDialog popup={{ open: true, title: 'stalled.png', content: '', image: { ...remotePicture, gallery: [remotePicture], index: 0 } }} onOpenChange={() => {}} isMobile={false} />
+                </I18nProvider>,
+            );
+        });
+        await act(async () => { await Promise.resolve(); });
+
+        expect(document.querySelector('[data-image-frame] img')?.getAttribute('src')).toBe('https://cdn.example.test/stalled.png');
+        await act(async () => {
+            jest.advanceTimersByTime(ASSET_READ_TIMEOUT_MS);
+            await Promise.resolve();
+        });
+
+        expect(document.querySelector('[data-image-frame] img')).toBeNull();
+        const remoteTimeoutText = document.querySelector('[data-image-viewer]')?.textContent ?? '';
+        expect(remoteTimeoutText).toContain('Image request timed out');
+        expect(remoteTimeoutText).toContain('No response within 30 seconds. Check your connection and try again.');
+
+        const retryButton = [...document.querySelectorAll('button')].find((button) => button.textContent?.includes('Retry'));
+        if (!retryButton) throw new Error('Missing Retry button for remote image');
+        await act(async () => {
+            retryButton.click();
+            await Promise.resolve();
+        });
+        expect(document.querySelector('[data-image-frame] img')?.getAttribute('src')).toBe('https://cdn.example.test/stalled.png');
+
+        // Closing and reopening a kept-mounted dialog after a timeout starts a fresh load instead of sticking on the old timeout.
+        await act(async () => {
+            jest.advanceTimersByTime(ASSET_READ_TIMEOUT_MS);
+            await Promise.resolve();
+        });
+        expect(document.querySelector('[data-image-viewer]')?.textContent ?? '').toContain('Image request timed out');
+        const reopenPopup = { open: false, title: 'stalled.png', content: '', image: { ...remotePicture, gallery: [remotePicture], index: 0 } };
+        await act(async () => {
+            root.render(
+                <I18nProvider>
+                    <ToolOutputDialog popup={reopenPopup} onOpenChange={() => {}} isMobile={false} />
+                </I18nProvider>,
+            );
+        });
+        await act(async () => {
+            root.render(
+                <I18nProvider>
+                    <ToolOutputDialog popup={{ ...reopenPopup, open: true }} onOpenChange={() => {}} isMobile={false} />
+                </I18nProvider>,
+            );
+        });
+        await act(async () => { await Promise.resolve(); });
+        expect(document.querySelector('[data-image-frame] img')?.getAttribute('src')).toBe('https://cdn.example.test/stalled.png');
+        expect(document.querySelector('[data-image-viewer]')?.textContent ?? '').not.toContain('Image request timed out');
+
+        // A previously sized remote image still enforces the 30s timeout when reopened or retried.
+        const flakyImg = document.querySelector('[data-image-frame] img');
+        if (!flakyImg) throw new Error('Missing remote image');
+        Object.defineProperty(flakyImg, 'naturalWidth', { value: 640 });
+        Object.defineProperty(flakyImg, 'naturalHeight', { value: 480 });
+        await act(async () => { flakyImg.dispatchEvent(new Event('load')); });
+
+        await act(async () => {
+            root.render(
+                <I18nProvider>
+                    <ToolOutputDialog popup={reopenPopup} onOpenChange={() => {}} isMobile={false} />
+                </I18nProvider>,
+            );
+        });
+        await act(async () => {
+            root.render(
+                <I18nProvider>
+                    <ToolOutputDialog popup={{ ...reopenPopup, open: true }} onOpenChange={() => {}} isMobile={false} />
+                </I18nProvider>,
+            );
+        });
+        await act(async () => { await Promise.resolve(); });
+        await act(async () => {
+            jest.advanceTimersByTime(ASSET_READ_TIMEOUT_MS);
+            await Promise.resolve();
+        });
+        expect(document.querySelector('[data-image-viewer]')?.textContent ?? '').toContain('Image request timed out');
+    } finally {
+        jest.useRealTimers();
+        await act(async () => { root.unmount(); });
+        host.remove();
+        HTMLElement.prototype.getBoundingClientRect = measure;
+    }
+});

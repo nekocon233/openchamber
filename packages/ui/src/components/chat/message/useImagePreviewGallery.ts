@@ -29,6 +29,7 @@ export type ImagePreviewGallery = {
     recordSize: (url: string, size: ImageSize) => void;
     bytesOf: (index: number) => Blob | undefined;
     bytesFailed: (index: number) => boolean;
+    bytesTimedOut: (index: number) => boolean;
     bytesTooLarge: (index: number) => boolean;
     requestBytes: (index: number) => void;
     retryBytes: (index: number) => void;
@@ -108,6 +109,6 @@ export function useImagePreviewGallery(image: PopupImage | undefined, open: bool
     if (!session || !current) return null;
     return {
         items: session.items, index: session.index, current, select, view: session.view, setView, sizeOf, recordSize,
-        bytesOf, bytesFailed: loads.failed, bytesTooLarge: loads.tooLarge, requestBytes: loads.request, retryBytes: loads.retry, download, share, shareSheetOpen,
+        bytesOf, bytesFailed: loads.failed, bytesTimedOut: loads.timedOut, bytesTooLarge: loads.tooLarge, requestBytes: loads.request, retryBytes: loads.retry, download, share, shareSheetOpen,
     };
 }

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { runtimeFetch } from '@/lib/runtime-fetch';
-import { readAssetBlob } from '@/lib/runtime-asset';
+import { readAssetBlob, withAssetReadTimeout } from '@/lib/runtime-asset';
 import { getRuntimeUrlResolver, type RuntimeUrlResolver } from '@/lib/runtime-url';
 import { isFilePathWithinDirectory, normalizeFilePath, toAbsoluteFilePath } from '@/lib/path-utils';
 import { rawFileParameters } from './fileDownloadLink';
@@ -148,26 +148,28 @@ export const prepareLocalMarkdownImages = async ({
   }
   if (cached) cache.delete(key);
 
-  const response = await runtimeFetch(
-    `/api/openchamber/sessions/${encodeURIComponent(sessionId)}/markdown-image-grants`,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ directory, messageId, callId, sources }),
-      directory,
-      signal,
-    },
-  );
-  if (!response.ok) throw new ImageGrantRequestError(response.status);
-  const payload = await response.json() as {
-    results?: Array<{
-      source?: string;
-      status?: string;
-      path?: string;
-      outsideFileGrant?: string;
-      expiresAt?: number;
-    }>;
-  };
+  const payload = await withAssetReadTimeout(signal, async (requestSignal) => {
+    const response = await runtimeFetch(
+      `/api/openchamber/sessions/${encodeURIComponent(sessionId)}/markdown-image-grants`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ directory, messageId, callId, sources }),
+        directory,
+        signal: requestSignal,
+      },
+    );
+    if (!response.ok) throw new ImageGrantRequestError(response.status);
+    return await response.json() as {
+      results?: Array<{
+        source?: string;
+        status?: string;
+        path?: string;
+        outsideFileGrant?: string;
+        expiresAt?: number;
+      }>;
+    };
+  });
   const prepared = new Map<string, PreparedMarkdownImage>();
   for (const result of payload.results ?? []) {
     if (!result.source) continue;
@@ -213,11 +215,11 @@ export const resolveMarkdownImageSource = async (
   throw new Error('Local image has not been prepared');
 };
 
-const loadRawImageBlob = async (
+const loadRawImageBlob = (
   query: { path: string; directory: string; allowOutsideWorkspace?: string; outsideFileGrant?: string; workspaceImage?: string },
   signal: AbortSignal,
-): Promise<Blob> => {
-  const response = await runtimeFetch('/api/fs/raw', { query, signal });
+): Promise<Blob> => withAssetReadTimeout(signal, async (requestSignal) => {
+  const response = await runtimeFetch('/api/fs/raw', { query, signal: requestSignal });
   if (!response.ok) throw new Error(`Unable to load image (${response.status})`);
 
   const mimeType = (response.headers.get('content-type') ?? '').split(';', 1)[0]?.toLowerCase() ?? '';
@@ -226,11 +228,11 @@ const loadRawImageBlob = async (
     throw new Error('Image is too large');
   }
 
-  const blob = await readAssetBlob(response, MAX_MARKDOWN_IMAGE_BYTES, signal);
+  const blob = await readAssetBlob(response, MAX_MARKDOWN_IMAGE_BYTES, requestSignal);
   await validateImageBlob(blob, mimeType);
-  throwIfAborted(signal);
+  throwIfAborted(requestSignal);
   return blob;
-};
+});
 
 const loadRawImageAsDataUrl = async (
   query: { path: string; directory: string; allowOutsideWorkspace?: string; outsideFileGrant?: string },
@@ -272,8 +274,8 @@ const insideWorkspace = (file: string, directory: string) => posixRoot(directory
   ? file.startsWith(directory.replace(/\/$/, '') + '/') && !file.split('/').includes('..')
   : isFilePathWithinDirectory(file, directory, { preserveWhitespace: true });
 
-const loadWorkspaceImage = async (source: string, directory: string, signal: AbortSignal): Promise<Blob> => {
-  throwIfAborted(signal);
+const loadWorkspaceImage = (source: string, directory: string, signal: AbortSignal): Promise<Blob> => withAssetReadTimeout(signal, async (requestSignal) => {
+  throwIfAborted(requestSignal);
   const resolver = getRuntimeUrlResolver();
   const raw = rawFileParameters(source);
   const localPath = raw ? raw.get('path') : parseLocalImagePath(source);
@@ -292,13 +294,13 @@ const loadWorkspaceImage = async (source: string, directory: string, signal: Abo
   const bridge = raw && isVSCodeRuntime() ? { workspaceImage: 'true' } : {};
   const statResponse = await runtimeFetch('/api/fs/stat', {
     query: { path: absolutePath, directory, optional: 'true', ...bridge },
-    signal,
+    signal: requestSignal,
   });
   if (!statResponse.ok) throw new Error(`Unable to inspect image (${statResponse.status})`);
   const stat = workspaceImageStat.parse(await statResponse.json());
   if (stat.size > MAX_MARKDOWN_IMAGE_BYTES) throw new Error('Image is too large');
   const checkRuntime = () => {
-    throwIfAborted(signal);
+    throwIfAborted(requestSignal);
     if (getRuntimeUrlResolver() !== resolver) throw new DOMException('Runtime changed', 'AbortError');
   };
   checkRuntime();
@@ -306,14 +308,14 @@ const loadWorkspaceImage = async (source: string, directory: string, signal: Abo
     if (!stat.path) throw new Error('Image path is unavailable');
     if (!insideWorkspace(stat.path, directory)) {
       if (bridge.workspaceImage) throw new Error('Image path is outside the active workspace');
-      const root = await canonicalWorkspace(directory, signal);
+      const root = await canonicalWorkspace(directory, requestSignal);
       checkRuntime();
       if (!insideWorkspace(stat.path, root)) throw new Error('Image path is outside the active workspace');
     }
-    return loadRawImageBlob({ path: stat.path, directory, ...bridge }, signal);
+    return loadRawImageBlob({ path: stat.path, directory, ...bridge }, requestSignal);
   }
-  return loadRawImageBlob({ path: absolutePath, directory }, signal);
-};
+  return loadRawImageBlob({ path: absolutePath, directory }, requestSignal);
+});
 
 export const resolveWorkspaceMarkdownImageSource = async (
   source: string,
@@ -334,25 +336,25 @@ export const getPreparedMarkdownImageUrl = (
   },
   );
 
-export const loadMessageImageBlob = async ({ source, directory, sessionId, messageId, signal }: {
+export const loadMessageImageBlob = ({ source, directory, sessionId, messageId, signal }: {
   source: string;
   directory: string;
   sessionId: string;
   messageId: string;
   signal: AbortSignal;
-}): Promise<Blob> => {
+}): Promise<Blob> => withAssetReadTimeout(signal, async (requestSignal) => {
   const resolver = getRuntimeUrlResolver();
-  const prepared = (await prepareLocalMarkdownImages({ sources: [source], directory, sessionId, messageId, signal })).get(source);
+  const prepared = (await prepareLocalMarkdownImages({ sources: [source], directory, sessionId, messageId, signal: requestSignal })).get(source);
   if (getRuntimeUrlResolver() !== resolver) throw new DOMException('Runtime changed', 'AbortError');
-  if (prepared?.status === 'missing' && rawFileParameters(source)) return loadWorkspaceImage(source, directory, signal);
+  if (prepared?.status === 'missing' && rawFileParameters(source)) return loadWorkspaceImage(source, directory, requestSignal);
   if (prepared?.status !== 'ready') throw new Error('Image is unavailable');
   return loadRawImageBlob({
     path: prepared.path,
     directory,
     allowOutsideWorkspace: prepared.outsideFileGrant ? 'true' : undefined,
     outsideFileGrant: prepared.outsideFileGrant,
-  }, signal);
-};
+  }, requestSignal);
+});
 
 export const loadPreparedImageAsDataUrl = (
   image: Extract<PreparedMarkdownImage, { status: 'ready' }>,

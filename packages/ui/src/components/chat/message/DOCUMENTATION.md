@@ -256,7 +256,10 @@ turn projection and scroll-follow policy.
   instead of being decoded, with Download where the viewer holds the bytes. A
   protected picture is read only up to that limit (`AssetTooLargeError`), so
   it gets the same state without Download, never a Retry that would fail the
-  same way, and its thumbnail shows the image icon like a failed one.
+  same way, and its thumbnail shows the image icon like a failed one. Protected
+  loads and remote viewer image elements time out after 30 seconds
+  (`ASSET_READ_TIMEOUT_MS`), distinguish timeout from other load failures with
+  a retry hint, and offer Retry in both the card and phone viewers.
 - The thumbnail strip draws each thumbnail once into a small bitmap, at most
   three decoding at a time, and drops it when it scrolls far off, so a long
   gallery never keeps full-size decodes. The strip is one tab stop; arrows,

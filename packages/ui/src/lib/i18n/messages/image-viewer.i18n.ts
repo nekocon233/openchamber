@@ -47,6 +47,9 @@ export const imageViewerI18n = {
     'chat.imageViewer.position': "{name}, {position} of {count}",
     'chat.imageViewer.zoomLevel': "Zoom {percent}",
     'chat.imageViewer.tooLarge': "This picture is too large to preview",
+    'chat.imageViewer.loadTimedOut': "Image request timed out",
+    'chat.imageViewer.loadTimedOutHint': "No response within 30 seconds. Check your connection and try again.",
+    'chat.imageViewer.loadFailedHint': "Check your connection or try loading the image again.",
   },
   ar: {
     'chat.videoViewer.share.ready': "الفيديو جاهز. اضغط على مشاركة مرة أخرى.",
@@ -96,6 +99,9 @@ export const imageViewerI18n = {
     'chat.imageViewer.position': "{name}، {position} من {count}",
     'chat.imageViewer.zoomLevel': "التكبير {percent}",
     'chat.imageViewer.tooLarge': "هذه الصورة أكبر من أن تُعرض",
+    'chat.imageViewer.loadTimedOut': "انتهت مهلة تحميل الصورة",
+    'chat.imageViewer.loadTimedOutHint': "لم تصل استجابة خلال 30 ثانية. تحقق من اتصالك ثم حاول مرة أخرى.",
+    'chat.imageViewer.loadFailedHint': "تحقق من اتصالك أو حاول تحميل الصورة مرة أخرى.",
   },
   de: {
     'chat.videoViewer.share.ready': "Das Video ist bereit. Tippe erneut auf Teilen.",
@@ -145,6 +151,9 @@ export const imageViewerI18n = {
     'chat.imageViewer.position': "{name}, {position} von {count}",
     'chat.imageViewer.zoomLevel': "Zoom {percent}",
     'chat.imageViewer.tooLarge': "Dieses Bild ist zu groß für die Vorschau",
+    'chat.imageViewer.loadTimedOut': "Zeitüberschreitung beim Laden des Bildes",
+    'chat.imageViewer.loadTimedOutHint': "Keine Antwort innerhalb von 30 Sekunden. Prüfe deine Verbindung und versuche es erneut.",
+    'chat.imageViewer.loadFailedHint': "Prüfe deine Verbindung oder lade das Bild noch einmal.",
   },
   es: {
     'chat.videoViewer.share.ready': "El vídeo está listo. Pulsa Compartir otra vez.",
@@ -194,6 +203,9 @@ export const imageViewerI18n = {
     'chat.imageViewer.position': "{name}, {position} de {count}",
     'chat.imageViewer.zoomLevel': "Zoom {percent}",
     'chat.imageViewer.tooLarge': "Esta imagen es demasiado grande para la vista previa",
+    'chat.imageViewer.loadTimedOut': "Se agotó el tiempo de carga de la imagen",
+    'chat.imageViewer.loadTimedOutHint': "No hubo respuesta en 30 segundos. Comprueba tu conexión e inténtalo de nuevo.",
+    'chat.imageViewer.loadFailedHint': "Comprueba tu conexión o vuelve a cargar la imagen.",
   },
   fr: {
     'chat.videoViewer.share.ready': "La vidéo est prête. Appuyez de nouveau sur Partager.",
@@ -243,6 +255,9 @@ export const imageViewerI18n = {
     'chat.imageViewer.position': "{name}, {position} sur {count}",
     'chat.imageViewer.zoomLevel': "Zoom {percent}",
     'chat.imageViewer.tooLarge': "Cette image est trop grande pour l’aperçu",
+    'chat.imageViewer.loadTimedOut': "Délai de chargement de l’image dépassé",
+    'chat.imageViewer.loadTimedOutHint': "Aucune réponse sous 30 secondes. Vérifiez votre connexion et réessayez.",
+    'chat.imageViewer.loadFailedHint': "Vérifiez votre connexion ou rechargez l’image.",
   },
   gl: {
     'chat.videoViewer.share.ready': "O vídeo está listo. Preme Compartir outra vez.",
@@ -292,6 +307,9 @@ export const imageViewerI18n = {
     'chat.imageViewer.position': "{name}, {position} de {count}",
     'chat.imageViewer.zoomLevel': "Zoom {percent}",
     'chat.imageViewer.tooLarge': "Esta imaxe é grande de máis para a vista previa",
+    'chat.imageViewer.loadTimedOut': "Esgotouse o tempo de carga da imaxe",
+    'chat.imageViewer.loadTimedOutHint': "Non houbo resposta en 30 segundos. Comproba a conexión e téntao de novo.",
+    'chat.imageViewer.loadFailedHint': "Comproba a conexión ou volve cargar a imaxe.",
   },
   he: {
     'chat.videoViewer.share.ready': "הסרטון מוכן. יש להקיש שוב על שיתוף.",
@@ -341,6 +359,9 @@ export const imageViewerI18n = {
     'chat.imageViewer.position': "{name}, {position} מתוך {count}",
     'chat.imageViewer.zoomLevel': "זום {percent}",
     'chat.imageViewer.tooLarge': "התמונה הזו גדולה מדי לתצוגה מקדימה",
+    'chat.imageViewer.loadTimedOut': "פג הזמן לטעינת התמונה",
+    'chat.imageViewer.loadTimedOutHint': "לא התקבלה תגובה בתוך 30 שניות. בדקו את החיבור ונסו שוב.",
+    'chat.imageViewer.loadFailedHint': "בדקו את החיבור או נסו לטעון את התמונה שוב.",
   },
   it: {
     'chat.videoViewer.share.ready': "Il video è pronto. Tocca di nuovo Condividi.",
@@ -390,6 +411,9 @@ export const imageViewerI18n = {
     'chat.imageViewer.position': "{name}, {position} di {count}",
     'chat.imageViewer.zoomLevel': "Zoom {percent}",
     'chat.imageViewer.tooLarge': "Questa immagine è troppo grande per l’anteprima",
+    'chat.imageViewer.loadTimedOut': "Tempo scaduto per il caricamento dell’immagine",
+    'chat.imageViewer.loadTimedOutHint': "Nessuna risposta entro 30 secondi. Controlla la connessione e riprova.",
+    'chat.imageViewer.loadFailedHint': "Controlla la connessione o prova a ricaricare l’immagine.",
   },
   ja: {
     'chat.videoViewer.share.ready': "動画の準備ができました。もう一度「共有」を押してください。",
@@ -439,6 +463,9 @@ export const imageViewerI18n = {
     'chat.imageViewer.position': "{name}、{count} 件中 {position} 件目",
     'chat.imageViewer.zoomLevel': "ズーム {percent}",
     'chat.imageViewer.tooLarge': "この画像は大きすぎてプレビューできません",
+    'chat.imageViewer.loadTimedOut': "画像の読み込みがタイムアウトしました",
+    'chat.imageViewer.loadTimedOutHint': "30秒以内に応答がありませんでした。接続を確認してもう一度お試しください。",
+    'chat.imageViewer.loadFailedHint': "接続を確認するか、画像をもう一度読み込んでください。",
   },
   ko: {
     'chat.videoViewer.share.ready': "동영상이 준비되었습니다. 공유를 다시 누르세요.",
@@ -488,6 +515,9 @@ export const imageViewerI18n = {
     'chat.imageViewer.position': "{name}, {count}개 중 {position}번째",
     'chat.imageViewer.zoomLevel': "확대/축소 {percent}",
     'chat.imageViewer.tooLarge': "이 이미지는 너무 커서 미리 볼 수 없습니다",
+    'chat.imageViewer.loadTimedOut': "이미지 요청 시간이 초과되었습니다",
+    'chat.imageViewer.loadTimedOutHint': "30초 안에 응답이 없었습니다. 연결을 확인한 뒤 다시 시도하세요.",
+    'chat.imageViewer.loadFailedHint': "연결을 확인하거나 이미지를 다시 불러오세요.",
   },
   nl: {
     'chat.videoViewer.share.ready': "De video is klaar. Tik nog een keer op Delen.",
@@ -537,6 +567,9 @@ export const imageViewerI18n = {
     'chat.imageViewer.position': "{name}, {position} van {count}",
     'chat.imageViewer.zoomLevel': "Zoom {percent}",
     'chat.imageViewer.tooLarge': "Deze afbeelding is te groot voor een voorbeeld",
+    'chat.imageViewer.loadTimedOut': "Time-out bij laden van afbeelding",
+    'chat.imageViewer.loadTimedOutHint': "Geen antwoord binnen 30 seconden. Controleer je verbinding en probeer het opnieuw.",
+    'chat.imageViewer.loadFailedHint': "Controleer je verbinding of probeer de afbeelding opnieuw te laden.",
   },
   pl: {
     'chat.videoViewer.share.ready': "Film jest gotowy. Naciśnij ponownie Udostępnij.",
@@ -586,6 +619,9 @@ export const imageViewerI18n = {
     'chat.imageViewer.position': "{name}, {position} z {count}",
     'chat.imageViewer.zoomLevel': "Powiększenie {percent}",
     'chat.imageViewer.tooLarge': "Ten obraz jest za duży, aby go wyświetlić",
+    'chat.imageViewer.loadTimedOut': "Przekroczono czas ładowania obrazu",
+    'chat.imageViewer.loadTimedOutHint': "Brak odpowiedzi w ciągu 30 sekund. Sprawdź połączenie i spróbuj ponownie.",
+    'chat.imageViewer.loadFailedHint': "Sprawdź połączenie lub spróbuj załadować obraz ponownie.",
   },
   'pt-BR': {
     'chat.videoViewer.share.ready': "O vídeo está pronto. Toque em Compartilhar de novo.",
@@ -635,6 +671,9 @@ export const imageViewerI18n = {
     'chat.imageViewer.position': "{name}, {position} de {count}",
     'chat.imageViewer.zoomLevel': "Zoom {percent}",
     'chat.imageViewer.tooLarge': "Esta imagem é grande demais para a pré-visualização",
+    'chat.imageViewer.loadTimedOut': "Tempo esgotado ao carregar a imagem",
+    'chat.imageViewer.loadTimedOutHint': "Sem resposta em 30 segundos. Verifique sua conexão e tente novamente.",
+    'chat.imageViewer.loadFailedHint': "Verifique sua conexão ou tente carregar a imagem novamente.",
   },
   tr: {
     'chat.videoViewer.share.ready': "Video hazır. Paylaş düğmesine tekrar dokunun.",
@@ -684,6 +723,9 @@ export const imageViewerI18n = {
     'chat.imageViewer.position': "{name}, {count} görselden {position}.",
     'chat.imageViewer.zoomLevel': "Yakınlaştırma {percent}",
     'chat.imageViewer.tooLarge': "Bu görsel önizleme için çok büyük",
+    'chat.imageViewer.loadTimedOut': "Görsel isteği zaman aşımına uğradı",
+    'chat.imageViewer.loadTimedOutHint': "30 saniye içinde yanıt alınamadı. Bağlantınızı kontrol edip tekrar deneyin.",
+    'chat.imageViewer.loadFailedHint': "Bağlantınızı kontrol edin veya görseli yeniden yüklemeyi deneyin.",
   },
   uk: {
     'chat.videoViewer.share.ready': "Відео готове. Натисніть кнопку «Поділитися» ще раз.",
@@ -733,6 +775,9 @@ export const imageViewerI18n = {
     'chat.imageViewer.position': "{name}, {position} з {count}",
     'chat.imageViewer.zoomLevel': "Масштаб {percent}",
     'chat.imageViewer.tooLarge': "Це зображення завелике для перегляду",
+    'chat.imageViewer.loadTimedOut': "Час очікування завантаження зображення минув",
+    'chat.imageViewer.loadTimedOutHint': "Немає відповіді протягом 30 секунд. Перевірте з’єднання та спробуйте ще раз.",
+    'chat.imageViewer.loadFailedHint': "Перевірте з’єднання або спробуйте завантажити зображення ще раз.",
   },
   'zh-CN': {
     'chat.videoViewer.share.ready': "视频已准备好。请再次点按“分享”。",
@@ -782,6 +827,9 @@ export const imageViewerI18n = {
     'chat.imageViewer.position': "{name}，第 {position} 张，共 {count} 张",
     'chat.imageViewer.zoomLevel': "缩放 {percent}",
     'chat.imageViewer.tooLarge': "这张图片太大，无法预览",
+    'chat.imageViewer.loadTimedOut': "图片加载超时",
+    'chat.imageViewer.loadTimedOutHint': "30 秒内未收到响应，请检查网络连接后重试。",
+    'chat.imageViewer.loadFailedHint': "请检查网络连接，或重新加载图片。",
   },
   'zh-TW': {
     'chat.videoViewer.share.ready': "影片已準備好。請再點一次「分享」。",
@@ -831,5 +879,8 @@ export const imageViewerI18n = {
     'chat.imageViewer.position': "{name}，第 {position} 張，共 {count} 張",
     'chat.imageViewer.zoomLevel': "縮放 {percent}",
     'chat.imageViewer.tooLarge': "這張圖片太大，無法預覽",
+    'chat.imageViewer.loadTimedOut': "圖片載入逾時",
+    'chat.imageViewer.loadTimedOutHint': "30 秒內未收到回應，請檢查網路連線後重試。",
+    'chat.imageViewer.loadFailedHint': "請檢查網路連線，或重新載入圖片。",
   },
 } as const;

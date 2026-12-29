@@ -151,9 +151,10 @@ export class MarkdownMediaOwner {
     if (!this.batch || refresh) {
       if (refresh && this.refreshing) this.batch = this.refreshing;
       else {
-        this.batch = prepareLocalMarkdownImages({ sources: sources.filter(isLocalMarkdownImageSource), directory, sessionId, messageId, signal });
+        const pending = prepareLocalMarkdownImages({ sources: sources.filter(isLocalMarkdownImageSource), directory, sessionId, messageId, signal });
+        this.batch = pending;
+        void pending.catch(() => { if (this.batch === pending) this.batch = undefined; });
         if (refresh) {
-          const pending = this.batch;
           this.refreshing = pending;
           void pending.finally(() => { if (this.refreshing === pending) this.refreshing = undefined; }).catch(() => {});
         }

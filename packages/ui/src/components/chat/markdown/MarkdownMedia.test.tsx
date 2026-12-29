@@ -1097,4 +1097,46 @@ describe('React-owned Markdown media', () => {
       if (timeoutDescriptor) Object.defineProperty(AbortSignal, 'timeout', timeoutDescriptor);
     }
   });
+
+  test('clears a failed grant batch so a later lazy image in the same message retries the grant', async () => {
+    const original = globalThis.fetch;
+    let grantCalls = 0;
+    globalThis.fetch = (input, init) => {
+      const url = String(input);
+      if (url.includes('/markdown-image-grants')) {
+        grantCalls += 1;
+        if (grantCalls === 1) return Promise.reject(new Error('503 temporary failure'));
+        return Promise.resolve(Response.json({
+          results: [
+            { source: 'first-lazy.png', status: 'ready', path: '/repo/first-lazy.png' },
+            { source: 'second-lazy.png', status: 'ready', path: '/repo/second-lazy.png' },
+          ],
+        }));
+      }
+      return original(input, init);
+    };
+    const owner = new MarkdownMediaOwner({
+      mode: 'assistant',
+      directory: '/repo',
+      sessionId: 'ses-batch-retry',
+      messageId: 'msg-batch-retry',
+    });
+    owner.connect();
+    const unregisterFirst = owner.register('first-lazy.png');
+    const unregisterSecond = owner.register('second-lazy.png');
+    try {
+      await expect(owner.resolve('first-lazy.png')).rejects.toThrow('503 temporary failure');
+      expect(grantCalls).toBe(1);
+
+      const resolved = await owner.resolve('second-lazy.png');
+      expect(grantCalls).toBe(2);
+      expect(resolved).toContain('/api/fs/raw');
+      expect(resolved).toContain('second-lazy.png');
+    } finally {
+      unregisterFirst();
+      unregisterSecond();
+      owner.dispose();
+      globalThis.fetch = original;
+    }
+  });
 });

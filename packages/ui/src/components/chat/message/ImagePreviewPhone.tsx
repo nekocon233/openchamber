@@ -96,18 +96,26 @@ const NeighbourPage: React.FC<{
 
 export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, editor, onOpenChange, onOpenChangeComplete, returnFocus, gallery }) => {
     const { t, direction } = useI18n();
-    const { items, index, current, select, view, setView, sizeOf, recordSize, bytesOf, bytesFailed, requestBytes, retryBytes, bytesTooLarge, download, share, shareSheetOpen } = gallery;
+    const { items, index, current, select, view, setView, sizeOf, recordSize, bytesOf, bytesFailed, bytesTimedOut, requestBytes, retryBytes, bytesTooLarge, download, share, shareSheetOpen } = gallery;
     const natural = sizeOf(current.url);
     const [chromeHidden, setChromeHidden] = React.useState(false);
+    const [attempt, setAttempt] = React.useState(0);
+    const [failedKey, setFailedKey] = React.useState<string | null>(null);
+    const [timedOutKey, setTimedOutKey] = React.useState<string | null>(null);
+    const [tooLargeKey, setTooLargeKey] = React.useState<string | null>(null);
     const [wasOpen, setWasOpen] = React.useState(popup.open);
     if (popup.open !== wasOpen) {
         setWasOpen(popup.open);
-        if (popup.open) setChromeHidden(false);
+        if (popup.open) {
+            setChromeHidden(false);
+            setFailedKey(null);
+            setTimedOutKey(null);
+            setTooLargeKey(null);
+            setAttempt((value) => value + 1);
+        }
     }
     const [headerRef, headerSize] = useElementSize<HTMLDivElement>();
     const [bottomBarRef, bottomBarSize] = useElementSize<HTMLDivElement>();
-    const [attempt, setAttempt] = React.useState(0);
-    const [failedKey, setFailedKey] = React.useState<string | null>(null);
     const stageRef = React.useRef<ImageStage | null>(null);
     stageRef.current ??= new ImageStage({ scale: 1, x: 0, y: 0 });
     const stage = stageRef.current;
@@ -116,8 +124,8 @@ export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, editor, 
     const title = labelOf(index);
     const currentBytes = bytesOf(index);
     const loadKey = `${current.url}:${attempt}`;
-    const failed = failedKey === loadKey || bytesFailed(index);
-    const [tooLargeKey, setTooLargeKey] = React.useState<string | null>(null);
+    const timedOut = timedOutKey === loadKey || bytesTimedOut(index);
+    const failed = failedKey === loadKey || bytesFailed(index) || timedOut;
     const tooLarge = tooLargeKey === loadKey || bytesTooLarge(index) || exceedsPreviewLimits(currentBytes);
     const canAnnotate = natural !== null && !failed && !tooLarge && canExportPicture(current, currentBytes);
     const afterOpen = useShownAfterFrame(popup.open);
@@ -390,6 +398,7 @@ export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, editor, 
 
     const retry = () => {
         setFailedKey(null);
+        setTimedOutKey(null);
         setAttempt((value) => value + 1);
         if (current.protected) retryBytes(index);
     };
@@ -403,10 +412,11 @@ export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, editor, 
 
     const chromeClass = cn('transition-opacity duration-150 ease-out motion-reduce:transition-none', chromeHidden && 'pointer-events-none opacity-0');
 
-    const announcement = failed ? t('common.image.loadFailed')
-        : tooLarge ? t('chat.imageViewer.tooLarge')
-            : view !== null ? t('chat.imageViewer.zoomLevel', { percent: percentLabel(view.scale) })
-                : t('chat.imageViewer.position', { name: title, position: index + 1, count: items.length });
+    const announcement = timedOut ? t('chat.imageViewer.loadTimedOut')
+        : failed ? t('common.image.loadFailed')
+            : tooLarge ? t('chat.imageViewer.tooLarge')
+                : view !== null ? t('chat.imageViewer.zoomLevel', { percent: percentLabel(view.scale) })
+                    : t('chat.imageViewer.position', { name: title, position: index + 1, count: items.length });
 
     return (
         <Dialog open={popup.open} onOpenChange={(next) => { if (!next) close(); }} onOpenChangeComplete={onOpenChangeComplete}>
@@ -439,9 +449,17 @@ export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, editor, 
                                             bytes={currentBytes}
                                             alt={title}
                                             attempt={attempt}
+                                            active={popup.open}
                                             className={natural ? undefined : 'invisible object-contain'}
                                             onLoad={onLoad}
-                                            onError={() => setFailedKey(loadKey)}
+                                            onError={() => {
+                                                setTimedOutKey(null);
+                                                setFailedKey(loadKey);
+                                            }}
+                                            onTimeout={() => {
+                                                setTimedOutKey(loadKey);
+                                                setFailedKey(loadKey);
+                                            }}
                                         />
                                         {natural && (editor.active || editor.dirty) && <ImageAnnotationCanvas editor={editor} size={natural} fit={fit} scale={shown.scale} />}
                                     </div>
@@ -488,7 +506,8 @@ export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, editor, 
                             <ContentState
                                 className="absolute inset-0"
                                 icon={<Icon name="image" className="size-10 text-muted-foreground" />}
-                                title={t('common.image.loadFailed')}
+                                title={timedOut ? t('chat.imageViewer.loadTimedOut') : t('common.image.loadFailed')}
+                                description={timedOut ? t('chat.imageViewer.loadTimedOutHint') : t('chat.imageViewer.loadFailedHint')}
                                 actions={(
                                     <Button type="button" variant="outline" size="sm" onClick={retry}>
                                         <Icon name="refresh" className="size-4" />

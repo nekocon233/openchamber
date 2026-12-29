@@ -13,7 +13,7 @@ import { directoryKeyOn, locationOf, routesToUpstream, upstreamKeyOf } from '@/l
 import type { SessionImage } from '@/lib/opencode/session-images';
 import { isFilePathWithinDirectory } from '@/lib/path-utils';
 import { requestMessageFocus } from '@/lib/router/messageFocus';
-import { readAssetBlob } from '@/lib/runtime-asset';
+import { readAssetBlob, withAssetReadTimeout } from '@/lib/runtime-asset';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { loadMessageImageBlob } from '../markdown/markdownImageAssets';
@@ -43,19 +43,19 @@ function picture(image: SessionImage, directory: string, sessionId: string) {
   return {
     url: `session-image:${image.id}:${image.updated}`, filename: image.name, mimeType: image.mime, size: image.bytes,
     protected: true,
-    load: async (signal: AbortSignal = new AbortController().signal) => {
-      signal.throwIfAborted();
+    load: (signal?: AbortSignal) => withAssetReadTimeout(signal, async (requestSignal) => {
+      requestSignal.throwIfAborted();
       if (!current()) throw new DOMException('Runtime changed', 'AbortError');
-      if (source.kind === 'bytes') return source.load(signal);
+      if (source.kind === 'bytes') return source.load(requestSignal);
       const path = directoryKeyOn(locationOf(directory), source.path);
       if (!routesToUpstream(path, upstreamKeyOf(directory))) throw new Error('Wrong image location');
       if (!isFilePathWithinDirectory(path, directory)) {
-        return loadMessageImageBlob({ source: source.reference ?? source.path, sessionId, directory, messageId: image.messageId, signal });
+        return loadMessageImageBlob({ source: source.reference ?? source.path, sessionId, directory, messageId: image.messageId, signal: requestSignal });
       }
-      const response = await runtimeFetch('/api/fs/raw', { directory, query: { directory, path }, signal });
+      const response = await runtimeFetch('/api/fs/raw', { directory, query: { directory, path }, signal: requestSignal });
       if (!response.ok || !response.headers.get('content-type')?.startsWith('image/')) throw new Error('Image unavailable');
-      return readAssetBlob(response, 50 * 1024 * 1024, signal);
-    },
+      return readAssetBlob(response, 50 * 1024 * 1024, requestSignal);
+    }),
   } satisfies PopupImageSource;
 }
 

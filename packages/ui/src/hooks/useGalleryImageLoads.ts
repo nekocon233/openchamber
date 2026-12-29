@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { AssetTooLargeError } from '@/lib/runtime-asset';
+import { AssetTimeoutError, AssetTooLargeError, withAssetReadTimeout } from '@/lib/runtime-asset';
 import { subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 
 type Loadable = { protected?: boolean; load?: (signal?: AbortSignal) => Promise<Blob> };
@@ -9,18 +9,20 @@ type Loads = {
     items: readonly Loadable[] | null;
     blobs: ReadonlyMap<number, Blob>;
     failed: ReadonlySet<number>;
+    timedOut: ReadonlySet<number>;
     tooLarge: ReadonlySet<number>;
 };
 
 export type GalleryImageLoads = {
     blobOf: (index: number) => Blob | undefined;
     failed: (index: number) => boolean;
+    timedOut: (index: number) => boolean;
     tooLarge: (index: number) => boolean;
     request: (index: number) => void;
     retry: (index: number) => void;
 };
 
-const EMPTY: Loads = { items: null, blobs: new Map(), failed: new Set(), tooLarge: new Set() };
+const EMPTY: Loads = { items: null, blobs: new Map(), failed: new Set(), timedOut: new Set(), tooLarge: new Set() };
 
 export function useGalleryImageLoads(items: readonly Loadable[] | null, current: number, open: boolean, neighbours: boolean): GalleryImageLoads {
     const [stored, setStored] = React.useState<Loads>(EMPTY);
@@ -44,7 +46,8 @@ export function useGalleryImageLoads(items: readonly Loadable[] | null, current:
         if (!item?.protected || !item.load || state.blobs.has(index) || state.failed.has(index) || state.tooLarge.has(index) || inFlightRef.current.has(index)) return;
         const controller = new AbortController();
         inFlightRef.current.set(index, controller);
-        item.load(controller.signal).then((blob) => {
+        const load = item.load;
+        withAssetReadTimeout(controller.signal, (requestSignal) => load(requestSignal)).then((blob) => {
             if (controller.signal.aborted) return;
             setStored((previous) => {
                 if (previous.items !== owner) return previous;
@@ -59,6 +62,11 @@ export function useGalleryImageLoads(items: readonly Loadable[] | null, current:
                 if (error instanceof AssetTooLargeError) return { ...previous, tooLarge: new Set(previous.tooLarge).add(index) };
                 const failed = new Set(previous.failed);
                 failed.add(index);
+                if (error instanceof AssetTimeoutError) {
+                    const timedOut = new Set(previous.timedOut);
+                    timedOut.add(index);
+                    return { ...previous, failed, timedOut };
+                }
                 return { ...previous, failed };
             });
         }).finally(() => {
@@ -72,13 +80,20 @@ export function useGalleryImageLoads(items: readonly Loadable[] | null, current:
         setStored((previous) => {
             const failed = new Set(previous.failed);
             failed.delete(index);
+            const timedOut = new Set(previous.timedOut);
+            timedOut.delete(index);
             const blobs = new Map(previous.blobs);
             blobs.delete(index);
-            return { ...previous, failed, blobs };
+            return { ...previous, failed, timedOut, blobs };
         });
         const remainingBlobs = new Map(loadsRef.current.blobs);
         remainingBlobs.delete(index);
-        loadsRef.current = { ...loadsRef.current, blobs: remainingBlobs, failed: new Set([...loadsRef.current.failed].filter((entry) => entry !== index)) };
+        loadsRef.current = {
+            ...loadsRef.current,
+            blobs: remainingBlobs,
+            failed: new Set([...loadsRef.current.failed].filter((entry) => entry !== index)),
+            timedOut: new Set([...loadsRef.current.timedOut].filter((entry) => entry !== index)),
+        };
         request(index);
     }, [request]);
 
@@ -98,12 +113,13 @@ export function useGalleryImageLoads(items: readonly Loadable[] | null, current:
 
     React.useEffect(() => subscribeRuntimeEndpointWillChange(() => {
         abortAll();
-        setStored((previous) => ({ ...previous, blobs: new Map(), failed: new Set(), tooLarge: new Set() }));
+        setStored((previous) => ({ ...previous, blobs: new Map(), failed: new Set(), timedOut: new Set(), tooLarge: new Set() }));
     }), [abortAll]);
 
     return React.useMemo(() => ({
         blobOf: (index: number) => loads.blobs.get(index),
         failed: (index: number) => loads.failed.has(index),
+        timedOut: (index: number) => loads.timedOut.has(index),
         tooLarge: (index: number) => loads.tooLarge.has(index),
         request,
         retry,

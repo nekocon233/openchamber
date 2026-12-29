@@ -1,4 +1,5 @@
-import { describe, expect, mock, spyOn, test } from 'bun:test';
+import { describe, expect, jest, mock, spyOn, test } from 'bun:test';
+import { ASSET_READ_TIMEOUT_MS, AssetTimeoutError } from '@/lib/runtime-asset';
 
 let requestCount = 0;
 let requestPaths: string[] = [];
@@ -181,5 +182,69 @@ describe('Markdown image asset preparation', () => {
 
     expect(url.startsWith('data:image/png;base64,')).toBe(true);
     expect(requestPaths).toEqual(['/api/fs/stat', '/api/fs/raw']);
+  });
+
+  test('times out stalled grant and raw image requests at 30 seconds and allows a clean retry', async () => {
+    jest.useFakeTimers();
+    try {
+      let grantAborted = false;
+      runtimeFetch.mockImplementationOnce((_path, init) => new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          grantAborted = true;
+          reject(init.signal?.reason ?? new DOMException('Aborted', 'AbortError'));
+        }, { once: true });
+      }));
+      const grantPromise = prepareLocalMarkdownImages({
+        sources: ['stalled-grant.png'],
+        directory: '/repo',
+        sessionId: 'ses_timeout',
+        messageId: 'msg_timeout_grant',
+        signal: new AbortController().signal,
+      });
+      jest.advanceTimersByTime(ASSET_READ_TIMEOUT_MS);
+      await expect(grantPromise).rejects.toBeInstanceOf(AssetTimeoutError);
+      expect(grantAborted).toBe(true);
+
+      // Timed-out grant is never cached, so a subsequent retry succeeds.
+      const retried = await prepareLocalMarkdownImages({
+        sources: ['stalled-grant.png'],
+        directory: '/repo',
+        sessionId: 'ses_timeout',
+        messageId: 'msg_timeout_grant',
+        signal: new AbortController().signal,
+      });
+      expect(retried.get('stalled-grant.png')).toMatchObject({ status: 'ready', path: '/repo/stalled-grant.png' });
+
+      // A stalled /api/fs/raw read also times out at 30 seconds and recovers on retry.
+      let rawAborted = false;
+      runtimeFetch.mockImplementationOnce((_path, init) => new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          rawAborted = true;
+          reject(init.signal?.reason ?? new DOMException('Aborted', 'AbortError'));
+        }, { once: true });
+      }));
+      const blobPromise = loadMessageImageBlob({
+        source: 'stalled-grant.png',
+        directory: '/repo',
+        sessionId: 'ses_timeout',
+        messageId: 'msg_timeout_grant',
+        signal: new AbortController().signal,
+      });
+      await Promise.resolve();
+      jest.advanceTimersByTime(ASSET_READ_TIMEOUT_MS);
+      await expect(blobPromise).rejects.toBeInstanceOf(AssetTimeoutError);
+      expect(rawAborted).toBe(true);
+
+      const retriedBlob = await loadMessageImageBlob({
+        source: 'stalled-grant.png',
+        directory: '/repo',
+        sessionId: 'ses_timeout',
+        messageId: 'msg_timeout_grant',
+        signal: new AbortController().signal,
+      });
+      expect(retriedBlob.type).toBe('image/png');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
