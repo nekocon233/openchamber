@@ -1505,7 +1505,6 @@ export const dict: LocaleDictionary = {
   'contextPanel.mode.files': 'Bestanden',
   'contextPanel.mode.diff': 'Wijzigingen',
   'contextPanel.mode.pr': "Tracker",
-  'contextPanel.tracker.branchTab': "Huidige branch",
   'contextPanel.tracker.loadFailed': "Dit item kon niet worden geladen.",
   'contextPanel.tracker.unavailable': "OpenChamber kan dit item hier niet lezen.",
   'gitView.mergeRequest.title': 'Merge request',

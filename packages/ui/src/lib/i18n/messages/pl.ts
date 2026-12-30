@@ -4216,7 +4216,6 @@ export const dict: Record<I18nKey, string> = {
    'chat.promptHistorySearch.attachmentsPlural': "Załączniki: {count}",
   'chat.promptHistorySearch.hint': "↑ ↓ aby przeglądać · Enter aby wczytać · Esc aby zamknąć",
   'helpDialog.item.searchPromptHistory': "Przeszukaj historię poleceń (pole czatu)",
-  'contextPanel.tracker.branchTab': "Bieżąca gałąź",
   'contextPanel.tracker.loadFailed': "Nie udało się wczytać tego elementu.",
   'contextPanel.tracker.unavailable': "OpenChamber nie może tu odczytać tego elementu.",
   'chat.workStatus.telemetry.previousTurn': 'Poprzednia tura',

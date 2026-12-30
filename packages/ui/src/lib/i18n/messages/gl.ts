@@ -1424,7 +1424,6 @@ export const dict: LocaleDictionary = {
   "contextPanel.mode.files": "Ficheiros",
   "contextPanel.mode.diff": "Cambios",
   "contextPanel.mode.pr": "Seguimento",
-  "contextPanel.tracker.branchTab": "Rama actual",
   "contextPanel.tracker.loadFailed": "Non se puido cargar este elemento.",
   "contextPanel.tracker.unavailable": "OpenChamber non pode ler este elemento aquí.",
   "gitView.mergeRequest.title": "MR",

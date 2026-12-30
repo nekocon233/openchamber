@@ -2,6 +2,7 @@ import type { I18nKey } from '@/lib/i18n';
 import type { ChangeRequestTerm } from './providers/descriptor';
 
 const mergeRequestCopy = new Map<I18nKey, I18nKey>([
+  ['contextPanel.mode.pr', 'contextPanel.mode.mr'],
   ['gitView.header.openPullRequest', 'gitView.mr.openMergeRequest'],
   ['gitView.pr.actions.createPr', 'gitView.mr.actions.createMr'],
   ['gitView.pr.actions.openOnProviderAria', 'gitView.mr.actions.openOnProviderAria'],
@@ -58,6 +59,7 @@ const mergeRequestCopy = new Map<I18nKey, I18nKey>([
 ]);
 
 const changeCopy = new Map<I18nKey, I18nKey>([
+  ['contextPanel.mode.pr', 'gitView.change.title'],
   ['gitView.header.openPullRequest', 'gitView.change.openChange'],
   ['gitView.pr.actions.createPr', 'gitView.change.actions.create'],
   ['gitView.pr.actions.openOnProviderAria', 'gitView.change.actions.openOnProviderAria'],

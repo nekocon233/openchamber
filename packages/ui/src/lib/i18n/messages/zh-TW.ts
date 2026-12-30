@@ -4105,8 +4105,6 @@ export const dict: Record<I18nKey, string> = {
   'chat.promptHistorySearch.attachmentsPlural': "{count} 個附件",
   'chat.promptHistorySearch.hint': "↑ ↓ 瀏覽 · Enter 載入 · Esc 關閉",
   'helpDialog.item.searchPromptHistory': "搜尋提示歷史記錄（聊天輸入）",
-
-  'contextPanel.tracker.branchTab': "目前分支",
   'contextPanel.tracker.loadFailed': "無法載入此項目。",
   'contextPanel.tracker.unavailable': "OpenChamber 無法在此讀取此項目。",
   'chat.workStatus.telemetry.previousTurn': '上一輪',

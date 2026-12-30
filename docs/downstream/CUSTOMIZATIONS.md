@@ -146,6 +146,26 @@ Regression tests:
 - `packages/ui/src/components/views/git/ProjectPullRequestList.test.tsx`
 - `packages/ui/src/components/layout/PullRequestLinks.vitest.tsx`
 
+## PR panel header without current branch tab label
+
+The desktop `pr` context panel renders a plain panel title (`Pull Request` /
+`Merge Request` with the `git-pull-request` icon, matching CI and Issues) when
+only the project PR list tab is open, omitting the current checkout branch name
+and single-tab underline. When extra tracker item tabs are opened alongside the
+list, the header switches to the multi-tab strip and labels the non-closable
+base tab with the same Pull Request title and icon.
+
+Owned files:
+
+- `packages/ui/src/components/layout/ContextPanel.tsx`
+- `packages/ui/src/components/layout/ContextPanelTabIcons.tsx`
+- `packages/ui/src/components/layout/useContextPanelTracker.ts`
+- `packages/ui/src/lib/source-control/changeRequestCopy.ts`
+
+Regression tests:
+
+- `packages/ui/src/components/layout/ContextPanel.prHeader.test.tsx`
+
 ## Managed FRPC tunnels
 
 The fork includes a managed FRPC provider for TCP mappings and HTTP virtual hosts. Tunnel management is available only to direct local requests. Tokens, private endpoint paths, and temporary trust material never appear in public status responses or logs. FRPS certificates use the host trust store; there is no per-tunnel CA setting.

@@ -4093,8 +4093,6 @@ export const dict: Record<I18nKey, string> = {
   'chat.promptHistorySearch.attachmentsPlural': "{count} anexos",
   'chat.promptHistorySearch.hint': "↑ ↓ para navegar · Enter para carregar · Esc para fechar",
   'helpDialog.item.searchPromptHistory': "Pesquisar histórico de prompts (entrada de chat)",
-
-  'contextPanel.tracker.branchTab': "Branch atual",
   'contextPanel.tracker.loadFailed': "Não foi possível carregar este item.",
   'contextPanel.tracker.unavailable': "O OpenChamber não consegue ler este item aqui.",
   'chat.workStatus.telemetry.previousTurn': 'Turno anterior',

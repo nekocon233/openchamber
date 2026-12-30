@@ -4093,8 +4093,6 @@ export const dict: Record<I18nKey, string> = {
   'chat.promptHistorySearch.attachmentsPlural': "{count} вкладень",
   'chat.promptHistorySearch.hint': "↑ ↓ для перегляду · Enter для завантаження · Esc для закриття",
   'helpDialog.item.searchPromptHistory': "Пошук в історії запитів (поле чату)",
-
-  'contextPanel.tracker.branchTab': "Поточна гілка",
   'contextPanel.tracker.loadFailed': "Не вдалося завантажити цей елемент.",
   'contextPanel.tracker.unavailable': "OpenChamber не може прочитати цей елемент тут.",
   'chat.workStatus.telemetry.previousTurn': 'Попередній хід',

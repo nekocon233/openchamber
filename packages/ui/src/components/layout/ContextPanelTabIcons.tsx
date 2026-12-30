@@ -67,7 +67,7 @@ export const TrackerTabIcon: React.FC<{ url: string | null; active: boolean; vis
   if (target && look) {
     return <Icon name={look.icon} className="h-3.5 w-3.5" style={active ? undefined : { color: look.color }} />;
   }
-  const name: IconName = !target ? 'git-branch'
+  const name: IconName = !target ? 'git-pull-request'
     : target.source === 'tracker' ? trackerPresentation(target.provider).icon
       : REPOSITORY_KIND_ICONS[target.kind];
   return <Icon name={name} className="h-3.5 w-3.5" />;

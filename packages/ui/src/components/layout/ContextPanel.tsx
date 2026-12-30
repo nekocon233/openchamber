@@ -214,7 +214,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
   const coveredByPage = isZoneCoveredByPage(zone, chatCovered);
   const isOpen = Boolean(zoneView.isOpen && storedActiveTab) && !coveredByPage;
   const activeTab = useClosingZoneTab(storedActiveTab, isOpen);
-  const { tabT, trackerBranch } = useContextPanelTracker(effectiveDirectory, activeTab);
+  const tabT = useContextPanelTracker(effectiveDirectory, activeTab);
   const hasOpenEditorFile = React.useMemo(
     () => tabs.some((tab) => tab.mode === 'file' && tab.targetPath),
     [tabs],
@@ -517,7 +517,6 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
     closeZoneOnEscape(event, isOpen, handleClose);
   }, [handleClose, isOpen]);
 
-  const isMultiInstanceMode = (!editorLayout && activeTab?.mode === 'file') || activeTab?.mode === 'chat' || activeTab?.mode === 'browser' || activeTab?.mode === 'pr' || activeTab?.mode === 'pages';
   const activeModeTabs = React.useMemo(() => {
     if (!activeTab) return [];
     const modeTabs = tabs.filter((tab) => tab.mode === activeTab.mode);
@@ -525,6 +524,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
       ? [...modeTabs.filter(isTrackerBranchTab), ...modeTabs.filter((tab) => !isTrackerBranchTab(tab))]
       : modeTabs;
   }, [activeTab, tabs]);
+  const isMultiInstanceMode = (!editorLayout && activeTab?.mode === 'file') || activeTab?.mode === 'chat' || activeTab?.mode === 'browser' || (activeTab?.mode === 'pr' && activeModeTabs.some((tab) => !isTrackerBranchTab(tab))) || activeTab?.mode === 'pages';
 
   const activeTabId = activeTab?.id;
   const tabIconsVisible = activeTab?.mode === 'pr' ? isOpen : true;
@@ -535,7 +535,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
       .map((tab) => getRelativePathLabel(tab.targetPath, effectiveDirectory)));
     return activeModeTabs.map((tab) => {
       const branchTab = isTrackerBranchTab(tab);
-      const rawLabel = branchTab ? trackerBranch || t('contextPanel.tracker.branchTab') : getTabLabel(tab, sessionTitleById, tabT);
+      const rawLabel = branchTab ? getModeLabel('pr', tabT) : getTabLabel(tab, sessionTitleById, tabT);
       const label = truncateTabLabel(rawLabel, CONTEXT_TAB_LABEL_MAX_CHARS);
       const tabPathLabel = getRelativePathLabel(tab.targetPath, effectiveDirectory);
       return {
@@ -551,7 +551,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
         accessory: unsavedMark(tab),
       };
     });
-  }, [activeModeTabs, activeTabId, effectiveDirectory, faviconByOrigin, isOpen, sessionTitleById, t, tabT, trackerBranch, unsavedMark]);
+  }, [activeModeTabs, activeTabId, effectiveDirectory, faviconByOrigin, isOpen, sessionTitleById, t, tabT, unsavedMark]);
 
   const isFileTabActive = activeTab?.mode === 'file';
 
@@ -694,7 +694,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
         </ContextPagesHeader>
       ) : (
         <div className="flex min-w-0 flex-1 items-center gap-1.5 px-3 group-has-[[data-context-panel-toolbar]]/panel-header:hidden">
-          {activeTab ? getTabIcon(activeTab, faviconByOrigin) : null}
+          {activeTab ? getTabIcon(activeTab, faviconByOrigin, true, tabIconsVisible) : null}
           <span className="truncate typography-ui-label text-foreground">
             {activeTab ? getModeLabel(activeTab.mode, tabT) : null}
           </span>

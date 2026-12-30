@@ -4105,8 +4105,6 @@ export const dict: LocaleDictionary = {
   'chat.promptHistorySearch.attachmentsPlural': "{count} pièces jointes",
   'chat.promptHistorySearch.hint': "↑ ↓ pour parcourir · Enter pour charger · Esc pour fermer",
    'helpDialog.item.searchPromptHistory': "Rechercher dans l'historique des prompts (saisie du chat)",
-
-  'contextPanel.tracker.branchTab': "Branche actuelle",
   'contextPanel.tracker.loadFailed': "Impossible de charger cet élément.",
   'contextPanel.tracker.unavailable': "OpenChamber ne peut pas lire cet élément ici.",
   'chat.workStatus.telemetry.previousTurn': 'Tour précédent',

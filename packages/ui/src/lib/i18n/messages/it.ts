@@ -3190,7 +3190,6 @@ export const dict = {
   'gitView.pr.segment.checks': "Controlli",
   'gitView.pr.comments.addAll': "Allega tutto alla chat",
   'contextPanel.mode.pr': "Tracker",
-  'contextPanel.tracker.branchTab': "Branch corrente",
   'contextPanel.tracker.loadFailed': "Impossibile caricare questo elemento.",
   'contextPanel.tracker.unavailable': "OpenChamber non riesce a leggere questo elemento qui.",
   'gitView.mergeRequest.title': "Merge request",

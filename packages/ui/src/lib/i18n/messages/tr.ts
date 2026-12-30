@@ -4095,8 +4095,6 @@ export const dict = {
   'chat.promptHistorySearch.attachmentsPlural': "{count} ek",
   'chat.promptHistorySearch.hint': "↑ ↓ ile gezin · Enter ile yükle · Esc ile kapat",
   'helpDialog.item.searchPromptHistory': "İstem geçmişinde ara (sohbet girişi)",
-
-  'contextPanel.tracker.branchTab': "Geçerli branch",
   'contextPanel.tracker.loadFailed': "Bu öğe yüklenemedi.",
   'contextPanel.tracker.unavailable': "OpenChamber bu öğeyi burada okuyamıyor.",
   'chat.workStatus.telemetry.previousTurn': 'Önceki tur',

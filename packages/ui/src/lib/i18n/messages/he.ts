@@ -1364,7 +1364,6 @@ export const dict = {
   'contextPanel.mode.files': 'קבצים',
   'contextPanel.mode.diff': 'שינויים',
   'contextPanel.mode.pr': "מעקב",
-  'contextPanel.tracker.branchTab': "הענף הנוכחי",
   'contextPanel.tracker.loadFailed': "לא ניתן לטעון את הפריט הזה.",
   'contextPanel.tracker.unavailable': "OpenChamber לא יכול לקרוא את הפריט הזה כאן.",
   'gitView.mergeRequest.title': 'בקשת מיזוג',

@@ -3494,7 +3494,6 @@ export const dict = {
   'gitView.pr.segment.checks': 'Prüfungen',
   'gitView.pr.comments.addAll': 'Alle an Chat anhängen',
   'contextPanel.mode.pr': "Tracker",
-  'contextPanel.tracker.branchTab': "Aktueller Branch",
   'contextPanel.tracker.loadFailed': "Dieses Element konnte nicht geladen werden.",
   'contextPanel.tracker.unavailable': "OpenChamber kann dieses Element hier nicht lesen.",
   'gitView.mergeRequest.title': 'Merge-Request',

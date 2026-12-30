@@ -4106,8 +4106,6 @@ export const dict: Record<I18nKey, string> = {
   'chat.promptHistorySearch.attachmentsPlural': "첨부 파일 {count}개",
   'chat.promptHistorySearch.hint': "↑ ↓ 탐색 · Enter 불러오기 · Esc 닫기",
   'helpDialog.item.searchPromptHistory': "프롬프트 기록 검색(채팅 입력)",
-
-  'contextPanel.tracker.branchTab': "현재 브랜치",
   'contextPanel.tracker.loadFailed': "이 항목을 불러오지 못했습니다.",
   'contextPanel.tracker.unavailable': "OpenChamber가 여기에서 이 항목을 읽을 수 없습니다.",
   'chat.workStatus.telemetry.previousTurn': '이전 턴',

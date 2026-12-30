@@ -1365,7 +1365,6 @@ export const dict: Record<I18nKey, string> = {
   'contextPanel.mode.files': 'الملفات',
   'contextPanel.mode.diff': 'التغييرات',
   'contextPanel.mode.pr': "المتتبع",
-  'contextPanel.tracker.branchTab': "الفرع الحالي",
   'contextPanel.tracker.loadFailed': "تعذّر تحميل هذا العنصر.",
   'contextPanel.tracker.unavailable': "لا يستطيع OpenChamber قراءة هذا العنصر هنا.",
   'gitView.mergeRequest.title': 'طلب دمج',

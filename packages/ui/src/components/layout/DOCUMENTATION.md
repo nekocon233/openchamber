@@ -48,6 +48,8 @@ so it has no such menu.
 
 The `pages` surface keeps its tab strip while the header has at least 24rem for it. Narrower, as on a phone, `ContextPagesHeader` shows one title in its place: the surface's name on the list, or a back arrow to the list and the open page's title. The switch is a container query on the header, so a narrow desktop panel gets the same and nothing re-renders on resize. Open pages stay tabs underneath and reachable from the list, which shows every received page.
 
+The `pr` surface renders the plain panel header (`git-pull-request` icon and the localized Pull Request / Merge Request label, matching CI and Issues) while only the base PR list tab is open, omitting the current checkout branch name and single-tab strip. Opening an additional tracker item tab switches the header to the tab strip with the same Pull Request icon and label on the non-closable base tab, and closing the last tracker item tab returns to the plain title.
+
 ## Context panel window
 
 `data-theme-part="context-panel"` belongs to the rounded zone card. The

@@ -4106,8 +4106,6 @@ export const dict: Record<I18nKey, string> = {
   'chat.promptHistorySearch.attachmentsPlural': "添付ファイル {count} 件",
   'chat.promptHistorySearch.hint': "↑ ↓ で閲覧 · Enter で読み込み · Esc で閉じる",
   'helpDialog.item.searchPromptHistory': "プロンプト履歴を検索（チャット入力）",
-
-  'contextPanel.tracker.branchTab': "現在のブランチ",
   'contextPanel.tracker.loadFailed': "この項目を読み込めませんでした。",
   'contextPanel.tracker.unavailable': "OpenChamber はここでこの項目を読み取れません。",
   'chat.workStatus.telemetry.previousTurn': '前のターン',

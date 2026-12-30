@@ -4110,8 +4110,6 @@ const enInline = {
   'chat.promptHistorySearch.attachmentsPlural': "{count} attachments",
   'chat.promptHistorySearch.hint': "↑ ↓ to browse · Enter to load · Esc to close",
   'helpDialog.item.searchPromptHistory': "Search prompt history (chat input)",
-
-  'contextPanel.tracker.branchTab': "Current branch",
   'contextPanel.tracker.loadFailed': "Couldn't load this item.",
   'contextPanel.tracker.unavailable': "OpenChamber can't read this item here.",
   'chat.workStatus.telemetry.previousTurn': 'Previous turn',
