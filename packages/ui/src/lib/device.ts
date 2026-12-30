@@ -263,10 +263,20 @@ const isStandalonePwaRuntime = (): boolean => {
 };
 
 const isTabletStandalonePwaRuntime = (): boolean => {
-  if (typeof window === 'undefined' || isDesktopShell()) return false;
+  const win = globalThis.window;
+  if (!win || isDesktopShell()) return false;
 
-  const maxTouchPoints = typeof navigator !== 'undefined' ? navigator.maxTouchPoints ?? 0 : 0;
-  return isStandalonePwaRuntime() && maxTouchPoints > 0 && window.innerWidth > BREAKPOINTS.md;
+  const maxTouchPoints = globalThis.navigator?.maxTouchPoints ?? 0;
+  if (!isStandalonePwaRuntime() || maxTouchPoints <= 0 || win.innerWidth <= BREAKPOINTS.md) {
+    return false;
+  }
+
+  const { isExplicitTablet } = getNavigatorDeviceHints(maxTouchPoints);
+  const hasTouchOnlyPointer = Boolean(
+    win.matchMedia?.('(pointer: coarse)')?.matches
+    || win.matchMedia?.('(hover: none)')?.matches,
+  );
+  return isExplicitTablet || hasTouchOnlyPointer;
 };
 
 export function useTabletStandalonePwaRuntime(): boolean {
@@ -278,6 +288,8 @@ export function useTabletStandalonePwaRuntime(): boolean {
     const update = () => setValue(isTabletStandalonePwaRuntime());
     const standaloneQuery = window.matchMedia?.('(display-mode: standalone)');
     const fullscreenQuery = window.matchMedia?.('(display-mode: fullscreen)');
+    const pointerQuery = window.matchMedia?.('(pointer: coarse)');
+    const hoverQuery = window.matchMedia?.('(hover: none)');
 
     update();
     window.addEventListener('resize', update);
@@ -285,12 +297,16 @@ export function useTabletStandalonePwaRuntime(): boolean {
 
     const detachStandalone = attachMediaQueryListener(standaloneQuery ?? null, update);
     const detachFullscreen = attachMediaQueryListener(fullscreenQuery ?? null, update);
+    const detachPointer = attachMediaQueryListener(pointerQuery ?? null, update);
+    const detachHover = attachMediaQueryListener(hoverQuery ?? null, update);
 
     return () => {
       window.removeEventListener('resize', update);
       window.removeEventListener('focus', update);
       detachStandalone();
       detachFullscreen();
+      detachPointer();
+      detachHover();
     };
   }, []);
 

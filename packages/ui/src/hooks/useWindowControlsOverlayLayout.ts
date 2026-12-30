@@ -18,6 +18,20 @@ type NavigatorWithWindowControlsOverlay = Navigator & {
   windowControlsOverlay?: WindowControlsOverlayLike;
 };
 
+type WindowControlsOverlayGeometry = {
+  active: boolean;
+  leftInsetPx: number;
+  rightInsetPx: number;
+  titlebarHeightPx: number;
+};
+
+const INACTIVE_GEOMETRY: WindowControlsOverlayGeometry = {
+  active: false,
+  leftInsetPx: 0,
+  rightInsetPx: 0,
+  titlebarHeightPx: 0,
+};
+
 const clampPx = (value: number): string => {
   if (!Number.isFinite(value)) {
     return '0px';
@@ -25,83 +39,113 @@ const clampPx = (value: number): string => {
   return `${Math.max(0, Math.round(value))}px`;
 };
 
-const applyOverlayInsets = (
-  root: HTMLElement,
-  leftInsetPx: number,
-  rightInsetPx: number,
-  titlebarHeightPx: number,
-) => {
-  root.style.setProperty('--oc-wco-left-inset', clampPx(leftInsetPx));
-  root.style.setProperty('--oc-wco-right-inset', clampPx(rightInsetPx));
-  root.style.setProperty('--oc-wco-titlebar-height', clampPx(titlebarHeightPx));
+const getWindowControlsOverlay = (): WindowControlsOverlayLike | undefined => {
+  // SAFETY: Window Controls Overlay is a Chromium PWA extension on Navigator that is not in the standard DOM lib.
+  return (globalThis.window?.navigator as NavigatorWithWindowControlsOverlay | undefined)?.windowControlsOverlay;
 };
+
+const getOverlayMediaQuery = (): MediaQueryList | null => (
+  globalThis.window?.matchMedia?.('(display-mode: window-controls-overlay)') ?? null
+);
+
+const readWindowControlsOverlayGeometry = (): WindowControlsOverlayGeometry => {
+  const win = globalThis.window;
+  if (!win || !isWebRuntime()) {
+    return INACTIVE_GEOMETRY;
+  }
+
+  const mediaQuery = getOverlayMediaQuery();
+  const overlay = getWindowControlsOverlay();
+  if (!overlay || !mediaQuery?.matches || !overlay.visible) {
+    return INACTIVE_GEOMETRY;
+  }
+
+  const rect = overlay.getTitlebarAreaRect();
+  const leftInsetPx = Math.max(0, Number(rect.x) || 0);
+  const width = Math.max(0, Number(rect.width) || 0);
+  const titlebarHeightPx = Math.max(0, Number(rect.height) || 0);
+  const rightInsetPx = Math.max(0, win.innerWidth - (leftInsetPx + width));
+
+  return {
+    active: titlebarHeightPx > 0,
+    leftInsetPx,
+    rightInsetPx,
+    titlebarHeightPx,
+  };
+};
+
+const applyOverlayInsets = (root: HTMLElement, geometry: WindowControlsOverlayGeometry) => {
+  root.style.setProperty('--oc-wco-left-inset', clampPx(geometry.leftInsetPx));
+  root.style.setProperty('--oc-wco-right-inset', clampPx(geometry.rightInsetPx));
+  root.style.setProperty('--oc-wco-titlebar-height', clampPx(geometry.titlebarHeightPx));
+};
+
+const attachOverlayListeners = (onChange: () => void): (() => void) => {
+  const win = globalThis.window;
+  if (!win || !isWebRuntime()) {
+    return () => {};
+  }
+
+  const mediaQuery = getOverlayMediaQuery();
+  const overlay = getWindowControlsOverlay();
+
+  win.addEventListener('resize', onChange);
+  win.addEventListener('focus', onChange);
+
+  if (mediaQuery) {
+    if (mediaQuery.addEventListener) {
+      mediaQuery.addEventListener('change', onChange);
+    } else if (mediaQuery.addListener) {
+      mediaQuery.addListener(onChange);
+    }
+  }
+
+  overlay?.addEventListener?.('geometrychange', onChange);
+
+  return () => {
+    win.removeEventListener('resize', onChange);
+    win.removeEventListener('focus', onChange);
+
+    if (mediaQuery) {
+      if (mediaQuery.removeEventListener) {
+        mediaQuery.removeEventListener('change', onChange);
+      } else if (mediaQuery.removeListener) {
+        mediaQuery.removeListener(onChange);
+      }
+    }
+
+    overlay?.removeEventListener?.('geometrychange', onChange);
+  };
+};
+
+const readWindowControlsOverlayActive = (): boolean => readWindowControlsOverlayGeometry().active;
+
+export const useIsWindowControlsOverlayActive = (): boolean => (
+  React.useSyncExternalStore(
+    attachOverlayListeners,
+    readWindowControlsOverlayActive,
+    () => false,
+  )
+);
 
 export const useWindowControlsOverlayLayout = () => {
   React.useEffect(() => {
-    if (typeof window === 'undefined' || !isWebRuntime()) {
+    const win = globalThis.window;
+    if (!win || !isWebRuntime()) {
       return;
     }
 
     const root = document.documentElement;
-    const mediaQuery = typeof window.matchMedia === 'function'
-      ? window.matchMedia('(display-mode: window-controls-overlay)')
-      : null;
-    const navigatorWithOverlay = window.navigator as NavigatorWithWindowControlsOverlay;
-    const overlay = navigatorWithOverlay.windowControlsOverlay;
-
     const updateGeometry = () => {
-      if (!overlay || !mediaQuery?.matches || !overlay.visible) {
-        applyOverlayInsets(root, 0, 0, 0);
-        return;
-      }
-
-      const rect = overlay.getTitlebarAreaRect();
-      const leftInset = Math.max(0, Number(rect.x) || 0);
-      const width = Math.max(0, Number(rect.width) || 0);
-      const titlebarHeight = Math.max(0, Number(rect.height) || 0);
-      const rightInset = Math.max(0, window.innerWidth - (leftInset + width));
-
-      applyOverlayInsets(root, leftInset, rightInset, titlebarHeight);
-    };
-
-    const handleMediaQueryChange = () => {
-      updateGeometry();
+      applyOverlayInsets(root, readWindowControlsOverlayGeometry());
     };
 
     updateGeometry();
-
-    window.addEventListener('resize', updateGeometry);
-    window.addEventListener('focus', updateGeometry);
-
-    if (mediaQuery) {
-      if (typeof mediaQuery.addEventListener === 'function') {
-        mediaQuery.addEventListener('change', handleMediaQueryChange);
-      } else if (typeof mediaQuery.addListener === 'function') {
-        mediaQuery.addListener(handleMediaQueryChange);
-      }
-    }
-
-    if (overlay && typeof overlay.addEventListener === 'function') {
-      overlay.addEventListener('geometrychange', updateGeometry);
-    }
+    const detach = attachOverlayListeners(updateGeometry);
 
     return () => {
-      window.removeEventListener('resize', updateGeometry);
-      window.removeEventListener('focus', updateGeometry);
-
-      if (mediaQuery) {
-        if (typeof mediaQuery.removeEventListener === 'function') {
-          mediaQuery.removeEventListener('change', handleMediaQueryChange);
-        } else if (typeof mediaQuery.removeListener === 'function') {
-          mediaQuery.removeListener(handleMediaQueryChange);
-        }
-      }
-
-      if (overlay && typeof overlay.removeEventListener === 'function') {
-        overlay.removeEventListener('geometrychange', updateGeometry);
-      }
-
-      applyOverlayInsets(root, 0, 0, 0);
+      detach();
+      applyOverlayInsets(root, INACTIVE_GEOMETRY);
     };
   }, []);
 };

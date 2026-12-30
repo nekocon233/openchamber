@@ -105,6 +105,18 @@ replaces the session list in that popup, and Back restores the list. The
 editor rail puts its sidebar toggle above Configure panels, outside the
 scrolling, reorderable tools.
 
+In editor layout, the top window bar omits the project and branch readout, and
+isolated-space actions (`SpaceApplyButton` in compact icon mode,
+`SpaceAccessButton`) stay in the conversation header alongside the rest of the
+session controls so they fit even at the chat column's `400px` minimum width.
+Desktop web tabs and non-WCO desktop PWAs (including touchscreen laptops with a
+fine hovering pointer) collapse that top bar completely (`--oc-header-height: 0px`)
+and give the workspace frame a `4px` top margin matching the cards' side and
+bottom gutters; Electron windows, PWAs with active Window Controls Overlay, and
+tablet standalone PWAs retain the bar as native window chrome. Fullscreen image
+preview enforces a `2.5rem` minimum bar height so a collapsed editor header
+never crushes its top bar.
+
 ## Header session tabs
 
 `SessionTabsStrip.tsx` is the header's horizontal working set of sessions, in

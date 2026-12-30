@@ -36,6 +36,8 @@ import { archiveUndoToastOptions, collectSessionSubtreeIds, deleteSessionsAfterU
 import { streamPerfCount } from '@/stores/utils/streamDebug';
 
 import { useDesktopWindowControlsLayout } from '@/hooks/useDesktopWindowControlsLayout';
+import { usePublishedHeaderHeight } from '@/hooks/usePublishedHeaderHeight';
+import { useIsWindowControlsOverlayActive } from '@/hooks/useWindowControlsOverlayLayout';
 import { WindowsWindowControls } from '@/components/desktop/WindowsWindowControls';
 import { useDeviceInfo, useTabletStandalonePwaRuntime } from '@/lib/device';
 import { cn } from '@/lib/utils';
@@ -68,7 +70,7 @@ import { Button } from '@/components/ui/button';
 import { useMultiRunTitle } from '@/lib/multirun/useMultiRuns';
 import { titlebarControlsWidthReaderRef } from './titlebarControlsWidth';
 import { resolveTitlebarInsets } from './titlebarInsets';
-import { useIsEditorWorkspaceLayout, useTitlebarControlsOverSidebar } from './workspaceLayout';
+import { shouldShowEditorTopTitlebar, useIsEditorWorkspaceLayout, useTitlebarControlsOverSidebar } from './workspaceLayout';
 import { useLayoutAnimationMs } from '@/hooks/useLayoutAnimationMs';
 import { findWorktreeHoldingDirectory } from '@/lib/worktrees/worktreePaths';
 import { ChatSessionActions } from './ChatSessionActions';
@@ -134,6 +136,7 @@ export const Header: React.FC = () => {
   });
   const hasElectronDesktopIPC = React.useMemo(() => canUseElectronDesktopIPC(), []);
   const isTabletStandalonePwa = useTabletStandalonePwaRuntime();
+  const isWindowControlsOverlayActive = useIsWindowControlsOverlayActive();
   const [isDesktopWindowFullscreen, setIsDesktopWindowFullscreen] = React.useState(false);
 
   const isMacPlatform = React.useMemo(() => {
@@ -179,6 +182,13 @@ export const Header: React.FC = () => {
   }, []);
 
   const isVSCode = React.useMemo(() => isVSCodeRuntime(), []);
+  const hideEditorTopHeader = editorLayout && !shouldShowEditorTopTitlebar({
+    isDesktopApp,
+    usesFramelessChrome,
+    isWindowControlsOverlayActive,
+    isTabletStandalonePwa,
+    isVSCode,
+  });
   const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
   useWorkStatusToggle(!isMobile && !isVSCode);
   const workStatusOverlayOpen = useUIStore((state) => state.workStatusOverlayOpen);
@@ -655,62 +665,11 @@ export const Header: React.FC = () => {
     return style;
   }, [endEdgeOwnedByInWindowControls, isDesktopApp, isRtl, isVSCode, titlebarEndInset, titlebarMinHeight, usesFramelessChrome]);
 
-  const publishedHeaderHeightRef = React.useRef<number | null>(null);
-  const publishHeaderHeight = React.useCallback((height: number | undefined) => {
-    if (!height || height === publishedHeaderHeightRef.current) {
-      return;
-    }
-    publishedHeaderHeightRef.current = height;
-    document.documentElement.style.setProperty('--oc-header-height', `${height}px`);
-  }, []);
-  const updateHeaderHeight = React.useCallback(() => {
-    if (typeof document === 'undefined') {
-      return;
-    }
-    publishHeaderHeight(headerRef.current?.getBoundingClientRect().height);
-  }, [publishHeaderHeight]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') {
-      return;
-    }
-
-    updateHeaderHeight();
-
-    const node = headerRef.current;
-    if (!node || typeof ResizeObserver === 'undefined') {
-      return () => { };
-    }
-
-    let rafId = 0;
-    const scheduleUpdate = () => {
-      if (rafId) return;
-      rafId = requestAnimationFrame(() => {
-        rafId = 0;
-        updateHeaderHeight();
-      });
-    };
-
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries[entries.length - 1];
-      publishHeaderHeight(entry?.borderBoxSize?.[0]?.blockSize ?? entry?.target.getBoundingClientRect().height);
-    });
-
-    observer.observe(node);
-    window.addEventListener('resize', scheduleUpdate);
-    window.addEventListener('orientationchange', scheduleUpdate);
-
-    return () => {
-      if (rafId) cancelAnimationFrame(rafId);
-      observer.disconnect();
-      window.removeEventListener('resize', scheduleUpdate);
-      window.removeEventListener('orientationchange', scheduleUpdate);
-    };
-  }, [publishHeaderHeight, updateHeaderHeight]);
-
-  useEffect(() => {
-    updateHeaderHeight();
-  }, [updateHeaderHeight, isMobile, macosHeaderSizeClass]);
+  usePublishedHeaderHeight({
+    headerRef,
+    hidden: hideEditorTopHeader,
+    recheckKey: `${isMobile ? 'm' : 'd'}:${macosHeaderSizeClass}`,
+  });
 
   const handleDragStart = React.useCallback(async (e: React.MouseEvent) => {
     const target = e.target as HTMLElement;
@@ -751,7 +710,12 @@ export const Header: React.FC = () => {
 
   const desktopSidebarActions = (
     <>
-      <SpaceApplyButton directory={openDirectory} className={cn(DESKTOP_HEADER_ICON_BUTTON_CLASS, 'text-muted-foreground hover:text-foreground')} iconClassName="h-4 w-4" />
+      <SpaceApplyButton
+        directory={openDirectory}
+        compact={editorLayout}
+        className={cn(DESKTOP_HEADER_ICON_BUTTON_CLASS, 'text-muted-foreground hover:text-foreground')}
+        iconClassName="h-4 w-4"
+      />
       <SpaceAccessButton directory={openDirectory} className={cn(DESKTOP_HEADER_ICON_BUTTON_CLASS, 'text-muted-foreground hover:text-foreground')} iconClassName="h-4 w-4" />
     </>
   );
@@ -1022,7 +986,7 @@ export const Header: React.FC = () => {
               </TooltipContent>
             </Tooltip>
           ) : null}
-          {!editorLayout ? desktopSidebarActions : null}
+          {desktopSidebarActions}
           {!isVSCode ? <ChatSessionActions /> : null}
           {!isVSCode ? (
             <Tooltip>
@@ -1089,11 +1053,8 @@ export const Header: React.FC = () => {
       {/* Native controls stay in the titlebar; conversation actions travel
           with the chat header in editor layout. */}
       {editorLayout ? <>
-        <div className="flex min-w-0 flex-1 items-center gap-2 px-1 typography-ui-label">
-          <span className="truncate">{activeProjectLabel}</span>
-          {currentBranchLabel && <span className="inline-flex min-w-0 items-center gap-1 text-muted-foreground"><Icon name="git-branch" className="size-3.5 shrink-0" /><span className="truncate">{currentBranchLabel}</span></span>}
-        </div>
-        <div className="flex shrink-0 items-center gap-2">{desktopSidebarActions}<WindowsWindowControls visible={endEdgeOwnedByInWindowControls} position={windowControlsSide} /></div>
+        <div className="min-w-0 flex-1" />
+        <div className="flex shrink-0 items-center gap-2"><WindowsWindowControls visible={endEdgeOwnedByInWindowControls} position={windowControlsSide} /></div>
         {chatHeaderHost && createPortal(renderConversationHeader(), chatHeaderHost)}
       </> : renderConversationHeader()}
     </div>
@@ -1103,13 +1064,17 @@ export const Header: React.FC = () => {
 
   return (
     <>
-      <header
-        ref={headerRef} data-theme-part="header"
-        className={headerClassName}
-        style={{ ['--padding-scale' as string]: '1' } as React.CSSProperties}
-      >
-        {renderDesktop()}
-      </header>
+      {hideEditorTopHeader ? (
+        chatHeaderHost ? createPortal(renderConversationHeader(), chatHeaderHost) : null
+      ) : (
+        <header
+          ref={headerRef} data-theme-part="header"
+          className={headerClassName}
+          style={{ ['--padding-scale' as string]: '1' } as React.CSSProperties}
+        >
+          {renderDesktop()}
+        </header>
+      )}
       {moveSessionTarget ? (
         <MoveSessionDialog
           open

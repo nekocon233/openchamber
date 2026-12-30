@@ -54,7 +54,7 @@ import { useOnDemandComponent } from '@/hooks/useOnDemandComponent';
 import { usePaletteShortcuts } from '@/hooks/usePaletteShortcuts';
 import { useSessionListSync } from '@/components/session/sidebar/list/useSessionListSync';
 import { setChatCovered } from './chatCoverage';
-import { useIsEditorWorkspaceLayout } from './workspaceLayout';
+import { useHideEditorTopHeader, useIsEditorWorkspaceLayout } from './workspaceLayout';
 
 import { ChatView } from '@/components/views/ChatView';
 import { DiagnosticDialogAvailableContext } from '@/lib/diagnostics/dialog-availability';
@@ -170,6 +170,7 @@ SessionsSidebar.displayName = 'SessionsSidebar';
  */
 export const MainLayout: React.FC = () => {
     const editorLayout = useIsEditorWorkspaceLayout();
+    const hideEditorTopHeader = useHideEditorTopHeader();
     useSessionListSync({ isVSCode: false });
     usePaletteShortcuts();
     useTerminalSessionKeepalive();
@@ -273,7 +274,7 @@ export const MainLayout: React.FC = () => {
                     {!editorLayout && <SessionsSidebar isMobile={isMobile} />}
                     <div className="relative flex flex-1 min-w-0 flex-col overflow-y-clip" data-page-scroll-lock="true">
                         <Header />
-                        <div className={cn('relative flex flex-1 min-h-0 overflow-hidden', railAtBottom && 'flex-col')} data-page-scroll-lock="true" data-workspace-frame="true">
+                        <div className={cn('relative flex flex-1 min-h-0 overflow-hidden', railAtBottom && 'flex-col', hideEditorTopHeader && 'mt-1')} data-page-scroll-lock="true" data-workspace-frame="true">
                             {editorLayout && <SessionsSidebar isMobile={isMobile} editor />}
                             {editorLayout && <div data-page-scroll-lock="true" data-workspace-rail="true" className="shrink-0">
                                 <ErrorBoundary><ContextPanelRail atStart /></ErrorBoundary>

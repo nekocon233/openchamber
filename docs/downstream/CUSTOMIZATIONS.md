@@ -101,6 +101,31 @@ Regression tests:
 - `packages/ui/src/sync/session-unread.test.ts`
 - `packages/ui/src/sync/transcript-cache-sync.test.ts`
 
+## Editor layout top titlebar
+
+In editor layout, the top window bar omits the project and branch readout and
+keeps isolated-space actions in the chat header. Ordinary web tabs and non-WCO
+desktop PWAs collapse the 40px top bar completely (`--oc-header-height: 0px`)
+with a 4px top margin on the workspace frame matching the cards' outer gutters.
+Electron windows, PWAs with active Window Controls Overlay, and tablet
+standalone PWAs keep the bar for native window chrome while still omitting the
+project and branch readout.
+
+Owned files:
+
+- `packages/ui/src/hooks/usePublishedHeaderHeight.ts`
+- `packages/ui/src/hooks/useWindowControlsOverlayLayout.ts`
+- `packages/ui/src/lib/device.ts`
+- `packages/ui/src/components/layout/workspaceLayout.ts`
+- `packages/ui/src/components/layout/Header.tsx`
+- `packages/ui/src/components/layout/MainLayout.tsx`
+- `packages/ui/src/components/session/spaces/SpaceApplyButton.tsx`
+- `packages/ui/src/components/views/files/view/renderFileImageFullscreen.tsx`
+
+Regression tests:
+
+- `packages/ui/src/components/layout/Header.editorTopBar.test.tsx`
+
 ## Managed FRPC tunnels
 
 The fork includes a managed FRPC provider for TCP mappings and HTTP virtual hosts. Tunnel management is available only to direct local requests. Tokens, private endpoint paths, and temporary trust material never appear in public status responses or logs. FRPS certificates use the host trust store; there is no per-tunnel CA setting.

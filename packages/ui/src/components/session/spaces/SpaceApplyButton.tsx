@@ -11,7 +11,12 @@ import { isSpaceApplicable } from '@/lib/spaces/space-repair';
 import { useSpacesStore } from '@/lib/spaces/spaces-store';
 import { useUIStore } from '@/stores/useUIStore';
 
-export const SpaceApplyButton: React.FC<{ directory: string | null | undefined; className?: string; iconClassName?: string }> = ({ directory }) => {
+export const SpaceApplyButton: React.FC<{
+  directory: string | null | undefined;
+  className?: string;
+  iconClassName?: string;
+  compact?: boolean;
+}> = ({ directory, className, iconClassName, compact = false }) => {
   const { t } = useI18n();
   const enabled = useUIStore((state) => state.isolatedSpacesEnabled);
   const spaceId = spaceIdOfLocation(directory);
@@ -21,10 +26,22 @@ export const SpaceApplyButton: React.FC<{ directory: string | null | undefined; 
   const label = t('spaces.gitPanel.apply');
   return (
     <ButtonTooltip label={t('contextTooltips.git.spaceApply')} side="bottom" className="shrink-0">
-      <Button variant="outline" size="sm" className="shrink-0 gap-1.5" aria-label={label} disabled={busy} onClick={() => useSpacesStore.getState().openApplyDialog(spaceId)}>
-        <Icon name="git-merge" className="size-3.5" />
-        <span className="space-apply__label">{label}</span>
-      </Button>
+      {compact ? (
+        <button
+          type="button"
+          className={className}
+          aria-label={label}
+          disabled={busy}
+          onClick={() => useSpacesStore.getState().openApplyDialog(spaceId)}
+        >
+          <Icon name="git-merge" className={iconClassName ?? 'h-4 w-4'} />
+        </button>
+      ) : (
+        <Button variant="outline" size="sm" className="shrink-0 gap-1.5" aria-label={label} disabled={busy} onClick={() => useSpacesStore.getState().openApplyDialog(spaceId)}>
+          <Icon name="git-merge" className="size-3.5" />
+          <span className="space-apply__label">{label}</span>
+        </Button>
+      )}
     </ButtonTooltip>
   );
 };
