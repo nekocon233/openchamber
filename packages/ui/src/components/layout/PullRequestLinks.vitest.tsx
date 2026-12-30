@@ -239,8 +239,7 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     if (!search) throw new Error('Missing normal PR search');
     await fill(search, 'retained search');
     await until(() => requests.some(url => url.searchParams.get('query') === 'retained search'));
-    const rowChanges = right.querySelector<HTMLButtonElement>('button[aria-label="View PR #7 changes"]');
-    if (!rowChanges) throw new Error('Missing Changes action in the PR list');
+    expect(right.querySelector('button[aria-label="View PR #7 changes"]')).toBeNull();
     expect(right.querySelector('button[aria-label="View PR #7 details"]')).toBeNull();
     const clickPrRow = async () => {
       const row = right.querySelector<HTMLElement>('[role="listitem"]');

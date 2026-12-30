@@ -157,7 +157,6 @@ type RowProps = {
     showChecks?: boolean;
     pullFileStats?: React.ReactNode;
     listItem?: boolean;
-    pullAction?: React.ReactNode;
     highlighted: boolean;
     checked: boolean | null;
     diffIncluded: boolean;
@@ -175,7 +174,6 @@ export const ReferencePickerRow = React.memo(function ReferencePickerRow({
     showChecks = false,
     pullFileStats,
     listItem = false,
-    pullAction,
     highlighted,
     checked,
     diffIncluded,
@@ -229,17 +227,14 @@ export const ReferencePickerRow = React.memo(function ReferencePickerRow({
                     </div>
                 ) : null}
                 {listItem ? (
-                    <div className="flex min-w-0 items-center gap-1">
-                        <button
-                            type="button"
-                            dir="auto"
-                            aria-label={`${id} ${title}`}
-                            className={cn(titleClass, 'min-w-0 rounded-sm focus-visible:bg-interactive-hover', pullAction ? 'oc-ui-start-align' : 'w-full text-start')}
-                        >
-                            {title}
-                        </button>
-                        {pullAction}
-                    </div>
+                    <button
+                        type="button"
+                        dir="auto"
+                        aria-label={`${id} ${title}`}
+                        className={cn(titleClass, 'w-full min-w-0 rounded-sm oc-ui-start-align focus-visible:bg-interactive-hover')}
+                    >
+                        {title}
+                    </button>
                 ) : <div dir="auto" className={titleClass}>{title}</div>}
                 <div className={cn('mt-0.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 typography-micro', REFERENCE_META_TEXT)}>
                     <span className="font-mono">{id}</span>

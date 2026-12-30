@@ -228,8 +228,7 @@ export const ReferenceBrowserList: React.FC<{
     onShow?: () => void;
     notice?: React.ReactNode;
     renderPullFileStats?: (pull: RepositoryChangeRequestReference, directory: string | undefined) => React.ReactNode;
-    renderPullAction?: (pull: RepositoryChangeRequestReference, directory: string | undefined) => React.ReactNode;
-}> = ({ browser, label, multiselectable, onOpenSettings, rowSelection, onActivate, onSelectItem, onShow, notice, renderPullFileStats, renderPullAction }) => {
+}> = ({ browser, label, multiselectable, onOpenSettings, rowSelection, onActivate, onSelectItem, onShow, notice, renderPullFileStats }) => {
     const { t } = useI18n();
     const { source, sourceStatus, list, items, itemGroups, hasCollapsedItemGroups, term, descriptor, isMobile, directory, debouncedQuery, repositoryKind, tracker } = browser;
     const projectList = browser.mode !== 'references';
@@ -312,7 +311,6 @@ export const ReferenceBrowserList: React.FC<{
                 showChecks={browser.mode === 'project-pulls' && browser.descriptor.id === 'github'}
                 pullFileStats={pull ? renderPullFileStats?.(pull, itemDirectory) : undefined}
                 listItem={projectList}
-                pullAction={pull ? renderPullAction?.(pull, itemDirectory) : undefined}
                 showRepository={browser.across}
                 highlighted={!isMobile && key === browser.effectiveHighlightKey}
                 checked={selection?.checked ?? null}

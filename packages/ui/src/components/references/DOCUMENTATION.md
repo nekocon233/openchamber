@@ -223,16 +223,15 @@ The project PR host supplies each row's filtered file statistics through
 through `ReferencePreview.pullFileStats`. The project view owns the reads and
 file-type exclusions. Picker and board previews use the provider totals.
 
-Project PR rows use a title button that opens PR details: on desktop in editor
-layout (above the mobile layout threshold) for GitHub pull requests with served
-diffs, it opens Changes with the docked PR details and changed-file tree
-sidebar; on hosted mobile web, GitHub pull requests with served diffs open the
-three-tab review view on its Overview tab; desktop classic, narrow editor
-windows, native mobile, non-GitHub providers, and providers without a served
-diff open the preview in the PR panel. When the provider serves diffs, the
-adjacent Changes icon button sits after the title in reading order and opens
-Changes directly (landing on the Changes tab in mobile web review). Reference
-pickers use listbox options for their selection model.
+Project PR rows use a full-width title button and render no inline Changes icon
+button: on desktop in editor layout (above the mobile layout threshold) for
+GitHub pull requests with served diffs, activating the row opens Changes with
+the docked PR details and changed-file tree sidebar; on hosted mobile web,
+GitHub pull requests with served diffs open the three-tab review view on its
+Overview tab; desktop classic, narrow editor windows, native mobile, non-GitHub
+providers, and providers without a served diff open the preview in the PR panel,
+where the detail view's Changes link remains available. Reference pickers use
+listbox options for their selection model.
 
 - The PR side panel uses `useReferenceBrowser` in `project-pulls` mode. Mine
   shows open PRs, including drafts. All remembers Open or Closed and

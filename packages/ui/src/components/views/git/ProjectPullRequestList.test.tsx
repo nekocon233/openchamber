@@ -679,12 +679,12 @@ async function mountPrListHarness(options: {
   };
 }
 
-describe('ProjectPullRequestList row click and inline Changes action', () => {
-  test('desktop editor opens docked PR review (details + changed files + diff) on row click and Enter', async () => {
+describe('ProjectPullRequestList row activation without inline Changes button', () => {
+  test('desktop editor opens docked PR review (details + changed files + diff) on row click and Enter without an inline Changes button', async () => {
     const app = await mountPrListHarness({ id: 'desktop-editor', surface: 'desktop-editor' });
     await app.until(() => Boolean(app.prRowButtonByTitle('Main PR 42')), 'PR row renders');
 
-    expect(app.buttonByAriaLabel('View PR #42 changes')).not.toBeNull();
+    expect(app.buttonByAriaLabel('View PR #42 changes')).toBeNull();
     expect(app.buttonByAriaLabel('View PR #42 details')).toBeNull();
 
     await act(async () => app.prRowButtonByTitle('Main PR 42')?.click());
@@ -707,25 +707,21 @@ describe('ProjectPullRequestList row click and inline Changes action', () => {
     expect(app.usePullRequestSelectionStore.getState().diffRequests.get(app.mainDir)?.number).toBe(42);
     expect(app.useUIStore.getState().contextPanelByDirectory[app.mainDir]?.editorDiffTab).toBe('active');
 
-    await act(async () => {
-      app.usePullRequestSelectionStore.setState({ diffRequests: new Map(), diffReturnTargets: new Map() });
-      app.useUIStore.setState({ contextPanelByDirectory: {} });
-      app.buttonByAriaLabel('View PR #42 changes')?.click();
-    });
-    const inlineDiffRequest = app.usePullRequestSelectionStore.getState().diffRequests.get(app.mainDir);
-    const inlineReturnTarget = app.usePullRequestSelectionStore.getState().diffReturnTargets.get(
+    // Requesting details from a list-origin comparison (e.g. when details are undocked) opens PR detail in the PR panel.
+    const latestReturnTarget = app.usePullRequestSelectionStore.getState().diffReturnTargets.get(
       app.pullRequestNavigationKey(app.runtimeKey, app.mainDir),
     );
-    expect(inlineDiffRequest?.number).toBe(42);
-    expect(inlineReturnTarget?.tab).toBe('project');
-    expect(inlineReturnTarget?.showList).toBe(true);
-    expect(inlineReturnTarget?.initialTab).toBeUndefined();
-    expect(app.useUIStore.getState().contextPanelByDirectory[app.mainDir]?.editorDiffTab).toBe('active');
+    expect(latestReturnTarget?.showList).toBe(true);
+    await act(async () => {
+      if (latestReturnTarget) app.usePullRequestSelectionStore.getState().requestReturn(latestReturnTarget, 'details');
+    });
+    await app.until(() => app.container.textContent?.includes('Body for Main PR 42') === true && Boolean(app.buttonByText('Back to list')), 'details return opens PR detail in panel');
   }, 30_000);
 
   test('narrow desktop editor falls back to in-panel PR detail when docked review sidebar is unavailable', async () => {
     const narrow = await mountPrListHarness({ id: 'desktop-editor-narrow', surface: 'desktop-editor', viewportWidth: 720 });
     await narrow.until(() => Boolean(narrow.prRowButtonByTitle('Main PR 42')), 'narrow editor PR row renders');
+    expect(narrow.buttonByAriaLabel('View PR #42 changes')).toBeNull();
     await act(async () => narrow.prRowButtonByTitle('Main PR 42')?.click());
     await narrow.until(() => narrow.container.textContent?.includes('Body for Main PR 42') === true && Boolean(narrow.buttonByText('Back to list')), 'narrow editor opens in-panel detail');
     expect(narrow.usePullRequestSelectionStore.getState().diffRequests.size).toBe(0);
@@ -734,6 +730,7 @@ describe('ProjectPullRequestList row click and inline Changes action', () => {
   test('desktop editor all-projects mode opens docked PR review on GitHub row clicks with linked return target', async () => {
     const app = await mountPrListHarness({ id: 'desktop-editor-across', surface: 'desktop-editor', showAllProjects: true });
     await app.until(() => Boolean(app.prRowButtonByTitle('Other PR 77')), 'other project PR row renders');
+    expect(app.buttonByAriaLabel('View PR #77 changes')).toBeNull();
 
     await act(async () => app.prRowButtonByTitle('Other PR 77')?.click());
     const diffRequest = app.usePullRequestSelectionStore.getState().diffRequests.get(app.otherDir);
@@ -745,13 +742,18 @@ describe('ProjectPullRequestList row click and inline Changes action', () => {
     expect(returnTarget?.showList).toBe(true);
     expect(returnTarget?.initialTab).toBeUndefined();
     expect(app.useUIStore.getState().contextPanelByDirectory[app.mainDir]?.editorDiffTab).toBe('active');
+
+    await act(async () => {
+      if (returnTarget) app.usePullRequestSelectionStore.getState().requestReturn(returnTarget, 'details');
+    });
+    await app.until(() => app.container.textContent?.includes('Body for Other PR 77') === true && Boolean(app.container.querySelector('[data-linked-pull-request-url]')), 'all-projects details return opens linked PR detail');
   }, 30_000);
 
-  test('desktop classic opens PR details inside the PR panel on row click and Enter, while inline Changes opens diff with Back to list', async () => {
+  test('desktop classic opens PR details inside the PR panel on row click and Enter, and opens diff from the detail Changes action', async () => {
     const app = await mountPrListHarness({ id: 'desktop-classic', surface: 'desktop-classic' });
     await app.until(() => Boolean(app.prRowButtonByTitle('Main PR 42')), 'classic PR row renders');
 
-    expect(app.buttonByAriaLabel('View PR #42 changes')).not.toBeNull();
+    expect(app.buttonByAriaLabel('View PR #42 changes')).toBeNull();
     expect(app.buttonByAriaLabel('View PR #42 details')).toBeNull();
 
     await act(async () => app.prRowButtonByTitle('Main PR 42')?.click());
@@ -766,50 +768,48 @@ describe('ProjectPullRequestList row click and inline Changes action', () => {
     await act(async () => {
       search?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
-    await app.until(() => app.container.textContent?.includes('Body for Main PR 42') === true && Boolean(app.buttonByText('Back to list')), 'classic Enter opens PR detail');
+    await app.until(() => app.container.textContent?.includes('Body for Main PR 42') === true && Boolean(app.buttonByText('Changes')), 'classic Enter opens PR detail with Changes link');
     expect(app.usePullRequestSelectionStore.getState().diffRequests.size).toBe(0);
 
-    await act(async () => app.buttonByText('Back to list')?.click());
-    await app.until(() => Boolean(app.buttonByAriaLabel('View PR #42 changes')), 'Changes button visible after Back');
-
-    await act(async () => app.buttonByAriaLabel('View PR #42 changes')?.click());
+    await act(async () => app.buttonByText('Changes')?.click());
     const diffRequest = app.usePullRequestSelectionStore.getState().diffRequests.get(app.mainDir);
     const returnTarget = app.usePullRequestSelectionStore.getState().diffReturnTargets.get(
       app.pullRequestNavigationKey(app.runtimeKey, app.mainDir),
     );
     expect(diffRequest?.number).toBe(42);
-    expect(returnTarget?.showList).toBe(true);
+    expect(returnTarget?.tab).toBe('project');
+    expect(returnTarget?.showList).toBeUndefined();
     expect(returnTarget?.initialTab).toBeUndefined();
   }, 30_000);
 
-  test('desktop classic all-projects mode opens linked PR detail in the PR panel, while inline Changes opens diff', async () => {
+  test('desktop classic all-projects mode opens linked PR detail in the PR panel without an inline Changes button', async () => {
     const app = await mountPrListHarness({ id: 'desktop-classic-across', surface: 'desktop-classic', showAllProjects: true });
     await app.until(() => Boolean(app.prRowButtonByTitle('Other PR 77')), 'classic other project PR row renders');
+    expect(app.buttonByAriaLabel('View PR #77 changes')).toBeNull();
 
     await act(async () => app.prRowButtonByTitle('Other PR 77')?.click());
     await app.until(() => app.container.textContent?.includes('Body for Other PR 77') === true && Boolean(app.container.querySelector('[data-linked-pull-request-url]')), 'classic all-projects row opens linked PR detail');
     expect(app.container.querySelector('[data-linked-pull-request-url="https://github.com/other/side-desktop-classic-across/pull/77"]')).not.toBeNull();
     expect(app.usePullRequestSelectionStore.getState().diffRequests.size).toBe(0);
 
-    const backButton = app.container.querySelector<HTMLButtonElement>('[data-linked-pull-request-url] button');
-    await act(async () => backButton?.click());
-    await app.until(() => Boolean(app.prRowButtonByTitle('Other PR 77')), 'Back from linked PR detail restores grouped list');
-
-    await act(async () => app.buttonByAriaLabel('View PR #77 changes')?.click());
+    await act(async () => app.buttonByText('Changes')?.click());
     const diffRequest = app.usePullRequestSelectionStore.getState().diffRequests.get(app.otherDir);
     const returnTarget = app.usePullRequestSelectionStore.getState().diffReturnTargets.get(
       app.pullRequestNavigationKey(app.runtimeKey, app.otherDir),
     );
     expect(diffRequest?.number).toBe(77);
     expect(returnTarget?.tab).toBe('linked');
-    expect(returnTarget?.showList).toBe(true);
-    expect(returnTarget?.initialTab).toBeUndefined();
+    expect(returnTarget?.showList).toBeUndefined();
+
+    const backButton = app.container.querySelector<HTMLButtonElement>('[data-linked-pull-request-url] button');
+    await act(async () => backButton?.click());
+    await app.until(() => Boolean(app.prRowButtonByTitle('Other PR 77')), 'Back from linked PR detail restores grouped list');
   }, 30_000);
 
-  test('hosted mobile web opens MobilePullRequestReview on Overview for row clicks, on Changes for the inline Changes button, and returns to the PR list', async () => {
+  test('hosted mobile web opens MobilePullRequestReview on Overview for row clicks without an inline Changes button, switches to Changes tab, and returns to the PR list', async () => {
     const app = await mountPrListHarness({ id: 'mobile-web', surface: 'mobile-web', installedPwa: false });
     await app.until(() => Boolean(app.prRowButtonByTitle('Main PR 42')), 'mobile PR row renders');
-    expect(app.buttonByAriaLabel('View PR #42 changes')).not.toBeNull();
+    expect(app.buttonByAriaLabel('View PR #42 changes')).toBeNull();
 
     await act(async () => app.prRowButtonByTitle('Main PR 42')?.click());
     await app.until(() => app.mobileTab() === 'changes' && app.panelVisible('overview'), 'row click opens mobile review on Overview');
@@ -830,28 +830,18 @@ describe('ProjectPullRequestList row click and inline Changes action', () => {
     await act(async () => app.prRowButtonByTitle('Main PR 42')?.click());
     await app.until(() => app.mobileTab() === 'changes' && app.panelVisible('overview'), 're-tapping PR row opens Overview again');
 
-    await act(async () => app.buttonByAriaLabel('Back to list')?.click());
-    await app.until(() => app.mobileTab() === 'pr' && Boolean(app.buttonByAriaLabel('View PR #42 changes')), 'Back returns to PR list before Changes click');
-
-    // Clicking the inline Changes button lands directly on the Changes tab even for the same PR.
-    await act(async () => app.buttonByAriaLabel('View PR #42 changes')?.click());
-    await app.until(() => app.mobileTab() === 'changes' && app.panelVisible('diff'), 'inline Changes button opens Changes tab');
-    expect(app.panelVisible('overview')).toBe(false);
-
     // Approving from Overview opened via the PR list returns to the PR list.
-    await act(async () => app.buttonByAriaLabel('Back to list')?.click());
-    await app.until(() => app.mobileTab() === 'pr' && Boolean(app.prRowButtonByTitle('Main PR 42')), 'Back returns to PR list before approve');
-    await act(async () => app.prRowButtonByTitle('Main PR 42')?.click());
-    await app.until(() => app.mobileTab() === 'changes' && app.panelVisible('overview') && Boolean(app.buttonByText('Approve')), 'Overview ready with Approve');
+    await app.until(() => Boolean(app.buttonByText('Approve')), 'Overview ready with Approve');
     await act(async () => app.buttonByText('Approve')?.click());
     await app.until(() => app.mobileTab() === 'pr' && Boolean(app.prRowButtonByTitle('Main PR 42')), 'Approve returns to PR list');
     expect(app.reviewVerdicts).toEqual(['approve']);
     await app.settleReviews();
   }, 30_000);
 
-  test('hosted mobile web all-projects mode opens another project PR on Overview on row click and on Changes on inline button click', async () => {
+  test('hosted mobile web all-projects mode opens another project PR on Overview on row click without an inline Changes button', async () => {
     const app = await mountPrListHarness({ id: 'mobile-across', surface: 'mobile-web', showAllProjects: true });
     await app.until(() => Boolean(app.prRowButtonByTitle('Other PR 77')), 'mobile all-projects PR row renders');
+    expect(app.buttonByAriaLabel('View PR #77 changes')).toBeNull();
 
     await act(async () => app.prRowButtonByTitle('Other PR 77')?.click());
     await app.until(() => app.mobileTab() === 'changes' && app.panelVisible('overview'), 'cross-project row click opens Overview');
@@ -860,12 +850,9 @@ describe('ProjectPullRequestList row click and inline Changes action', () => {
     await act(async () => app.buttonByAriaLabel('Back to list')?.click());
     await app.until(() => app.mobileTab() === 'pr' && Boolean(app.prRowButtonByTitle('Other PR 77')), 'Back restores original session and PR list');
     expect(app.useSessionUIStore.getState().currentSessionId).toBe(app.sessionId);
-
-    await act(async () => app.buttonByAriaLabel('View PR #77 changes')?.click());
-    await app.until(() => app.mobileTab() === 'changes' && app.panelVisible('diff'), 'cross-project inline Changes opens diff tab');
   }, 30_000);
 
-  test('hosted mobile web falls back to in-panel PR detail and hides inline Changes when the provider does not serve diffs', async () => {
+  test('hosted mobile web falls back to in-panel PR detail when the provider does not serve diffs', async () => {
     const app = await mountPrListHarness({ id: 'mobile-no-diff', surface: 'mobile-web', changeRequestPatch: false });
     await app.until(() => Boolean(app.prRowButtonByTitle('Main PR 42')), 'PR row renders without diff serving');
     expect(app.buttonByAriaLabel('View PR #42 changes')).toBeNull();
@@ -876,34 +863,31 @@ describe('ProjectPullRequestList row click and inline Changes action', () => {
     expect(app.getMobileChangesCalls()).toBe(0);
   }, 30_000);
 
-  test('native mobile opens PR details inside the PR panel on row click and opens Changes on inline Changes button click', async () => {
+  test('native mobile opens PR details inside the PR panel on row click and opens Changes from detail', async () => {
     const app = await mountPrListHarness({ id: 'mobile-native', surface: 'mobile-native' });
     await app.until(() => Boolean(app.prRowButtonByTitle('Main PR 42')), 'native mobile PR row renders');
-    expect(app.buttonByAriaLabel('View PR #42 changes')).not.toBeNull();
+    expect(app.buttonByAriaLabel('View PR #42 changes')).toBeNull();
 
     await act(async () => app.prRowButtonByTitle('Main PR 42')?.click());
-    await app.until(() => app.container.textContent?.includes('Body for Main PR 42') === true && Boolean(app.buttonByText('Back to list')), 'native row click opens PR detail in panel');
+    await app.until(() => app.container.textContent?.includes('Body for Main PR 42') === true && Boolean(app.buttonByText('Changes')), 'native row click opens PR detail in panel');
     expect(app.mobileTab()).toBe('pr');
     expect(app.getMobileChangesCalls()).toBe(0);
 
-    await act(async () => app.buttonByText('Back to list')?.click());
-    await app.until(() => Boolean(app.buttonByAriaLabel('View PR #42 changes')), 'Back returns to native PR list');
-
-    await act(async () => app.buttonByAriaLabel('View PR #42 changes')?.click());
+    await act(async () => app.buttonByText('Changes')?.click());
     expect(app.getMobileChangesCalls()).toBe(1);
     expect(app.mobileTab()).toBe('changes');
     await app.until(() => app.container.textContent?.includes('changed.ts') === true, 'native Changes renders PR file');
     expect(app.container.querySelector('[data-mobile-pr-review]')).toBeNull();
-    expect(app.buttonByAriaLabel('Back to list')).not.toBeNull();
-    expect(app.buttonByAriaLabel('View PR #42 details')).not.toBeNull();
+    expect(app.buttonByAriaLabel('Back to PR #42')).not.toBeNull();
 
-    await act(async () => app.buttonByAriaLabel('View PR #42 details')?.click());
-    await app.until(() => app.mobileTab() === 'pr' && app.container.textContent?.includes('Body for Main PR 42') === true, 'native Changes details action opens PR detail');
+    await act(async () => app.buttonByAriaLabel('Back to PR #42')?.click());
+    await app.until(() => app.mobileTab() === 'pr' && app.container.textContent?.includes('Body for Main PR 42') === true, 'native Changes Back to PR returns to PR detail');
   }, 30_000);
 
-  test('all-projects Gitea PRs open in-panel without persisting a cross-project selectionUrl, and returning from Changes reopens the exact PR detail', async () => {
+  test('all-projects Gitea PRs open in-panel without an inline Changes button, and returning from Changes reopens the exact PR detail', async () => {
     const app = await mountPrListHarness({ id: 'gitea-across', surface: 'desktop-editor', provider: 'gitea', showAllProjects: true });
     await app.until(() => Boolean(app.prRowButtonByTitle('Other PR 77')), 'Gitea all-projects PR row renders');
+    expect(app.buttonByAriaLabel('View PR #77 changes')).toBeNull();
 
     await act(async () => app.prRowButtonByTitle('Other PR 77')?.click());
     await app.until(() => app.container.textContent?.includes('Body for Other PR 77') === true && Boolean(app.buttonByText('Back to list')), 'Gitea all-projects row opens in-panel PR detail');
@@ -930,32 +914,17 @@ describe('ProjectPullRequestList row click and inline Changes action', () => {
     });
     await app.until(() => app.container.textContent?.includes('Body for Other PR 77') === true && Boolean(app.buttonByText('Back to list')), 'Back to PR reopens Gitea detail');
 
-    // Return to list, open Changes from the inline button, and jump to details from Changes.
-    await act(async () => app.buttonByText('Back to list')?.click());
-    await app.until(() => Boolean(app.buttonByAriaLabel('View PR #77 changes')), 'Gitea inline Changes button visible');
-    await act(async () => app.buttonByAriaLabel('View PR #77 changes')?.click());
-    const listTarget = app.usePullRequestSelectionStore.getState().diffReturnTargets.get(detailReturnKey);
-    expect(listTarget?.tab).toBe('project');
-    expect(listTarget?.showList).toBe(true);
-    expect(listTarget?.context.directory).toBe(app.otherDir);
-
-    await act(async () => {
-      if (listTarget) app.usePullRequestSelectionStore.getState().requestReturn(listTarget, 'details');
-    });
-    await app.until(() => app.container.textContent?.includes('Body for Other PR 77') === true && Boolean(app.buttonByText('Back to list')), 'View details from Gitea Changes reopens in-panel detail');
-    expect(app.container.querySelector('[data-linked-pull-request-url]')).toBeNull();
-
     // A queued return that arrives before across-project scope discovery settles must wait instead of dropping.
-    await act(async () => app.buttonByText('Back to list')?.click());
-    await app.until(() => Boolean(app.buttonByAriaLabel('View PR #77 changes')), 'Back returns before fresh-mount return test');
-    await act(async () => app.buttonByAriaLabel('View PR #77 changes')?.click());
+    await act(async () => app.buttonByText('Changes')?.click());
     const remountTarget = app.usePullRequestSelectionStore.getState().diffReturnTargets.get(detailReturnKey);
     expect(remountTarget).toBeDefined();
+    await act(async () => app.buttonByText('Back to list')?.click());
+    await app.until(() => Boolean(app.prRowButtonByTitle('Other PR 77')), 'Back returns before fresh-mount return test');
     await act(async () => {
       app.useUIStore.setState({ showAllWorkspaceProjects: false });
     });
     await act(async () => {
-      if (remountTarget) app.usePullRequestSelectionStore.getState().requestReturn(remountTarget, 'details');
+      if (remountTarget) app.usePullRequestSelectionStore.getState().requestReturn(remountTarget, 'origin');
       app.useUIStore.setState({ showAllWorkspaceProjects: true });
     });
     await app.until(() => app.container.textContent?.includes('Body for Other PR 77') === true && Boolean(app.buttonByText('Back to list')), 'return waits for across scope discovery');

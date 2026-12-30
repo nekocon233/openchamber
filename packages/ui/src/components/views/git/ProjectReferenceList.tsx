@@ -30,8 +30,7 @@ export const ProjectReferenceList: React.FC<{
   onOpenItem: (item: ReferencePickerItem) => void;
   notice?: React.ReactNode;
   renderPullFileStats?: (pull: RepositoryChangeRequestReference, directory: string | undefined) => React.ReactNode;
-  renderPullAction?: (pull: RepositoryChangeRequestReference, rememberScroll: () => void, directory: string | undefined) => React.ReactNode;
-}> = ({ browser, stateOwner, showingList, label, refreshLabel, refreshEnabled, refreshing, onRefresh, onOpenItem, notice, renderPullFileStats, renderPullAction }) => {
+}> = ({ browser, stateOwner, showingList, label, refreshLabel, refreshEnabled, refreshing, onRefresh, onOpenItem, notice, renderPullFileStats }) => {
   const { t } = useI18n();
   const { isMobile } = browser;
   const openSettings = useOpenSourceControlSettings();
@@ -114,7 +113,6 @@ export const ProjectReferenceList: React.FC<{
             onSelectItem={openRow}
             notice={notice}
             renderPullFileStats={renderPullFileStats}
-            renderPullAction={renderPullAction ? (pull, directory) => renderPullAction(pull, rememberScroll, directory) : undefined}
           />
         ) : null}
       </ScrollableOverlay>

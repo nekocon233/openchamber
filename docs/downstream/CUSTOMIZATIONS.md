@@ -126,6 +126,26 @@ Regression tests:
 
 - `packages/ui/src/components/layout/Header.editorTopBar.test.tsx`
 
+## Project PR list without inline Changes button
+
+Project PR rows render a full-width title button without an adjacent inline
+Changes icon button across desktop and mobile surfaces. Desktop editor layout
+opens the docked PR review directly on row activation, hosted mobile web opens
+the three-tab review view, and classic, narrow editor, native mobile, and
+non-GitHub views keep the Changes link inside the PR detail view.
+
+Owned files:
+
+- `packages/ui/src/components/views/git/ProjectPullRequestList.tsx`
+- `packages/ui/src/components/views/git/ProjectReferenceList.tsx`
+- `packages/ui/src/components/references/ReferenceBrowser.tsx`
+- `packages/ui/src/components/references/ReferencePickerRow.tsx`
+
+Regression tests:
+
+- `packages/ui/src/components/views/git/ProjectPullRequestList.test.tsx`
+- `packages/ui/src/components/layout/PullRequestLinks.vitest.tsx`
+
 ## Managed FRPC tunnels
 
 The fork includes a managed FRPC provider for TCP mappings and HTTP virtual hosts. Tunnel management is available only to direct local requests. Tokens, private endpoint paths, and temporary trust material never appear in public status responses or logs. FRPS certificates use the host trust store; there is no per-tunnel CA setting.

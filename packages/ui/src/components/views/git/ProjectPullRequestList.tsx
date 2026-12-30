@@ -4,7 +4,6 @@ import { useWorkspaceViewOwner } from '@/hooks/useWorkspaceViewOwner';
 import * as React from 'react';
 
 import { useMobileAppActions } from '@/apps/mobileAppContext';
-import { DiffViewIcon } from '@/components/icons/DiffIcon';
 import { type ReferencePickerItem } from '@/components/references/referencePickerItems';
 import { invalidateRepositoryPullStatuses, useRepositoryReadContext } from '@/components/references/referenceSources';
 import { useReferenceBrowser } from '@/components/references/useReferenceBrowser';
@@ -12,7 +11,6 @@ import { SourceBoardAcrossNote } from '@/components/sourceBoard/SourceBoardAcros
 import { SourceBoardPullLinks } from '@/components/sourceBoard/SourceBoardActions';
 import { useOpenSourceBoardPull } from '@/components/sourceBoard/useOpenSourceBoardPull';
 import { useBoardRevalidation } from '@/components/sourceBoard/useBoardRevalidation';
-import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import type { RepositoryChangeRequestReference, SourceControlReadContext } from '@/lib/api/types';
@@ -23,7 +21,6 @@ import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { hasSameSourceControlReadContext } from '@/lib/source-control/identity';
 import { useChangeRequestDiffServing } from '@/lib/source-control/providers/registry';
-import { formatChangeRequestLabel } from '@/lib/source-control/providers/terminology';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { pullRequestNavigationKey, usePullRequestSelectionStore, type PullRequestReviewTab } from '@/stores/usePullRequestSelectionStore';
@@ -159,14 +156,11 @@ export const ProjectPullRequestList: React.FC<{ directory: string; workspaceDire
       const source = diffServed ? contextsByDirectory.get(itemDirectory) ?? null : null;
       if (!source) return false;
       const { project, projectOwnsDirectory } = projectScopeFor(itemDirectory);
-      const returnTo = source.provider === 'github'
-        ? { workspaceDirectory, tab: 'linked' as const, request: { ...detailRequest(pull, itemDirectory), runtimeKey: owner.runtime }, showList: true as const }
-        : { workspaceDirectory, tab: 'project' as const, showList: true as const };
       openPull('diff', {
         pull, context: source, repository: itemDirectory,
         project, projectOwnsDirectory,
         currentDirectory: workspaceDirectory,
-        returnTo,
+        returnTo: { workspaceDirectory, tab: 'linked', request: { ...detailRequest(pull, itemDirectory), runtimeKey: owner.runtime }, showList: true },
         initialTab,
       });
       return true;
@@ -243,21 +237,6 @@ export const ProjectPullRequestList: React.FC<{ directory: string; workspaceDire
           return itemDirectory ? <AcrossProjectPullFileStats context={source} pull={pull} />
             : <ProjectPullFileStats context={source} pull={pull} excludedTypes={fileFilter.excludedTypes} />;
         }}
-        renderPullAction={diffServed && (browser.across || diffContext) ? (pull, rememberScroll, itemDirectory) => {
-          const source = itemDirectory ? contextsByDirectory.get(itemDirectory) ?? null : diffContext;
-          if (!source) return null;
-          const label = t('references.projectPulls.viewChanges', { reference: formatChangeRequestLabel(browser.descriptor, pull.number) });
-          return (
-            <Button type="button" size="icon" variant="ghost" className={isMobile ? 'size-9' : 'size-6'}
-              title={label} aria-label={label} onClick={(event) => {
-                event.stopPropagation();
-                rememberScroll();
-                openChanges(pull, itemDirectory);
-              }}>
-              <DiffViewIcon className="size-3.5" />
-            </Button>
-          );
-        } : undefined}
       />
     </div>
   );
