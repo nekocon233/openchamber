@@ -260,17 +260,8 @@ test('linked PRs preserve the workspace and normal pane while source accounts an
     expect(right.querySelector('input')?.value).toBe('retained search');
     await finishReview();
     await act(async () => useUIStore.getState().setWorkspaceLayout('editor'));
-    await clickPrRow();
-    await until(() => Boolean(replyHost(right)));
-    expect(useUIStore.getState().contextPanelByDirectory['/repo']?.editorDiffTab).not.toBe('active');
-    const backFromEditorDetails = [...right.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Back to list');
-    if (!backFromEditorDetails) throw new Error('Missing return from editor PR details');
-    await act(async () => backFromEditorDetails.click());
-    await until(() => Boolean(right.querySelector('[role="listitem"]')));
     const openRowChanges = async () => {
-      const changesButton = right.querySelector<HTMLButtonElement>('button[aria-label="View PR #7 changes"]');
-      if (!changesButton) throw new Error('Missing PR row Changes button');
-      await act(async () => changesButton.click());
+      await clickPrRow();
       await until(() => right.textContent?.includes('project-review.txt') === true);
       expect(useUIStore.getState().contextPanelByDirectory['/repo']?.editorDiffTab).toBe('active');
     };

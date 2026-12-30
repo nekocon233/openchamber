@@ -416,15 +416,18 @@ the document toolbar keeps these actions available. Returning restores the exact
 when it is absent from the loaded page. The existing query, category, list
 position and reply draft stay in the retained PR pane. The comparison's
 repository/account context and PR identity must still match the return target.
-Activating a PR row opens its details: on desktop (classic and editor) and
-native mobile it opens the preview in the PR panel; on hosted mobile web,
-GitHub PRs with served diffs open the three-tab review view on its Overview
-tab. When the diff is available, the row's inline Changes button opens the
-comparison directly (landing on the Changes tab in mobile web review). Back
-restores the original project list, including its category, search and scroll.
-These list-origin comparisons offer an adjacent action to open the compared
-PR's details when details are not already docked. Both navigation actions close
-the resident Changes document before opening the PR pane.
+Activating a PR row opens its details: on desktop editor layout (above the
+mobile layout threshold), GitHub PRs with served diffs open Changes with the
+docked PR details and changed-file tree sidebar; on hosted mobile web, GitHub
+PRs with served diffs open the three-tab review view on its Overview tab;
+desktop classic, narrow editor windows, native mobile, non-GitHub providers,
+and providers without a served diff open the preview in the PR panel. When the
+diff is available, the row's inline Changes button opens the comparison
+directly (landing on the Changes tab in mobile web review). Back restores the
+original project list, including its category, search and scroll. These
+list-origin comparisons offer an adjacent action to open the compared PR's
+details when details are not already docked. Both navigation actions close the
+resident Changes document before opening the PR pane.
 Nested repositories keep the workspace destination separate from the repository
 whose diff is read. A new request without a PR origin clears the old return
 target. Mobile Changes keeps the same return identity and routes Back to PR to

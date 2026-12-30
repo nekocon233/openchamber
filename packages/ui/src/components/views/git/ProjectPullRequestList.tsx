@@ -49,7 +49,7 @@ const AcrossProjectPullFileStats: React.FC<{ context: SourceControlReadContext; 
 export const ProjectPullRequestList: React.FC<{ directory: string; workspaceDirectory: string; scopeDirectory: string; active: boolean }> = ({ directory, workspaceDirectory, scopeDirectory, active }) => {
   const { t } = useI18n();
   const { runtime, sourceControl } = useRuntimeAPIs();
-  const { isMobile } = useDeviceInfo();
+  const { isMobile, screenWidth } = useDeviceInfo();
   const mobile = useMobileAppActions();
   const context = useRepositoryReadContext(directory);
   const openPull = useOpenSourceBoardPull();
@@ -186,8 +186,11 @@ export const ProjectPullRequestList: React.FC<{ directory: string; workspaceDire
     if (item.source !== 'repository' || item.reference.kind !== 'pull') return;
     const pull = item.reference;
     const source = item.directory ? contextsByDirectory.get(item.directory) ?? null : diffContext;
-    if (mobile && isHostedMobileWeb() && diffServed && source?.provider === 'github' && !source.linked
-      && openChanges(pull, item.directory, 'overview')) return;
+    const opensMobileReview = Boolean(mobile && isHostedMobileWeb());
+    const opensDesktopReview = !mobile && !runtime.isVSCode && !isMobile && screenWidth > 768
+      && useUIStore.getState().workspaceLayout === 'editor';
+    if ((opensMobileReview || opensDesktopReview) && diffServed && source?.provider === 'github' && !source.linked
+      && openChanges(pull, item.directory, opensMobileReview ? 'overview' : undefined)) return;
     openDetails(pull, item.directory);
   };
   const goBack = useProjectReferenceBack(browser, showingList);
