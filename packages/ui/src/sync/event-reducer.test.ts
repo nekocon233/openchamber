@@ -787,15 +787,30 @@ describe("requests and notices", () => {
 })
 
 describe("ordering and trimming", () => {
-  test("inserts a message by creation time rather than by id", () => {
-    // Message ids wrapped around, so a newer message can sort below an older
-    // one; only `time.created` decides the position.
+  test("appends new steps in event order across clock skew and id rollover", () => {
     const legacy = assistant({ id: "msg_ffffffffffffLegacy", time: { created: 100 } })
-    const current = assistant({ id: "msg_000000000000Current", time: { created: 200 } })
+    const current = assistant({ id: "msg_000000000000Current", time: { created: 90 } })
     const draft = state({ message: { ses_1: [legacy] } })
 
     expect(apply(draft, { type: "message.updated", properties: { info: current } })).toBe(true)
     expect(draft.message.ses_1).toEqual([legacy, current])
+  })
+
+  test("a late start time correction keeps native progress above the final answer through a partial refresh", () => {
+    const sessionID = "ncv_f1033b7a-88c5-4b77-bbec-6d63ec3a1188"
+    const step = assistant({ sessionID, providerID: "antigravity-native", time: { created: 20, completed: 30 }, finish: "tool-calls" })
+    const answer = assistant({ sessionID, id: "answer", providerID: "antigravity-native", time: { created: 40, completed: 50 }, finish: "stop" })
+    const draft = state({ message: { [sessionID]: [step, answer] } })
+    const corrected = { ...step, time: { created: 10, completed: 30 } }
+    const event: SyncEvent = { type: "message.updated", properties: { info: corrected } }
+
+    expect(apply(draft, event)).toBe(true)
+    expect(draft.message[sessionID]).toEqual([corrected, answer])
+    expect(draft.message[sessionID].at(-1)).toBe(answer)
+    expect(apply(draft, event)).toBe(false)
+
+    const refreshed = materializeSessionSnapshots(draft, sessionID, [{ info: answer, parts: [] }])
+    expect(refreshed.messages).toEqual([corrected, answer])
   })
 
   test("keeps parts of one message in arrival order across the part id rollover", () => {

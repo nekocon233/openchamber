@@ -75,6 +75,10 @@ const insertMessageAboveWaiting = <T extends Message>(messages: T[], message: T)
 
 export const replaceMessageInEventOrder = <T extends Message>(messages: T[], index: number, message: T): void => {
   const existing = messages[index]
+  if (existing.role === "assistant" && message.role === "assistant") {
+    messages[index] = message
+    return
+  }
   const next = messages[index + 1]
   if (message.role === "synthetic" && next && (message.pending || !isAwaitingDelivery(next))
     && messages.slice(index + 1).every(isUnechoedOptimistic)) {
