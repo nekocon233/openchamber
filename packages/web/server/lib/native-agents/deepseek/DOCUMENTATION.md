@@ -10,10 +10,8 @@ and interactive questions.
 DSH owns configuration, credentials, logs and native mutations. OpenChamber's
 existing native registry stores identities and integration metadata. The
 adapter can install a pinned DSH CLI in an instance-owned directory when an
-authenticated user clicks one-click setup. The Settings page reads the DSH
-model catalog; provider configuration stays in DSH.
-Shared memory is available for OpenChamber-managed sessions. Independent DSH
-terminal hook enrollment, utility models, scheduled-task execution and native
+authenticated user clicks one-click setup. The Settings page reads the DSH model catalog; provider configuration stays in DSH.
+Utility models, scheduled-task execution and native
 child-session browsing/question cards remain unsupported for this backend.
 Unaddressable interactive requests are declined rather than left waiting.
 
@@ -249,25 +247,8 @@ before the next DSH startup. Shared handoffs and registry entries are then
 removed; a failed integration cleanup retains its registry intent and retries
 on the next authoritative listing in the same native storage root. Partial
 cleanup reports `NATIVE_DEEPSEEK_DELETE_CLEANUP_FAILED`; native deletion is still
-announced. Workspace files, provider settings, independent forks and long-term
-memories remain intact. Maintenance never restarts the OpenChamber server.
-
-### Shared memory
-
-The existing memory switch controls managed DSH context and memory CLI actions.
-Each prompt receives the bounded global/project title index and recent other-
-session handoffs through the existing hidden instruction block. Bodies are read
-on demand with the existing authenticated memory commands, using the owning
-server port. DSH receives an absolute executable/entry command, so a globally
-installed `openchamber` binary is unnecessary. No additional model request or history reload runs.
-
-Only a sequenced terminal event for an admitted managed turn captures its final
-text, with completed/interrupted status. Lifecycle work drains before a revert
-or deletion; suppressed or stale branch completions cannot restore a retired
-handoff. Revert hides that session's handoff, redo restores it, and deletion
-removes it. Independently saved facts remain in the shared store. The stable
-logical session id is the memory actor across internal forks and restarts.
-This integration does not enroll an independent terminal `dsh` profile.
+announced. Workspace files, provider settings and independent forks remain
+intact. Maintenance never restarts the OpenChamber server.
 
 Packaged Electron stages the maintenance worker and observer as standalone Node
 ESM resources outside ASAR. Main supplies their paths through server-only

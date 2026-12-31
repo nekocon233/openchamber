@@ -98,11 +98,6 @@ run(bunExe, ['build', 'server/lib/native-agents/antigravity/mcp-form-proxy.mjs',
   '--outfile', path.join(resourcesDir, 'native-agy-mcp-form-proxy.mjs')], webDir);
 run(bunExe, ['build', 'server/lib/native-agents/antigravity/checklist-mcp.mjs', '--target=node', '--format=esm',
   '--outfile', path.join(resourcesDir, 'native-agy-checklist-mcp.mjs')], webDir);
-console.log('[electron] bundling the native memory hook...');
-run(bunExe, ['build', 'server/lib/agent-memory/native-hook.ts', '--target=node', '--format=esm',
-  '--outfile', path.join(resourcesDir, 'native-memory-hook.mjs')], webDir);
-run(bunExe, ['build', 'server/lib/agent-memory/native-cli.mjs', '--target=node', '--format=esm',
-  '--outfile', path.join(resourcesDir, 'native-memory-cli.mjs')], webDir);
 for (const [source, destination] of [
   ['maintenance-worker.mjs', 'deepseek-maintenance-worker.mjs'],
   ['maintenance-plugin.ts', 'deepseek-maintenance-plugin.mjs'],

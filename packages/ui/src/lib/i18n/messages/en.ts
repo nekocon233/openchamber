@@ -38,7 +38,6 @@ import { questionsInChatI18n } from './questions-in-chat.i18n';
 import { sessionNoticesI18n } from './session-notices.i18n';
 import { settingsHintsI18n } from './settings-hints.i18n';
 import { usageStatsI18n } from './usage-stats.i18n';
-import { nativeMemoryI18n } from './native-memory.i18n';
 import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
@@ -165,7 +164,6 @@ const enFeatures = {
   ...sessionNoticesI18n.en,
   ...settingsHintsI18n.en,
   ...usageStatsI18n.en,
-  ...nativeMemoryI18n.en,
   ...webSearchI18n.en,
   ...sessionWarmingI18n.en,
   ...sessionCostI18n.en,

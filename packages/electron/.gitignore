@@ -9,8 +9,6 @@ dist-bundle/
 resources/native-agy-checklist-mcp.mjs
 resources/native-agy-mcp-form-proxy.mjs
 resources/web-dist/
-resources/native-memory-hook.mjs
-resources/native-memory-cli.mjs
 resources/deepseek-maintenance-worker.mjs
 resources/deepseek-maintenance-plugin.mjs
 resources/sidecar/

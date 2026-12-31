@@ -2473,7 +2473,7 @@ standalone sessions support rename, archive and restore. Standalone revert,
 fork, compaction and permanent deletion are closed by default and hidden.
 Unified Antigravity sessions use the logical conversation actions described
 above. Its models declare text input only, and it has no
-Small Model, quota or terminal memory-hook integration. Native
+Small Model or quota integration. Native
 sessions archive one by one, never through the OpenCode batch route. The review
 and btw link cleanup before a delete or archive reads a native session through
 the native API, since the server keeps its links. A Claude Code session's

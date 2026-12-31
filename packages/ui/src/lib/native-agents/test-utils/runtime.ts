@@ -26,10 +26,6 @@ const disabledSidebarState: SidebarStateAPI = {
 export const createTestNativeAgentsAPI = (methods: Partial<NativeAgentsAPI>): NativeAgentsAPI => ({
   stats: unsupported,
   supported: true,
-  memoryStatus: unsupported,
-  connectMemory: unsupported,
-  disconnectMemory: unsupported,
-  importMemory: unsupported,
   capabilities: unsupported,
   catalog: unsupported,
   listClaudeConnections: unsupported,

@@ -32,7 +32,6 @@ import {
 import { runtimeFetch } from '@openchamber/ui/lib/runtime-fetch';
 import { nativeStatisticsSchema } from '@openchamber/ui/lib/native-agents/stats-schemas';
 import { z } from 'zod';
-import { nativeMemoryStatusSchema, nativeMemoryConnectionSchema } from '@openchamber/ui/lib/native-agents/memory-schemas';
 import { deepseekSetupStatusSchema } from '@openchamber/ui/lib/native-agents/deepseek';
 import type { NativeAgentConfigurationWrite } from '@openchamber/ui/lib/native-agents/combinations';
 
@@ -133,10 +132,6 @@ const questionPath = (requestId: string) => `/api/native/questions/${encodeURICo
 export const createWebNativeAgentsAPI = (): NativeAgentsAPI => ({
   stats: (query, options) => readParsed('/api/native/stats', Object.fromEntries(Object.entries(query).filter(([, value]) => value !== undefined).map(([key, value]) => [key, String(value)])), nativeStatisticsSchema, options?.signal, NATIVE_STATS_TIMEOUT_MS),
   supported: true,
-  memoryStatus: (directory, options) => readParsed('/api/native/memory', directory ? { directory } : {}, nativeMemoryStatusSchema, options?.signal),
-  connectMemory: (backend) => writeParsed(`/api/native/memory/${backend}/connect`, nativeMemoryConnectionSchema),
-  disconnectMemory: (backend) => sendParsed(`/api/native/memory/${backend}`, nativeMemoryConnectionSchema, { method: 'DELETE', query: {} }),
-  importMemory: async (sourceId, directory) => { await writeParsed('/api/native/memory/import', z.object({ imported: z.literal(true), memoryId: z.string() }), { sourceId, directory }); },
   capabilities: () => readParsed('/api/native/capabilities', {}, nativeCapabilitiesSchema),
   catalog: () => readParsed('/api/native/catalog', {}, nativeCatalogSchema),
   listClaudeConnections: () => readParsed('/api/native/claude/connections', {}, claudeConnectionListSchema),

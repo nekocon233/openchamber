@@ -69,14 +69,6 @@ Command modules implement user-facing commands and preserve output contracts acr
   - `update` sends only the flags given; `--goal` and `--disabled` go out only when present, as `true`. `--target-session` names an existing session on `create` and `update` only; on any other schedule action, or with a missing or empty inline value, it is a parse error. On `update`, a value flag given without a value (`--prompt`, `--name`, schedule selectors, `--model`, `--agent`, `--variant`, `--timezone`, `--goal-token-budget`) is a parse error rather than a dropped change.
   - `enable` and `disable` report the state the server saved, never the requested one.
 
-- `commands-memory.ts`
-  - Implements shared memory list/read/save/delete, status and native CLI
-    connect/disconnect. All modes validate the same scope and required inputs.
-  - Writes delegate to the control service and memory owner. Native enrollment
-    uses authenticated host routes; the CLI never edits another client's
-    settings itself. `--json` remains one JSON document, and piped/quiet commands
-    never prompt.
-
 - `commands-models.ts`
   - Prints OpenChamber default, favorite, and recent model settings.
 

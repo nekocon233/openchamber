@@ -39,7 +39,6 @@ import { questionsInChatI18n } from './questions-in-chat.i18n';
 import { sessionNoticesI18n } from './session-notices.i18n';
 import { settingsHintsI18n } from './settings-hints.i18n';
 import { usageStatsI18n } from './usage-stats.i18n';
-import { nativeMemoryI18n } from './native-memory.i18n';
 import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
@@ -462,7 +461,6 @@ export const dict: LocaleDictionary = {
   ...sessionNoticesI18n.fr,
   ...settingsHintsI18n.fr,
   ...usageStatsI18n.fr,
-  ...nativeMemoryI18n.fr,
   ...webSearchI18n.fr,
   ...sessionWarmingI18n.fr,
   ...sessionCostI18n.fr,

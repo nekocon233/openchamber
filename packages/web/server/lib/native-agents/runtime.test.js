@@ -1105,38 +1105,12 @@ describe('native agents routes', () => {
     await request(app).post('/api/native/questions/ncq_execution/reply').send({ answers: [['build']], execution: { ...execution, baseURL: 'https://untrusted.invalid' } }).expect(400);
     expect(calls).toEqual([['ncq_execution', [['build']], execution]]);
   });
-  const createApp = (runtime, isLocalManagementRequest = () => false) => {
+  const createApp = (runtime) => {
     const app = express();
     registerCommonRequestMiddleware(app, { express });
-    registerNativeAgentRoutes(app, { runtime, isLocalManagementRequest });
+    registerNativeAgentRoutes(app, { runtime });
     return app;
   };
-
-  it('restricts hook enrollment to local management and takes the port from the receiving server', async () => {
-    const calls = [];
-    const memorySharing = {
-      status: async (directory) => { calls.push(['status', directory]); return { enabled: true, backends: [], progress: [], sources: [] }; },
-      connect: async (...args) => { calls.push(['connect', ...args]); return { installed: true }; },
-      disconnect: async (backend) => { calls.push(['disconnect', backend]); return { installed: false }; },
-      importSource: async (...args) => { calls.push(['import', ...args]); return { imported: true, memoryId: 'm' }; },
-    };
-    const remote = createApp({ memorySharing });
-    const local = createApp({ memorySharing }, () => true);
-    const base = '/api/native/memory';
-    const status = await request(remote).get(base).query({ directory: DIRECTORY }).expect(200);
-    expect(status.body.canManage).toBe(false);
-    await request(remote).post(`${base}/codex/connect`).send({ port: 1 }).expect(403);
-    await request(remote).delete(`${base}/codex`).expect(403);
-    await request(local).post(`${base}/codex/connect`).send({ port: 1 }).expect(200);
-    await request(local).delete(`${base}/codex`).expect(200);
-    await request(remote).post(`${base}/import`).send({ sourceId: 'known-source', directory: DIRECTORY }).expect(200);
-    await request(remote).post(`${base}/import`).send({ file: '/private/memory.md', directory: DIRECTORY }).expect(400);
-    expect(calls).toEqual([
-      ['status', DIRECTORY], ['connect', 'codex', expect.any(Number)], ['disconnect', 'codex'],
-      ['import', 'known-source', DIRECTORY],
-    ]);
-    expect(calls[1][2]).not.toBe(1);
-  });
 
   it('manages Claude connections without returning credentials and validates before writes', async () => {
     const runtime = createRuntime();

@@ -130,14 +130,6 @@
         "to": "native-command-hook.mjs"
       },
       {
-        "from": "resources/native-memory-hook.mjs",
-        "to": "native-memory-hook.mjs"
-      },
-      {
-        "from": "resources/native-memory-cli.mjs",
-        "to": "native-memory-cli.mjs"
-      },
-      {
         "from": "resources/deepseek-maintenance-worker.mjs",
         "to": "deepseek-maintenance-worker.mjs"
       },

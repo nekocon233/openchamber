@@ -457,20 +457,6 @@ it('blocks redo and further sends while fork prompt admission is unknown, then r
   expect((await backend.listRootSessions(directory)).map((row) => row.id)).toEqual([id]);
 });
 
-it('captures interrupted managed progress from channel closure without reloading history', async () => {
-  const checkpoints = [];
-  const { backend, directory } = await setup(0, { memory: {
-    enabled: async () => true, checkpoint: async (value) => checkpoints.push(value), release: () => {},
-  } });
-  const created = await backend.createSession(directory);
-  await backend.prompt(created.id, { directory, messageID: newNativeClientUserMessageId(created.id), parts: [{ type: 'text', text: 'hold' }],
-    model: { providerID: 'deepseek-native', modelID: 'deepseek-official/test-model' }, agent: 'build' });
-  await expect.poll(() => backend.liveRecords(created.id).some((row) => row.info.role === 'user')).toBe(true);
-  await backend.shutdown();
-  expect(checkpoints).toHaveLength(1);
-  expect(checkpoints[0]).toMatchObject({ backend: 'deepseek', sessionId: created.id, status: 'interrupted', summary: '' });
-});
-
 it('does not erase a logical session when a list begun on its old branch finishes after a rewind commit', async () => {
   const { backend, directory, fixture } = await setup(2);
   const id = encodeDeepseekSessionId('session-existing');

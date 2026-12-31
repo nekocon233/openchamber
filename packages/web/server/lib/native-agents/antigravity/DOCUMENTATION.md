@@ -20,9 +20,8 @@ dynamic models, Build and Plan, streamed text and tools, native history, model a
 interruption and archive. It participates in unified `ncv_` conversations through
 the parent conversation controller. It supports manual compaction. Standalone
 whole-session forks require ACP `session/fork` support. ACP also supports live
-`ask_question` replies, form elicitation and same-source follow-ups. Standalone
-revert, message-level native forks, native deletion, Small Model and terminal
-memory hooks are unsupported. Server routes return `NATIVE_ANTIGRAVITY_UNSUPPORTED` or
+`ask_question` replies, form elicitation and same-source follow-ups. Standalone revert, message-level native forks, native deletion and Small Model
+are unsupported. Server routes return `NATIVE_ANTIGRAVITY_UNSUPPORTED` or
 the corresponding unified unsupported-operation error; UI capabilities keep
 those actions closed. Unified rewind and fork retain logical history prefixes
 and open a new source on the next prompt. Retained Antigravity history prevents
@@ -797,20 +796,13 @@ tool results, while `interactions.js` restores application choices on the
 separate parts across later turns and reloads.
 
 Web and Electron use this server adapter. Hosted mobile and Capacitor use the
-connected server through existing native HTTP and events. VS Code retains its
-explicit unsupported native API. There is no agy-specific RuntimeAPI, bridge,
-Small Model runtime, terminal memory hook or Electron helper.
+connected server through existing native HTTP and events. VS Code retains its explicit unsupported native API. There is no agy-specific
+RuntimeAPI, bridge, Small Model runtime or Electron helper.
 
 Global AGENTS.md is injected into the first prompt of each agy process and
 hidden from the transcript projection. Feature instructions use the existing
 `<openchamber-instructions>` block. Unified creation and source ownership follow
 the parent conversation controller.
-
-Managed prompts include the shared memory index in the same hidden feature
-instructions. Turn completion captures the final visible reply as a completed or
-interrupted handoff through the shared memory owner. Disabled memory and failed
-reads do not block chat. The shared memory contract is in
-`../../agent-memory/DOCUMENTATION.md`; terminal hook enrollment remains unsupported.
 
 ## Execution model on plan approval
 

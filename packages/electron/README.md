@@ -306,11 +306,7 @@ External OpenCode, remote instances, HMR backends without an embedded handle,
 and unavailable IPC retain the HTTP compatibility check. The renderer discards
 IPC results if its endpoint changes while the read is pending.
 
-Managed memory commands use the standalone `native-memory-cli.mjs` resource
-through system Node; main supplies `OPENCHAMBER_NATIVE_MEMORY_CLI_PATH` before
-starting the server. The entry reuses CLI authentication and needs no global CLI.
-
-DeepSeek Harness maintenance also runs through system Node. The resource build
+DeepSeek Harness maintenance runs through system Node. The resource build
 bundles `deepseek-maintenance-worker.mjs` and `deepseek-maintenance-plugin.mjs`
 outside ASAR; main supplies their server-only paths before starting the backend.
 The plugin uses an inherited private pipe inside the owned DSH process. It adds
@@ -637,15 +633,6 @@ Managed local Desktop startup prefers OpenCode binaries in this order:
 Use an explicit override when testing a different OpenCode CLI build or when a user needs to point Desktop at a custom binary. The configured path must point to the standalone CLI, not the OpenCode Desktop app executable.
 
 ## Native CLI Sessions
-
-The shared memory terminal hook is bundled by `build:web-assets` into
-`resources/native-memory-hook.mjs` and included as an extra resource outside
-ASAR. Packaged startup supplies its physical path to the backend. Enrollment
-uses the system Node executable from the login-shell environment; it never
-runs the Electron executable as a Node helper. A missing Node/helper fails
-enrollment before any CLI configuration is changed. In-app native memory
-continues to use the in-process backend. See the agent-memory module docs for
-hook trust, enablement and runtime boundaries.
 
 The Claude Agent SDK ships in the app as JavaScript only. `build.files` excludes its per-platform Claude Code binaries (`@anthropic-ai/claude-agent-sdk-*`, 211 MB on macOS arm64): native sessions always start the user's own `claude` through `pathToClaudeCodeExecutable`, and the SDK looks for its bundled binary only when that option is absent. Keep the pattern while the backend passes the user's CLI. `packages/web/server/lib/native-agents/DOCUMENTATION.md` owns how the CLIs are found and started.
 

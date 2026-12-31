@@ -7,7 +7,6 @@ import type { ContextPartMetadata } from '@/lib/messages/contextParts';
 import type { NotificationPayload } from '@/lib/notifications/notificationShapes';
 import type { DesktopSettings } from '@/lib/settings/registry';
 import type { Session } from '@/lib/opencode/model';
-import type { NativeMemoryStatus, NativeMemoryConnection } from '@/lib/native-agents/memory-schemas';
 import type { z } from 'zod';
 import type {
   nativeBackgroundTaskSnapshotSchema,
@@ -1879,10 +1878,6 @@ export type { NativeRelayDismissResult, NativeRelayExecuteRequest, NativeRelayEx
 export interface NativeAgentsAPI extends NativeRelayAPI {
   configureAgents(sessionId: string, directory: string, configuration: NativeAgentConfigurationWrite, expectedRevision: number, main?: NativeSessionSelection, expectedSelectionRevision?: number): Promise<Session>;
   stats(query: NativeStatisticsQuery, options?: NativeReadOptions): Promise<NativeStatistics>;
-  memoryStatus(directory?: string, options?: NativeReadOptions): Promise<NativeMemoryStatus>;
-  connectMemory(backend: 'claude' | 'codex'): Promise<NativeMemoryConnection>;
-  disconnectMemory(backend: 'claude' | 'codex'): Promise<NativeMemoryConnection>;
-  importMemory(sourceId: string, directory: string): Promise<void>;
   /** False for runtimes without an OpenChamber server, currently VS Code. */
   supported: boolean;
   capabilities(): Promise<NativeCapabilities>;

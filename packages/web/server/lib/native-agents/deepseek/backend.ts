@@ -38,7 +38,6 @@ const planProjection = z.object({ active: z.boolean(), pending: z.boolean() });
 const modelProjection = z.object({ next: wire.selection.nullable(), lastUsed: wire.selection.nullable() });
 const timedQuestions = z.object({ active: wire.pendingQuestions });
 const userMessageSourceSchema = z.object({ source: z.object({ kind: z.string(), rpcId: z.string().optional() }).optional() });
-const turnEndReasonSchema = z.object({ reason: z.object({ kind: z.string().optional() }).optional() });
 const MAX_FOLLOWERS = 12;
 
 export type DeepseekSessionRecord = NativeSessionRecord & {
@@ -105,23 +104,6 @@ export type DeepseekRevertOutcome = RevertResult & {
   session: DeepseekSessionRecord;
 };
 
-export interface DeepseekMemoryBridge {
-  enabled: () => boolean | Promise<boolean>;
-  release: (sessionId: string) => void;
-  checkpoint: (input: {
-    backend: 'deepseek';
-    sessionId: string;
-    directory: string;
-    delivery: 'managed';
-    turnId: string;
-    summary: string;
-    status: 'completed' | 'interrupted';
-    observedAt: number;
-  }) => ReturnType<import('../../agent-memory/native-sharing.js').NativeMemorySharing['checkpoint']>;
-  forget?: ((sessionId: string, directory: string) => Promise<void>) | undefined;
-  setProgressVisible?: ((sessionId: string, directory: string, visible: boolean) => Promise<void>) | undefined;
-}
-
 export interface DeepseekBackendOptions {
   toolConfiguration?: ((sessionId: string) => DeepseekDelegationConfiguration | null | undefined) | undefined;
   resolveExecutable: () => Promise<string | null>;
@@ -139,7 +121,6 @@ export interface DeepseekBackendOptions {
   now?: (() => number) | undefined;
   resolveNodeExecutable?: (() => Promise<string | null>) | undefined;
   reverts?: Pick<NativeReverts, 'pending' | 'beforePrompt' | 'afterTurn' | 'revert' | 'unrevert' | 'beginCommit' | 'cancelCommit' | 'finishCommit'> | null | undefined;
-  memory?: DeepseekMemoryBridge | null | undefined;
   maintenance?: DeepseekMaintenance | null | undefined;
   decorateSession?: ((session: DeepseekSessionRecord) => Promise<DeepseekSessionRecord> | DeepseekSessionRecord) | undefined;
   createTransport?: ((options: DeepseekTransportOptions) => DeepseekTransport) | undefined;
@@ -244,7 +225,6 @@ export const createDeepseekBackend = ({
   now = Date.now,
   resolveNodeExecutable,
   reverts = null,
-  memory = null,
   maintenance = null,
   decorateSession = async (session) => session,
   createTransport = createDeepseekTransport,
@@ -597,7 +577,7 @@ export const createDeepseekBackend = ({
       pending.clear();
       for (const [id, state] of followers) {
         state.projection.interrupt(now());
-        for (const turn of state.ownedTurns) queueTurnCheckpoint(state, id, turn, true);
+        if (state.ownedTurns.size > 0) queueTurnCheckpoint(id);
         state.ownedTurns.clear();
       }
       followers.clear();
@@ -681,7 +661,6 @@ export const createDeepseekBackend = ({
       const ids = (entry.deepseekHistory?.branches ?? [{ nativeId: entry.nativeId }]).map((branch) => branch.nativeId);
       try {
         if (ids.every((nativeId) => !present.has(nativeId))) {
-          await memory?.forget?.(id, entry.directory);
           await registry.removeSession(id);
           deletionIntents.delete(id);
           retireSession(id, entry);
@@ -949,36 +928,14 @@ export const createDeepseekBackend = ({
       if (!sessionManaged.size) managedTurns.delete(id);
     }
     if (event.type !== 'turn/end' || turn === undefined || !state.ownedTurns.delete(turn) || !visible(state.nativeId)) return;
-    const reasonKind = turnEndReasonSchema.safeParse(event.data).data?.reason?.kind;
-    queueTurnCheckpoint(state, id, turn, reasonKind !== undefined && ['aborted', 'interrupted', 'error'].includes(reasonKind));
+    queueTurnCheckpoint(id);
   };
 
-  const queueTurnCheckpoint = (state: FollowerState, id: string, turn: number, interrupted: boolean): void => {
-    const records = state.projection.records();
-    const lastUser = records.findLastIndex((record) => record.info.role === 'user');
-    const last = records.slice(lastUser + 1).reverse().find((record) => record.info.role === 'assistant');
-    const summary = last?.parts.filter((part) => part.type === 'text').map((part) => part.text).join('\n').slice(0, 12000) ?? '';
-    const lastError = last?.info.role === 'assistant' ? last.info.error : undefined;
+  const queueTurnCheckpoint = (id: string): void => {
     const work = (turnWork.get(id) ?? Promise.resolve()).catch(() => {}).then(async () => {
       if (progressSuppressed.has(id)) return;
       await reverts?.afterTurn(id);
-      if (memory) {
-        if (!await memory.enabled()) {
-          memory.release(id);
-          return;
-        }
-        await memory.checkpoint({
-          backend: 'deepseek',
-          sessionId: id,
-          directory: state.directory,
-          delivery: 'managed',
-          turnId: `${histories.get(id)?.revision ?? 0}:${turn}`,
-          summary,
-          status: lastError || interrupted ? 'interrupted' : 'completed',
-          observedAt: now(),
-        });
-      }
-    }).catch(() => { memory?.release(id); });
+    }).catch(() => {});
     turnWork.set(id, work);
     work.finally(() => { if (turnWork.get(id) === work) turnWork.delete(id); }).catch(() => {});
   };
@@ -1002,7 +959,6 @@ export const createDeepseekBackend = ({
     }
     await turnWork.get(id);
     await reverts?.afterTurn(id);
-    memory?.release(id);
     for (const [identity, entry] of pending) {
       if (entry.nativeId === source.nativeId) {
         entry.controller.abort();
@@ -1445,7 +1401,6 @@ export const createDeepseekBackend = ({
           if (errorCode !== 'NATIVE_PROMPT_OUTCOME_UNKNOWN') {
             managedTurns.get(id)?.delete(request.messageID);
             if (managedTurns.get(id)?.size === 0) managedTurns.delete(id);
-            memory?.release(id);
             await rollbackAdmission(id, request.directory);
           }
           throw error;
@@ -1507,7 +1462,6 @@ export const createDeepseekBackend = ({
           const result = await maintenance.remove(inspection, nativeIds);
           let cleanupFailed = false;
           try {
-            await memory?.forget?.(id, directory);
             await registry.removeSession(id);
             deletionIntents.delete(id);
           } catch {
@@ -1544,21 +1498,13 @@ export const createDeepseekBackend = ({
         await stopAndWait(id, directory);
         const source = await resolve(id, directory);
         const target = await rewindTarget(id, messageId, directory);
-        const wasPending = (await reverts.pending(id))?.phase === 'pending';
-        await memory?.setProgressVisible?.(id, directory, false);
-        let restored: RevertResult;
-        try {
-          restored = await reverts.revert({
-            sessionId: id,
-            messageId,
-            messageIds: target.messageIds,
-            restoreFiles,
-            rewind: { deepseek: { nativeId: source.nativeId, seq: target.seq } },
-          });
-        } catch (error) {
-          if (!wasPending) await memory?.setProgressVisible?.(id, directory, true);
-          throw error;
-        }
+        const restored = await reverts.revert({
+          sessionId: id,
+          messageId,
+          messageIds: target.messageIds,
+          restoreFiles,
+          rewind: { deepseek: { nativeId: source.nativeId, seq: target.seq } },
+        });
         const session = await decorateSession(await backend.getSession(id, directory));
         publisher.session(directory, session, { created: false });
         return { session, ...restored };
@@ -1569,13 +1515,7 @@ export const createDeepseekBackend = ({
         markMutation(id);
         if (histories.get(id)?.admission) throw new NativeAgentError('Confirm the previous message before restoring.', { status: 409, code: 'NATIVE_PROMPT_OUTCOME_UNKNOWN' });
         await resolve(id, directory);
-        await memory?.setProgressVisible?.(id, directory, true);
-        try {
-          await reverts?.unrevert(id);
-        } catch (error) {
-          await memory?.setProgressVisible?.(id, directory, false);
-          throw error;
-        }
+        await reverts?.unrevert(id);
         progressSuppressed.delete(id);
         const state = await follow(id, directory);
         state.projection.publishAll();

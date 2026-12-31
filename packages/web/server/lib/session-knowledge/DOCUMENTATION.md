@@ -450,8 +450,7 @@ cases only, which is the honest expectation.
 Memory is available as a product capability and remains off by default through
 `agentMemoryToolEnabled`. The retired `OPENCHAMBER_MEMORY_ENABLE` experiment
 flag no longer hides its Settings entry. The setting gates agent tools, routes
-and context delivery. Native Claude Code and Codex use the shared owner and
-terminal adapters described in `../agent-memory/DOCUMENTATION.md`.
+and context delivery.
 
 Sessions get the index only while their agent has the tool
 (`isMemoryToolAvailable`): the switch is on and the agent has OpenChamber's

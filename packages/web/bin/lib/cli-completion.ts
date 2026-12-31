@@ -12,7 +12,7 @@ _openchamber_tunnel() {
   cur="\${COMP_WORDS[COMP_CWORD]}"
   prev="\${COMP_WORDS[COMP_CWORD-1]}"
 
-    commands="serve stop restart status schedule session memory models projects tunnel logs update"
+    commands="serve stop restart status schedule session models projects tunnel logs update"
   tunnel_commands="help providers ready doctor status start stop profile completion"
   profile_commands="list show add remove"
   common_flags="--port --foreground --no-daemon --json --all --force --help --version --plain --quiet"
@@ -24,10 +24,6 @@ _openchamber_tunnel() {
     return 0
   fi
 
-  if [[ "\${COMP_WORDS[1]}" == "memory" && \${COMP_CWORD} -eq 2 ]]; then
-    COMPREPLY=( $(compgen -W "status list read save delete connect disconnect" -- "\${cur}") )
-    return 0
-  fi
   if [[ "\${COMP_WORDS[1]}" == "tunnel" ]]; then
     if [[ \${COMP_CWORD} -eq 2 ]]; then
       COMPREPLY=( $(compgen -W "\${tunnel_commands}" -- "\${cur}") )
@@ -75,7 +71,6 @@ _openchamber() {
     'status:Show server status'
     'schedule:Manage scheduled tasks'
     'session:Create sessions'
-    'memory:Share knowledge and connect native CLIs'
     'models:Show default and favorite models'
     'projects:Show configured projects and IDs'
     'tunnel:Tunnel lifecycle commands'
@@ -115,9 +110,6 @@ _openchamber() {
       ;;
     args)
       case $words[1] in
-        memory)
-          _values 'memory command' status list read save delete connect disconnect
-          ;;
         tunnel)
           if (( CURRENT == 2 )); then
             _describe 'tunnel command' tunnel_commands
@@ -147,8 +139,6 @@ complete -c openchamber -n '__fish_use_subcommand' -a 'stop' -d 'Stop running in
 complete -c openchamber -n '__fish_use_subcommand' -a 'restart' -d 'Stop and start the server'
 complete -c openchamber -n '__fish_use_subcommand' -a 'status' -d 'Show server status'
 complete -c openchamber -n '__fish_use_subcommand' -a 'tunnel' -d 'Tunnel lifecycle commands'
-complete -c openchamber -n '__fish_use_subcommand' -a 'memory' -d 'Shared memory and native CLIs'
-complete -c openchamber -n '__fish_seen_subcommand_from memory' -a 'status list read save delete connect disconnect'
 complete -c openchamber -n '__fish_use_subcommand' -a 'logs' -d 'Tail logs'
 complete -c openchamber -n '__fish_use_subcommand' -a 'update' -d 'Check for updates'
 

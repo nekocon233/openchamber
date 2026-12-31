@@ -305,7 +305,6 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       sidebarStateRuntime,
       followUpQueueRuntime,
       isExternalOpenCode,
-      isLocalManagementRequest,
       worktreeBootstrapStore,
       messageQueueRuntime,
       autoReviewRuntime,
@@ -321,7 +320,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
     } = routeDependencies;
     const { readSettingsFromDisk, readSettingsFromDiskMigrated, persistSettings, persistResolvedSettings, takeSetAsideSettingsFiles } = settingsRuntime;
 
-    registerNativeAgentRoutes(app, { runtime: nativeAgentsRuntime, isLocalManagementRequest,
+    registerNativeAgentRoutes(app, { runtime: nativeAgentsRuntime,
       statisticsDirectories: async (directory) => [directory, ...(await getWorktrees(directory)).map((tree) => tree.path)],
     });
     registerSidebarStateRoutes(app, sidebarStateRuntime);

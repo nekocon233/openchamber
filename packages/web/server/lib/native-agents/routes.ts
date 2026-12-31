@@ -121,7 +121,6 @@ const handle = <Result>(work: (req: Request) => Result | Promise<Result>): Reque
 
 export interface NativeAgentRoutesDependencies {
   runtime: NativeAgentsRuntime;
-  isLocalManagementRequest?: ((req: Request) => boolean) | undefined;
   statisticsDirectories?: ((directory: string) => Promise<string[]>) | undefined;
 }
 
@@ -129,7 +128,6 @@ export const registerNativeAgentRoutes = (
   app: Application,
   {
     runtime,
-    isLocalManagementRequest = () => false,
     statisticsDirectories = async (directory) => [directory],
   }: NativeAgentRoutesDependencies,
 ): void => {
@@ -157,31 +155,6 @@ export const registerNativeAgentRoutes = (
       if (!controller.signal.aborted) respondError(res, error);
     } finally { res.off('close', cancel); }
   });
-  const memory = () => {
-    if (!runtime.memorySharing) throw new NativeAgentError('Native memory sharing is unavailable', { status: 503, code: 'NATIVE_MEMORY_UNSUPPORTED' });
-    return runtime.memorySharing;
-  };
-  const requireLocalMemoryManagement = (req: Request): void => {
-    if (!isLocalManagementRequest(req)) throw new NativeAgentError('Connect terminal CLIs on the server computer', { status: 403, code: 'NATIVE_MEMORY_LOCAL_REQUIRED' });
-  };
-  app.get('/api/native/memory', handle(async (req) => ({
-    ...await memory().status(z.object({ directory: z.string().optional() }).parse(req.query).directory),
-    canManage: isLocalManagementRequest(req),
-  })));
-  app.post('/api/native/memory/:backend/connect', handle((req) => {
-    requireLocalMemoryManagement(req);
-    const port = req.socket.localPort;
-    if (!port) throw new NativeAgentError('The local server port is unavailable', { status: 503, code: 'NATIVE_MEMORY_PORT_UNAVAILABLE' });
-    return memory().connect(z.enum(['claude', 'codex']).parse(req.params.backend), port);
-  }));
-  app.delete('/api/native/memory/:backend', handle((req) => {
-    requireLocalMemoryManagement(req);
-    return memory().disconnect(z.enum(['claude', 'codex']).parse(req.params.backend));
-  }));
-  app.post('/api/native/memory/import', handle((req) => {
-    const body = z.object({ directory: z.string().min(1), sourceId: z.string().min(1) }).parse(req.body);
-    return memory().importSource(body.sourceId, body.directory);
-  }));
 
   const connections = '/api/native/claude/connections';
   app.get(connections, handle(() => runtime.claudeConnections.list()));

@@ -18,24 +18,20 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { ModelSelector } from '@/components/sections/agents/ModelSelector';
-import { useCallableModelProviders } from '@/hooks/useCallableModelProviders';
 import { BUILTIN_BROWSER_PROVIDER, browserProviderGuests } from '@/lib/guests/browser-providers';
 import { loadGuestCatalog } from '@/lib/guests/load-catalog';
 import { useGuestsStore } from '@/lib/guests/store';
 import { opencodeClient } from '@/lib/opencode/client';
-import { isNativeProviderId } from '@/lib/native-agents/ids';
 import { updateDesktopSettings } from '@/lib/persistence';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { useAgentMemoryStore } from '@/stores/useAgentMemoryStore';
-import { useConfigStore } from '@/stores/useConfigStore';
 import { parseModelIdentifier } from '@/lib/modelIdentifier';
 import { useUIStore } from '@/stores/useUIStore';
-import { useEnterpriseMode, useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
+import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
 import { useManagedByText } from '@/hooks/useManagedByText';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
 import { isDesktopShell } from '@/lib/desktop';
-import { useNativeMemoryAutoSetup } from './useNativeMemoryAutoSetup';
 
 type WorkflowAutoApproveMode = 'ask' | 'leads' | 'all';
 
@@ -161,19 +157,12 @@ export const OpenChamberToolsSettings: React.FC = () => {
   const agentMemoryToolEnabled = useUIStore((state) => state.agentMemoryToolEnabled);
   const agentMemoryAvailable = useUIStore((state) => state.agentMemoryFeatureAvailable);
   const setAgentMemoryToolEnabled = useUIStore((state) => state.setAgentMemoryToolEnabled);
-  const { result: memorySetupResult, runSetup: runMemorySetup } = useNativeMemoryAutoSetup(agentMemoryToolEnabled);
   const agentMemoryDreamingEnabled = useUIStore((state) => state.agentMemoryDreamingEnabled);
   const setAgentMemoryDreamingEnabled = useUIStore((state) => state.setAgentMemoryDreamingEnabled);
   const agentMemoryDreamingModel = useUIStore((state) => state.agentMemoryDreamingModel);
   const setAgentMemoryDreamingModel = useUIStore((state) => state.setAgentMemoryDreamingModel);
   const agentMemoryDreamingVariant = useUIStore((state) => state.agentMemoryDreamingVariant);
   const setAgentMemoryDreamingVariant = useUIStore((state) => state.setAgentMemoryDreamingVariant);
-  const providers = useConfigStore((state) => state.providers);
-  const enterpriseMode = useEnterpriseMode();
-  const callableProviders = useCallableModelProviders(agentMemoryAvailable && agentMemoryToolEnabled && agentMemoryDreamingEnabled && !enterpriseMode, 'native');
-  const dreamingProviders = React.useMemo(() => providers
-    .filter(({ id }) => !isNativeProviderId(id) || (!enterpriseMode && callableProviders?.includes(id)))
-    .map(({ id }) => id), [callableProviders, enterpriseMode, providers]);
   const agentKnowledgeToolEnabled = useUIStore((state) => state.agentKnowledgeToolEnabled);
   const setAgentKnowledgeToolEnabled = useUIStore((state) => state.setAgentKnowledgeToolEnabled);
   const agentNotifyToolEnabled = useUIStore((state) => state.agentNotifyToolEnabled);
@@ -300,29 +289,29 @@ export const OpenChamberToolsSettings: React.FC = () => {
 
   const handleAgentMemoryToolChange = React.useCallback((enabled: boolean) => {
     setAgentMemoryToolEnabled(enabled);
-    void updateDesktopSettings({ agentMemoryToolEnabled: enabled }).then((result) => {
-      if (!enabled) return;
-      void useAgentMemoryStore.getState().refresh();
-      if (result.ok && useUIStore.getState().agentMemoryToolEnabled) void runMemorySetup();
-    });
-  }, [runMemorySetup, setAgentMemoryToolEnabled]);
+    void updateDesktopSettings({ agentMemoryToolEnabled: enabled })
+      .finally(() => {
+        if (enabled) {
+          void useAgentMemoryStore.getState().refresh();
+        }
+      });
+  }, [setAgentMemoryToolEnabled]);
 
   const handleDreamingChange = React.useCallback((enabled: boolean) => {
     setAgentMemoryDreamingEnabled(enabled);
     void updateDesktopSettings({ agentMemoryDreamingEnabled: enabled });
   }, [setAgentMemoryDreamingEnabled]);
 
-  const handleDreamingModelChange = React.useCallback((providerId: string, modelId: string, selectedVariant?: string | null) => {
+  const handleDreamingModelChange = React.useCallback((providerId: string, modelId: string) => {
     const value = providerId && modelId ? `${providerId}/${modelId}` : '';
-    const variant = value ? selectedVariant ?? '' : '';
     setAgentMemoryDreamingModel(value);
-    setAgentMemoryDreamingVariant(variant);
-    void updateDesktopSettings({ agentMemoryDreamingModel: value, agentMemoryDreamingVariant: variant });
+    setAgentMemoryDreamingVariant('');
+    void updateDesktopSettings({ agentMemoryDreamingModel: value, agentMemoryDreamingVariant: '' });
   }, [setAgentMemoryDreamingModel, setAgentMemoryDreamingVariant]);
 
   const handleDreamingVariantChange = React.useCallback((variant: string | undefined) => {
     setAgentMemoryDreamingVariant(variant ?? '');
-    void updateDesktopSettings({ agentMemoryDreamingModel: useUIStore.getState().agentMemoryDreamingModel, agentMemoryDreamingVariant: variant ?? '' });
+    void updateDesktopSettings({ agentMemoryDreamingVariant: variant ?? '' });
   }, [setAgentMemoryDreamingVariant]);
 
   const dreamingModel = parseModelIdentifier(agentMemoryDreamingModel) ?? { providerId: '', modelId: '' };
@@ -582,28 +571,12 @@ export const OpenChamberToolsSettings: React.FC = () => {
                     modelId={dreamingModel.modelId}
                     onChange={handleDreamingModelChange}
                     variant={agentMemoryDreamingVariant || undefined}
-                    selectedVariant={agentMemoryDreamingVariant || undefined}
-                    onVariantChange={enterpriseMode && isNativeProviderId(dreamingModel.providerId) ? undefined : handleDreamingVariantChange}
-                    allowedProviderIds={dreamingProviders}
-                    allowNativeModels={!enterpriseMode}
+                    onVariantChange={handleDreamingVariantChange}
                     placeholder={t('settings.openchamber.tools.dreamingModel.default')}
                     className="min-w-0 max-w-[16rem]"
                     disabled={!agentMemoryDreamingEnabled}
                   />
                 </div>
-              </div>
-            ) : null}
-            {memorySetupResult ? (
-              <div className="mt-2 ps-7">
-                {memorySetupResult.kind === 'failed' ? (
-                  <p role="alert" className="typography-meta text-[var(--status-error)]">{t('nativeMemory.setupFailed')}</p>
-                ) : null}
-                {memorySetupResult.kind === 'remote' ? (
-                  <p className="typography-meta text-muted-foreground">{t('nativeMemory.hostOnly')}</p>
-                ) : null}
-                {memorySetupResult.reviewRequired ? (
-                  <p className="typography-meta text-muted-foreground">{t('nativeMemory.review')}</p>
-                ) : null}
               </div>
             ) : null}
           </ToolRow>

@@ -1,5 +1,3 @@
-import { isDeepStrictEqual } from 'node:util';
-import { withMemoryFileLock } from './file-lock.js';
 const MEMORY_VERSION = 1;
 
 export const MEMORY_TITLE_MAX_LENGTH = 60;
@@ -16,10 +14,10 @@ import { resolveWriteTarget, withJsonTargets, writeJsonAtomic } from '../shared/
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
 import { isMemoryRecord, isMemoryText, isMemoryTimestamp, isMemoryType } from './contracts.js';
-import type { MemoryDocument, MemoryEntry, MemoryRecord, MemoryScope, MemoryTarget, MemoryWriteInput, NativeDreamEdits } from './contracts.js';
+import type { MemoryDocument, MemoryEntry, MemoryRecord, MemoryScope, MemoryTarget, MemoryWriteInput } from './contracts.js';
 
 interface MemoryRuntimeDependencies {
-  fsPromises: Pick<typeof import('node:fs/promises'), 'readFile' | 'open' | 'mkdir' | 'writeFile' | 'rename' | 'rm' | 'realpath' | 'lstat' | 'readlink' | 'chmod' | 'stat'>;
+  fsPromises: Pick<typeof import('node:fs/promises'), 'readFile' | 'mkdir' | 'writeFile' | 'rename' | 'rm' | 'realpath' | 'lstat' | 'readlink' | 'chmod' | 'stat'>;
   path: Pick<typeof import('node:path'), 'join' | 'dirname'>;
   projectsDirPath: string;
   userConfigRoot: string;
@@ -62,7 +60,6 @@ interface DreamWriteInput {
   record: unknown;
   snapshot: unknown;
   after?: unknown;
-  authorize?: () => Promise<void>;
 }
 
 interface StoredDreamState {
@@ -270,7 +267,7 @@ export const createAgentMemoryRuntime = (deps: MemoryRuntimeDependencies) => {
   };
 
   const withMemoryWrite = <T>(resolved: ResolvedMemoryTarget, mutate: () => Promise<T>) =>
-    withWriteLock(resolved.key, () => withMemoryFileLock(resolved.filePath, () => withJsonTargets(fsPromises, [resolved.filePath], mutate), fsPromises));
+    withWriteLock(resolved.key, () => withJsonTargets(fsPromises, [resolved.filePath], mutate));
 
   const readResolved = async (resolved: ResolvedMemoryTarget, strict = false, forWrite = false): Promise<MemoryDocument> => {
     const stored = await readJson(resolved.filePath);
@@ -580,7 +577,7 @@ export const createAgentMemoryRuntime = (deps: MemoryRuntimeDependencies) => {
     await writeJsonAtomic(fsPromises, filePath, JSON.stringify({ version: MEMORY_VERSION, memoryFile, ...state }, null, 2), 'pinned', undefined, verify);
   };
 
-  const recordDream = async (target: MemoryTarget, { lastRunAt, record, snapshot, after = null, authorize }: DreamWriteInput, expected?: DreamBinding, detached = false) => {
+  const recordDream = async (target: MemoryTarget, { lastRunAt, record, snapshot, after = null }: DreamWriteInput, expected?: DreamBinding, detached = false) => {
     const resolved = resolveTarget(target);
     const binding = expected ?? await resolveDreamBinding(resolved);
     if (!binding) throw Object.assign(new Error('Dream state belongs to a different or unverified memory file'), { status: 409 });
@@ -591,62 +588,9 @@ export const createAgentMemoryRuntime = (deps: MemoryRuntimeDependencies) => {
         snapshot: Array.isArray(snapshot) ? snapshot : null,
         after: Array.isArray(snapshot) && Array.isArray(after) ? after : null,
       };
-      if (authorize) await authorize();
       await writeDreamState(resolved, state, binding, detached);
       return state;
     }));
-  };
-
-  const applyNativeDream = async (
-    target: MemoryTarget,
-    expected: MemoryEntry[],
-    edits: NativeDreamEdits,
-    finishedAt: number,
-    authorize: () => Promise<void>,
-  ) => {
-    const resolved = resolveTarget(target);
-    const binding = await getDreamBinding(target);
-    if (!binding) throw dreamConflict();
-    await withWriteLock(resolved.key, () => withMemoryFileLock(resolved.filePath, () => withJsonTargets(fsPromises, [binding.memoryFile, binding.stateTarget], async () => {
-      if (!bindingMatches(await resolveDreamBinding(resolved), binding)) throw dreamConflict();
-      const { entries } = await readResolved(resolved, true, true);
-      await authorize();
-      if (!isDeepStrictEqual(entries, expected)) throw new Error('Memory changed while organizing');
-      const touched: MemoryEntry[] = [];
-      const after: Array<{ id: string; updatedAt: number }> = [];
-      let merged = 0;
-      let removed = 0;
-      const next = entries.flatMap((entry) => {
-        if (edits.removals.has(entry.id)) {
-          touched.push(entry);
-          if (edits.removals.get(entry.id)) merged += 1;
-          else removed += 1;
-          return [];
-        }
-        const rewrite = edits.rewrites.get(entry.id);
-        if (!rewrite || (entry.title === rewrite.title && entry.body === rewrite.body)) return [entry];
-        touched.push(entry);
-        const updatedAt = Math.max(finishedAt, entry.updatedAt + 1);
-        after.push({ id: entry.id, updatedAt });
-        return [{ ...entry, ...rewrite, updatedAt }];
-      });
-      const changed = touched.length > 0;
-      if (changed) await write(resolved, next);
-      try {
-        await writeDreamState(resolved, {
-          lastRunAt: finishedAt,
-          record: {
-            finishedAt, status: 'done', merged, removed, rewritten: after.length, undone: false, error: null,
-            toDocs: target.scope === 'project' ? edits.toDocs : [],
-          },
-          snapshot: changed ? touched : null,
-          after: changed ? after : null,
-        }, binding);
-      } catch (error) {
-        if (changed) await write(resolved, entries);
-        throw error;
-      }
-    }), fsPromises));
   };
 
   const undoDream = async (target: MemoryTarget, hint?: { origin: 'user' }) => {
@@ -718,7 +662,7 @@ export const createAgentMemoryRuntime = (deps: MemoryRuntimeDependencies) => {
     })));
   };
 
-  return { read, readAll, create, update, remove, importEntry, readSyncEntries, subscribe, resolveTarget, readDreamState, getDreamBinding, matchesDreamBinding, beginDreamPass, endDreamPass, assertDreamMayCreate, recordDream, applyNativeDream, undoDream, adoptProjectMemory };
+  return { read, readAll, create, update, remove, importEntry, readSyncEntries, subscribe, resolveTarget, readDreamState, getDreamBinding, matchesDreamBinding, beginDreamPass, endDreamPass, assertDreamMayCreate, recordDream, undoDream, adoptProjectMemory };
 };
 
 export type AgentMemoryRuntime = ReturnType<typeof createAgentMemoryRuntime>;

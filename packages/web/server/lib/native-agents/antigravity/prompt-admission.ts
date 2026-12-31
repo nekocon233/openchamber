@@ -1,15 +1,10 @@
-import { isEnterpriseMode } from '../../enterprise-mode.js';
-import { isRecord } from '../../shared/guards.js';
 import { sessionBusyError } from '../errors.js';
-import { NATIVE_BACKEND_ANTIGRAVITY } from '../ids.js';
 import { withInstructions, type NativePromptInput } from '../prompt-parts.js';
-import type { NativeMemorySharing } from '../runtime.js';
 import type { AntigravityBackend } from './backend-contract.js';
 import type { createAntigravityDecisions } from './decisions.js';
 
-export const createAgyPromptAdmission = ({ backend, memory, beforePrompt }: {
+export const createAgyPromptAdmission = ({ backend, beforePrompt }: {
   backend: Pick<AntigravityBackend, 'commandParts' | 'prompt'>;
-  memory: Pick<NativeMemorySharing, 'context' | 'release'> | null;
   beforePrompt: ReturnType<typeof createAntigravityDecisions>['beforePrompt'];
 }) => {
   const preparations = new Map<string, AbortController>();
@@ -24,14 +19,8 @@ export const createAgyPromptAdmission = ({ backend, memory, beforePrompt }: {
       try {
         const commandParts = await backend.commandParts(request.parts, request.directory);
         admissionSignal.throwIfAborted();
-        const knowledge = !steering && memory && !isEnterpriseMode() ? await memory.context({
-          backend: NATIVE_BACKEND_ANTIGRAVITY, sessionId, directory: request.directory, delivery: 'managed',
-        }).catch(() => null) : null;
-        const parts = withInstructions(commandParts, [request.instructions, knowledge?.text].filter(Boolean).join('\n\n') || undefined);
+        const parts = withInstructions(commandParts, request.instructions);
         await backend.prompt(sessionId, { ...request, parts }, admissionSignal);
-      } catch (error) {
-        if (!steering && (!isRecord(error) || error.code !== 'NATIVE_PROMPT_OUTCOME_UNKNOWN')) memory?.release(sessionId);
-        throw error;
       } finally {
         if (preparations.get(sessionId) === preparation) preparations.delete(sessionId);
       }

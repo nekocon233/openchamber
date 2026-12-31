@@ -18,7 +18,6 @@ import type { registerAutoReviewRoutes } from '../auto-review/runtime.js';
 import type { registerPrWatchRoutes } from '../pr-watch/routes.js';
 import type { registerExtensionWaitsRoutes } from '../extension-waits/routes.js';
 import type { registerWorkflowRoutes } from '../workflows/routes.js';
-import type { registerNativeAgentRoutes } from '../native-agents/routes.js';
 import type { registerRoutingRoutes } from '../routing/routes.js';
 import type { registerSettingsUtilityRoutes } from './core-routes.js';
 import type { ThemeRoutesRuntime } from '../appearance/theme-routes.js';
@@ -101,7 +100,6 @@ export type RouteDependencies =
     sidebarStateRuntime: SidebarStateServerRuntime;
     followUpQueueRuntime: FollowUpQueueServerRuntime;
     isExternalOpenCode: () => boolean;
-    isLocalManagementRequest: Parameters<typeof registerNativeAgentRoutes>[1]['isLocalManagementRequest'];
     nativeAgentsRuntime: NativeAgentsRuntime;
     getOpenChamberEventClients: () => Set<EventClient>;
     writeSseEvent: ReturnType<typeof createNotificationEmitterRuntime>['writeSseEvent'];

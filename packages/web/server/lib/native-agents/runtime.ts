@@ -29,7 +29,6 @@ import { createDeepseekInstallation } from './deepseek/installation.js';
 import { createDeepseekSetup } from './deepseek/setup.js';
 import { createDeepseekMaintenance, deepseekPackage } from './deepseek/maintenance.js';
 import { isEnterpriseMode } from '../enterprise-mode.js';
-import { isRecord } from '../shared/guards.js';
 import type { JsonObject } from '../shared/json-values.js';
 import {
   invalidRequestError,
@@ -97,9 +96,6 @@ export type { PromptPart };
 
 export type PromptRequest = ConversationPromptRequest;
 
-export type NativeMemorySharing = Pick<import('../agent-memory/native-sharing.js').NativeMemorySharing,
-  'enabled' | 'context' | 'checkpoint' | 'release' | 'status' | 'connect' | 'disconnect' | 'importSource' | 'forget' | 'setProgressVisible'>;
-
 export interface NativeAgentsRuntimeOptions {
   dataDir: string;
   resolveExecutable: CliResolver;
@@ -114,7 +110,6 @@ export interface NativeAgentsRuntimeOptions {
   resolveAntigravityCommand?: typeof resolveAgyCommand | undefined;
   now?: (() => number) | undefined;
   managedChatsRoots?: ReadonlyArray<string> | undefined;
-  memory?: NativeMemorySharing | null | undefined;
   deepseekInstallation?: ReturnType<typeof createDeepseekInstallation> | undefined;
 }
 
@@ -145,7 +140,6 @@ const threadResponseSchema = z.object({
 }).passthrough();
 
 
-const hasErrorCode = (value: unknown): value is { code?: unknown } => isRecord(value);
 const errorMessage = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
 
 const antigravityUnsupported = (operation: string): NativeAgentError => new NativeAgentError(
@@ -175,7 +169,6 @@ export const createNativeAgentsRuntime = ({
   resolveAntigravityCommand = resolveAgyCommand,
   now = Date.now,
   managedChatsRoots = [],
-  memory = null,
   deepseekInstallation = createDeepseekInstallation({ dataDir, resolveExecutable, buildEnv: buildChildEnv }),
 }: NativeAgentsRuntimeOptions) => {
   const registry = createNativeRegistry({ filePath: path.join(dataDir, 'native-agents', 'registry.json'), now });
@@ -296,31 +289,7 @@ export const createNativeAgentsRuntime = ({
     return null;
   };
 
-  const checkpointTurn = async (sessionId: string, directory: string, turn?: TurnFinishedInfo | null): Promise<void> => {
-    const observedAt = now();
-    if (memory) {
-      try {
-        if (!await memory.enabled() || !turn
-          || (decode(sessionId).backend === NATIVE_BACKEND_ANTIGRAVITY && isEnterpriseMode())) {
-          memory.release(sessionId);
-          return;
-        }
-        await memory.checkpoint({
-          backend: decode(sessionId).backend,
-          sessionId,
-          directory,
-          delivery: 'managed',
-          turnId: turn.id,
-          summary: (turn.summary ?? '').slice(0, 12000),
-          status: turn.status === 'completed' ? 'completed' : 'interrupted',
-          observedAt,
-        });
-      } catch { memory.release(sessionId); }
-    }
-  };
-
   const onTurnFinished = (sessionId: string, directory: string, turn?: TurnFinishedInfo | null): void => {
-    void checkpointTurn(sessionId, directory, turn);
     const initialSession = (async () => {
       try {
         const entry = await registry.getSession(sessionId);
@@ -344,7 +313,6 @@ export const createNativeAgentsRuntime = ({
   };
 
   const onIdle = (sessionId: string): void => {
-    memory?.release(sessionId);
     void reverts.afterTurn(sessionId);
     if (appServer.isStale() && codexLiveInstance.isIdle()) void appServer.restart();
   };
@@ -355,7 +323,7 @@ export const createNativeAgentsRuntime = ({
     toolConfiguration: (id) => sourceTools.get(id) ?? undefined,
     readTurnDetails: (sessionId, turnId) => codex.readTurnDetails(sessionId, turnId),
     onTurnFinished, onIdle,
-    onSessionClosed: (sessionId) => { memory?.release(sessionId); planDecisions.cancel(sessionId); },
+    onSessionClosed: (sessionId) => { planDecisions.cancel(sessionId); },
     runConversationWake: (sessionId, work) => (conversations ? conversations.runBackgroundWake(sessionId, work) : work()),
     errorMessage, now,
   });
@@ -400,7 +368,6 @@ export const createNativeAgentsRuntime = ({
     resolveExecutable: () => deepseekInstallation.resolve(),
     buildEnv: buildChildEnv,
     reverts,
-    memory,
     maintenance: deepseekMaintenance,
     resolveNodeExecutable: () => resolveExecutable('node'),
     registry,
@@ -425,7 +392,6 @@ export const createNativeAgentsRuntime = ({
     onAcpTitle: async (sessionId, title): Promise<boolean> => await conversations?.captureAgyTitle(sessionId, title) ?? false,
     commandHooks,
     now,
-    onTurnFinished: checkpointTurn,
     onInteraction: async (proposal) => {
       if ((await registry.getSession(proposal.sessionId))?.delegation) return;
       if (!await registry.getSession(proposal.sessionId)) await adoptSession(proposal.sessionId, proposal.directory);
@@ -453,7 +419,7 @@ export const createNativeAgentsRuntime = ({
       : prompt(sessionId, request, signal),
     failed: (proposal, error) => publisher.error(proposal.directory, proposal.sessionId, unknownError(error.message)),
   });
-  const agyPrompt = createAgyPromptAdmission({ backend: antigravity, memory, beforePrompt: antigravityDecisions.beforePrompt });
+  const agyPrompt = createAgyPromptAdmission({ backend: antigravity, beforePrompt: antigravityDecisions.beforePrompt });
 
   const decode = (sessionId: string): NativeSessionRef => {
     const decoded = decodeNativeSessionId(sessionId);
@@ -612,13 +578,7 @@ export const createNativeAgentsRuntime = ({
     }
     if (backend === NATIVE_BACKEND_DEEPSEEK) {
       signal?.throwIfAborted();
-      const knowledge = memory ? await memory.context({ backend, sessionId, directory: request.directory, delivery: 'managed' }).catch(() => null) : null;
-      try {
-        await deepseek.prompt(sessionId, { ...request, instructions: [request.instructions, knowledge?.text].filter(Boolean).join('\n\n') || undefined }, signal);
-      } catch (error) {
-        if (!hasErrorCode(error) || error.code !== 'NATIVE_PROMPT_OUTCOME_UNKNOWN') memory?.release(sessionId);
-        throw error;
-      }
+      await deepseek.prompt(sessionId, request, signal);
       await registry.recordSend(sessionId, { ...sendRecordOf(request), messageId: request.messageID, providerID: request.model.providerID, sentAt: now() });
       return;
     }
@@ -626,38 +586,30 @@ export const createNativeAgentsRuntime = ({
     if (signal) signal.throwIfAborted();
     else planDecisions.cancel(sessionId);
     const send = sendRecordOf(request);
-    const knowledge = memory ? await memory.context({
-      backend, sessionId, directory: request.directory, delivery: 'managed',
-    }).catch(() => null) : null;
-    const parts = withInstructions(request.parts, [request.instructions, knowledge?.text].filter(Boolean).join('\n\n') || undefined);
-    try {
-      if (backend === NATIVE_BACKEND_CLAUDE) {
-        await sendToClaude(sessionId, { ...request, parts }, send, { visible: true, signal });
-      } else {
-        const input = await codexCommands.promptInput(parts, request.directory);
-        signal?.throwIfAborted();
-        await commitCodexRevert(sessionId, request.directory);
-        signal?.throwIfAborted();
-        await reverts.beforePrompt(sessionId, request.directory, request.messageID);
-        signal?.throwIfAborted();
-        const launch = await codexConnections.resolve(request.model.modelID);
-        signal?.throwIfAborted();
-        await codexLiveInstance.prompt({
-          sessionId,
-          directory: request.directory,
-          messageId: request.messageID,
-          input,
-          config: { model: launch.model, providerId: launch.providerId, ...codexVariantSettings(request.variant), mode: request.agent === 'plan' ? 'plan' : 'default' },
-          send,
-          signal,
-        });
-      }
-      await registry.recordSend(sessionId, { ...send, messageId: request.messageID, providerID: request.model.providerID, sentAt: now() });
-      void firstPromptTitles.afterPrompt(sessionId, request.directory, request.parts);
-    } catch (error) {
-      memory?.release(sessionId);
-      throw error;
+    const parts = withInstructions(request.parts, request.instructions);
+    if (backend === NATIVE_BACKEND_CLAUDE) {
+      await sendToClaude(sessionId, { ...request, parts }, send, { visible: true, signal });
+    } else {
+      const input = await codexCommands.promptInput(parts, request.directory);
+      signal?.throwIfAborted();
+      await commitCodexRevert(sessionId, request.directory);
+      signal?.throwIfAborted();
+      await reverts.beforePrompt(sessionId, request.directory, request.messageID);
+      signal?.throwIfAborted();
+      const launch = await codexConnections.resolve(request.model.modelID);
+      signal?.throwIfAborted();
+      await codexLiveInstance.prompt({
+        sessionId,
+        directory: request.directory,
+        messageId: request.messageID,
+        input,
+        config: { model: launch.model, providerId: launch.providerId, ...codexVariantSettings(request.variant), mode: request.agent === 'plan' ? 'plan' : 'default' },
+        send,
+        signal,
+      });
     }
+    await registry.recordSend(sessionId, { ...send, messageId: request.messageID, providerID: request.model.providerID, sentAt: now() });
+    void firstPromptTitles.afterPrompt(sessionId, request.directory, request.parts);
   };
 
   const createSession = async (
@@ -803,7 +755,6 @@ export const createNativeAgentsRuntime = ({
       return publishSession(sessionId, directory);
     },
     delegatedChildren: async (parentID: string): Promise<NativeSessionRecord[]> => delegation ? delegation.children(parentID) : [],
-    memorySharing: memory,
     statistics: (
       query: NativeStatisticsQuery,
       options?: { scopeDirectories?: ReadonlyArray<string> | undefined; signal?: AbortSignal | undefined; sourceTimeoutMs?: number | undefined },

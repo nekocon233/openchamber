@@ -73,10 +73,6 @@ export interface CliOptions extends HostCliOptions {
   timeout: string | undefined;
   lastAssistant: boolean;
   withStatus: boolean;
-  scope: string | undefined;
-  bodyFile: string | undefined;
-  memoryId: string | undefined;
-  backend: string | undefined;
   worktree?: string | undefined;
   branch?: string | undefined;
   startRef?: string | undefined;
@@ -148,8 +144,6 @@ function splitOptionToken(arg: string) {
 const SCHEDULE = ['schedule'];
 const SESSION = ['session'];
 const SESSION_OR_SCHEDULE = ['session', 'schedule'];
-const SESSION_OR_MEMORY = ['session', 'memory'];
-const SESSION_SCHEDULE_OR_MEMORY = ['session', 'schedule', 'memory'];
 const TUNNEL = ['tunnel'];
 const LOGS = ['logs'];
 const HOST = ['host'];
@@ -158,11 +152,11 @@ const COMMAND_OWNED_FLAGS = new Map([
   ['timezone', SCHEDULE], ['disabled', SCHEDULE], ['task', SCHEDULE], ['target-session', SCHEDULE],
   ['role', SESSION], ['last', SESSION], ['last-assistant', SESSION], ['wait', SESSION], ['timeout', SESSION],
   ['with-status', SESSION], ['worktree', SESSION], ['branch', SESSION], ['start-ref', SESSION], ['base', SESSION],
-  ['upstream', SESSION], ['no-upstream', SESSION], ['title', SESSION_OR_MEMORY],
+  ['upstream', SESSION], ['no-upstream', SESSION], ['title', SESSION],
   ['session', SESSION_OR_SCHEDULE], ['message', SESSION_OR_SCHEDULE], ['prompt', SESSION_OR_SCHEDULE],
   ['model', SESSION_OR_SCHEDULE], ['agent', SESSION_OR_SCHEDULE], ['variant', SESSION_OR_SCHEDULE],
   ['goal', SESSION_OR_SCHEDULE], ['goal-token-budget', SESSION_OR_SCHEDULE], ['project', SESSION_OR_SCHEDULE],
-  ['dir', SESSION_SCHEDULE_OR_MEMORY], ['directory', SESSION_SCHEDULE_OR_MEMORY],
+  ['dir', SESSION_OR_SCHEDULE], ['directory', SESSION_OR_SCHEDULE],
   ['provider', TUNNEL], ['mode', TUNNEL], ['profile', TUNNEL], ['config', TUNNEL], ['token', TUNNEL],
   ['token-file', TUNNEL], ['token-stdin', TUNNEL], ['connect-ttl', TUNNEL], ['session-ttl', TUNNEL], ['https-port', TUNNEL],
   ['show-secrets', TUNNEL], ['dry-run', TUNNEL], ['force', TUNNEL],
@@ -246,10 +240,6 @@ function parseArgs(argv: string[] = process.argv.slice(2)) {
     timeout: undefined,
     lastAssistant: false,
     withStatus: false,
-    scope: undefined,
-    bodyFile: undefined,
-    memoryId: undefined,
-    backend: undefined,
   };
 
   const removedFlagErrors: string[] = [];
@@ -281,22 +271,6 @@ function parseArgs(argv: string[] = process.argv.slice(2)) {
     const { name, inlineValue, long } = parsedToken;
     if (long) seenLongFlags.push(name);
     switch (name) {
-      case 'scope':
-      case 'body-file':
-      case 'memory-id':
-      case 'backend': {
-        const { value, nextIndex } = consumeValue(i, inlineValue);
-        i = nextIndex;
-        const fields = {
-          scope: 'scope',
-          'body-file': 'bodyFile',
-          'memory-id': 'memoryId',
-          backend: 'backend',
-        } as const;
-        if (!value) removedFlagErrors.push(`--${name} requires a value.`);
-        else options[fields[name]] = value;
-        break;
-      }
       case 'port':
       case 'p': {
         const { value: consumedValue, nextIndex: consumedIndex } = consumeValue(i, inlineValue);
@@ -764,7 +738,6 @@ function parseArgs(argv: string[] = process.argv.slice(2)) {
   const startupAction = command === 'startup' ? (positional[1] || 'status') : null;
   const scheduleAction = command === 'schedule' ? (positional[1] || 'help') : null;
   const sessionAction = command === 'session' ? (positional[1] || 'help') : null;
-  const memoryAction = command === 'memory' ? (positional[1] || 'status') : null;
   const controlAction = command === 'control' ? (positional[1] || 'help') : null;
 
   if (seenLongFlags.includes('target-session') && scheduleAction && !['create', 'update'].includes(scheduleAction)) {
@@ -791,7 +764,6 @@ function parseArgs(argv: string[] = process.argv.slice(2)) {
     startupAction,
     scheduleAction,
     sessionAction,
-    memoryAction,
     controlAction,
     options,
     removedFlagErrors,
@@ -814,7 +786,6 @@ COMMANDS:
   status         Show server status
   schedule       Manage scheduled tasks
   session        Create, inspect, and read OpenChamber sessions
-  memory         Read shared knowledge and connect native CLIs
   models         Show default and favorite models
   projects       Show configured projects and IDs
   control        Show OpenChamber control-plane commands

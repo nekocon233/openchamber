@@ -979,9 +979,7 @@ title overrides use the registry.
 DeepSeek uses the same pending/file restore contract, then creates a native fork
 on commit while preserving its logical session identity. Its versioned cursor,
 identity segments, admission recovery and locked permanent deletion contracts
-are detailed in `deepseek/DOCUMENTATION.md`. Managed DSH prompts also participate
-in the existing shared memory store; independent terminal enrollment remains
-Claude/Codex-only.
+are detailed in `deepseek/DOCUMENTATION.md`.
 
 A revert follows OpenCode's model: files go back at once, the session record
 carries `revert: { messageID }` while the revert can still be undone, and the
@@ -1827,13 +1825,9 @@ remaining capabilities, not substitutes for the supported tool-call records.
 
 Antigravity covers independent and unified chat sessions, native history and
 interruption. Its unsupported operations and authentication partition remain
-explicit. It participates in native statistics and managed shared memory. Small Model and
-terminal memory enrollment remain unsupported.
+explicit. It participates in native statistics. Small Model remains unsupported.
 
-Shared global preferences, project knowledge and terminal handoffs are owned by
-`../agent-memory/DOCUMENTATION.md`. Enrollment is opt-in and local to the server
-computer. Codex's own hook trust review still applies. VS Code explicitly
-reports native agents as unsupported; mobile surfaces use their connected
+VS Code explicitly reports native agents as unsupported; mobile surfaces use their connected
 server's adapters.
 
 Saved question choices follow a fork's retained call IDs. Source history is

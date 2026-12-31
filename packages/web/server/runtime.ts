@@ -25,7 +25,6 @@ import { createCloudflareTunnelProvider } from './lib/tunnels/providers/cloudfla
 import { createFrpcTunnelProvider } from './lib/tunnels/providers/frpc.js';
 import { createNgrokTunnelProvider } from './lib/tunnels/providers/ngrok.js';
 import { createTailscaleTunnelProvider } from './lib/tunnels/providers/tailscale.js';
-import { isAgentMemoryFeatureAvailable } from './lib/agent-memory/feature-flag.js';
 import {
   normalizeFrpcCustomDomain,
   normalizeFrpcPublicHostname,
@@ -203,7 +202,6 @@ import { ensureChatsDir, migrateLegacyUserDirs } from './lib/data-dir-migration.
 import { composeProjectStorage } from './lib/project-identity/project-storage.js';
 import { registerProjectIdentityRoutes } from './lib/project-identity/routes.js';
 import { createAgentMemoryActions } from './lib/agent-memory/actions.js';
-import { createNativeMemorySharing } from './lib/agent-memory/native-sharing.js';
 import { createMemoryProjectResolver } from './lib/agent-memory/project-resolution.js';
 import { createSpacesHost } from './lib/spaces/host.js';
 import { assertSessionMoveWriteAllowed, createOpenCodeMoveAccess, guardMoveWriteUrl, machineWorkExtension } from './lib/machine-work/extension.js';
@@ -734,24 +732,9 @@ const { projectIdentityRuntime, projectConfigRuntime, projectContextRuntime, age
 });
 
 const isAgentMemoryEnabled = async () => {
-  if (!isAgentMemoryFeatureAvailable()) {
-    return false;
-  }
   const settings = await readSettingsFromDiskMigrated().catch(() => null);
   return settings?.agentMemoryToolEnabled === true;
 };
-
-const nativeMemorySharing = createNativeMemorySharing({
-  dataDir: OPENCHAMBER_USER_CONFIG_ROOT, agentMemoryRuntime, isEnabled: isAgentMemoryEnabled,
-  resolveProjectId: (directory) => resolveMemoryProjectId(directory),
-  getPort: () => {
-    const address = server?.address();
-  return isObject(address) ? address.port : null;
-  },
-  hookPath: process.env.OPENCHAMBER_NATIVE_MEMORY_HOOK_PATH,
-  getNodeExecutable: () => process.versions.electron ? searchPathFor('node') : process.execPath,
-  onMemoryChanged: (event) => emitAgentMemoryChangedEvent(event),
-});
 
 const hmrStateRuntime = createHmrStateRuntime({
   globalThisLike: globalThis,
@@ -1589,7 +1572,6 @@ const environmentRuntime = composeEnvironmentRuntime({
   readConfig: (directory, signal) => openCodeSessionClient(directory).config.get(undefined, { signal }),
 });
 const nativeAgentsRuntime = createNativeAgentsRuntime({
-  memory: nativeMemorySharing,
   dataDir: OPENCHAMBER_DATA_DIR,
   resolveExecutable: createCliResolver({ searchPathFor, isExecutable, buildSearchPath: buildAugmentedPath }),
   buildChildEnv: () => buildCliChildEnv(process.env, buildAugmentedPath()),
@@ -1951,8 +1933,6 @@ const memoryDreaming = createMemoryDreaming({
   isDirectoryTrusted: (directory) => openCodeTrust.isTrusted(directory).catch(() => false),
   resolveSessionDefaults,
   isAutoModel,
-  nativeDreamAllowed: () => !isShuttingDown && !isEnterpriseMode(),
-  readSessionActivity: sessionRuntime.getSessionActivitySnapshot,
   memorySyncReady: () => isMemorySyncReconciled(accountSync.status()),
 });
 const readModelCatalog = createModelCatalogReader({
@@ -2131,7 +2111,6 @@ const openChamberControlService = createOpenChamberControlService({
     onMemoryChanged: emitAgentMemoryChangedEvent,
     isAgentMemoryEnabled,
     resolveProjectId: resolveMemoryProjectId,
-    sharing: nativeMemorySharing,
   }),
   sessionLinks: createSessionLinker({
     trackers: trackerRegistry,
@@ -2806,7 +2785,6 @@ async function main(options: WebUiServerOptions = {}) {
     sidebarStateRuntime,
     followUpQueueRuntime,
     isExternalOpenCode: () => ENV_SKIP_OPENCODE_START || openCodeLifecycleState.isExternalOpenCode === true,
-    isLocalManagementRequest: (req) => tunnelAuthController.isLocalManagementRequest(req),
     worktreeBootstrapStore,
     messageQueueRuntime,
     autoReviewRuntime,

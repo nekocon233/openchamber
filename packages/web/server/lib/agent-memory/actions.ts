@@ -4,10 +4,8 @@ import { isMemoryType } from './contracts.js';
 import type { AgentMemoryRuntime } from './runtime.js';
 import type { MemoryChangedEvent, MemoryEntry, MemoryScope, MemoryTarget, MemoryWriteInput } from './contracts.js';
 import type { ControlInput } from '../openchamber-control/contracts.js';
-import type { NativeMemorySharing } from './native-sharing.js';
 
 interface MemoryActionInput extends MemoryWriteInput {
-  directory?: ControlInput['directory'];
   scope?: unknown;
   memoryId?: unknown;
 }
@@ -18,7 +16,6 @@ interface MemoryActionDependencies {
   onMemoryChanged?: (event: MemoryChangedEvent) => void;
   resolveProjectId: (directory: string) => Promise<string>;
   isAgentMemoryEnabled?: () => boolean | Promise<boolean>;
-  sharing?: Pick<NativeMemorySharing, 'execute'> | null | undefined;
 }
 
 const toSummary = (entry: MemoryEntry, scope: MemoryScope) => ({
@@ -56,7 +53,6 @@ export const createAgentMemoryActions = (dependencies: MemoryActionDependencies)
     onMemoryChanged,
     resolveProjectId: resolveProjectIdForDirectory,
     isAgentMemoryEnabled,
-    sharing,
   } = dependencies;
 
   const announce = (scope: MemoryScope, projectId: string | undefined) => {
@@ -220,10 +216,6 @@ export const createAgentMemoryActions = (dependencies: MemoryActionDependencies)
   };
 
   const execute = async (action: string, input: MemoryActionInput = {}, contextDirectory?: ControlInput['directory'], sessionId?: string) => {
-    if (action === 'memory.context' || action === 'memory.checkpoint') {
-      if (!sharing) return fail('Native memory sharing is unavailable', 503);
-      return sharing.execute(action, input);
-    }
     if (isAgentMemoryEnabled) {
       let enabled = false;
       try {
@@ -237,10 +229,10 @@ export const createAgentMemoryActions = (dependencies: MemoryActionDependencies)
     }
 
     switch (action) {
-      case 'memory.list': return list(input, contextDirectory ?? input.directory);
-      case 'memory.read': return read(input, contextDirectory ?? input.directory);
-      case 'memory.save': return save(input, contextDirectory ?? input.directory, sessionId);
-      case 'memory.delete': return remove(input, contextDirectory ?? input.directory, sessionId);
+      case 'memory.list': return list(input, contextDirectory);
+      case 'memory.read': return read(input, contextDirectory);
+      case 'memory.save': return save(input, contextDirectory, sessionId);
+      case 'memory.delete': return remove(input, contextDirectory, sessionId);
       default: return fail(`Unsupported memory action: ${action || 'missing'}`, 400);
     }
   };

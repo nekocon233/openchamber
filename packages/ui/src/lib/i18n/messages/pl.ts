@@ -39,7 +39,6 @@ import { questionsInChatI18n } from './questions-in-chat.i18n';
 import { sessionNoticesI18n } from './session-notices.i18n';
 import { settingsHintsI18n } from './settings-hints.i18n';
 import { usageStatsI18n } from './usage-stats.i18n';
-import { nativeMemoryI18n } from './native-memory.i18n';
 import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
@@ -154,7 +153,6 @@ export const dict: Record<I18nKey, string> = {
   "quota.magpie.error.invalid": "Magpie zwrócił nieczytelne dane limitów.",
   "quota.magpie.error.timeout": "Magpie nie odpowiedział na czas. Spróbuj ponownie.",
   ...sessionNoticesI18n['pl'],
-  ...nativeMemoryI18n['pl'],
   ...agentStatusI18n['pl'],
   ...unifiedConversationsI18n['pl'],
   ...sessionReferencesI18n['pl'],
