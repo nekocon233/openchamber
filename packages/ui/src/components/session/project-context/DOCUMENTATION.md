@@ -20,7 +20,7 @@ actions that need a project; session pins come from the selected conversation.
 | `NoteEditor.tsx` | the note editor: Markdown that reads formatted while you type, redrawn when CodeMirror finishes parsing in the background |
 | `TodosSection.tsx` | todo list, add/toggle/edit/delete/clear, drag reorder, the plan a todo belongs to |
 | `todoList.ts` | todo list order: completed last, check and uncheck, where a dragged todo may land, what a todo waits for |
-| `PlansSection.tsx` | plan list, create, import, pin, open; the progress mark |
+| `PlansSection.tsx` | plan progress badge (`PlanProgressLabel`) shared by `PlanView`; the Plans category tab itself is hidden in this fork |
 | `usePlanActions.ts` | a plan's menu actions, shared by its row and the open plan: open session, delete |
 | `PlanTodos.tsx` | the todos filed under a plan, under the open plan's text |
 | `useSessionKnowledgePins.ts` | the current session's pins for the lists and the open plan, read from the store Work status and the phone's pinned row share |
@@ -37,8 +37,9 @@ actions that need a project; session pins come from the selected conversation.
 ## Layout
 
 The panel has one layout, on desktop, web and both phone surfaces, the same as
-PRs, Issues and CI: the category strip (Notes, Todo, Plans, and Memory when it
-is on) is the workspace list toolbar row under the context panel header, the
+PRs, Issues and CI: the category strip (Notes, Todo, and Memory when it
+is on; the Plans tab is hidden in this fork and a stored `plans` tab falls back
+to Notes while direct plan requests still open `PlanView` under Back to list) is the workspace list toolbar row under the context panel header, the
 list fills the rest, and an opened entry takes the whole panel under a Back to
 list row. Back returns to the list's scroll position and focuses the card that
 opened the entry. The strip shows the category names only. Opened notes and
@@ -127,12 +128,7 @@ before its date; the toggle itself shows with the other actions. Both are muted:
 a pin is not a state that needs colour. The icon alone read as "pin to the top
 of the list".
 
-A plan row keeps its date in place and shows its actions over it on hover, the
-date fading out underneath (`useKnowledgeYieldClass`). Reserving a column for
-actions that show only on hover left an empty, highlighted slot at the end of
-every row, and a row whose plan had a session got one more button that pushed
-its date sideways. The session button is a menu item now. The actions take
-clicks only while they show, so a plain click on the date opens the plan.
+In this fork, the Plans list tab (`PlansSection`) is hidden from the category strip; saved plans remain openable directly in `PlanView` from a todo link or `knowledge.show`.
 
 Lists are flat: todos and plans are rows with no frame, notes and memories are
 tiles set off by tone (`oc-tile`). The bordered table and bordered cards they
@@ -288,12 +284,10 @@ of text it was handed, so opening a plan no longer writes it back.
 
 ### Progress and the session working on a plan
 
-A plan row and the open plan's title show how many steps of its `## Steps`
+The open plan's title shows how many steps of its `## Steps`
 checklist are ticked ("2/4"), and a check once all are; the server counts them (`project-context`, *Plan
-progress*). The check is a mark only: finished plans are deleted from the row menu,
-not archived. Agents tick steps with their own file tools, which announce
-nothing, so `PlansSection` re-reads the list every 10 seconds while it is
-mounted and the window is visible. The answer carries counts, never plan text.
+progress*). The check is a mark only: finished plans are deleted from the plan menu,
+not archived.
 
 Implement and Improve in `PlanView` record the session they create on the plan
 (`linkPlanSession`), and the row's menu and the open plan's menu get an item
@@ -500,7 +494,7 @@ not a fifth kind of note*).
 
 Notes, todos, and plans each have their own routes, so each section owns its
 writes end to end and no section has to persist a neighbour's state alongside
-its own. `NotesSection` and `PlansSection` call the store directly. Todos still
+its own. `NotesSection` and `PlanView` call the store directly. Todos still
 route through the container only because the container already holds the list it
 sorts for display.
 

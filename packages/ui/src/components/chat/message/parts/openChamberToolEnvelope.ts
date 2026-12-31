@@ -220,7 +220,7 @@ export const memoryReadSchema = z.object({
 });
 
 const deletedSchema = z.object({ deleted: z.literal(true) });
-const knowledgeShownSchema = z.object({ planId: z.string(), shown: z.literal(true) });
+export const knowledgeShownSchema = z.object({ planId: z.string(), shown: z.literal(true) });
 
 export const sessionStatusSchema = z.object({
   sessionId: z.string().min(1),

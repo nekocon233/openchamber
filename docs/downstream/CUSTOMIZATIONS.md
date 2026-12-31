@@ -250,6 +250,23 @@ Regression tests:
 - `packages/ui/src/components/chat/markdown/selectionMarkdown.test.ts`
 - `packages/ui/src/components/views/files/previews/MediaArtifact.test.tsx`
 
+## Knowledge panel hides the Plans tab
+
+The Knowledge panel category strip shows Notes, Todo, and conditional Memory, omitting the Plans tab across desktop, web, and mobile surfaces. A previously stored `plans` tab (or a guest `openSurface('notes', { tab: 'plans' })` call, kept valid in `@openchamber/sdk` for upstream compatibility) falls back to Notes, while direct plan links (such as a todo's linked plan, `knowledge.show` in tool output, or `projectKnowledgePlanRequest`) still open `PlanView` under the Back to list header and return to the visible category strip.
+
+Owned files:
+
+- `packages/ui/src/components/session/project-context/ProjectNotesTodoPanel.tsx`
+- `packages/ui/src/components/session/project-context/PlansSection.tsx`
+- `packages/ui/src/components/session/project-context/knowledgeRowStyle.ts`
+- `packages/ui/src/lib/projectContextApi.ts`
+- `packages/ui/src/components/chat/message/parts/OpenChamberToolOutput.tsx`
+- `packages/ui/src/components/chat/message/parts/openChamberToolEnvelope.ts`
+
+Regression tests:
+
+- `packages/ui/src/components/session/project-context/ProjectNotesTodoPanel.test.tsx`
+
 ## Local development
 
 Use `bun run dev` for normal Web HMR. The HMR flow intentionally unregisters service workers, so use `bun run dev:web:full` and refresh manually when validating PWA or notification-click behavior.

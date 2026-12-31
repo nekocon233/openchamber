@@ -103,6 +103,12 @@ globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: Request
       serverContext = { ...serverContext, notes: [saved] };
       return Response.json({ note: saved });
     }
+    const planId = url.pathname.match(/\/plans\/([^/]+)$/)?.[1];
+    if (planId && (!init?.method || init.method === 'GET')) {
+      const plan = serverContext.plans.find((entry) => entry.id === planId);
+      if (!plan) return Response.json({ error: 'not found' }, { status: 404 });
+      return Response.json({ ...plan, body: 'Plan body', raw: `# ${plan.title}\n\nPlan body` });
+    }
     reads += 1;
     if (readFailed) return Response.json({ error: 'offline' }, { status: 503 });
     return readContext();
@@ -112,6 +118,7 @@ globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: Request
 
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
+const { ThemeSystemProvider } = await import('@/contexts/ThemeSystemContext');
 const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
 const { SyncProvider } = await import('@/sync/sync-context');
 const { OpenCode } = await import('@opencode/client');
@@ -165,7 +172,9 @@ const render = async (visible = true, owner: ProjectRef | null = project) => {
   await act(async () => root?.render(
     <RuntimeAPIContext.Provider value={runtimeApis}>
       <SyncProvider sdk={sdk} directory="">
-        <I18nProvider><ProjectNotesTodoPanel project={owner} visible={visible} /></I18nProvider>
+        <ThemeSystemProvider>
+          <I18nProvider><ProjectNotesTodoPanel project={owner} visible={visible} /></I18nProvider>
+        </ThemeSystemProvider>
       </SyncProvider>
     </RuntimeAPIContext.Provider>,
   ));
@@ -970,4 +979,79 @@ test('a requested note still being read for is dropped when the panel is closed,
   await settle();
   await render(true);
   expect(await openEditorText()).toBeNull();
+});
+
+test('hides the Plans tab in the category strip and falls back a stored plans tab to Notes', async () => {
+  serverContext = { ...serverContext, notes: [peerNote] };
+  useUIStore.getState().setProjectContextTab('plans');
+  await mount();
+
+  const tabLabels = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+    .map((button) => button.textContent?.trim());
+  expect(tabLabels).toEqual(['Notes', 'Todo']);
+  expect(tabButton('Notes').getAttribute('aria-selected')).toBe('true');
+  expect(host.textContent).toContain('Peer note');
+});
+
+test('keeps Plans hidden when Memory is enabled', async () => {
+  const previous = useUIStore.getState();
+  useUIStore.setState({ agentMemoryFeatureAvailable: true, agentMemoryToolEnabled: true });
+  try {
+    await mount();
+
+    const tabLabels = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .map((button) => button.textContent?.trim());
+    expect(tabLabels).toEqual(['Notes', 'Todo', 'Memory']);
+  } finally {
+    useUIStore.setState({
+      agentMemoryFeatureAvailable: previous.agentMemoryFeatureAvailable,
+      agentMemoryToolEnabled: previous.agentMemoryToolEnabled,
+    });
+  }
+});
+
+test('explicitly requested plans still open under Back to list and return to Notes', async () => {
+  serverContext = {
+    ...serverContext,
+    notes: [peerNote],
+    plans: [{ id: 'plan-1', title: 'Hidden tab plan', file: 'plan-1.md', pinned: false, createdAt: 1 }],
+  };
+  useUIStore.getState().setProjectContextTab('plans');
+  await mount();
+
+  await act(async () => {
+    useUIStore.setState({ projectKnowledgePlanRequest: { planId: 'plan-1' } });
+  });
+  await settle();
+  expect(useUIStore.getState().projectKnowledgePlanRequest).toBeNull();
+  expect(backToList()).toBeDefined();
+
+  await act(async () => backToList().click());
+  await settle();
+  const tabLabels = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+    .map((button) => button.textContent?.trim());
+  expect(tabLabels).toEqual(['Notes', 'Todo']);
+  expect(tabButton('Notes').getAttribute('aria-selected')).toBe('true');
+});
+
+test('opening a todo linked plan returns to Todo when leaving PlanView', async () => {
+  serverContext = {
+    ...serverContext,
+    todos: [{ id: 'todo-1', text: 'Linked task', completed: false, createdAt: 1, planId: 'plan-1' }],
+    plans: [{ id: 'plan-1', title: 'Linked plan', file: 'plan-1.md', pinned: false, createdAt: 1 }],
+  };
+  await mount();
+  await act(async () => tabButton('Todo').click());
+  await settle();
+
+  const planButton = Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
+    .find((button) => button.textContent?.includes('Linked plan'));
+  if (!planButton) throw new Error('Linked plan button missing');
+  await act(async () => planButton.click());
+  await settle();
+  expect(backToList()).toBeDefined();
+
+  await act(async () => backToList().click());
+  await settle();
+  expect(tabButton('Todo').getAttribute('aria-selected')).toBe('true');
 });

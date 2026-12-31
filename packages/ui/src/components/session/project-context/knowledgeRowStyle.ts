@@ -8,10 +8,3 @@ export const useKnowledgeRevealClass = (): string => {
     ? ''
     : 'opacity-0 group-hover/knowledge:opacity-100 group-has-[:focus-visible]/knowledge:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100';
 };
-
-export const useKnowledgeYieldClass = (): string => {
-  const isMobile = useUIStore((state) => state.isMobile);
-  return isMobile
-    ? ''
-    : 'group-hover/knowledge:opacity-0 group-has-[:focus-visible]/knowledge:opacity-0 group-has-[[aria-expanded=true]]/knowledge:opacity-0';
-};

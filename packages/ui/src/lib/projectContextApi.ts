@@ -86,7 +86,6 @@ export const resolveProjectContextId = (project: ProjectRef | null): string => p
 
 export const PROJECT_NOTE_BODY_MAX_LENGTH = 3000;
 export const PROJECT_TODO_TEXT_MAX_LENGTH = 1000;
-export const PROJECT_PLAN_TITLE_MAX_LENGTH = 160;
 
 export const parsePlanMarkdown = (raw: string, fallback: string): { title: string; body: string } => {
   const normalized = (typeof raw === 'string' ? raw : '').replace(/\r\n?/g, '\n');

@@ -17,7 +17,6 @@ import { useUIStore } from '@/stores/useUIStore';
 import { TodoSendDialog } from '../TodoSendDialog';
 import { MemorySection } from './MemorySection';
 import { NotesSection } from './NotesSection';
-import { PlansSection } from './PlansSection';
 import { TodosSection } from './TodosSection';
 import { ContextPanelHeaderSlotProvider } from '@/components/layout/contextPanelHeaderSlot';
 import { WorkspacePanelBackButton, WorkspacePanelToolbar } from '@/components/layout/WorkspacePanelChrome';
@@ -55,7 +54,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
 
   const contextEntry = useProjectContextStore((state) => state.entry);
   const saveTodos = useProjectContextStore((state) => state.saveTodos);
-  const { pinnedNoteIds, pinnedPlanIds, togglePin: toggleSessionPin } = useSessionKnowledgePins();
+  const { pinnedNoteIds, togglePin: toggleSessionPin } = useSessionKnowledgePins();
   const projectPath = project?.path ?? null;
 
   const memoryEnabled = useUIStore((state) => state.agentMemoryFeatureAvailable && state.agentMemoryToolEnabled);
@@ -69,10 +68,13 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
   const [storedTab, setStoredTab] = useWorkspaceViewState('knowledge', stateOwner, 'tab');
   const [openEntry, setOpenEntry] = useWorkspaceViewState('knowledge', stateOwner, 'entry');
   const requestedTab = openEntry?.section ?? storedTab;
-  const activeTab: ProjectContextTab = requestedTab === 'memory' && !memoryVisible
-    ? 'notes'
-    : requestedTab;
-  const tabs = TAB_ORDER.filter((tab) => tab !== 'memory' || memoryVisible);
+  const openPlanExplicit = openEntry?.section === 'plans' ? openEntry.id : null;
+  const activeTab: ProjectContextTab = openPlanExplicit
+    ? 'plans'
+    : requestedTab === 'plans' || (requestedTab === 'memory' && !memoryVisible)
+      ? 'notes'
+      : requestedTab;
+  const tabs = TAB_ORDER.filter((tab) => tab !== 'plans' && (tab !== 'memory' || memoryVisible));
 
   const openIdIn = (section: ProjectContextTab): string | null => (
     openEntry?.section === section && activeTab === section ? openEntry.id : null
@@ -89,7 +91,6 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
   const heldNoteIds = React.useMemo(() => new Set(contextEntry.notes.map((note) => note.id)), [contextEntry.notes]);
   useKnowledgeNoteRequest({ projectRef: project, visible, notesShown: activeTab === 'notes', heldNoteIds, openNote });
   const openMemory = React.useCallback((id: string | null) => openEntryIn('memory', id), [openEntryIn]);
-  const openPlan = React.useCallback((plan: { id: string }) => openEntryIn('plans', plan.id), [openEntryIn]);
   const openPlanFromTodo = React.useCallback((planId: string) => {
     if (contextEntry.plans.some((entry) => entry.id === planId)) openEntryIn('plans', planId);
   }, [contextEntry.plans, openEntryIn]);
@@ -237,18 +238,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
                 </WorkspaceViewScope.Provider>
               ) : null}
 
-              {activeTab === 'plans' ? (
-                openPlanId ? planView(openPlanId) : (
-                  <PlansSection
-                    key={stateOwner}
-                    projectPath={projectPath}
-                    plans={contextEntry.plans}
-                    pinnedPlanIds={pinnedPlanIds}
-                    onTogglePinned={(planId, pinned) => toggleSessionPin('plan', planId, pinned)}
-                    onOpenPlan={openPlan}
-                  />
-                )
-              ) : null}
+              {activeTab === 'plans' && openPlanId ? planView(openPlanId) : null}
             </ScrollableOverlay>
           </div>
 

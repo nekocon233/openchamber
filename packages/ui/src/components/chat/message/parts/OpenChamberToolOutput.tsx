@@ -35,8 +35,7 @@ import {
     sessionMessagesSchema,
     sessionStatusSchema,
     memoryReadSchema,
-    knowledgeListedSchema,
-    knowledgeSavedSchema,
+    knowledgeListedSchema, knowledgeSavedSchema, knowledgeShownSchema,
     linkedSchema,
     unlinkedSchema,
     memoriesListedSchema,
@@ -515,10 +514,10 @@ const MemoryDeletedBody: React.FC<{ directory: string; isMobile: boolean }> = ({
     return <Actions open={panels && directory ? { label: t('chat.toolPart.openchamber.open.memory'), icon: 'brain', onOpen: () => openMemory(directory) } : null} />;
 };
 
-const KnowledgeTouchedBody: React.FC<{ call: OpenChamberCallInput; directory: string; isMobile: boolean; tab: 'todos' | 'notes' | 'plans' }> = ({ call, directory, isMobile, tab }) => {
+const KnowledgeTouchedBody: React.FC<{ call: OpenChamberCallInput; directory: string; isMobile: boolean; tab: 'todos' | 'notes' | 'plans'; planId?: string }> = ({ call, directory, isMobile, tab, planId }) => {
     const { t } = useI18n();
     const panels = usePanelsAvailable(isMobile) && isOwnProject(call, directory);
-    return <Actions open={panels && directory ? { label: t('chat.toolPart.openchamber.open.knowledge'), icon: 'sticky-note', onOpen: () => openKnowledge(directory, tab) } : null} />;
+    return <Actions open={panels && directory ? { label: t('chat.toolPart.openchamber.open.knowledge'), icon: 'sticky-note', onOpen: () => (planId ? useUIStore.getState().openProjectKnowledgePlan(directory, planId) : openKnowledge(directory, tab)) } : null} />;
 };
 
 const SESSION_STATE_KEYS = {
@@ -874,7 +873,7 @@ const OpenChamberView: React.FC<{
         case 'browser.capture': return <ScreenshotBody data={data} part={part} onShowPopup={onShowPopup} />;
         case 'memory.read': return <MemoryReadBody data={data} directory={directory} isMobile={isMobile} />;
         case 'memory.delete': return <MemoryDeletedBody directory={directory} isMobile={isMobile} />;
-        case 'knowledge.show': return <KnowledgeTouchedBody call={call} directory={directory} isMobile={isMobile} tab="plans" />;
+        case 'knowledge.show': return <KnowledgeTouchedBody call={call} directory={directory} isMobile={isMobile} tab="plans" planId={knowledgeShownSchema.safeParse(data).data?.planId} />;
         case 'knowledge.delete': return <KnowledgeTouchedBody call={call} directory={directory} isMobile={isMobile} tab={call.kind === 'note' ? 'notes' : call.kind === 'plan' ? 'plans' : 'todos'} />;
         case 'session.status': return <SessionStatusBody data={data} />;
         case 'session.messages': return <SessionMessagesBody data={data} />;
