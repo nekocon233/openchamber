@@ -206,6 +206,45 @@ describe('session image assets', () => {
     ]);
   });
 
+  it('prepares WAV and MP3 audio files past the image size limit, including raw links in unified conversations', async () => {
+    const id = 'ncv_22222222-2222-4222-8222-222222222222';
+    const loadMessages = vi.fn();
+    const { app, directory, outsideRoot } = await createFixture({ nativeAgentsRuntime: { loadMessages } });
+    const wav = Buffer.alloc(11 * 1024 * 1024);
+    Buffer.from('RIFF\0\0\0\0WAVE', 'ascii').copy(wav);
+    const mp3 = Buffer.from([0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    const workspaceWav = path.join(directory, 'Voices.wav');
+    const outsideMp3 = path.join(outsideRoot, 'Voices.mp3');
+    const fakeWav = path.join(directory, 'fake.wav');
+    await Promise.all([
+      fs.writeFile(workspaceWav, wav),
+      fs.writeFile(outsideMp3, mp3),
+      fs.writeFile(fakeWav, PNG),
+    ]);
+    await fs.symlink(workspaceWav, path.join(directory, 'shot.png'));
+    const rawWav = `/api/fs/raw?path=${workspaceWav.replaceAll('\\', '/')}&directory=${directory.replaceAll('\\', '/')}`;
+    loadMessages.mockResolvedValue({
+      records: [{
+        info: { id: 'ncv_m_audio', role: 'assistant' },
+        parts: [{
+          type: 'text',
+          text: `![三种女声连续试听](${rawWav})\n\n![outside](${outsideMp3})\n\n![fake](fake.wav)\n\n![shot](shot.png)`,
+        }],
+      }],
+      cursor: null,
+      complete: true,
+    });
+
+    const response = await request(app).post(`/api/openchamber/sessions/${id}/markdown-image-grants`)
+      .send({ directory, messageId: 'ncv_m_audio', sources: [rawWav, outsideMp3, 'fake.wav', 'shot.png'] }).expect(200);
+    expect(response.body.results).toEqual([
+      { source: rawWav, status: 'ready', path: await fs.realpath(workspaceWav) },
+      expect.objectContaining({ source: outsideMp3, status: 'ready', path: await fs.realpath(outsideMp3), outsideFileGrant: expect.any(String) }),
+      { source: 'fake.wav', status: 'error' },
+      { source: 'shot.png', status: 'error' },
+    ]);
+  });
+
   it('prepares the image behind an authored raw-file link in a unified conversation', async () => {
     const id = 'ncv_11111111-1111-4111-8111-111111111111';
     const loadMessages = vi.fn();

@@ -3,8 +3,8 @@ import { defaultComponents, type Components } from 'streamdown';
 import { Icon } from '@/components/icon/Icon';
 import { z } from 'zod';
 import { useMarkdownPresentation } from './MarkdownPresentationContext';
-import { MarkdownImage, MarkdownParagraph, MarkdownSource, MarkdownVideo } from './MarkdownMedia';
-import { isBareVideoUrl, markdownMediaCopySource, markdownMediaFilename } from './markdownVideo';
+import { MarkdownAudio, MarkdownImage, MarkdownParagraph, MarkdownSource, MarkdownVideo } from './MarkdownMedia';
+import { extractMarkdownMediaSources, isBareVideoUrl, markdownMediaCopySource, markdownMediaFilename } from './markdownVideo';
 import { hastString } from './hastProperty';
 
 const imageSource = z.string();
@@ -23,7 +23,18 @@ export const ExportSafeImage: typeof MarkdownImage = (props) => {
 export const ExportSafeVideo: typeof MarkdownVideo = (props) => {
   const { purpose } = useMarkdownPresentation();
   if (!purpose) return <MarkdownVideo {...props} />;
-  const source = props['data-oc-media-source'] ?? props.src ?? '';
+  const source = extractMarkdownMediaSources(props, [MarkdownSource, ExportSafeSource])[0] ?? '';
+  return (
+    <span data-oc-media-source={markdownMediaCopySource(source) || undefined} data-oc-media-label="true">
+      {props.title || markdownMediaFilename(source)}
+    </span>
+  );
+};
+
+export const ExportSafeAudio: typeof MarkdownAudio = (props) => {
+  const { purpose } = useMarkdownPresentation();
+  if (!purpose) return <MarkdownAudio {...props} />;
+  const source = extractMarkdownMediaSources(props, [MarkdownSource, ExportSafeSource])[0] ?? '';
   return (
     <span data-oc-media-source={markdownMediaCopySource(source) || undefined} data-oc-media-label="true">
       {props.title || markdownMediaFilename(source)}

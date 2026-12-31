@@ -190,13 +190,17 @@ describe('Streamdown processing policy', () => {
   });
 
   test('sanitizes document markup without author-controlled renderer properties', () => {
-    const result = render('<picture><source media="(prefers-color-scheme: dark)" srcset="dark.svg 1x, https://cdn.test/dark.svg 2x"><img src="light.svg" width="32" height="28" class="language-ts fixed" style="position:fixed" id="x" onerror="bad()" data-oc-media-source="file:///secret"></picture>\n\n<video src="clip.mp4" autoplay></video>\n\n<script>bad()</script><style>bad</style><input type="text">', true);
+    const result = render('<picture><source media="(prefers-color-scheme: dark)" srcset="dark.svg 1x, https://cdn.test/dark.svg 2x"><img src="light.svg" width="32" height="28" class="language-ts fixed" style="position:fixed" id="x" onerror="bad()" data-oc-media-source="file:///secret"></picture>\n\n<video src="clip.mp4" autoplay></video>\n\n<audio src="voice.wav" autoplay></audio>\n\n<script>bad()</script><style>bad</style><input type="text">', true);
     expect(result.querySelector('source')?.getAttribute('srcset')).toContain('dark.svg 1x');
     expect(result.querySelector('img')?.getAttribute('width')).toBe('32');
     expect(result.querySelector('img')?.getAttribute('data-oc-media-source')).not.toBe('file:///secret');
     for (const attribute of ['class', 'style', 'id', 'onerror']) expect(result.querySelector('img')?.hasAttribute(attribute)).toBe(false);
     expect(result.querySelector('video')?.hasAttribute('controls')).toBe(true);
     expect(result.querySelector('video')?.hasAttribute('autoplay')).toBe(false);
+    expect(result.querySelector('audio')?.hasAttribute('controls')).toBe(true);
+    expect(result.querySelector('audio')?.hasAttribute('autoplay')).toBe(false);
+    expect(result.querySelector('audio')?.getAttribute('preload')).toBe('none');
+    expect(result.querySelector('audio')?.getAttribute('data-oc-media-source')).toBe('voice.wav');
     expect(result.querySelector('script, style, input')).toBeNull();
     expect(render('<source srcset="a.png 1x, javascript:bad 2x">', true).querySelector('source')?.hasAttribute('srcset')).toBe(false);
   });

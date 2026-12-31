@@ -220,11 +220,11 @@ const serializeInlineElement = (element: Element, format: RenderedCopyFormat): s
   }
   const content = () => serializeInlineChildren(element, format);
   const imageSource = element.getAttribute('data-oc-media-source');
-  if (imageSource) {
-    const media = element.matches('img, video') ? element : element.querySelector('img, video');
+  if (imageSource !== null) {
+    const media = element.matches('img, video, audio') ? element : element.querySelector('img, video, audio');
     const label = element.matches('[data-oc-media-label]') ? element : element.querySelector('[data-oc-media-label]');
     const name = media?.getAttribute('alt') ?? media?.getAttribute('title') ?? label?.textContent?.trim() ?? element.textContent?.trim() ?? '';
-    return plain ? name : `![${name}](${imageSource})`;
+    return plain || !imageSource ? name : `![${name}](${imageSource})`;
   }
   if (element.matches('[data-streamdown="strong"]')) return plain ? content() : wrapInline(content(), '**');
   switch (element.tagName) {
@@ -346,9 +346,9 @@ export const normalizeMarkdownCopyContent = (root: HTMLElement): void => {
   }
   root.querySelectorAll(`[${MESSAGE_IMAGE_EXPORT_EXCLUDE_ATTRIBUTE}], [data-export-ignore], [data-streamdown="code-block-header"], [data-streamdown="code-block-actions"], [data-streamdown="table-actions"]`)
     .forEach((element) => element.remove());
-  for (const element of Array.from(root.querySelectorAll('[data-oc-media-source], img, video, picture, source'))) {
+  for (const element of Array.from(root.querySelectorAll('[data-oc-media-source], img, video, audio, picture, source'))) {
     if (!root.contains(element)) continue;
-    const media = element.matches('img, video') ? element : element.querySelector('img, video');
+    const media = element.matches('img, video, audio') ? element : element.querySelector('img, video, audio');
     const rawLabel = media?.getAttribute('alt') ?? media?.getAttribute('title') ?? element.textContent ?? '';
     const label = /[?&]oc_(?:url|client)_token=/i.test(rawLabel) ? '' : rawLabel;
     element.replaceWith(doc.createTextNode(label));

@@ -19,11 +19,13 @@ import { projectUploadHostUrl } from '@/components/references/projectUploadHost'
 import { saveFile } from '../message/parts/saveFile';
 import { MarkdownMediaLinkContext, useMarkdownMedia, VideoPreviewLimit, type MarkdownMediaOwner } from './markdown-media-context';
 import { useSavedImageSize, type ImageSize } from '@/hooks/useSavedImageSize';
-import { isBareVideoUrl, isVideoSource, hasMarkdownMediaCredentials as hasCredentials, markdownMediaCopySource as copySource, markdownMediaFilename as filename } from './markdownVideo';
+import { extractMarkdownMediaSources, isAudioSource, isBareVideoUrl, isVideoSource, hasMarkdownMediaCredentials as hasCredentials, markdownMediaCopySource as copySource, markdownMediaFilename as filename } from './markdownVideo';
 
 type NodeProps = { node?: Element; 'data-oc-media-source'?: string };
 type ImageProps = React.ComponentProps<'img'> & NodeProps;
 type VideoProps = React.ComponentProps<'video'> & NodeProps;
+type AudioProps = React.ComponentProps<'audio'> & NodeProps;
+type PlayableMediaKind = 'video' | 'audio';
 const remoteSource = (source: string) => /^(?:https?:)?\/\//i.test(source);
 const imageFile = (source: string) => /^data:image\//i.test(source) || /\.(?:png|jpe?g|gif|webp|avif|svg|bmp|ico)$/i.test(filename(source));
 const incomplete = (source: string) => source === 'streamdown:incomplete-image';
@@ -75,14 +77,21 @@ const PictureNearContext = React.createContext<boolean | null>(null);
 
 type MediaLabelState = 'loading' | 'failed';
 
-function MediaLabel({ source, name, title, linked, state, video }: { source: string; name: string; title?: string; linked: boolean; state?: MediaLabelState; video?: boolean }) {
+function MediaLabel({ source, name, title, linked, state, media }: { source: string; name: string; title?: string; linked: boolean; state?: MediaLabelState; media?: PlayableMediaKind }) {
   const { t } = useI18n();
   const presentation = React.useContext(MarkdownPresentationContext);
-  const media = useMarkdownMedia();
-  const openChatLink = useOpenChatLink(presentation?.directory ?? media?.owner?.options.directory ?? '');
+  const mediaContext = useMarkdownMedia();
+  const openChatLink = useOpenChatLink(presentation?.directory ?? mediaContext?.owner?.options.directory ?? '');
+  const iconName = media === 'video'
+    ? 'file-video'
+    : media === 'audio'
+      ? 'file-music'
+      : state === 'failed'
+        ? 'error-warning'
+        : 'file-image';
   const label = (
     <span
-      title={state === 'failed' ? t(video ? 'filesView.error.previewUnavailable' : 'common.image.loadFailed') : title}
+      title={state === 'failed' ? t(media ? 'filesView.error.previewUnavailable' : 'common.image.loadFailed') : title}
       data-oc-media-source={copySource(source)}
       data-oc-media-label="true"
       data-oc-media-state={state}
@@ -90,7 +99,7 @@ function MediaLabel({ source, name, title, linked, state, video }: { source: str
     >
       {state === 'loading'
         ? <Spinner className="size-3.5" aria-hidden />
-        : <Icon name={video ? 'file-video' : state === 'failed' ? 'error-warning' : 'file-image'} className={cn('size-3.5 shrink-0', video && state === 'failed' && 'text-[var(--status-error-text)]')} />}
+        : <Icon name={iconName} className={cn('size-3.5 shrink-0', media && state === 'failed' && 'text-[var(--status-error-text)]')} />}
       {name}
     </span>
   );
@@ -168,8 +177,12 @@ export function MarkdownImage(props: ImageProps) {
   const linked = React.useContext(MarkdownMediaLinkContext);
   if (incomplete(source)) return null;
   if (isVideoSource(source, props.alt ?? '') && !(linked && imageFile(source))) {
-    if (linked) return <MediaLabel source={source} name={filename(source, props.alt)} title={props.title} linked video />;
+    if (linked) return <MediaLabel source={source} name={filename(source, props.alt)} title={props.title} linked media="video" />;
     return <MarkdownVideo src={source} title={props.title || props.alt} node={props.node} />;
+  }
+  if (isAudioSource(source, props.alt ?? '') && !imageFile(source)) {
+    if (linked) return <MediaLabel source={source} name={filename(source, props.alt)} title={props.title} linked media="audio" />;
+    return <MarkdownAudio src={source} title={props.title || props.alt} node={props.node} />;
   }
   if (!source) return context?.mode === 'document' ? <img alt={props.alt} title={props.title} width={props.width} height={props.height} /> : null;
   if (context?.mode !== 'document' && (remoteSource(source) || linked)) return <MediaLabel source={source} name={filename(source, props.alt)} title={props.title} linked={linked} />;
@@ -345,22 +358,39 @@ export function MarkdownSource({ node: _node, srcSet, media, ...props }: React.C
 }
 
 export function MarkdownVideo(props: VideoProps) {
-  const direct = originalSource(props, props.src);
-  const sources = direct ? [direct] : [];
-  if (!direct) {
-    React.Children.forEach(props.children, (child) => {
-      if (!React.isValidElement<React.ComponentProps<'source'> & NodeProps>(child)) return;
-      if (child.type !== 'source' && child.type !== MarkdownSource && child.props.node?.tagName !== 'source') return;
-      if (child.props.media && typeof window !== 'undefined' && !window.matchMedia(child.props.media).matches) return;
-      const src = originalSource(child.props, child.props.src);
-      if (src && !incomplete(src)) sources.push(src);
-    });
-  }
-  if (!sources.length || incomplete(direct)) return null;
+  const sources = extractMarkdownMediaSources(props, [MarkdownSource]);
+  if (!sources.length) return null;
   return <VideoPlayer key={JSON.stringify(sources)} sources={sources} {...props} />;
 }
 
-function VideoLimit({ limit, source, owner }: { limit: VideoPreviewLimit; source: string; owner: MarkdownMediaOwner }) {
+export function MarkdownAudio(props: AudioProps) {
+  const sources = extractMarkdownMediaSources(props, [MarkdownSource]);
+  if (!sources.length) return null;
+  return <AudioPlayer key={JSON.stringify(sources)} sources={sources} {...props} />;
+}
+
+const mediaDownloadExtension = (kind: PlayableMediaKind, mimeType: string): string => {
+  const normalized = mimeType.split(';', 1)[0]?.trim().toLowerCase() ?? '';
+  if (kind === 'video') {
+    return normalized === 'video/webm' ? 'webm' : normalized === 'video/quicktime' ? 'mov' : 'mp4';
+  }
+  switch (normalized) {
+    case 'audio/mpeg': return 'mp3';
+    case 'audio/mp4':
+    case 'audio/x-m4a': return 'm4a';
+    case 'audio/aac': return 'aac';
+    case 'audio/wav':
+    case 'audio/wave':
+    case 'audio/x-wav': return 'wav';
+    case 'audio/flac':
+    case 'audio/x-flac': return 'flac';
+    case 'audio/ogg': return 'ogg';
+    case 'audio/webm': return 'weba';
+    default: return 'audio';
+  }
+};
+
+function MediaLimit({ kind, limit, source, owner }: { kind: PlayableMediaKind; limit: VideoPreviewLimit; source: string; owner: MarkdownMediaOwner }) {
   const { t } = useI18n();
   const apis = React.useContext(RuntimeAPIContext);
   const { route, query } = limit.target;
@@ -382,8 +412,8 @@ function VideoLimit({ limit, source, owner }: { limit: VideoPreviewLimit; source
       const blob = await response.blob();
       signal.throwIfAborted();
       transfer?.signal?.throwIfAborted();
-      const extension = blob.type === 'video/webm' ? 'webm' : blob.type === 'video/quicktime' ? 'mov' : 'mp4';
-      const downloadName = isVideoSource(name) ? name : `${name}.${extension}`;
+      const hasExtension = kind === 'video' ? isVideoSource(name) : isAudioSource(name);
+      const downloadName = hasExtension ? name : `${name}.${mediaDownloadExtension(kind, blob.type)}`;
       await saveFile(new File([blob], downloadName, { type: blob.type }));
       return { status: 'delegated' };
     }, name, undefined, t);
@@ -400,7 +430,15 @@ function VideoLimit({ limit, source, owner }: { limit: VideoPreviewLimit; source
   );
 }
 
-function VideoPlayer({ sources, ...props }: VideoProps & { sources: string[] }) {
+const pauseOtherAudioElements = (current: HTMLAudioElement) => {
+  for (const other of current.ownerDocument.querySelectorAll('audio')) {
+    if (other !== current && !other.paused) {
+      other.pause();
+    }
+  }
+};
+
+function usePlayableMedia(sources: readonly string[]) {
   const context = useMarkdownMedia();
   const owner = context?.owner;
   const [fallback, setFallback] = React.useState<{ owner: typeof owner; index: number; host?: string; limited?: { limit: VideoPreviewLimit; source: string } }>();
@@ -431,49 +469,141 @@ function VideoPlayer({ sources, ...props }: VideoProps & { sources: string[] }) 
   }, [owner, source]);
   const activePlayback = React.useRef(playback);
   activePlayback.current = playback;
-  const videoRef = React.useRef<HTMLVideoElement>(null);
-  const name = props.title || filename(source);
   const src = remote ? currentRecovery?.failed ? undefined : currentRecovery?.url ?? source : url;
   const showPlayer = Boolean(src && (remote || context?.mode !== 'assistant' || currentRecovery?.ready === src));
-  if (linked) return <MediaLabel source={source} name={name} linked video />;
-  if (unavailable && limited && owner) return <VideoLimit limit={limited.limit} source={limited.source} owner={owner} />;
+
+  const handleLoadedMetadata = (element: HTMLMediaElement) => {
+    setRecovery({ owner, source, url: currentRecovery?.url, ready: src });
+    const saved = playback.resume;
+    if (saved) {
+      element.currentTime = saved.time;
+      if (saved.playing) void element.play().catch(() => {});
+      playback.resume = null;
+    }
+  };
+
+  const handleError = (element: HTMLMediaElement, reload: () => void) => {
+    if (remote) {
+      const resolver = getRuntimeUrlResolver();
+      let candidate: URL;
+      let raw: URL;
+      try {
+        candidate = new URL(source, window.location.href);
+        raw = new URL(resolver.api('/api/fs/raw'), window.location.href);
+      } catch {
+        setRecovery({ owner, source, failed: true });
+        return;
+      }
+      const owned = candidate.origin === raw.origin && candidate.pathname === raw.pathname && candidate.searchParams.has('oc_url_token');
+      if (!owned || Date.now() - playback.lastRetry < 10_000) { setRecovery({ owner, source, failed: true }); return; }
+      playback.lastRetry = Date.now();
+      playback.resume = { time: element.currentTime, playing: !element.paused };
+      const signal = owner?.controller.signal;
+      candidate.searchParams.delete('oc_url_token');
+      void refreshRuntimeUrlAuthToken().then(() => {
+        if (signal?.aborted || activePlayback.current !== playback || resolver !== getRuntimeUrlResolver()) return;
+        setRecovery({ owner, source, url: resolver.authenticatedAsset('/api/fs/raw', candidate.searchParams) });
+      }, () => { if (!signal?.aborted && activePlayback.current === playback) setRecovery({ owner, source, failed: true }); });
+      return;
+    }
+    if (!src || src.startsWith('blob:') || Date.now() - playback.lastRetry < 10_000) { fail(); return; }
+    playback.lastRetry = Date.now();
+    playback.resume = { time: element.currentTime, playing: !element.paused };
+    const signal = owner?.controller.signal;
+    void retry().then(() => {
+      if (!signal?.aborted && activePlayback.current === playback) reload();
+    }, () => { if (!signal?.aborted && activePlayback.current === playback) fail(); });
+  };
+
+  return {
+    context,
+    owner,
+    source,
+    linked,
+    remote,
+    setRef,
+    active,
+    src,
+    showPlayer,
+    unavailable,
+    limited,
+    handleLoadedMetadata,
+    handleError,
+  };
+}
+
+function VideoPlayer({ sources, ...props }: VideoProps & { sources: string[] }) {
+  const { context, owner, source, linked, remote, setRef, active, src, showPlayer, unavailable, limited, handleLoadedMetadata, handleError } = usePlayableMedia(sources);
+  const videoRef = React.useRef<HTMLVideoElement>(null);
+  const name = props.title || filename(source);
+  if (linked) return <MediaLabel source={source} name={name} linked media="video" />;
+  if (unavailable && limited && owner) return <MediaLimit kind="video" limit={limited.limit} source={limited.source} owner={owner} />;
   return <span ref={setRef} className="inline-block max-w-full align-top" data-oc-media-source={copySource(source)}>
-    {!showPlayer && <MediaLabel source={source} name={name} linked={false} video state={unavailable ? 'failed' : active ? 'loading' : undefined} />}
+    {!showPlayer && <MediaLabel source={source} name={name} linked={false} media="video" state={unavailable ? 'failed' : active ? 'loading' : undefined} />}
     {src && <video ref={videoRef} src={src} title={name} controls playsInline hidden={!showPlayer} preload={remote && context?.mode !== 'document' ? 'none' : 'metadata'} className={props.className} data-oc-media-source={copySource(source)}
       onLoadedMetadata={(event) => {
-        setRecovery({ owner, source, url: currentRecovery?.url, ready: src });
-        const saved = playback.resume;
-        if (saved) {
-          event.currentTarget.currentTime = saved.time;
-          if (saved.playing) void event.currentTarget.play().catch(() => {});
-          playback.resume = null;
-        }
+        handleLoadedMetadata(event.currentTarget);
         props.onLoadedMetadata?.(event);
       }} onError={(event) => {
-        if (remote) {
-          const resolver = getRuntimeUrlResolver();
-          const candidate = new URL(source, window.location.href);
-          const raw = new URL(resolver.api('/api/fs/raw'), window.location.href);
-          const owned = candidate.origin === raw.origin && candidate.pathname === raw.pathname && candidate.searchParams.has('oc_url_token');
-          if (!owned || Date.now() - playback.lastRetry < 10_000) { setRecovery({ owner, source, failed: true }); return; }
-          playback.lastRetry = Date.now();
-          playback.resume = { time: event.currentTarget.currentTime, playing: !event.currentTarget.paused };
-          const signal = owner?.controller.signal;
-          candidate.searchParams.delete('oc_url_token');
-          void refreshRuntimeUrlAuthToken().then(() => {
-            if (signal?.aborted || activePlayback.current !== playback || resolver !== getRuntimeUrlResolver()) return;
-            setRecovery({ owner, source, url: resolver.authenticatedAsset('/api/fs/raw', candidate.searchParams) });
-          }, () => { if (!signal?.aborted && activePlayback.current === playback) setRecovery({ owner, source, failed: true }); });
-          return;
-        }
-        if (src.startsWith('blob:') || Date.now() - playback.lastRetry < 10_000) { fail(); return; }
-        playback.lastRetry = Date.now();
-        playback.resume = { time: event.currentTarget.currentTime, playing: !event.currentTarget.paused };
-        const signal = owner?.controller.signal;
-        void retry().then(() => {
-          if (!signal?.aborted && activePlayback.current === playback) videoRef.current?.load();
-        }, () => { if (!signal?.aborted && activePlayback.current === playback) fail(); });
+        handleError(event.currentTarget, () => videoRef.current?.load());
       }} />}
+  </span>;
+}
+
+function AudioPlayer({ sources, ...props }: AudioProps & { sources: string[] }) {
+  const { context, owner, source, linked, remote, setRef, active, src, unavailable, limited, handleLoadedMetadata, handleError } = usePlayableMedia(sources);
+  const audioRef = React.useRef<HTMLAudioElement>(null);
+  const file = filename(source);
+  const caption = props.title?.trim() ?? '';
+  const name = caption || file;
+  const showFile = Boolean(caption && file && caption !== file && isAudioSource(file));
+  const showPlayer = Boolean(src && !unavailable);
+  if (linked) return <MediaLabel source={source} name={name} linked media="audio" />;
+  if (unavailable && limited && owner) return <MediaLimit kind="audio" limit={limited.limit} source={limited.source} owner={owner} />;
+  return <span ref={setRef} className={showPlayer ? 'block max-w-full' : 'inline-block max-w-full align-top'} data-oc-media-source={copySource(source)}>
+    {!showPlayer && <MediaLabel source={source} name={name} linked={false} media="audio" state={unavailable ? 'failed' : active ? 'loading' : undefined} />}
+    {src && (
+      <span
+        hidden={!showPlayer}
+        className={showPlayer ? 'oc-tile rounded-xl my-2 flex w-full max-w-[min(100%,30rem)] flex-col gap-1.5 px-3 py-2' : undefined}
+        data-oc-audio-player={showPlayer ? 'true' : undefined}
+      >
+        {showPlayer ? (
+          <span className="flex min-w-0 items-center gap-1.5 typography-meta" title={showFile ? `${caption} · ${file}` : name}>
+            <Icon name="file-music" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            <span dir="auto" className="min-w-0 truncate font-medium text-foreground">{name}</span>
+            {showFile && (
+              <>
+                <span aria-hidden="true" className="shrink-0 text-muted-foreground">·</span>
+                <span dir="auto" className="max-w-[50%] shrink-0 truncate text-muted-foreground">{file}</span>
+              </>
+            )}
+          </span>
+        ) : null}
+        <audio
+          ref={audioRef}
+          dir="ltr"
+          src={src}
+          title={name}
+          controls
+          hidden={!showPlayer}
+          preload={remote && context?.mode !== 'document' ? 'none' : 'metadata'}
+          className={cn(showPlayer && 'block w-full', props.className)}
+          data-oc-media-source={copySource(source)}
+          onPlay={(event) => {
+            pauseOtherAudioElements(event.currentTarget);
+            props.onPlay?.(event);
+          }}
+          onLoadedMetadata={(event) => {
+            handleLoadedMetadata(event.currentTarget);
+            props.onLoadedMetadata?.(event);
+          }}
+          onError={(event) => {
+            handleError(event.currentTarget, () => audioRef.current?.load());
+          }}
+        />
+      </span>
+    )}
   </span>;
 }
 

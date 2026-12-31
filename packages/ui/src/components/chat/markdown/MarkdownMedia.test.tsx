@@ -7,7 +7,7 @@ import { configureRuntimeUrlResolver } from '@/lib/runtime-url';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { MarkdownMediaProvider } from './MarkdownMediaContext';
 import { MarkdownMediaLinkContext, MarkdownMediaOwner } from './markdown-media-context';
-import { MarkdownImage, MarkdownParagraph, MarkdownPicture, MarkdownSource, MarkdownVideo } from './MarkdownMedia';
+import { MarkdownAudio, MarkdownImage, MarkdownParagraph, MarkdownPicture, MarkdownSource, MarkdownVideo } from './MarkdownMedia';
 import { Streamdown } from 'streamdown';
 import { getMarkdownProcessingOptions } from './streamdownPlugins';
 import { setRuntimeUrlAuthToken } from '@/lib/runtime-auth';
@@ -124,6 +124,225 @@ describe('React-owned Markdown media', () => {
     expect(host.querySelector('img')).toBeNull();
     expect(host.querySelector('video')).not.toBeNull();
     expect(host.textContent).toContain('clip.mp4');
+  });
+
+  test('an audio raw-file link renders a titled native audio player as soon as its grant resolves, while ordinary links stay links', async () => {
+    const source = '/api/fs/raw?path=%2Frepo%2FVoices.wav&directory=/repo';
+    const content = [
+      `![三种女声连续试听](${source})`,
+      '',
+      `[01 Honoka](/api/fs/raw?path=%2Frepo%2F01-Honoka.wav&directory=/repo)`,
+    ].join('\n');
+    await act(async () => root.render(
+      <Chat id="raw-audio" settled={false}>
+        <Streamdown
+          mode="static"
+          parseIncompleteMarkdown={false}
+          controls={false}
+          linkSafety={{ enabled: false }}
+          {...getMarkdownProcessingOptions(false, false)}
+          urlTransform={(value) => value}
+          components={{ img: MarkdownImage, audio: MarkdownAudio, source: MarkdownSource, p: MarkdownParagraph }}
+        >
+          {content}
+        </Streamdown>
+      </Chat>,
+    ));
+    expect(host.querySelector('audio')).toBeNull();
+    expect(host.querySelector('[data-oc-media-label] use')?.getAttribute('href')).toBe('#oc-file-music');
+
+    await act(async () => root.render(
+      <Chat id="raw-audio">
+        <Streamdown
+          mode="static"
+          parseIncompleteMarkdown={false}
+          controls={false}
+          linkSafety={{ enabled: false }}
+          {...getMarkdownProcessingOptions(false, false)}
+          urlTransform={(value) => value}
+          components={{ img: MarkdownImage, audio: MarkdownAudio, source: MarkdownSource, p: MarkdownParagraph }}
+        >
+          {content}
+        </Streamdown>
+      </Chat>,
+    ));
+    await flush(); await flush();
+    expect(batches).toEqual([[source]]);
+    expect(host.querySelector('img')).toBeNull();
+    expect(host.querySelectorAll('audio')).toHaveLength(1);
+    expect(host.querySelector('a')?.textContent).toBe('01 Honoka');
+    const audio = host.querySelector('audio');
+    if (!audio) throw new Error('Missing audio player');
+    expect(audio.hidden).toBe(false);
+    expect(audio.src).toContain('/api/fs/raw');
+    expect(audio.getAttribute('dir')).toBe('ltr');
+    expect(host.querySelector('[data-oc-audio-player="true"]')).not.toBeNull();
+    expect(host.textContent).toContain('三种女声连续试听');
+    expect(host.textContent).toContain('Voices.wav');
+  });
+
+  test('the document image reader cancels an audio response even when an upload has no extension', async () => {
+    let cancelled = false;
+    globalThis.fetch = async () => new Response(new ReadableStream({
+      cancel() { cancelled = true; },
+    }), { headers: { 'content-type': 'audio/wav' } });
+    const upload = '/api/source-control/gitlab/uploads/66dbcd21ec5d24ed6ea225176098d52b/attachment?owner=team';
+    await act(async () => root.render(
+      <MarkdownMediaProvider content="audio-as-image" mode="document" directory="/repo" settled>
+        <MarkdownImage src={upload} alt="attachment" />
+      </MarkdownMediaProvider>,
+    ));
+    await flush();
+    expect(cancelled).toBe(true);
+    expect(host.querySelector('[data-oc-media-state="failed"]')).not.toBeNull();
+  });
+
+  test('audio player omits duplicate filename, keeps image files with audio-like alt as images, and keeps linked audio as a label', async () => {
+    await act(async () => root.render(
+      <Chat id="audio-edges">
+        <MarkdownImage src="Voices.wav" alt="Voices.wav" />
+        <MarkdownImage src="poster.png" alt="Voices.wav" />
+        <a href="https://example.com">
+          <MarkdownMediaLinkContext.Provider value>
+            <MarkdownImage src="Voices.wav" alt="Voices.wav" />
+          </MarkdownMediaLinkContext.Provider>
+        </a>
+      </Chat>,
+    ));
+    await flush(); await flush();
+    const audio = host.querySelector('audio');
+    if (!audio) throw new Error('Missing audio');
+    await act(async () => audio.dispatchEvent(new window.Event('loadedmetadata')));
+    expect(host.querySelector('[data-oc-audio-player="true"]')?.textContent).toBe('Voices.wav');
+    expect(host.querySelector('img')?.getAttribute('alt')).toBe('Voices.wav');
+    expect(host.querySelector('a audio')).toBeNull();
+    expect(host.querySelector('a [data-oc-media-label] use')?.getAttribute('href')).toBe('#oc-file-music');
+  });
+
+  test('starting playback on one Markdown audio player pauses other playing audio elements', async () => {
+    await act(async () => root.render(
+      <Chat id="audio-mutex">
+        <MarkdownAudio src="https://remote.test/first.wav" title="First" />
+        <MarkdownAudio src="https://remote.test/second.wav" title="Second" />
+      </Chat>,
+    ));
+    const audios = Array.from(host.querySelectorAll('audio'));
+    expect(audios).toHaveLength(2);
+    const [first, second] = audios;
+    let firstPaused = false;
+    let firstPauseCalls = 0;
+    let secondPauseCalls = 0;
+    Object.defineProperty(first, 'paused', { configurable: true, get: () => firstPaused });
+    Object.defineProperty(first, 'pause', { configurable: true, value: () => { firstPaused = true; firstPauseCalls += 1; } });
+    Object.defineProperty(second, 'paused', { configurable: true, get: () => false });
+    Object.defineProperty(second, 'pause', { configurable: true, value: () => { secondPauseCalls += 1; } });
+
+    await act(async () => second.dispatchEvent(new window.Event('play')));
+    expect(firstPauseCalls).toBe(1);
+    expect(firstPaused).toBe(true);
+    expect(secondPauseCalls).toBe(0);
+  });
+
+  test('audio in documents tries child sources in order while assistant HTML audio stays inert and VS Code never bridges local audio', async () => {
+    await act(async () => root.render(
+      <Chat id="assistant-html-audio">
+        <Streamdown mode="static" {...getMarkdownProcessingOptions(false, false)} components={{ img: MarkdownImage, audio: MarkdownAudio, source: MarkdownSource }}>
+          {'![clip](voice.wav)\n\n<audio src="direct.wav"></audio>'}
+        </Streamdown>
+      </Chat>,
+    ));
+    await flush(); await flush();
+    expect(batches).toEqual([['voice.wav']]);
+    expect(host.querySelectorAll('audio')).toHaveLength(1);
+    expect(host.textContent).toContain('<audio src="direct.wav"></audio>');
+
+    await act(async () => root.render(
+      <Document>
+        <Streamdown mode="static" {...getMarkdownProcessingOptions(true, false)} components={{ audio: MarkdownAudio, source: MarkdownSource }}>
+          {'<audio autoplay><source src="javascript:alert(1)"><source src="https://example.com/first.ogg"><source src="./second.wav"></audio>'}
+        </Streamdown>
+      </Document>,
+    ));
+    const first = host.querySelector('audio');
+    expect(first?.src).toBe('https://example.com/first.ogg');
+    expect(first?.controls).toBe(true);
+    expect(first?.autoplay).toBe(false);
+    expect(first?.preload).toBe('metadata');
+    await act(async () => first?.dispatchEvent(new window.Event('error')));
+    await flush();
+    expect(host.querySelector('audio')?.src).toContain('path=%2Frepo%2Fdocs%2Fsecond.wav');
+
+    Object.defineProperty(window, '__VSCODE_CONFIG__', { configurable: true, value: { workspaceFolder: '/repo' } });
+    requests.length = 0;
+    await act(async () => root.render(<Chat id="bridge-audio"><MarkdownAudio src="voice.wav" /></Chat>));
+    await flush();
+    expect(host.querySelector('audio')).toBeNull();
+    expect(requests).toEqual([]);
+    expect(host.querySelector('[data-oc-media-state="failed"] use')?.getAttribute('href')).toBe('#oc-file-music');
+    expect(host.querySelector('[data-oc-media-state="failed"]')?.getAttribute('title')).toBe('Preview unavailable');
+    Reflect.deleteProperty(window, '__VSCODE_CONFIG__');
+  });
+
+  test('remote chat audio defers loading until play, refreshes owned tokens on error, and buffers over Relay with size fallback', async () => {
+    setRuntimeUrlAuthToken('expired', 1);
+    await act(async () => root.render(<Chat><MarkdownAudio src="https://remote.test/clip.wav" title="clip" /></Chat>));
+    expect(host.querySelector('audio')?.preload).toBe('none');
+    await act(async () => host.querySelector('audio')?.dispatchEvent(new window.Event('error')));
+    expect(host.querySelector('a')?.getAttribute('href')).toBe('https://remote.test/clip.wav');
+    expect(host.querySelector('[data-oc-media-state="failed"] use')?.getAttribute('href')).toBe('#oc-file-music');
+
+    await act(async () => root.render(<Chat><MarkdownAudio src="https://:bad.wav" title="bad.wav" /></Chat>));
+    await act(async () => host.querySelector('audio')?.dispatchEvent(new window.Event('error')));
+    expect(host.querySelector('audio')).toBeNull();
+    expect(host.querySelector('[data-oc-media-state="failed"]')?.textContent).toBe('bad.wav');
+
+    await act(async () => root.render(<Chat><MarkdownAudio title="voice.wav"><source src="https://runtime.test/api/fs/raw?path=%2Frepo%2Fvoice.wav&directory=%2Frepo&oc_url_token=expired" /></MarkdownAudio></Chat>));
+    const audio = host.querySelector('audio');
+    if (!audio) throw new Error('Missing signed audio');
+    audio.currentTime = 3;
+    await act(async () => audio.dispatchEvent(new window.Event('error')));
+    await flush();
+    expect(audio.getAttribute('src')).toContain('oc_url_token=short-lived');
+    await act(async () => audio.dispatchEvent(new window.Event('loadedmetadata')));
+    expect(audio.currentTime).toBe(3);
+
+    const tunnel: RelayTunnelClient = {
+      fetch: async (input) => {
+        const url = String(input);
+        if (url.includes('markdown-image-grants')) {
+          return Response.json({
+            results: [
+              { source: 'small.wav', status: 'ready', path: '/tmp/small.wav', outsideFileGrant: 'grant' },
+              { source: 'huge.wav', status: 'ready', path: '/tmp/huge.wav', outsideFileGrant: 'grant' },
+            ],
+          });
+        }
+        if (url.includes('huge.wav')) {
+          return new Response(new Uint8Array(MAX_OPEN_FILE_BYTES + 1), {
+            headers: { 'content-type': 'audio/wav', 'content-length': String(MAX_OPEN_FILE_BYTES + 1) },
+          });
+        }
+        return new Response('RIFF0000WAVE', { headers: { 'content-type': 'audio/wav' } });
+      },
+      openWebSocket() { throw new Error('unused'); },
+      getStatus: () => ({ state: 'connected' }),
+      subscribeStatus: () => () => undefined,
+      retry: () => undefined,
+      close: () => undefined,
+    };
+    adoptRelayTunnel({ relayUrl: 'wss://relay.example/ws', serverId: 'srv_audio', hostEncPubJwk: { kty: 'EC', crv: 'P-256', x: 'eA', y: 'eQ' } }, tunnel);
+    let created = 0;
+    Object.assign(URL, { createObjectURL: () => `blob:audio-${++created}` });
+    try {
+      await act(async () => root.render(<Chat id="relay-audio"><MarkdownAudio src="small.wav" /><MarkdownAudio src="huge.wav" /></Chat>));
+      await flush(); await flush();
+      expect(host.querySelector('audio')?.src).toBe('blob:audio-1');
+      expect(host.querySelector('button')?.textContent).toContain('Download');
+      await act(async () => root.render(null));
+      expect(revoked).toContain('blob:audio-1');
+    } finally {
+      deactivateRelayTunnel();
+    }
   });
 
   test('hides the incomplete-image sentinel', async () => {

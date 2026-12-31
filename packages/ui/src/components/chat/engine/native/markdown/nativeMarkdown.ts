@@ -93,7 +93,7 @@ const fileMetadata = (element: HTMLElement, raw: string, path: string | null) =>
 const translate: MarkdownActions['t'] = (key, params) => formatMessage(useI18nStore.getState().dictionary, key, params);
 
 function mediaInside(node: HastElement): boolean {
-  return ['img', 'picture', 'source', 'video'].includes(node.tagName)
+  return ['img', 'picture', 'source', 'video', 'audio'].includes(node.tagName)
     || node.children.some((child) => child.type === 'element' && mediaInside(child));
 }
 
@@ -490,7 +490,7 @@ export class NativeMarkdownView {
       return true;
     }
     if (node.tagName === 'table' || node.tagName === 'p' && mediaInside(node)
-      || ['img', 'picture', 'source', 'video'].includes(node.tagName)) {
+      || ['img', 'picture', 'source', 'video', 'audio'].includes(node.tagName)) {
       this.renderIsland(parent, node, block, incomplete, node.tagName === 'p' || node.tagName === 'table' ? 'div' : 'span');
       return true;
     }

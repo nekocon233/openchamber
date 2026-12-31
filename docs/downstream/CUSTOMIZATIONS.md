@@ -223,6 +223,33 @@ The non-secret configuration requirement is:
 
 Never commit the complete user configuration, API keys, provider credentials, or tokens.
 
+## Markdown inline audio player
+
+Markdown image syntax pointing to an audio file (`mp3`, `m4a`, `aac`, `wav`, `flac`, `ogg`, `oga`, `opus`, `weba`) and sanitized `<audio>` tags in document previews render a titled native `<audio controls>` player inside an `oc-tile` container, using the existing message media grant and `/api/fs/raw` byte-range streaming path. Starting playback pauses other playing `<audio>` elements in the same document. Ordinary audio links remain links.
+
+Owned files:
+
+- `packages/web/server/lib/markdown-image-grants/inspect-image.ts`
+- `packages/ui/src/components/chat/markdown/markdownVideo.ts`
+- `packages/ui/src/components/chat/markdown/MarkdownMedia.tsx`
+- `packages/ui/src/components/chat/markdown/MarkdownBodyComponents.tsx`
+- `packages/ui/src/components/chat/markdown/markdownComponents.ts`
+- `packages/ui/src/components/chat/markdown/markdown-media-context.ts`
+- `packages/ui/src/components/chat/markdown/streamdownPlugins.ts`
+- `packages/ui/src/components/chat/markdown/rehypeMarkdownPolicy.ts`
+- `packages/ui/src/components/chat/markdown/selectionMarkdown.ts`
+- `packages/ui/src/components/chat/engine/native/markdown/nativeMarkdown.ts`
+- `packages/ui/src/components/views/files/previews/MediaArtifact.tsx`
+
+Regression tests:
+
+- `packages/web/server/lib/markdown-image-grants/inspect-image.test.js`
+- `packages/web/server/lib/markdown-image-grants/routes.test.js`
+- `packages/ui/src/components/chat/markdown/MarkdownMedia.test.tsx`
+- `packages/ui/src/components/chat/markdown/streamdownPlugins.test.tsx`
+- `packages/ui/src/components/chat/markdown/selectionMarkdown.test.ts`
+- `packages/ui/src/components/views/files/previews/MediaArtifact.test.tsx`
+
 ## Local development
 
 Use `bun run dev` for normal Web HMR. The HMR flow intentionally unregisters service workers, so use `bun run dev:web:full` and refresh manually when validating PWA or notification-click behavior.

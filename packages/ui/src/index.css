@@ -1865,6 +1865,10 @@ diffs-container {
   background: black;
 }
 
+.markdown-content audio {
+  max-width: 100%;
+}
+
 /* Block rhythm: every block carries the same margin on both sides, so the
    gap between any two neighbours is one paragraph spacing (margins collapse)
    and the first/last block of a message adds nothing. Tailwind preflight

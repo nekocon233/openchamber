@@ -97,6 +97,12 @@ const MediaPlayer = ({ kind, src, renewSrc, name, sizeBytes, download, tooLarge 
             preload="metadata"
             title={name}
             className="w-full max-w-lg"
+            onPlay={(event) => {
+              const current = event.currentTarget;
+              for (const other of current.ownerDocument.querySelectorAll('audio')) {
+                if (other !== current && !other.paused) other.pause();
+              }
+            }}
             onLoadedMetadata={onLoadedMetadata}
             onError={onError}
           />

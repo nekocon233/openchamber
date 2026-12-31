@@ -88,6 +88,10 @@ export function rehypeMarkdownPolicy({ isVSCode }: { isVSCode: boolean }) {
           node.properties.playsInline = true;
           node.properties.preload = 'none';
         }
+        if (node.tagName === 'audio') {
+          node.properties.controls = true;
+          node.properties.preload = 'none';
+        }
         walk(node);
         children.push(node);
       }

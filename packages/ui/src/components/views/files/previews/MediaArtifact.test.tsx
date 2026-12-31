@@ -148,4 +148,21 @@ describe('MediaArtifact', () => {
     await act(async () => { audio()?.dispatchEvent(new Event('error')); });
     expect(container?.textContent).toContain(UNPLAYABLE);
   });
+
+  test('starting playback pauses another playing audio element in the document', async () => {
+    await render('http://h/api/fs/raw?path=a.wav', async () => 'http://h/api/fs/raw?path=a.wav');
+    const other = document.createElement('audio');
+    let paused = false;
+    let pauses = 0;
+    Object.defineProperty(other, 'paused', { configurable: true, get: () => paused });
+    Object.defineProperty(other, 'pause', { configurable: true, value: () => { paused = true; pauses += 1; } });
+    document.body.appendChild(other);
+    try {
+      await act(async () => { audio()?.dispatchEvent(new Event('play')); });
+      expect(pauses).toBe(1);
+      expect(paused).toBe(true);
+    } finally {
+      other.remove();
+    }
+  });
 });

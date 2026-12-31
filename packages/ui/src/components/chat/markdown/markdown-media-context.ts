@@ -224,9 +224,10 @@ export class MarkdownMediaOwner {
       try {
         const response = await runtimeFetch(path, { query, signal: linked.signal });
         if (!response.ok) throw new Error(`Image read failed (${response.status})`);
-        if (response.headers.get('content-type')?.toLowerCase().startsWith('video/')) {
+        const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
+        if (contentType.startsWith('video/') || contentType.startsWith('audio/')) {
           await response.body?.cancel();
-          throw new Error('Video cannot be displayed as an image');
+          throw new Error('Playable media cannot be displayed as an image');
         }
         const blob = await response.blob();
         if (blob.size > 25 * 1024 * 1024) throw new Error('Image too large for preview');

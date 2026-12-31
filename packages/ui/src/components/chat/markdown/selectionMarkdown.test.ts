@@ -216,10 +216,12 @@ test('an assistant image copies as the Markdown the message wrote, label or draw
   const root = render([
     '<p>See <span data-oc-media-source="screens/run.png">run.png</span> now</p>',
     '<p><span data-oc-media-source="screens/next.png"><button type="button"><img src="https://host/api/fs/raw?token=secret" alt="next.png"></button></span></p>',
+    '<p><span data-oc-media-source="/api/fs/raw?path=/repo/Voices.wav&amp;directory=/repo"><span><span>三种女声连续试听</span><span>·</span><span>Voices.wav</span></span><audio src="https://host/api/fs/raw?oc_url_token=secret" title="三种女声连续试听"></audio></span></p>',
+    '<p><span data-oc-media-source=""><span><span>Voice</span><span>·</span><span>voice.wav</span></span><audio src="https://host/api/fs/raw?oc_url_token=secret" title="Voice"></audio></span></p>',
   ].join(''));
 
-  expect(serializeRenderedMarkdown(root)).toBe('See ![run.png](screens/run.png) now\n\n![next.png](screens/next.png)');
-  expect(serializeRenderedMarkdown(root, 'plain')).toBe('See run.png now\n\nnext.png');
+  expect(serializeRenderedMarkdown(root)).toBe('See ![run.png](screens/run.png) now\n\n![next.png](screens/next.png)\n\n![三种女声连续试听](/api/fs/raw?path=/repo/Voices.wav&directory=/repo)\n\nVoice');
+  expect(serializeRenderedMarkdown(root, 'plain')).toBe('See run.png now\n\nnext.png\n\n三种女声连续试听\n\nVoice');
 });
 
 test('native strong spans and link labels preserve supported inline semantics', () => {
@@ -420,11 +422,11 @@ test('detached rich copy normalizes actual code source to semantic literal text'
 
 test('detached rich copy removes chrome and auth metadata while preserving media labels', () => {
   const copy = document.createElement('div');
-  copy.innerHTML = '<p><a href="https://example.com"><img data-message-image-export-exclude src="https://favicon.test/icon">Link</a><span data-oc-media-source="original.png"><button><img data-oc-media-source="original.png" data-oc-media-srcset="https://host/raw?oc_url_token=SECRET 1x" src="https://host/raw?oc_client_token=SECRET" alt="Image"></button></span><span data-oc-media-source=""><video src="https://host/raw?oc_url_token=SECRET" title="Clip"></video></span></p><div data-export-ignore>Toolbar</div>';
+  copy.innerHTML = '<p><a href="https://example.com"><img data-message-image-export-exclude src="https://favicon.test/icon">Link</a><span data-oc-media-source="original.png"><button><img data-oc-media-source="original.png" data-oc-media-srcset="https://host/raw?oc_url_token=SECRET 1x" src="https://host/raw?oc_client_token=SECRET" alt="Image"></button></span><span data-oc-media-source=""><video src="https://host/raw?oc_url_token=SECRET" title="Clip"></video></span><span data-oc-media-source="Voices.wav"><span>Voice · Voices.wav</span><audio src="https://host/raw?oc_url_token=SECRET" title="Voice"></audio></span></p><div data-export-ignore>Toolbar</div>';
   normalizeMarkdownCopyContent(copy);
   expect(copy.querySelector('img')).toBeNull();
-  expect(copy.textContent).toBe('LinkImageClip');
-  expect(copy.querySelector('video')).toBeNull();
+  expect(copy.textContent).toBe('LinkImageClipVoice');
+  expect(copy.querySelector('video, audio')).toBeNull();
   expect(copy.innerHTML).not.toContain('SECRET');
   expect(copy.innerHTML).not.toContain('data-oc-');
   expect(copy.innerHTML).not.toContain('Toolbar');
@@ -432,12 +434,28 @@ test('detached rich copy removes chrome and auth metadata while preserving media
 
 test('actual copy helper media labels never become request-bearing media', async () => {
   const { renderMarkdownForExport } = await import('./renderMarkdownForExport');
-  const copy = await renderMarkdownForExport('![Remote](https://example.com/image.png)\n\n![Local](screens/local.png)', { purpose: 'copy' });
+  const { MarkdownContent } = await import('../MarkdownRendererImpl');
+  const { I18nProvider } = await import('@/lib/i18n');
+  const copy = await renderMarkdownForExport('![Remote](https://example.com/image.png)\n\n![Local](screens/local.png)\n\n![Voice](Voices.wav)', { purpose: 'copy' });
   normalizeMarkdownCopyContent(copy);
-  expect(copy.querySelector('img, video, source')).toBeNull();
+  expect(copy.querySelector('img, video, audio, source')).toBeNull();
   expect(copy.textContent).toContain('Remote');
   expect(copy.textContent).toContain('Local');
+  expect(copy.textContent).toContain('Voice');
   expect(copy.querySelector('[data-oc-media-source], [data-oc-media-srcset]')).toBeNull();
+
+  const childSourceHtml = renderToStaticMarkup(createElement(
+    I18nProvider,
+    null,
+    createElement(MarkdownContent, {
+      content: '<audio><source src="https://example.com/track.wav"></audio>',
+      purpose: 'copy',
+      allowRawHtml: true,
+      enableFileReferences: false,
+    }),
+  ));
+  expect(childSourceHtml).toContain('data-oc-media-source="https://example.com/track.wav"');
+  expect(childSourceHtml).toContain('track.wav');
 });
 
 test('rich copy cannot normalize the live connected tree', () => {
