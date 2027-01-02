@@ -528,7 +528,7 @@ browser cannot attach those headers to a URL it loads, the Android WebView
 blocks an `http:` media address from its `https://localhost` page as mixed
 content, and such a URL never enters the relay tunnel. The same test
 (`runtimeAssetsNeedFetch`) sends chat images and videos through `runtimeFetch`. Reads retain at
-most the existing 10 MiB file-open limit and have a 30-second deadline. The
+most 10 MiB via `MAX_BUFFERED_ASSET_BYTES` and have a 30-second deadline. The
 chat video player passes a larger `maxBytes`, and the deadline grows with it. A
 file, revision or runtime change aborts the old read and revokes its URL;
 unmount does the same. An oversized audio or video file shows the limit
@@ -556,7 +556,7 @@ only the URL token keeps the same player so it can resume.
 Browser media elements cannot attach proxy headers, and a scoped URL token
 only authenticates to OpenChamber. Reading through the shared HTTP transport
 keeps proxy credentials out of URLs and preserves redirect refusal. The
-existing file-open limit bounds retained bytes, at the cost of waiting for
+10 MiB `MAX_BUFFERED_ASSET_BYTES` limit bounds retained bytes, at the cost of waiting for
 the file to finish downloading before playback starts.
 
 ### Why the Android app fetches media only from a plain-http server
@@ -567,7 +567,7 @@ there from the `https://localhost` page. The test asks exactly that: an
 `https:` page and an `http:` runtime base. Fetching on every Capacitor runtime
 would also buffer media for the iOS app (`capacitor://` page) and for `https`
 servers, where the WebView loads the address itself and playback streams
-byte ranges past the 10 MiB file-open limit.
+byte ranges past the 10 MiB buffered-asset limit.
 
 ### Why the URL is held and not rebuilt with every new token
 
@@ -858,7 +858,7 @@ and small notes about its cells. These must stay true:
 - Reading a column's values for the filter menu takes every row, so it happens
   when the submenu mounts and never in render.
 
-A text table past `MAX_OPEN_FILE_BYTES` opens read-only from its bytes, because
+A text table past the 10 MiB `MAX_EDITABLE_TABLE_BYTES` limit opens read-only from its bytes, because
 the editor could not hold it. `MAX_DATA_PREVIEW_BYTES` bounds data files; a phone
 keeps the office limit. Past `DEFAULT_TABLE_ROW_CAP` rows the grid holds the first
 ones, and a capped SQLite result sorts in the database (`onSort`) because the
@@ -1068,7 +1068,7 @@ which asks for a new grant and reloads the frame, so a page changed on disk
 shows up in an open preview. A save from the editor sets the content directly;
 the preview gets it when the user switches back from the code.
 
-On a relay connection, or in Capacitor with custom runtime headers (`runtimeAssetsNeedFetch()`), the browser cannot reach `/api/fs/preview/<grant>/<path>` directly with an iframe `src`. Instead `useHtmlPreviewUrl` still mints the grant and fetches the HTML and its relative styles, scripts, and media through `runtimeFetch` with `inline=1` using the shared `inlineRelayHtmlDocument` helper, inlining them as `data:` URLs for `<iframe srcDoc>`. The server enforces the grant's canonical `readRoot` for `inline=1` requests so files outside `readRoot` (such as `~/.config/openchamber` secrets) are refused with 403 and never inlined into script-readable `data:` URLs. Because the server still serves the root HTML through `/api/fs/preview/<grant>/<path>`, it injects `preview-bridge.js` and in-memory storage as usual.
+On a relay connection, or in Capacitor with custom runtime headers (`runtimeAssetsNeedFetch()`), the browser cannot reach `/api/fs/preview/<grant>/<path>` directly with an iframe `src`. Instead `useHtmlPreviewUrl` still mints the grant and fetches the HTML and its relative styles, scripts, and media through `runtimeFetch` with `inline=1` using the shared `inlineRelayHtmlDocument` helper, inlining them as `data:` URLs for `<iframe srcDoc>`. Inline relay previews stop at 40 MiB of fetched bytes and 64 million characters, while direct `/api/fs/preview` serves up to 100 MiB. The server enforces the grant's canonical `readRoot` for `inline=1` requests so files outside `readRoot` (such as `~/.config/openchamber` secrets) are refused with 403 and never inlined into script-readable `data:` URLs. Because the server still serves the root HTML through `/api/fs/preview/<grant>/<path>`, it injects `preview-bridge.js` and in-memory storage as usual.
 
 ### Why inline `srcDoc` over relay with `<base href>` and a fragment-scroll handler
 

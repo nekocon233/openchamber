@@ -17,7 +17,7 @@ const filesApi = (content: string): FilesAPI =>
 describe('validateContextFileOpen', () => {
   test('renders both limit toasts with the file name, actual size and no placeholders', () => {
     const error = spyOn(toast, 'error').mockImplementation(() => 'test-toast');
-    const sizeBytes = 14 * 1024 * 1024;
+    const sizeBytes = 140 * 1024 * 1024;
     try {
       toastContextFileOpenFailure('/repo/big.txt', { reason: 'too-large-size', sizeBytes });
       expect(error.mock.calls.at(-1)).toEqual(['big.txt is too large to open', {
@@ -36,8 +36,8 @@ describe('validateContextFileOpen', () => {
   });
 
   test('formats the Files pane size refusal with the limit and actual size', () => {
-    const message = getContextFileSizeLimitMessage(14 * 1024 * 1024, (key, params) => formatMessage(dict, key, params));
-    expect(message).toBe('Larger than 10.0 MB · 14.0 MB');
+    const message = getContextFileSizeLimitMessage(140 * 1024 * 1024, (key, params) => formatMessage(dict, key, params));
+    expect(message).toBe('Larger than 100.0 MB · 140.0 MB');
     expect(/\{[^}]*\}/.test(message)).toBe(false);
   });
 
@@ -100,12 +100,39 @@ describe('validateContextFileOpen', () => {
     expect(await validateContextFileOpen(files, '/repo/notes.txt', { directory: '/repo' })).toEqual({ ok: true });
   });
 
+  test('allows a 14.1 MB HTML file within the 100 MB limit and 20,000-line limit', async () => {
+    const files: FilesAPI = {
+      listDirectory: async () => ({ directory: '/', entries: [] }),
+      search: async () => [],
+      createDirectory: async () => ({ success: true, path: '/' }),
+      statFile: async (path) => ({ path, isFile: true, size: Math.round(14.1 * 1024 * 1024) }),
+      readFile: async (path) => ({ content: '<!doctype html><html><body>ok</body></html>\n', path }),
+    };
+
+    expect(await validateContextFileOpen(files, '/repo/storyboard.html', { directory: '/repo' })).toEqual({ ok: true });
+  });
+
   test('reports a file over the line limit with its size', async () => {
     const content = 'x\n'.repeat(20_001);
     expect(await validateContextFileOpen(filesApi(content), '/repo/app.log')).toEqual({
       ok: false,
       reason: 'too-large',
       sizeBytes: content.length,
+    });
+  });
+
+  test('reuses statFile size when refusing a file over the line limit', async () => {
+    const content = 'x\n'.repeat(20_001);
+    const statSize = 18 * 1024 * 1024;
+    const files: FilesAPI = {
+      ...filesApi(content),
+      statFile: async (path) => ({ path, isFile: true, size: statSize }),
+    };
+
+    expect(await validateContextFileOpen(files, '/repo/app.log', { directory: '/repo' })).toEqual({
+      ok: false,
+      reason: 'too-large',
+      sizeBytes: statSize,
     });
   });
 

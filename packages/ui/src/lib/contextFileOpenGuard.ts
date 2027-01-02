@@ -151,7 +151,7 @@ export const validateContextFileOpen = async (
     }
     const lineCount = countLinesWithLimit(content, MAX_OPEN_FILE_LINES);
     if (lineCount > MAX_OPEN_FILE_LINES) {
-      return { ok: false, reason: 'too-large', sizeBytes: new Blob([content]).size };
+      return { ok: false, reason: 'too-large', sizeBytes: size ?? new Blob([content]).size };
     }
 
     return { ok: true };

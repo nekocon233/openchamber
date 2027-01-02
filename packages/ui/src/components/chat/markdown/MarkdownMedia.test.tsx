@@ -15,7 +15,7 @@ import { adoptRelayTunnel, deactivateRelayTunnel } from '@/lib/relay/runtime-tun
 import type { RelayTunnelClient } from '@/lib/relay/tunnel-client';
 import { I18nProvider } from '@/lib/i18n';
 import { uploadUrls } from '@/components/references/projectUploads';
-import { MAX_OPEN_FILE_BYTES } from '@/lib/fileOpenLimits';
+import { MAX_BUFFERED_ASSET_BYTES } from '@/lib/fileOpenLimits';
 
 const png = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]);
 const originalFetch = globalThis.fetch;
@@ -318,8 +318,8 @@ describe('React-owned Markdown media', () => {
           });
         }
         if (url.includes('huge.wav')) {
-          return new Response(new Uint8Array(MAX_OPEN_FILE_BYTES + 1), {
-            headers: { 'content-type': 'audio/wav', 'content-length': String(MAX_OPEN_FILE_BYTES + 1) },
+          return new Response(new Uint8Array(MAX_BUFFERED_ASSET_BYTES + 1), {
+            headers: { 'content-type': 'audio/wav', 'content-length': String(MAX_BUFFERED_ASSET_BYTES + 1) },
           });
         }
         return new Response('RIFF0000WAVE', { headers: { 'content-type': 'audio/wav' } });
@@ -894,7 +894,7 @@ describe('React-owned Markdown media', () => {
       if (new Headers(init?.headers).get('x-proxy') !== 'fixture') return new Response(null, { status: 403 });
       if (String(input).includes('large.mp4')) {
         return new Response(new ReadableStream({ cancel: () => { cancelled = true; } }), {
-          headers: { 'Content-Length': String(MAX_OPEN_FILE_BYTES + 1), 'Content-Type': 'video/mp4' },
+          headers: { 'Content-Length': String(MAX_BUFFERED_ASSET_BYTES + 1), 'Content-Type': 'video/mp4' },
         });
       }
       return new Response('clip', { headers: { 'Content-Type': 'video/mp4' } });
@@ -936,7 +936,7 @@ describe('React-owned Markdown media', () => {
       const urls = uploadUrls(context, project, true);
       return urls.media(urls.absolute?.(new URL(clip)) ?? '');
     };
-    const oversized = async () => new Response('x', { headers: { 'Content-Length': String(MAX_OPEN_FILE_BYTES + 1), 'Content-Type': 'video/mp4' } });
+    const oversized = async () => new Response('x', { headers: { 'Content-Length': String(MAX_BUFFERED_ASSET_BYTES + 1), 'Content-Type': 'video/mp4' } });
     beforeEach(() => {
       Object.assign(window, { Capacitor: { isNativePlatform: () => true } });
       switchRuntimeEndpoint({ apiBaseUrl: 'https://proxy.test', clientToken: 'client-secret', requestHeaders: { 'X-Proxy': 'fixture' } });

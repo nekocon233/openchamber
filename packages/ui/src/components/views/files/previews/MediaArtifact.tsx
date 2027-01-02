@@ -3,7 +3,7 @@ import React from 'react';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { ContentState } from '@/components/ui/content-state';
 import { useI18n } from '@/lib/i18n';
-import { MAX_OPEN_FILE_BYTES } from '@/lib/fileOpenLimits';
+import { MAX_BUFFERED_ASSET_BYTES } from '@/lib/fileOpenLimits';
 import { ArtifactMetaBar } from './ArtifactMetaBar';
 import { formatArtifactDimensions, formatArtifactDuration, formatArtifactSize } from './artifactMeta';
 
@@ -72,7 +72,7 @@ const MediaPlayer = ({ kind, src, renewSrc, name, sizeBytes, download, tooLarge 
         <ContentState
           icon={<FileTypeIcon filePath={name} className="size-10" />}
           title={name}
-          description={tooLarge ? t('filesView.artifact.media.tooLarge', { limit: formatArtifactSize(MAX_OPEN_FILE_BYTES) }) : t('filesView.artifact.media.unplayable')}
+          description={tooLarge ? t('filesView.artifact.media.tooLarge', { limit: formatArtifactSize(MAX_BUFFERED_ASSET_BYTES) }) : t('filesView.artifact.media.unplayable')}
           actions={download}
         />
       ) : kind === 'video' ? (

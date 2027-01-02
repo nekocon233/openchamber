@@ -5,7 +5,7 @@ import { Window } from 'happy-dom';
 import { serveTestHttp } from '@/lib/test-http-server';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { AssetTooLargeError, readAssetBlob } from '@/lib/runtime-asset';
-import { MAX_OPEN_FILE_BYTES } from '@/lib/fileOpenLimits';
+import { MAX_BUFFERED_ASSET_BYTES } from '@/lib/fileOpenLimits';
 import { MarkdownMediaOwner } from '@/components/chat/markdown/markdown-media-context';
 import { RAW_ASSET_READ_FAILED, useRawAssetUrl } from './useRawAssetUrl';
 
@@ -66,7 +66,7 @@ test('protected Files media and prepared chat images load through header-aware H
     }
     if (path === '/repo/denied.pdf') { response.writeHead(403).end(); return; }
     if (path === '/repo/large.mp4') {
-      response.writeHead(200, { 'Content-Length': MAX_OPEN_FILE_BYTES + 1, 'Content-Type': 'video/mp4' });
+      response.writeHead(200, { 'Content-Length': MAX_BUFFERED_ASSET_BYTES + 1, 'Content-Type': 'video/mp4' });
       response.flushHeaders();
       return;
     }

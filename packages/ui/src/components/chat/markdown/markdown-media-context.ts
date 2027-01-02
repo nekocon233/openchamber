@@ -3,7 +3,7 @@ import type { ShowToolPopup, ToolPopupContent } from '../message/types';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { fetchBypassingRuntimeBridge, runtimeFetch } from '@/lib/runtime-fetch';
 import { AssetTooLargeError, readAssetBlob, runtimeAssetsNeedFetch } from '@/lib/runtime-asset';
-import { MAX_OPEN_FILE_BYTES } from '@/lib/fileOpenLimits';
+import { MAX_BUFFERED_ASSET_BYTES } from '@/lib/fileOpenLimits';
 import { getRuntimeKey, MOBILE_DISCONNECTED_RUNTIME_KEY } from '@/lib/runtime-switch';
 import { refreshRuntimeUrlAuthToken } from '@/lib/runtime-auth';
 import { afterDelay } from '@/lib/timing/afterDelay';
@@ -195,7 +195,7 @@ export class MarkdownMediaOwner {
       this.check(read.signal);
       const response = await runtimeFetch(target.route, { query: target.query, signal: read.signal });
       if (!response.ok) throw new Error(`Video read failed (${response.status})`);
-      const blob = await readAssetBlob(response, MAX_OPEN_FILE_BYTES, read.signal);
+      const blob = await readAssetBlob(response, MAX_BUFFERED_ASSET_BYTES, read.signal);
       this.check(read.signal);
       const url = URL.createObjectURL(blob);
       lifetime.signal.addEventListener('abort', () => URL.revokeObjectURL(url), { once: true });

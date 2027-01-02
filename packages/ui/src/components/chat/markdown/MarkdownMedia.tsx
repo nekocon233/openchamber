@@ -13,7 +13,7 @@ import { runtimeFetch } from '@/lib/runtime-fetch';
 import { runtimeAssetsNeedFetch } from '@/lib/runtime-asset';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { startFileDownload } from '@/lib/fileDownloadManager';
-import { MAX_OPEN_FILE_BYTES } from '@/lib/fileOpenLimits';
+import { MAX_BUFFERED_ASSET_BYTES } from '@/lib/fileOpenLimits';
 import { formatArtifactSize } from '@/components/views/files/previews/artifactMeta';
 import { projectUploadHostUrl } from '@/components/references/projectUploadHost';
 import { saveFile } from '../message/parts/saveFile';
@@ -421,7 +421,7 @@ function MediaLimit({ kind, limit, source, owner }: { kind: PlayableMediaKind; l
   return (
     <span className="inline-flex max-w-full flex-wrap items-center gap-2 align-middle typography-ui text-muted-foreground" data-oc-media-source={copySource(source)}>
       <bdi className="truncate">{name}</bdi>
-      {limit.reason === 'size' ? t('filesView.artifact.media.tooLarge', { limit: formatArtifactSize(MAX_OPEN_FILE_BYTES) }) : t('filesView.error.previewUnavailable')}
+      {limit.reason === 'size' ? t('filesView.artifact.media.tooLarge', { limit: formatArtifactSize(MAX_BUFFERED_ASSET_BYTES) }) : t('filesView.error.previewUnavailable')}
       <Button type="button" variant="outline" size="sm" onClick={download}>
         <Icon name="download" className="size-4" />
         {t('sidebarFilesTree.menu.download')}

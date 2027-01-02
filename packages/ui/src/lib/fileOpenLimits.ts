@@ -1,6 +1,10 @@
 export const MAX_OPEN_FILE_LINES = 20_000;
 
-export const MAX_OPEN_FILE_BYTES = 10 * 1024 * 1024;
+export const MAX_OPEN_FILE_BYTES = 100 * 1024 * 1024;
+
+export const MAX_EDITABLE_TABLE_BYTES = 10 * 1024 * 1024;
+
+export const MAX_BUFFERED_ASSET_BYTES = 10 * 1024 * 1024;
 
 export const MAX_OFFICE_PREVIEW_BYTES = 30 * 1024 * 1024;
 

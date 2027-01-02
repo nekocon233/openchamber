@@ -96,6 +96,7 @@ let editor: Editor | null = null;
 const shown: Array<{ path: string | undefined; view: string; text: string }> = [];
 
 const noop = () => {};
+const asyncNoop = async () => {};
 let park: (parked: boolean) => void = noop;
 const Harness = () => {
   const [parked, setParked] = React.useState(false);
@@ -114,7 +115,7 @@ const Harness = () => {
   const fileSaving = useFileSaving({ canvasState, diagram, draft, fileDocument, scope, tabs, files, t });
   const fileOpening = useFileOpening({
     canvasState, closeState, diagram, draft,
-    fileDirectory: { loadDirectory: async () => {}, loadedDirsRef: React.useRef(new Set<string>()) },
+    fileDirectory: { loadDirectory: asyncNoop, loadedDirsRef: React.useRef(new Set<string>()) },
     fileDocument, fileSaving, layout, scope, search: { searchQuery: '', setSearchQuery: noop }, tabs, viewModes,
     isMobile: false, runtime: web.runtime, t, visible: true,
   });
@@ -548,6 +549,42 @@ test('changing the language translates a pending PDF notice without using the re
     expect(container.querySelector('iframe')).toBe(frame);
     expect(frame.getAttribute('src')).toBe(src);
   });
+});
+
+test('a 14.1 MB HTML file opens while files past 100 MB are refused and CSVs past 10 MB stay read-only', async () => {
+  const htmlPath = '/repo/notes/storyboard.html';
+  const hugePath = '/repo/notes/huge.txt';
+  const csvPath = '/repo/notes/metrics.csv';
+  const sizes = new Map<string, number>([
+    [htmlPath, Math.round(14.1 * 1024 * 1024)],
+    [hugePath, 104 * 1024 * 1024],
+    [csvPath, 12 * 1024 * 1024],
+  ]);
+  disk.set(htmlPath, '<!doctype html><html><body>ok</body></html>');
+  disk.set(hugePath, 'never read');
+  disk.set(csvPath, 'a,b\n1,2\n');
+  files.statFile = async (path: string) => ({
+    path,
+    isFile: true,
+    size: sizes.get(path) ?? (disk.get(path)?.length ?? 0),
+    mtimeMs: 1,
+  });
+
+  await show(htmlPath);
+  expect(current().document.fileError).toBeNull();
+  expect(current().document.loadedFilePath).toBe(htmlPath);
+  expect(current().document.fileContent).toBe('<!doctype html><html><body>ok</body></html>');
+
+  await show(csvPath);
+  expect(current().document.fileError).toBeNull();
+  expect(current().document.loadedFilePath).toBe(csvPath);
+  expect(current().document.contentDetectedBinary).toBe(true);
+  expect(reads).not.toContain(csvPath);
+
+  await show(hugePath);
+  expect(current().document.loadedFilePath).toBeNull();
+  expect(current().document.fileError).toBe('Larger than 100.0 MB · 104.0 MB');
+  expect(reads).not.toContain(hugePath);
 });
 
 process.on('exit', () => {

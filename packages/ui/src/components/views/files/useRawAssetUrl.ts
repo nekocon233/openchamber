@@ -4,7 +4,7 @@ import { getRuntimeUrlResolver } from '@/lib/runtime-url';
 import { getRuntimeApiBaseUrl, getRuntimeKey, MOBILE_DISCONNECTED_RUNTIME_KEY, subscribeRuntimeEndpointChanged, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { AssetTooLargeError, readAssetBlob, runtimeAssetsNeedFetch } from '@/lib/runtime-asset';
-import { MAX_OPEN_FILE_BYTES } from '@/lib/fileOpenLimits';
+import { MAX_BUFFERED_ASSET_BYTES } from '@/lib/fileOpenLimits';
 import { afterDelay } from '@/lib/timing/afterDelay';
 
 
@@ -40,7 +40,7 @@ export const useRawAssetUrl = (
   const directory = request?.directory ?? '';
   const revision = request?.revision ?? '';
   const outsideWorkspace = request?.outsideWorkspace ?? false;
-  const maxBytes = request?.maxBytes ?? MAX_OPEN_FILE_BYTES;
+  const maxBytes = request?.maxBytes ?? MAX_BUFFERED_ASSET_BYTES;
   const needsFetch = runtimeAssetsNeedFetch();
   const resolver = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeUrlResolver, getRuntimeUrlResolver);
   const key = path && getRuntimeKey() !== MOBILE_DISCONNECTED_RUNTIME_KEY
@@ -66,7 +66,7 @@ export const useRawAssetUrl = (
     };
     const unsubscribe = subscribeRuntimeEndpointWillChange(release);
     const load = async () => {
-      const cancelDeadline = read && afterDelay(30_000 * maxBytes / MAX_OPEN_FILE_BYTES, () => read.abort());
+      const cancelDeadline = read && afterDelay(30_000 * maxBytes / MAX_BUFFERED_ASSET_BYTES, () => read.abort());
       try {
         let url: string;
         if (read) {

@@ -1,7 +1,7 @@
 import React from 'react';
 import { whenLayoutSettled } from '@/lib/layoutAnimation';
 import { isBinaryFile, isDelimitedTableFile, isDrawioFile, isImageFile, isMermaidFile, isPdfFile, isSvgFile, looksLikeBinaryText } from '@/lib/toolHelpers';
-import { MAX_OPEN_FILE_BYTES } from '@/lib/fileOpenLimits';
+import { MAX_EDITABLE_TABLE_BYTES, MAX_OPEN_FILE_BYTES } from '@/lib/fileOpenLimits';
 import { initialFileTextMode } from '../../fileEditorContent';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { rebaseMovedPath, rebaseMovedPathKeys, subscribeToFilePathMoves } from '@/lib/filePathMoves';
@@ -123,7 +123,7 @@ export function useFileOpening({ canvasState, closeState, diagram, draft, fileDi
     if (!isCurrentLoad()) {
       return;
     }
-    if (sizeStat && sizeStat.size > MAX_OPEN_FILE_BYTES && isDelimitedTableFile(node.path)) {
+    if (sizeStat && sizeStat.size > MAX_EDITABLE_TABLE_BYTES && isDelimitedTableFile(node.path)) {
       setContentDetectedBinary(true);
       setFileContent('');
       setDraftContent('');

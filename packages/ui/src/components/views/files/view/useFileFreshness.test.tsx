@@ -16,8 +16,8 @@ let read: () => Promise<{ content: string }>;
 let applied: string[];
 let reloads: number;
 
-const Harness = () => {
-  const [loadedFilePath, setLoadedFilePath] = React.useState<string | null>(path);
+const Harness = ({ filePath = path }: { filePath?: string }) => {
+  const [loadedFilePath, setLoadedFilePath] = React.useState<string | null>(filePath);
   const lastLoadedFileContentRef = React.useRef('before');
   const [fixed] = React.useState(() => ({
     draft: { setDraftContent: noop },
@@ -42,7 +42,7 @@ const Harness = () => {
     },
     fileSaving: { applyLoadedTextContent: fixed.applyLoadedTextContent, isDirty: false, readFile: fixed.readFile, readFileStat: fixed.readFileStat },
     scope: { fileScopeRef: { current: 'repo' }, root: '' },
-    tabs: { selectedFile: { name: 'big.ts', path, type: 'file' } },
+    tabs: { selectedFile: { name: filePath.split('/').pop() ?? 'big.ts', path: filePath, type: 'file' } },
     t: fixed.t,
     visible: true,
     keepsPdfPreview: false,
@@ -50,8 +50,8 @@ const Harness = () => {
   return null;
 };
 
-const changeOutside = async (size: number) => {
-  stat = { path, size, mtimeMs: (stat.mtimeMs ?? 0) + 1000 };
+const changeOutside = async (size: number, targetPath = path) => {
+  stat = { path: targetPath, size, mtimeMs: (stat.mtimeMs ?? 0) + 1000 };
   await act(async () => { jest.advanceTimersByTime(2000); });
 };
 
@@ -93,4 +93,26 @@ test('a small file waits for the next read after one fails', async () => {
   read = async () => ({ content: 'after' });
   await act(async () => { jest.advanceTimersByTime(2000); });
   expect(applied).toEqual(['after']);
+});
+
+test('a 20 MB text file changed outside is replaced in place', async () => {
+  read = async () => ({ content: 'after-20mb' });
+  await changeOutside(20 * 1024 * 1024);
+  expect(applied).toEqual(['after-20mb']);
+  expect(reloads).toBe(0);
+});
+
+test('a CSV that grows past the 10 MB editable table limit reloads into the binary view instead of polling text', async () => {
+  const csvPath = '/repo/big.csv';
+  stat = { path: csvPath, size: 1024, mtimeMs: 1000 };
+  await act(async () => root.render(<Harness key={csvPath} filePath={csvPath} />));
+  let reads = 0;
+  read = async () => {
+    reads += 1;
+    return { content: 'a,b\n1,2\n' };
+  };
+  await changeOutside(12 * 1024 * 1024, csvPath);
+  expect(reads).toBe(0);
+  expect(applied).toEqual([]);
+  expect(reloads).toBe(1);
 });

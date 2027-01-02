@@ -1,13 +1,13 @@
 import React from 'react';
 import { createFileContentPoller } from '../../fileContentPoller';
 import { hasFileStatChanged, openFilePollStep } from '../../fileStatChange';
-import { isBinaryFile, isDrawioFile, isImageFile, looksLikeBinaryText } from '@/lib/toolHelpers';
+import { isBinaryFile, isDelimitedTableFile, isDrawioFile, isImageFile, looksLikeBinaryText } from '@/lib/toolHelpers';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { subscribeToFileContentInvalidation } from '@/lib/fileContentInvalidation';
 import { isFilePathMoveInFlight } from '@/lib/filePathMoves';
 import { isFileMissingError } from '@/lib/api/files-errors';
 import { type FileTextEncoding } from '@/lib/api/types';
-import { MAX_OPEN_FILE_BYTES } from '@/lib/fileOpenLimits';
+import { MAX_EDITABLE_TABLE_BYTES, MAX_OPEN_FILE_BYTES } from '@/lib/fileOpenLimits';
 import { watchFileOnScreen } from '@/lib/watchedFiles';
 import { normalizePath } from './fileViewPaths';
 import { type useFileSaving, type useFileDraft } from './useFileSaving';
@@ -150,7 +150,8 @@ export function useFileFreshness({ diagram, draft, fileDocument, fileSaving, sco
             return;
           }
 
-          if (contentPoller && latestStat.size <= MAX_OPEN_FILE_BYTES) {
+          const maxPolledBytes = isDelimitedTableFile(selectedPath) ? MAX_EDITABLE_TABLE_BYTES : MAX_OPEN_FILE_BYTES;
+          if (contentPoller && latestStat.size <= maxPolledBytes) {
             readFailed = false;
             const observed = await contentPoller.poll();
             if (cancelled) return;
